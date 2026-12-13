@@ -158,6 +158,18 @@
     }
   }, true);
 
+  const TAB_ICONS = {
+    overview: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"></rect><rect x="14" y="3" width="7" height="5" rx="1.5"></rect><rect x="14" y="12" width="7" height="9" rx="1.5"></rect><rect x="3" y="16" width="7" height="5" rx="1.5"></rect></svg>',
+    architecture: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"></circle><circle cx="19" cy="6" r="2.5"></circle><circle cx="19" cy="18" r="2.5"></circle><path d="M7.5 11 16.5 7M7.5 13l9 4"></path></svg>',
+    monitoring: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>',
+    permissions: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path></svg>',
+    activity: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"></path></svg>',
+    account: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>',
+    tokens: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg>',
+    grants: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>',
+    all: '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>',
+  };
+
   // ---------- PROGRESSIVE TABS FOR OBJECT DETAIL & PRINCIPAL DETAIL ----------
   function initTabGroup(container) {
     const sections = Array.from(container.querySelectorAll("[data-bw-tab-section]"));
@@ -208,6 +220,11 @@
       btn.setAttribute("aria-selected", "false");
       const label = labelMap[key] || key;
       const count = key === "all" ? sections.length : (grouped.get(key)?.length || 0);
+      if (TAB_ICONS[key]) {
+        const iconHost = document.createElement("span");
+        iconHost.innerHTML = TAB_ICONS[key];
+        if (iconHost.firstElementChild) btn.append(iconHost.firstElementChild);
+      }
       btn.append(document.createTextNode(label));
       if (key !== "all") {
         const pill = document.createElement("span");
@@ -240,7 +257,8 @@
     if (editParam) {
       if (editParam === "permissions") initial = "permissions";
       else if (editParam === "monitoring" || editParam === "release-monitoring") initial = "monitoring";
-      else if (["relationship-add", "components", "installed-software"].includes(editParam)) initial = "architecture";
+      else if (["relationship-add", "relationships", "components", "installed-software"].includes(editParam)) initial = "architecture";
+      else initial = "overview";
     }
     const errorSec = sections.find((sec) => sec.querySelector(".error, [role='alert']"));
     if (errorSec && !editParam) {
