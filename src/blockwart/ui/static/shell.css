@@ -672,7 +672,7 @@ html[data-page="detail"] .topology-detail-main {
   max-width: 1440px;
   width: 100%;
   margin: 0 auto;
-  padding: 24px 28px 48px;
+  padding: 20px 20px 44px;
 }
 
 @media (max-width: 767px) {
@@ -1954,20 +1954,25 @@ body.bw-auth-page .page {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: inherit;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  width: auto !important;
+  color: inherit !important;
   font: inherit;
   font-weight: inherit;
   text-transform: inherit;
   letter-spacing: inherit;
   cursor: pointer;
   user-select: none;
+  white-space: nowrap;
 }
 
 .bw-sort-btn:hover {
-  color: var(--bw-text);
+  color: var(--bw-text) !important;
+  background: transparent !important;
 }
 
 .bw-sort-icon {
@@ -1984,7 +1989,7 @@ body.bw-auth-page .page {
 
 th[aria-sort="ascending"] .bw-sort-btn,
 th[aria-sort="descending"] .bw-sort-btn {
-  color: var(--bw-text);
+  color: var(--bw-text) !important;
   font-weight: 700;
 }
 
@@ -1992,4 +1997,439 @@ th[aria-sort="ascending"] .bw-sort-icon,
 th[aria-sort="descending"] .bw-sort-icon {
   opacity: 1;
   color: var(--bw-primary);
+}
+
+/* ==========================================================================
+   1:1 MOCKUP PARITY OVERRIDES (CRUSH LEGACY app.css / explorer.css QUIRKS)
+   ========================================================================== */
+
+/* 1. Never let app.css turn checkboxes/radios into 44px giant squares */
+.bw-has-shell input[type="checkbox"],
+.bw-has-shell input[type="radio"] {
+  width: 16px !important;
+  height: 16px !important;
+  min-width: 16px !important;
+  min-height: 16px !important;
+  max-width: 16px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  flex: 0 0 16px !important;
+  accent-color: var(--bw-primary);
+  cursor: pointer;
+}
+
+/* 2. Single-line sidebar quick search button */
+.bw-sb-search-btn {
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.bw-sb-search-btn .bw-sb-link-main {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.bw-sb-search-btn .bw-sb-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 3. Clean breadcrumb links & sub-topbar (no raw browser underlines) */
+.bw-sub-topbar a,
+.bw-sub-topbar .breadcrumb {
+  color: var(--bw-muted);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.bw-sub-topbar a:hover,
+.bw-sub-topbar .breadcrumb:hover {
+  color: var(--bw-text);
+  text-decoration: none;
+}
+
+/* 4. Single-row horizontal filter bars (override app.css width:100% on selects/inputs) */
+.bw-has-shell .bw-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bw-has-shell .bw-filter-bar input[type="search"],
+.bw-has-shell .bw-filter-bar input[type="text"] {
+  flex: 1 1 220px !important;
+  width: auto !important;
+  min-width: 180px;
+  min-height: 34px;
+}
+
+.bw-has-shell .bw-filter-bar select {
+  flex: 0 1 auto !important;
+  width: auto !important;
+  min-width: 145px;
+  max-width: 240px;
+  min-height: 34px;
+}
+
+.bw-has-shell .bw-filter-bar .button-row {
+  margin: 0 !important;
+  flex-shrink: 0;
+}
+
+/* 5. Unified clean tables across ALL pages (including plain <table> on /admin/principals) */
+.bw-has-shell .table-wrap table {
+  width: 100%;
+  min-width: 0 !important;
+  border-collapse: collapse;
+  table-layout: auto !important;
+  font-size: 13px;
+}
+
+.bw-has-shell .asset-table th,
+.bw-has-shell .asset-table td {
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+
+.bw-has-shell .table-wrap table thead tr {
+  background: color-mix(in srgb, var(--bw-bg) 52%, var(--bw-surface));
+  border-bottom: 1px solid var(--bw-border);
+}
+
+.bw-has-shell .table-wrap table thead th {
+  padding: 10px 12px;
+  text-align: left !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--bw-muted);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--bw-border);
+}
+
+.bw-has-shell .table-wrap table thead th.bw-col-actions {
+  text-align: right !important;
+}
+
+.bw-has-shell .table-wrap table tbody td {
+  padding: 11px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--bw-border);
+  font-size: 13px;
+  overflow-wrap: break-word;
+}
+
+.bw-has-shell .table-wrap table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.bw-has-shell .table-wrap table tbody tr:hover {
+  background: color-mix(in srgb, var(--bw-bg) 55%, transparent);
+}
+
+.bw-has-shell .table-wrap table a:not(.button):not(.row-detail):not(.bw-target-chip):not(.state-badge) {
+  color: var(--bw-text);
+  text-decoration: none;
+}
+
+.bw-has-shell .table-wrap table a:not(.button):not(.row-detail):not(.bw-target-chip):not(.state-badge):hover {
+  color: var(--bw-primary);
+}
+
+/* Catalog tree connector stays crisp even on multi-line status cells */
+.bw-has-shell .asset-table thead th {
+  padding: 9px 8px !important;
+  font-size: 11.5px;
+}
+
+.bw-has-shell .asset-table tbody td {
+  vertical-align: middle;
+  padding: 10px 8px !important;
+  font-size: 12.5px;
+}
+
+.bw-has-shell .asset-table .row-detail {
+  width: auto !important;
+  height: auto !important;
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bw-has-shell .asset-table .asset-name {
+  min-width: 0;
+}
+
+.bw-has-shell .asset-table .tree-column {
+  min-width: 175px !important;
+}
+
+/* 6. Semantic badges & pills: NEVER wrap mid-word, ALWAYS keep semantic color tones */
+.bw-has-shell .badge,
+.bw-has-shell .state-badge,
+.bw-has-shell .type-tag {
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+  flex-shrink: 0;
+}
+
+.bw-has-shell .badge.bw-pill-active,
+.bw-has-shell .badge.bw-pill-approved,
+.bw-has-shell .badge.bw-pill-accepted,
+.bw-has-shell .badge.bw-pill-success,
+.bw-has-shell .badge.attention-state-fresh,
+.bw-has-shell .badge.release-status-current {
+  background: var(--bw-success-soft) !important;
+  border-color: color-mix(in srgb, var(--bw-success) 42%, transparent) !important;
+  color: var(--bw-success) !important;
+}
+
+.bw-has-shell .badge.bw-pill-draft,
+.bw-has-shell .badge.bw-pill-proposed,
+.bw-has-shell .badge.bw-pill-warning,
+.bw-has-shell .badge.bw-risk-disruptive,
+.bw-has-shell .badge.attention-severity-warning,
+.bw-has-shell .badge.attention-severity-medium,
+.bw-has-shell .badge.attention-state-stale {
+  background: var(--bw-warning-soft) !important;
+  border-color: color-mix(in srgb, var(--bw-warning) 42%, transparent) !important;
+  color: var(--bw-warning) !important;
+}
+
+.bw-has-shell .badge.bw-risk-destructive,
+.bw-has-shell .badge.bw-pill-danger,
+.bw-has-shell .badge.attention-severity-critical,
+.bw-has-shell .badge.attention-severity-high,
+.bw-has-shell .badge.attention-severity-error,
+.bw-has-shell .badge.release-status-error {
+  background: var(--bw-danger-soft) !important;
+  border-color: color-mix(in srgb, var(--bw-danger) 42%, transparent) !important;
+  color: var(--bw-danger) !important;
+}
+
+.bw-has-shell .badge.bw-pill-primary,
+.bw-has-shell .badge.bw-audience-mcp,
+.bw-has-shell .badge.attention-severity-info,
+.bw-has-shell .badge.release-status-update_available,
+.bw-has-shell .state-badge.state-update {
+  background: var(--bw-primary-soft) !important;
+  border-color: var(--bw-primary-border) !important;
+  color: var(--bw-primary) !important;
+}
+
+.bw-has-shell .bw-kpi-value.is-danger {
+  color: var(--bw-danger);
+}
+
+/* 7. Docked Icon Tabs: all 6 admin tabs visible with zero clipping or scrollbar */
+.bw-has-shell .bw-tabs-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 10px 12px;
+  overflow-x: visible;
+}
+
+.bw-has-shell .bw-tab-btn {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  min-height: 32px !important;
+  padding: 5px 10px !important;
+  white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.bw-has-shell .bw-tab-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* 8. Fix Topology cramping & node overlap at 1280px */
+.bw-has-shell .map-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  padding: 18px 20px 40px;
+  align-items: start;
+}
+
+@media (max-width: 1440px) {
+  .bw-has-shell .map-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.bw-has-shell .map-canvas {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+/* Stack services vertically in Topology column 3 just like the Mockup */
+.bw-has-shell .service-stack {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 8px !important;
+}
+
+.bw-has-shell .map-node {
+  min-width: 0 !important;
+  width: 100%;
+  padding: 11px 13px !important;
+  display: grid !important;
+  grid-template-columns: auto minmax(0, 1fr) !important;
+  grid-template-rows: auto auto;
+  align-items: start !important;
+  gap: 6px 10px !important;
+}
+
+.bw-has-shell .map-node .node-meta {
+  grid-column: 1 / -1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--bw-border);
+  width: 100%;
+}
+
+.bw-has-shell .map-node .node-meta code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--bw-muted);
+}
+
+.bw-has-shell .map-node.selected {
+  border-color: var(--bw-primary) !important;
+  background: color-mix(in srgb, var(--bw-primary) 12%, var(--bw-surface)) !important;
+  box-shadow: 0 0 0 2px var(--bw-primary-soft) !important;
+}
+
+.bw-has-shell .map-node-copy {
+  min-width: 0;
+}
+
+.bw-has-shell .map-node-copy strong {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bw-has-shell .map-node-copy small {
+  font-size: 10px;
+}
+
+.bw-has-shell .map-node-copy em {
+  font-size: 11px;
+}
+
+.bw-has-shell .map-inspector {
+  min-width: 0;
+  width: 100%;
+  overflow-x: hidden;
+  border-radius: var(--bw-radius);
+  border: 1px solid var(--bw-border);
+  background: var(--bw-surface);
+  padding: 16px;
+}
+
+.bw-has-shell .map-inspector .inspector-grid,
+.bw-has-shell .asset-inspector .inspector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+/* 9. Reset browser default <dd> 40px indent & polish Project / Detail / Settings / Admin forms */
+.bw-has-shell dl {
+  margin: 0;
+}
+
+.bw-has-shell dd {
+  margin: 2px 0 0 0;
+}
+
+.bw-has-shell .bw-form-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+}
+
+@media (max-width: 720px) {
+  .bw-has-shell .bw-form-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bw-has-shell .bw-form-two-col label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bw-muted);
+}
+
+.bw-has-shell .bw-form-two-col input,
+.bw-has-shell .bw-form-two-col select {
+  width: 100%;
+}
+
+/* Compact collapsible signal breakdown on Attention */
+.bw-details-card {
+  border-radius: var(--bw-radius);
+  border: 1px solid var(--bw-border);
+  background: var(--bw-surface);
+  box-shadow: var(--bw-shadow);
+  overflow: hidden;
+}
+
+.bw-details-card > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--bw-text);
+}
+
+.bw-details-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.bw-details-card > summary:hover {
+  background: color-mix(in srgb, var(--bw-bg) 45%, transparent);
+}
+
+.bw-details-card[open] > summary {
+  border-bottom: 1px solid var(--bw-border);
+}
+
+/* Settings row alignment */
+.bw-has-shell .settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
 }

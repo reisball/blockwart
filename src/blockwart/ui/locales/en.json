@@ -1568,7 +1568,7 @@
   "nav.sidebar.menu": "Toggle navigation menu",
   "nav.sidebar.close": "Close menu",
   "nav.session": "Session & account",
-  "nav.quick_jump": "Quick search & jump…",
+  "nav.quick_jump": "Quick search…",
   "nav.quick_jump_placeholder": "Filter navigation or search catalog / workspace…",
   "nav.quick_jump_catalog": "Search catalog",
   "nav.quick_jump_workspace": "Search workspace",

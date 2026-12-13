@@ -9,9 +9,9 @@
       if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
     </script>
     <link rel="stylesheet" href="/static/app.css" />
-    <link rel="stylesheet" href="/static/shell.css?v=003" />
+    <link rel="stylesheet" href="/static/shell.css?v=007" />
     <script src="/static/theme.js?v=054" defer></script>
-    <script src="/static/shell.js?v=003" defer></script>
+    <script src="/static/shell.js?v=007" defer></script>
   </head>
   <body class="bw-has-shell">
     <div class="bw-shell">
@@ -31,10 +31,10 @@
       {% set _rel_current = items|selectattr('release_monitoring.status', 'equalto', 'current')|list|length %}
       {% set _rel_errors = items|selectattr('release_monitoring.status', 'equalto', 'error')|list|length %}
       <section class="bw-kpi-grid" aria-label="{{ t('release_updates.title') }}">
-        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_updates.service") }}</span><strong class="bw-kpi-value">{{ items|length }}</strong></div>
+        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_updates.eyebrow") }}</span><strong class="bw-kpi-value">{{ items|length }}</strong></div>
         <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.update_available") }}</span><strong class="bw-kpi-value is-primary">{{ _rel_updates }}</strong></div>
         <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.current") }}</span><strong class="bw-kpi-value is-success">{{ _rel_current }}</strong></div>
-        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.error") }}</span><strong class="bw-kpi-value is-warning">{{ _rel_errors }}</strong></div>
+        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.error") }}</span><strong class="bw-kpi-value {% if _rel_errors > 0 %}is-danger{% endif %}">{{ _rel_errors }}</strong></div>
       </section>
       <section class="panel bw-filter-panel">
         <form class="bw-filter-bar" method="get" action="/release-updates">
@@ -50,10 +50,10 @@
               <td><a href="/objects/{{ item.object_id }}"><strong>{{ item.label }}</strong></a><br /><code>{{ item.ref }}</code></td>
               <td><code>{{ release.running_version or t("asset.no_value") }}</code></td>
               <td><code>{{ release.latest_version or t("asset.no_value") }}</code></td>
-              <td><span class="badge release-status-{{ release.status }}">{{ t("release_monitoring.status." ~ release.status) }}</span><br /><span class="meta">{{ t("release_monitoring.freshness." ~ release.freshness) }}</span>{% if release.error_code %}<br /><code>{{ t("release_monitoring.error." ~ release.error_code) }}</code>{% endif %}</td>
+              <td><span class="badge release-status-{{ release.status }}">{{ t("release_monitoring.status." ~ release.status) }}</span><div class="bw-cell-sub">{{ t("release_monitoring.freshness") }}: {{ t("release_monitoring.freshness." ~ release.freshness) }}</div>{% if release.error_code %}<div class="bw-cell-sub"><code>{{ t("release_monitoring.error." ~ release.error_code) }}</code></div>{% endif %}</td>
               <td>{% if release.release_url %}<a href="{{ release.release_url }}" rel="noreferrer noopener">{{ release.latest_tag }}</a>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
-              <td>{{ release.last_success_at or t("asset.no_value") }}</td>
-              <td>{{ release.next_due_at or t("asset.no_value") }}</td>
+              <td>{% if release.last_success_at %}<time>{{ release.last_success_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
+              <td>{% if release.next_due_at %}<time>{{ release.next_due_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
             </tr>{% endfor %}</tbody>
           </table></div>
         {% else %}<p class="meta">{{ t("release_updates.empty") }}</p>{% endif %}

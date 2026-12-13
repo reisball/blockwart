@@ -366,8 +366,23 @@
     return isDe ? `${diffDay} Tagen` : `${diffDay}d`;
   }
 
+  function formatHumanDateTime(isoStr, lang) {
+    const ms = Date.parse(isoStr);
+    if (Number.isNaN(ms)) return null;
+    try {
+      const locale = (lang || "").toLowerCase().startsWith("de") ? "de-DE" : "en-US";
+      return new Intl.DateTimeFormat(locale, {
+        dateStyle: "short",
+        timeStyle: "short",
+      }).format(new Date(ms));
+    } catch {
+      return isoStr.slice(0, 16).replace("T", " ");
+    }
+  }
+
   function initRelativeTimestamps() {
     const lang = document.documentElement.lang || "en";
+    const isoRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
     document.querySelectorAll("[data-relative-ts]").forEach((el) => {
       const iso = el.dataset.relativeTs;
       if (!iso) return;
@@ -378,7 +393,18 @@
         el.textContent = prefix ? `${prefix} ${formatted}` : formatted;
       }
       if (!el.title) {
-        el.title = iso;
+        el.title = formatHumanDateTime(iso, lang) || iso;
+      }
+    });
+    // Also clean up raw microsecond RFC3339 timestamps inside <time> and table cells
+    document.querySelectorAll("time").forEach((el) => {
+      if (el.hasAttribute("data-relative-ts")) return;
+      const raw = (el.textContent || "").trim();
+      if (!isoRe.test(raw)) return;
+      const human = formatHumanDateTime(raw, lang);
+      if (human) {
+        el.title = raw;
+        el.textContent = human;
       }
     });
   }

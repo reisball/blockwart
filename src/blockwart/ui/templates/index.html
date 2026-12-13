@@ -1,5 +1,5 @@
 {% macro node_icon(kind) -%}
-  {% if kind == "host" %}□{% elif kind == "system" %}⬡{% elif kind == "service" %}◆{% elif kind == "network" %}⌁{% elif kind == "device" %}▣{% else %}?{% endif %}
+  {% if kind == "host" %}□{% elif kind == "system" %}⬡{% elif kind == "service" %}◆{% elif kind == "network" %}⌁{% elif kind == "device" %}▣{% elif kind == "runbook" %}▤{% elif kind == "decision" %}◇{% elif kind == "project" %}◈{% elif kind == "credential_reference" %}⚷{% else %}•{% endif %}
 {%- endmacro %}
 
 {% macro health_badge(asset) -%}
@@ -7,11 +7,11 @@
   {% if asset.visibility == "stub" %}
     <span class="state-badge state-restricted"><i></i>{{ t("auth.restricted_short") }}</span>
   {% elif asset.kind == "decision" %}
-    <span class="state-badge"><i></i>{{ asset.decision_status or t("asset.no_value") }}</span>
+    <span class="badge {% if asset.decision_status %}bw-pill-{{ asset.decision_status }}{% endif %}">{{ t("decision.status." ~ asset.decision_status) if asset.decision_status else t("asset.no_value") }}</span>
   {% elif asset.kind == "project" %}
-    <span class="state-badge"><i></i>{{ asset.project_status or t("asset.no_value") }}</span>
+    <span class="badge {% if asset.project_status %}bw-pill-{{ asset.project_status }}{% endif %}">{{ t("project.status." ~ asset.project_status) if asset.project_status else t("asset.no_value") }}</span>
   {% elif asset.kind == "runbook" %}
-    <span class="state-badge"><i></i>{{ asset.runbook_status or t("asset.no_value") }}</span>
+    <span class="badge {% if asset.runbook_status %}bw-pill-{{ asset.runbook_status }}{% endif %}">{{ t("runbook.status." ~ asset.runbook_status) if asset.runbook_status else t("asset.no_value") }}</span>
   {% else %}
     {% set health = asset.health or "unknown" %}
     <span class="state-badge state-{{ health }}">
@@ -306,7 +306,7 @@
     </script>
     <link rel="stylesheet" href="/static/app.css?v=062" />
     <link rel="stylesheet" href="/static/explorer.css?v=011" />
-    <link rel="stylesheet" href="/static/shell.css?v=003" />
+    <link rel="stylesheet" href="/static/shell.css?v=007" />
     <script>
       window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
       window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|tojson }};
@@ -365,7 +365,7 @@
       };
     </script>
     <script src="/static/theme.js?v=054" defer></script>
-    <script src="/static/shell.js?v=003" defer></script>
+    <script src="/static/shell.js?v=007" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
     <script src="/static/index.js?v=064" defer></script>
     <script src="/static/detail.js?v=004" defer></script>
@@ -646,7 +646,7 @@
                     <label><input type="checkbox" data-col-toggle="status" data-col-default="true" checked /><span>{{ t("catalog.status_and_updates") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
                     <label><input type="checkbox" data-col-toggle="address" data-col-default="true" checked /><span>{{ t("asset.address") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
                     <label><input type="checkbox" data-col-toggle="platform" data-col-default="true" checked /><span>{{ t("asset.platform_or_model") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
-                    <label><input type="checkbox" data-col-toggle="endpoint" data-col-default="true" checked /><span>{{ t("asset.endpoint") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
+                    <label><input type="checkbox" data-col-toggle="endpoint" data-col-default="false" /><span>{{ t("asset.endpoint") }}</span></label>
                     <label><input type="checkbox" data-col-toggle="updated" data-col-default="true" checked /><span>{{ t("asset.updated") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
                     <label><input type="checkbox" data-col-toggle="lifecycle" data-col-default="false" /><span>{{ t("asset.lifecycle") }}</span></label>
                     <label><input type="checkbox" data-col-toggle="labels" data-col-default="false" /><span>{{ t("catalog.columns.labels") }}</span></label>
