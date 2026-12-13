@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="{{ locale }}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>{{ title }}</title>
+    <script>
+      if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
+    </script>
+    <link rel="stylesheet" href="/static/app.css?v=062" />
+    <link rel="stylesheet" href="/static/shell.css?v=002" />
+    <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=002" defer></script>
+  </head>
+  <body class="bw-has-shell">
+    <div class="bw-shell">
+      {% with nav_active="decisions" %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
+        <header class="bw-sub-topbar">
+          <div class="bw-sub-topbar-left">
+            {% include "_shell_topbar_toggle.html" %}
+            <span class="bw-sub-topbar-title">{{ t("decisions.overview.title") }}</span>
+          </div>
+          {% if can_create_root %}
+            <a class="button button-small" href="/?kind=decision&create_root=1">+ {{ t("decisions.overview.create") }}</a>
+          {% endif %}
+        </header>
+        <main class="page stack">
+          <header class="integrated-detail-heading">
+            <div>
+              <p class="eyebrow">{{ t("nav.group.knowledge") }}</p>
+              <h1>{{ t("decisions.overview.title") }}</h1>
+              <span>{{ t("decisions.overview.help") }}</span>
+            </div>
+            {% if can_create_root %}
+              <a class="button" href="/?kind=decision&create_root=1">+ {{ t("decisions.overview.create") }}</a>
+            {% endif %}
+          </header>
+
+          <section class="bw-kpi-grid" aria-label="{{ t('decisions.overview.title') }}">
+            <div class="bw-kpi-card">
+              <span class="bw-kpi-label">{{ t("decisions.overview.kpi_total") }}</span>
+              <strong class="bw-kpi-value">{{ kpi.total }}</strong>
+            </div>
+            <div class="bw-kpi-card">
+              <span class="bw-kpi-label">{{ t("decision.status.accepted") }}</span>
+              <strong class="bw-kpi-value is-success">{{ kpi.accepted }}</strong>
+            </div>
+            <div class="bw-kpi-card">
+              <span class="bw-kpi-label">{{ t("decision.status.proposed") }}</span>
+              <strong class="bw-kpi-value is-warning">{{ kpi.proposed }}</strong>
+            </div>
+            <div class="bw-kpi-card">
+              <span class="bw-kpi-label">{{ t("decision.status.superseded") }}</span>
+              <strong class="bw-kpi-value">{{ kpi.superseded }}</strong>
+            </div>
+          </section>
+
+          <section class="panel">
+            <form class="bw-filter-bar" method="get" action="/decisions">
+              <input
+                type="search"
+                name="q"
+                value="{{ q }}"
+                placeholder="{{ t('decisions.overview.search_placeholder') }}"
+                aria-label="{{ t('decisions.overview.search_placeholder') }}"
+              />
+              <select name="status" aria-label="{{ t('decisions.overview.status') }}">
+                <option value="">{{ t("decisions.overview.all_statuses") }}</option>
+                {% for option in decision_statuses %}
+                  <option value="{{ option }}"{% if selected_status == option %} selected{% endif %}>{{ t("decision.status." ~ option) }}</option>
+                {% endfor %}
+              </select>
+              <div class="button-row">
+                <button type="submit">{{ t("project.workspace.filter") }}</button>
+                {% if q or selected_status %}
+                  <a class="button button-muted" href="/decisions">{{ t("project.workspace.clear") }}</a>
+                {% endif %}
+              </div>
+            </form>
+          </section>
+
+          <section class="panel">
+            {% if decisions %}
+              <div class="table-wrap">
+                <table class="table bw-overview-table" data-sortable-table>
+                  <thead>
+                    <tr>
+                      <th data-sort-col="0" data-sort-type="text">{{ t("kind.decision") }}</th>
+                      <th data-sort-col="1" data-sort-type="text">{{ t("decisions.overview.status") }}</th>
+                      <th data-sort-col="2" data-sort-type="text">{{ t("decisions.overview.scope") }}</th>
+                      <th data-sort-col="3" data-sort-type="text">{{ t("decisions.overview.supersession") }}</th>
+                      <th data-sort-col="4" data-sort-type="date">{{ t("asset.updated") }}</th>
+                      <th class="bw-col-actions">{{ t("overview.actions") }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for dec in decisions %}
+                      <tr>
+                        <td data-sort-value="{{ dec.label }}">
+                          <a href="{{ dec.detail_url }}"><strong>{{ dec.label }}</strong></a>
+                          <div class="bw-cell-sub"><code>{{ dec.ref }}</code></div>
+                          {% if dec.summary %}<div class="bw-cell-summary">{{ dec.summary }}</div>{% endif %}
+                        </td>
+                        <td data-sort-value="{{ dec.decision_status or 'zzz' }}">
+                          {% if dec.is_stub %}
+                            <span class="state-badge state-restricted"><i></i>{{ t("auth.restricted_short") }}</span>
+                          {% elif dec.decision_status %}
+                            <span class="badge bw-pill-{{ dec.decision_status }}">{{ t("decision.status." ~ dec.decision_status) }}</span>
+                          {% else %}
+                            <span class="muted">{{ t("asset.no_value") }}</span>
+                          {% endif %}
+                        </td>
+                        <td data-sort-value="{{ dec.applies_to|map(attribute='label')|join(', ') }}">
+                          {% if dec.applies_to %}
+                            <div class="bw-chip-list">
+                              {% for target in dec.applies_to %}
+                                <a class="bw-target-chip" href="{{ target.url }}">{{ target.label }}</a>
+                              {% endfor %}
+                            </div>
+                          {% else %}
+                            <span class="muted">{{ t("asset.no_value") }}</span>
+                          {% endif %}
+                        </td>
+                        <td data-sort-value="{{ dec.supersedes|map(attribute='label')|join(', ') }}">
+                          {% if dec.supersedes %}
+                            <div class="bw-chip-list">
+                              {% for target in dec.supersedes %}
+                                <a class="bw-target-chip" href="{{ target.url }}">{{ target.label }}</a>
+                              {% endfor %}
+                            </div>
+                          {% else %}
+                            <span class="muted">{{ t("asset.no_value") }}</span>
+                          {% endif %}
+                        </td>
+                        <td data-sort-value="{{ dec.updated_at }}">
+                          {% if dec.updated_at %}
+                            <time datetime="{{ dec.updated_at }}" data-relative-ts="{{ dec.updated_at }}">{{ dec.updated_at[:10] }}</time>
+                          {% else %}
+                            <span class="muted">{{ t("asset.no_value") }}</span>
+                          {% endif %}
+                        </td>
+                        <td class="bw-col-actions">
+                          <div class="bw-action-row">
+                            {% if dec.can_write %}
+                              <a class="button button-small button-muted" href="{{ dec.edit_url }}">{{ t("overview.edit") }}</a>
+                            {% endif %}
+                            <a class="button button-small" href="{{ dec.detail_url }}">{{ t("overview.open") }} →</a>
+                          </div>
+                        </td>
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            {% else %}
+              <p class="meta">{{ t("decisions.overview.empty") }}</p>
+            {% endif %}
+          </section>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

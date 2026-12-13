@@ -62,6 +62,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
             <span class="bw-sb-label">{{ t("nav.catalog") }}</span>
           </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.catalog }}</span>{% endif %}
         </a>
         <a class="bw-sb-link bw-sb-center {% if _nav_active == 'topology' %}active{% endif %}" href="/?view=topology&q=&kind=" title="{{ t('nav.topology') }}">
           <span class="bw-sb-link-main">
@@ -69,11 +70,32 @@
             <span class="bw-sb-label">{{ t("nav.topology") }}</span>
           </span>
         </a>
+      </div>
+    </div>
+
+    <div>
+      <div class="bw-sb-group-title">{{ t("nav.group.knowledge") }}</div>
+      <div class="bw-sb-group-list">
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'runbooks' %}active{% endif %}" href="/runbooks" title="{{ t('nav.runbooks') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path><path d="M8 7h8M8 11h6"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.runbooks") }}</span>
+          </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.runbooks }}</span>{% endif %}
+        </a>
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'decisions' %}active{% endif %}" href="/decisions" title="{{ t('nav.decisions') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path><polyline points="14 2 14 8 20 8"></polyline><path d="m9 15 2 2 4-4"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.decisions") }}</span>
+          </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.decisions }}</span>{% endif %}
+        </a>
         <a class="bw-sb-link bw-sb-center {% if _nav_active == 'projects' %}active{% endif %}" href="/projects" title="{{ t('project.workspace.overview_title') }}">
           <span class="bw-sb-link-main">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"></path></svg>
             <span class="bw-sb-label">{{ t("project.workspace.overview_title") }}</span>
           </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.projects }}</span>{% endif %}
         </a>
         <a class="bw-sb-link bw-sb-center {% if _nav_active == 'workspace_search' %}active{% endif %}" href="/workspace/search" title="{{ t('workspace.search.title') }}">
           <span class="bw-sb-link-main">
@@ -81,6 +103,27 @@
             <span class="bw-sb-label">{{ t("workspace.search.title") }}</span>
           </span>
         </a>
+      </div>
+    </div>
+
+    <div>
+      <div class="bw-sb-group-title">{{ t("nav.group.access") }}</div>
+      <div class="bw-sb-group-list">
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'credentials' %}active{% endif %}" href="/credentials" title="{{ t('nav.credentials') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.credentials") }}</span>
+          </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.credentials }}</span>{% endif %}
+        </a>
+        {% if is_platform_admin %}
+          <a class="bw-sb-link bw-sb-center {% if _nav_active == 'principals' %}active{% endif %}" href="/admin/principals" title="{{ t('admin.principals.title') }}">
+            <span class="bw-sb-link-main">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+              <span class="bw-sb-label">{{ t("admin.principals.title") }}</span>
+            </span>
+          </a>
+        {% endif %}
       </div>
     </div>
 
@@ -111,14 +154,6 @@
     <div>
       <div class="bw-sb-group-title">{{ t("nav.group.system") }}</div>
       <div class="bw-sb-group-list">
-        {% if is_platform_admin %}
-          <a class="bw-sb-link bw-sb-center {% if _nav_active == 'principals' %}active{% endif %}" href="/admin/principals" title="{{ t('admin.principals.title') }}">
-            <span class="bw-sb-link-main">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-              <span class="bw-sb-label">{{ t("admin.principals.title") }}</span>
-            </span>
-          </a>
-        {% endif %}
         <a class="bw-sb-link bw-sb-center {% if _nav_active == 'settings' %}active{% endif %}" href="/settings" title="{{ t('nav.settings') }}">
           <span class="bw-sb-link-main">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path></svg>
@@ -148,8 +183,11 @@
     <div class="bw-cmd-list">
       <a class="bw-cmd-item" data-cmd-item data-cmd-search="catalog katalog assets" href="/?view=catalog&q=&kind="><span>{{ t("nav.catalog") }}</span><small>/</small></a>
       <a class="bw-cmd-item" data-cmd-item data-cmd-search="topology topologie placement network" href="/?view=topology&q=&kind="><span>{{ t("nav.topology") }}</span><small>/?view=topology</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="runbooks betriebsanleitungen recovery" href="/runbooks"><span>{{ t("nav.runbooks") }}</span><small>/runbooks</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="decisions adr entscheidungen" href="/decisions"><span>{{ t("nav.decisions") }}</span><small>/decisions</small></a>
       <a class="bw-cmd-item" data-cmd-item data-cmd-search="projects projekte workspace" href="/projects"><span>{{ t("project.workspace.overview_title") }}</span><small>/projects</small></a>
       <a class="bw-cmd-item" data-cmd-item data-cmd-search="workspace search suche" href="/workspace/search"><span>{{ t("workspace.search.title") }}</span><small>/workspace/search</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="credentials safe openbao secrets zugaenge" href="/credentials"><span>{{ t("nav.credentials") }}</span><small>/credentials</small></a>
       <a class="bw-cmd-item" data-cmd-item data-cmd-search="attention handlungsbedarf alerts" href="/attention"><span>{{ t("nav.attention") }}</span><small>/attention</small></a>
       <a class="bw-cmd-item" data-cmd-item data-cmd-search="release updates github versions" href="/release-updates"><span>{{ t("nav.release_updates") }}</span><small>/release-updates</small></a>
       <a class="bw-cmd-item" data-cmd-item data-cmd-search="activity audit aktivitaet" href="/activity"><span>{{ t("nav.activity") }}</span><small>/activity</small></a>

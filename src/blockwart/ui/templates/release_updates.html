@@ -9,9 +9,9 @@
       if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
     </script>
     <link rel="stylesheet" href="/static/app.css" />
-    <link rel="stylesheet" href="/static/shell.css?v=001" />
+    <link rel="stylesheet" href="/static/shell.css?v=002" />
     <script src="/static/theme.js?v=054" defer></script>
-    <script src="/static/shell.js?v=001" defer></script>
+    <script src="/static/shell.js?v=002" defer></script>
   </head>
   <body class="bw-has-shell">
     <div class="bw-shell">
@@ -38,8 +38,8 @@
       </section>
       <section class="panel">
         {% if items %}
-          <div class="table-wrap"><table class="table">
-            <thead><tr><th>{{ t("release_updates.service") }}</th><th>{{ t("release_monitoring.running_version") }}</th><th>{{ t("release_monitoring.latest_version") }}</th><th>{{ t("release_monitoring.status") }}</th><th>{{ t("release_monitoring.release") }}</th><th>{{ t("release_monitoring.last_success_at") }}</th><th>{{ t("release_monitoring.next_due_at") }}</th></tr></thead>
+          <div class="table-wrap"><table class="table" data-sortable-table>
+            <thead><tr><th data-sort-col="0" data-sort-type="text">{{ t("release_updates.service") }}</th><th data-sort-col="1" data-sort-type="text">{{ t("release_monitoring.running_version") }}</th><th data-sort-col="2" data-sort-type="text">{{ t("release_monitoring.latest_version") }}</th><th data-sort-col="3" data-sort-type="text">{{ t("release_monitoring.status") }}</th><th data-sort-col="4" data-sort-type="text">{{ t("release_monitoring.release") }}</th><th data-sort-col="5" data-sort-type="date">{{ t("release_monitoring.last_success_at") }}</th><th data-sort-col="6" data-sort-type="date">{{ t("release_monitoring.next_due_at") }}</th></tr></thead>
             <tbody>{% for item in items %}{% set release = item.release_monitoring %}<tr>
               <td><a href="/objects/{{ item.object_id }}"><strong>{{ item.label }}</strong></a><br /><code>{{ item.ref }}</code></td>
               <td><code>{{ release.running_version or t("asset.no_value") }}</code></td>

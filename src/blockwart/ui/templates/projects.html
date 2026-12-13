@@ -9,9 +9,9 @@
       if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
     </script>
     <link rel="stylesheet" href="/static/app.css" />
-    <link rel="stylesheet" href="/static/shell.css?v=001" />
+    <link rel="stylesheet" href="/static/shell.css?v=002" />
     <script src="/static/theme.js?v=054" defer></script>
-    <script src="/static/shell.js?v=001" defer></script>
+    <script src="/static/shell.js?v=002" defer></script>
   </head>
   <body class="bw-has-shell">
     <div class="bw-shell">
@@ -59,17 +59,17 @@
 
       <section class="panel">
         {% if projects %}
-          <div class="table-wrap"><table class="table project-overview-table">
-            <thead><tr><th>{{ t("project.workspace.project") }}</th><th>{{ t("project.field.project_status.label") }}</th><th>{{ t("project.field.category.label") }}</th><th>{{ t("project.field.current_summary.label") }}</th><th>{{ t("project.workspace.next_action") }}</th><th>{{ t("project.workspace.last_activity") }}</th></tr></thead>
+          <div class="table-wrap"><table class="table project-overview-table" data-sortable-table>
+            <thead><tr><th data-sort-col="0" data-sort-type="text">{{ t("project.workspace.project") }}</th><th data-sort-col="1" data-sort-type="text">{{ t("project.field.project_status.label") }}</th><th data-sort-col="2" data-sort-type="text">{{ t("project.field.category.label") }}</th><th data-sort-col="3" data-sort-type="text">{{ t("project.field.current_summary.label") }}</th><th data-sort-col="4" data-sort-type="text">{{ t("project.workspace.next_action") }}</th><th data-sort-col="5" data-sort-type="date">{{ t("project.workspace.last_activity") }}</th></tr></thead>
             <tbody>
               {% for project in projects %}
                 <tr>
-                  <td><a href="/projects/{{ project.id }}"><strong>{{ project.label }}</strong></a><br /><code>{{ project.ref }}</code></td>
-                  <td><span class="badge">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span></td>
-                  <td>{{ t("project.category." ~ project.category) if project.category else t("asset.no_value") }}</td>
-                  <td class="preserve-lines">{{ project.current_summary or t("asset.no_value") }}</td>
-                  <td>{{ project.next_action or t("asset.no_value") }}</td>
-                  <td>{% if project.last_professional_activity %}<span class="badge chronology-{{ project.last_professional_activity.kind }}">{{ t("project.chronology.kind." ~ project.last_professional_activity.kind) }}</span><br /><time>{{ project.last_professional_activity.created_at }}</time>{% else %}{{ t("project.workspace.no_activity") }}{% endif %}</td>
+                  <td data-sort-value="{{ project.label }}"><a href="/projects/{{ project.id }}"><strong>{{ project.label }}</strong></a><br /><code>{{ project.ref }}</code></td>
+                  <td data-sort-value="{{ project.project_status or 'zzz' }}"><span class="badge">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span></td>
+                  <td data-sort-value="{{ project.category or 'zzz' }}">{{ t("project.category." ~ project.category) if project.category else t("asset.no_value") }}</td>
+                  <td class="preserve-lines" data-sort-value="{{ project.current_summary or '' }}">{{ project.current_summary or t("asset.no_value") }}</td>
+                  <td data-sort-value="{{ project.next_action or '' }}">{{ project.next_action or t("asset.no_value") }}</td>
+                  <td data-sort-value="{{ project.last_professional_activity.created_at if project.last_professional_activity else '' }}">{% if project.last_professional_activity %}<span class="badge chronology-{{ project.last_professional_activity.kind }}">{{ t("project.chronology.kind." ~ project.last_professional_activity.kind) }}</span><br /><time>{{ project.last_professional_activity.created_at }}</time>{% else %}{{ t("project.workspace.no_activity") }}{% endif %}</td>
                 </tr>
               {% endfor %}
             </tbody>

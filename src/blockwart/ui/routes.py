@@ -123,6 +123,7 @@ from blockwart.services.project_workspace import item_summary
 from blockwart.services.queries import (
     CatalogBrowseReadModel,
     RelatedRelationshipReadModel,
+    list_authorized_relationships,
     object_id_from_ref,
     primary_name_value,
     query_catalog_browse,
@@ -540,6 +541,7 @@ def _index_template_context(
         },
         "display_names": read_model.display_names,
         "object_counts": read_model.object_counts,
+        "sidebar_counts": _sidebar_counts_from_browse(read_model),
         "health_counts": read_model.health_counts,
         "total_objects": read_model.total_objects,
         "error": error,
@@ -1052,6 +1054,7 @@ def project_overview(
         else None
     )
     i18n = translation_context(request)
+    sidebar_browse = query_catalog_browse(session, access)
     return templates.TemplateResponse(
         request,
         "projects.html",
@@ -1064,6 +1067,381 @@ def project_overview(
             "project_statuses": PROJECT_STATUS_OPTIONS,
             "next_url": next_url,
             "can_create_root": access.principal.may_create_root_kind(PROJECT_KIND),
+            "sidebar_counts": _sidebar_counts_from_browse(sidebar_browse),
+            **i18n,
+        },
+    )
+
+
+def _sidebar_counts_from_browse(read_model: CatalogBrowseReadModel) -> dict[str, int]:
+    counts = read_model.object_counts
+    credential_count = sum(
+        1 for item in read_model.all_objects if item.kind == "credential_reference"
+    )
+    return {
+        "catalog": read_model.total_objects,
+        "runbooks": counts.get("runbook", 0),
+        "decisions": counts.get("decision", 0),
+        "projects": counts.get("project", 0),
+        "credentials": credential_count,
+    }
+
+
+def _resolve_visible_ref_links(
+    refs: Any,
+    *,
+    display_names: Mapping[str, str],
+    visible_refs: set[str],
+) -> list[dict[str, str]]:
+    if not isinstance(refs, list):
+        return []
+    links: list[dict[str, str]] = []
+    for raw_ref in refs:
+        if not isinstance(raw_ref, str) or raw_ref not in visible_refs:
+            continue
+        target_id = object_id_from_ref(raw_ref)
+        if not target_id:
+            continue
+        links.append(
+            {
+                "ref": raw_ref,
+                "id": target_id,
+                "label": display_names.get(target_id, target_id),
+                "url": f"/objects/{target_id}",
+            }
+        )
+    return links
+
+
+@router.get("/runbooks", response_class=HTMLResponse)
+def runbooks_overview(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    q: str = "",
+    status: str = "",
+    risk: str = "",
+):
+    access = read_access_from_request(request)
+    read_model = query_catalog_browse(session, access, query=q, kind="runbook")
+    all_runbooks = [
+        item for item in read_model.all_objects if item.kind == "runbook"
+    ]
+    visible_refs = {f"{item.kind}:{item.id}" for item in read_model.all_objects}
+    normalized_status = status if status in RUNBOOK_STATUS_OPTIONS else ""
+    normalized_risk = risk if risk in RUNBOOK_RISK_OPTIONS else ""
+
+    rows: list[dict[str, Any]] = []
+    for item in read_model.objects:
+        is_stub = item.visibility == "stub"
+        data = item.data if not is_stub and isinstance(item.data, Mapping) else {}
+        rb_status = str(data.get("runbook_status") or "") if not is_stub else ""
+        rb_risk = str(data.get("risk_level") or "") if not is_stub else ""
+        if normalized_status and rb_status != normalized_status:
+            continue
+        if normalized_risk and rb_risk != normalized_risk:
+            continue
+        applies_to = (
+            _resolve_visible_ref_links(
+                data.get("applies_to"),
+                display_names=read_model.display_names,
+                visible_refs=visible_refs,
+            )
+            if not is_stub
+            else []
+        )
+        rows.append(
+            {
+                "id": item.id,
+                "ref": f"{item.kind}:{item.id}",
+                "label": primary_name_value(item),
+                "summary": "" if is_stub else (item.summary or ""),
+                "is_stub": is_stub,
+                "runbook_status": rb_status,
+                "risk_level": rb_risk,
+                "requires_approval": bool(
+                    data.get("approval_required") or data.get("requires_approval")
+                )
+                if not is_stub
+                else False,
+                "applies_to": applies_to,
+                "updated_at": "" if is_stub else (item.last_changed or item.updated_at or ""),
+                "can_write": (not is_stub) and (Permission.WRITE in item.capabilities),
+                "detail_url": f"/objects/{item.id}",
+                "edit_url": f"/objects/{item.id}?edit=runbook",
+            }
+        )
+
+    kpi_total = len(all_runbooks)
+    kpi_verified = sum(
+        1
+        for item in all_runbooks
+        if item.visibility != "stub"
+        and isinstance(item.data, Mapping)
+        and item.data.get("runbook_status") in ("active", "approved")
+    )
+    kpi_draft = sum(
+        1
+        for item in all_runbooks
+        if item.visibility != "stub"
+        and isinstance(item.data, Mapping)
+        and item.data.get("runbook_status") == "draft"
+    )
+    kpi_elevated_risk = sum(
+        1
+        for item in all_runbooks
+        if item.visibility != "stub"
+        and isinstance(item.data, Mapping)
+        and item.data.get("risk_level") in ("disruptive", "destructive")
+    )
+
+    i18n = translation_context(request)
+    return templates.TemplateResponse(
+        request,
+        "runbooks.html",
+        context={
+            "title": i18n["t"]("runbooks.overview.title"),
+            "runbooks": rows,
+            "q": q,
+            "selected_status": normalized_status,
+            "selected_risk": normalized_risk,
+            "runbook_statuses": RUNBOOK_STATUS_OPTIONS,
+            "runbook_risks": RUNBOOK_RISK_OPTIONS,
+            "kpi": {
+                "total": kpi_total,
+                "verified": kpi_verified,
+                "draft": kpi_draft,
+                "elevated_risk": kpi_elevated_risk,
+            },
+            "can_create_root": access.principal.may_create_root_kind("runbook"),
+            "sidebar_counts": _sidebar_counts_from_browse(read_model),
+            **i18n,
+        },
+    )
+
+
+@router.get("/decisions", response_class=HTMLResponse)
+def decisions_overview(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    q: str = "",
+    status: str = "",
+):
+    access = read_access_from_request(request)
+    read_model = query_catalog_browse(session, access, query=q, kind="decision")
+    all_decisions = [
+        item for item in read_model.all_objects if item.kind == "decision"
+    ]
+    visible_refs = {f"{item.kind}:{item.id}" for item in read_model.all_objects}
+    normalized_status = status if status in DECISION_STATUS_VALUES else ""
+
+    rows: list[dict[str, Any]] = []
+    for item in read_model.objects:
+        is_stub = item.visibility == "stub"
+        data = item.data if not is_stub and isinstance(item.data, Mapping) else {}
+        dec_status = str(data.get("decision_status") or "") if not is_stub else ""
+        if normalized_status and dec_status != normalized_status:
+            continue
+        applies_to = (
+            _resolve_visible_ref_links(
+                data.get("applies_to"),
+                display_names=read_model.display_names,
+                visible_refs=visible_refs,
+            )
+            if not is_stub
+            else []
+        )
+        raw_supersedes = data.get("supersedes") if not is_stub else None
+        supersedes_links = _resolve_visible_ref_links(
+            [raw_supersedes] if isinstance(raw_supersedes, str) else raw_supersedes,
+            display_names=read_model.display_names,
+            visible_refs=visible_refs,
+        )
+        rows.append(
+            {
+                "id": item.id,
+                "ref": f"{item.kind}:{item.id}",
+                "label": primary_name_value(item),
+                "summary": "" if is_stub else (item.summary or ""),
+                "is_stub": is_stub,
+                "decision_status": dec_status,
+                "applies_to": applies_to,
+                "supersedes": supersedes_links,
+                "updated_at": "" if is_stub else (item.last_changed or item.updated_at or ""),
+                "can_write": (not is_stub) and (Permission.WRITE in item.capabilities),
+                "detail_url": f"/objects/{item.id}",
+                "edit_url": f"/objects/{item.id}?edit=decision",
+            }
+        )
+
+    kpi_total = len(all_decisions)
+    kpi_accepted = sum(
+        1
+        for item in all_decisions
+        if item.visibility != "stub"
+        and isinstance(item.data, Mapping)
+        and item.data.get("decision_status") == "accepted"
+    )
+    kpi_proposed = sum(
+        1
+        for item in all_decisions
+        if item.visibility != "stub"
+        and isinstance(item.data, Mapping)
+        and item.data.get("decision_status") == "proposed"
+    )
+    kpi_superseded = sum(
+        1
+        for item in all_decisions
+        if item.visibility != "stub"
+        and isinstance(item.data, Mapping)
+        and item.data.get("decision_status") == "superseded"
+    )
+
+    i18n = translation_context(request)
+    return templates.TemplateResponse(
+        request,
+        "decisions.html",
+        context={
+            "title": i18n["t"]("decisions.overview.title"),
+            "decisions": rows,
+            "q": q,
+            "selected_status": normalized_status,
+            "decision_statuses": DECISION_STATUS_VALUES,
+            "kpi": {
+                "total": kpi_total,
+                "accepted": kpi_accepted,
+                "proposed": kpi_proposed,
+                "superseded": kpi_superseded,
+            },
+            "can_create_root": access.principal.may_create_root_kind("decision"),
+            "sidebar_counts": _sidebar_counts_from_browse(read_model),
+            **i18n,
+        },
+    )
+
+
+@router.get("/credentials", response_class=HTMLResponse)
+def credentials_overview(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    q: str = "",
+    provider: str = "",
+):
+    """Fail-closed overview of credential references. Never fetches secret values on GET."""
+    access = read_access_from_request(request)
+    read_model = query_catalog_browse(session, access)
+    all_credentials = [
+        item
+        for item in read_model.all_objects
+        if item.kind == "credential_reference"
+    ]
+    visible_refs = {f"{item.kind}:{item.id}" for item in read_model.all_objects}
+    relationships = list_authorized_relationships(session, access)
+    normalized_q = q.strip().lower()
+    normalized_provider = provider if provider in ("safe", "external") else ""
+
+    rows: list[dict[str, Any]] = []
+    for item in all_credentials:
+        is_stub = item.visibility == "stub"
+        label = primary_name_value(item)
+        summary = "" if is_stub else (item.summary or "")
+        if normalized_q:
+            haystack = f"{label} {item.id} {summary}".lower()
+            if normalized_q not in haystack:
+                continue
+        data = item.data if not is_stub and isinstance(item.data, Mapping) else {}
+        cred_provider = (
+            "safe"
+            if (not is_stub and data.get("provider") == "safe")
+            else "external"
+        )
+        if normalized_provider and (is_stub or cred_provider != normalized_provider):
+            continue
+        caps = set(item.capabilities)
+        if is_stub:
+            access_scope = "restricted"
+        elif Permission.MANAGE_ACCESS in caps:
+            access_scope = "owner"
+        elif Permission.WRITE_REFERENCE_CONTENT in caps or Permission.WRITE in caps:
+            access_scope = "write"
+        elif Permission.READ_REFERENCE_CONTENT in caps:
+            access_scope = "content"
+        else:
+            access_scope = "metadata"
+
+        item_ref = f"{item.kind}:{item.id}"
+        used_by: list[dict[str, str]] = []
+        seen_targets: set[str] = set()
+        if not is_stub:
+            for rel in relationships:
+                other_ref = (
+                    rel["to_ref"]
+                    if rel["from_ref"] == item_ref
+                    else (rel["from_ref"] if rel["to_ref"] == item_ref else None)
+                )
+                if not other_ref or other_ref not in visible_refs or other_ref in seen_targets:
+                    continue
+                target_id = object_id_from_ref(other_ref)
+                if not target_id:
+                    continue
+                seen_targets.add(other_ref)
+                used_by.append(
+                    {
+                        "id": target_id,
+                        "ref": other_ref,
+                        "label": read_model.display_names.get(target_id, target_id),
+                        "url": f"/objects/{target_id}",
+                    }
+                )
+        rows.append(
+            {
+                "id": item.id,
+                "ref": item_ref,
+                "label": label,
+                "summary": summary,
+                "is_stub": is_stub,
+                "provider": "restricted" if is_stub else cred_provider,
+                "access_scope": access_scope,
+                "used_by": used_by,
+                "updated_at": "" if is_stub else (item.last_changed or item.updated_at or ""),
+                "can_write": (not is_stub) and (Permission.WRITE in caps),
+                "detail_url": f"/objects/{item.id}",
+                "edit_url": f"/objects/{item.id}?edit=overview",
+            }
+        )
+
+    kpi_total = len(all_credentials)
+    kpi_safe = sum(
+        1
+        for item in all_credentials
+        if item.visibility != "stub"
+        and isinstance(item.data, Mapping)
+        and item.data.get("provider") == "safe"
+    )
+    kpi_external = sum(
+        1
+        for item in all_credentials
+        if item.visibility != "stub"
+        and (not isinstance(item.data, Mapping) or item.data.get("provider") != "safe")
+    )
+
+    i18n = translation_context(request)
+    return templates.TemplateResponse(
+        request,
+        "credentials.html",
+        context={
+            "title": i18n["t"]("credentials.overview.title"),
+            "credentials": rows,
+            "q": q,
+            "selected_provider": normalized_provider,
+            "kpi": {
+                "total": kpi_total,
+                "safe": kpi_safe,
+                "external": kpi_external,
+            },
+            "can_create_root": access.principal.may_create_root_kind(
+                "credential_reference"
+            ),
+            "sidebar_counts": _sidebar_counts_from_browse(read_model),
             **i18n,
         },
     )
