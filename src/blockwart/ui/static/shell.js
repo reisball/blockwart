@@ -635,4 +635,89 @@
     });
   }
   initSortableTables();
+
+  // ---------- SLIDE-OVER QUICK INSPECTOR DRAWER ON CATALOG ----------
+  function initCatalogInspectorDrawer() {
+    const table = document.querySelector("[data-catalog-table]");
+    const inspector = document.querySelector(".catalog-shell .asset-inspector");
+    const backdrop = document.getElementById("bw-inspector-backdrop");
+    if (!table || !inspector) return;
+
+    function openDrawer() {
+      root.dataset.inspectorOpen = "true";
+    }
+    function closeDrawer() {
+      delete root.dataset.inspectorOpen;
+    }
+
+    table.addEventListener("click", (ev) => {
+      const target = ev.target;
+      if (!target) return;
+      if (target.closest("[data-stop-row], [data-tree-toggle], a, button")) return;
+      const row = target.closest("tr.asset-row");
+      if (row) {
+        openDrawer();
+      }
+    });
+
+    if (backdrop) {
+      backdrop.addEventListener("click", closeDrawer);
+    }
+    inspector.querySelectorAll("[data-inspector-close]").forEach((btn) => {
+      btn.addEventListener("click", closeDrawer);
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && root.dataset.inspectorOpen === "true") {
+        closeDrawer();
+      }
+    });
+  }
+  initCatalogInspectorDrawer();
+
+  // ---------- CATALOG HEALTH SUMMARY STRIP FILTER ----------
+  function initCatalogHealthFilter() {
+    const table = document.querySelector("[data-catalog-table]");
+    const chips = Array.from(document.querySelectorAll("[data-health-filter]"));
+    const resetBtn = document.querySelector("[data-health-filter-reset]");
+    if (!table || !chips.length) return;
+
+    let activeHealth = "";
+    const rows = Array.from(table.querySelectorAll("tbody tr.asset-row"));
+
+    function applyFilter() {
+      chips.forEach((btn) => {
+        btn.setAttribute("aria-pressed", btn.dataset.healthFilter === activeHealth ? "true" : "false");
+      });
+      if (resetBtn) {
+        resetBtn.hidden = !activeHealth;
+      }
+      rows.forEach((row) => {
+        if (!activeHealth) {
+          row.style.display = "";
+          return;
+        }
+        const match = (row.dataset.health || "") === activeHealth;
+        row.style.display = match ? "" : "none";
+        if (match && row.hidden) {
+          row.hidden = false;
+        }
+      });
+    }
+
+    chips.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.healthFilter || "";
+        activeHealth = activeHealth === val ? "" : val;
+        applyFilter();
+      });
+    });
+
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        activeHealth = "";
+        applyFilter();
+      });
+    }
+  }
+  initCatalogHealthFilter();
 })();

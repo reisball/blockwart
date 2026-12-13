@@ -9,9 +9,9 @@
       if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
     </script>
     <link rel="stylesheet" href="/static/app.css" />
-    <link rel="stylesheet" href="/static/shell.css?v=002" />
+    <link rel="stylesheet" href="/static/shell.css?v=003" />
     <script src="/static/theme.js?v=054" defer></script>
-    <script src="/static/shell.js?v=002" defer></script>
+    <script src="/static/shell.js?v=003" defer></script>
   </head>
   <body class="bw-has-shell">
     <div class="bw-shell">
@@ -25,7 +25,6 @@
         </header>
     <main class="page stack">
       <header class="integrated-detail-heading">
-        <a class="detail-back-button" href="/">← {{ t("nav.catalog") }}</a>
         <div>
           <p class="eyebrow">{{ t("attention.eyebrow") }}</p>
           <h1>{{ t("attention.title") }}</h1>
@@ -33,16 +32,27 @@
         </div>
       </header>
 
-      <section class="panel">
-        <h2>{{ t("attention.summary") }}</h2>
-        <p class="meta">{{ t("attention.summary_help") }}</p>
-        <ul class="badges">
-          {% for severity in severities %}
-            <li class="badge attention-severity-{{ severity }}">{{ t("attention.severity." ~ severity) }}: {{ summary.by_severity.get(severity, 0) }}</li>
-          {% endfor %}
-        </ul>
-        <div class="table-wrap"><table class="table attention-signal-table">
-          <thead><tr><th>{{ t("attention.category_label") }}</th><th>{{ t("attention.signal_state_label") }}</th><th>{{ t("attention.evaluated") }}</th><th>{{ t("attention.items") }}</th></tr></thead>
+      <section class="bw-kpi-grid" aria-label="{{ t('attention.summary') }}">
+        {% for severity in severities %}
+          <div class="bw-kpi-card">
+            <span class="bw-kpi-label">{{ t("attention.severity." ~ severity) }}</span>
+            <strong class="bw-kpi-value {% if severity in ('high', 'critical', 'error') %}is-warning{% elif severity == 'medium' %}is-primary{% endif %}">{{ summary.by_severity.get(severity, 0) }}</strong>
+          </div>
+        {% endfor %}
+      </section>
+
+      <section class="panel bw-table-card">
+        <div style="padding: 14px 18px 10px; border-bottom: 1px solid var(--bw-border);">
+          <h2 style="margin:0;">{{ t("attention.summary") }}</h2>
+          <p class="meta" style="margin:4px 0 8px;">{{ t("attention.summary_help") }}</p>
+          <ul class="badges" style="margin:0;">
+            {% for severity in severities %}
+              <li class="badge attention-severity-{{ severity }}">{{ t("attention.severity." ~ severity) }}: {{ summary.by_severity.get(severity, 0) }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        <div class="table-wrap"><table class="table attention-signal-table" data-sortable-table>
+          <thead><tr><th data-sort-col="0" data-sort-type="text">{{ t("attention.category_label") }}</th><th data-sort-col="1" data-sort-type="text">{{ t("attention.signal_state_label") }}</th><th data-sort-col="2" data-sort-type="number">{{ t("attention.evaluated") }}</th><th data-sort-col="3" data-sort-type="number">{{ t("attention.items") }}</th></tr></thead>
           <tbody>
             {% for category in categories %}
               {% set signal = summary.signals.get(category) %}
@@ -58,48 +68,36 @@
         <p class="meta">{{ t("attention.coverage." ~ summary.coverage_snapshot_state) }}</p>
       </section>
 
-      <section class="panel">
-        <form class="form-grid" method="get" action="/attention/filters/normalize">
-          <div class="project-filter-grid">
-            <label>{{ t("attention.kind_label") }}
-              <select name="kind">
-                <option value="">{{ t("attention.all_kinds") }}</option>
-                {% for option in kinds %}<option value="{{ option }}"{% if selected_kind == option %} selected{% endif %}>{{ t("kind." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-            <label>{{ t("attention.reason_label") }}
-              <select name="reason_code">
-                <option value="">{{ t("attention.all_reasons") }}</option>
-                {% for option in reason_codes %}<option value="{{ option }}"{% if selected_reason_code == option %} selected{% endif %}>{{ t("attention.reason." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-            <label>{{ t("attention.category_label") }}
-              <select name="category">
-                <option value="">{{ t("attention.all_categories") }}</option>
-                {% for option in categories %}<option value="{{ option }}"{% if selected_category == option %} selected{% endif %}>{{ t("attention.category." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-            <label>{{ t("attention.severity_label") }}
-              <select name="severity">
-                <option value="">{{ t("attention.all_severities") }}</option>
-                {% for option in severities %}<option value="{{ option }}"{% if selected_severity == option %} selected{% endif %}>{{ t("attention.severity." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-            <label>{{ t("attention.signal_state_label") }}
-              <select name="signal_state">
-                <option value="">{{ t("attention.all_signal_states") }}</option>
-                {% for option in signal_states %}<option value="{{ option }}"{% if selected_signal_state == option %} selected{% endif %}>{{ t("attention.signal_state." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-          </div>
+      <section class="panel bw-filter-panel">
+        <form class="bw-filter-bar" method="get" action="/attention/filters/normalize">
+          <select name="kind" aria-label="{{ t('attention.kind_label') }}">
+            <option value="">{{ t("attention.all_kinds") }}</option>
+            {% for option in kinds %}<option value="{{ option }}"{% if selected_kind == option %} selected{% endif %}>{{ t("kind." ~ option) }}</option>{% endfor %}
+          </select>
+          <select name="reason_code" aria-label="{{ t('attention.reason_label') }}">
+            <option value="">{{ t("attention.all_reasons") }}</option>
+            {% for option in reason_codes %}<option value="{{ option }}"{% if selected_reason_code == option %} selected{% endif %}>{{ t("attention.reason." ~ option) }}</option>{% endfor %}
+          </select>
+          <select name="category" aria-label="{{ t('attention.category_label') }}">
+            <option value="">{{ t("attention.all_categories") }}</option>
+            {% for option in categories %}<option value="{{ option }}"{% if selected_category == option %} selected{% endif %}>{{ t("attention.category." ~ option) }}</option>{% endfor %}
+          </select>
+          <select name="severity" aria-label="{{ t('attention.severity_label') }}">
+            <option value="">{{ t("attention.all_severities") }}</option>
+            {% for option in severities %}<option value="{{ option }}"{% if selected_severity == option %} selected{% endif %}>{{ t("attention.severity." ~ option) }}</option>{% endfor %}
+          </select>
+          <select name="signal_state" aria-label="{{ t('attention.signal_state_label') }}">
+            <option value="">{{ t("attention.all_signal_states") }}</option>
+            {% for option in signal_states %}<option value="{{ option }}"{% if selected_signal_state == option %} selected{% endif %}>{{ t("attention.signal_state." ~ option) }}</option>{% endfor %}
+          </select>
           <div class="button-row"><button type="submit">{{ t("attention.filter") }}</button><a class="button button-muted" href="/attention">{{ t("attention.clear") }}</a></div>
         </form>
       </section>
 
-      <section class="panel">
+      <section class="panel bw-table-card">
         {% if items %}
-          <div class="table-wrap"><table class="table attention-table">
-            <thead><tr><th>{{ t("attention.severity_label") }}</th><th>{{ t("attention.category_label") }}</th><th>{{ t("attention.reason_label") }}</th><th>{{ t("attention.target_label") }}</th><th>{{ t("attention.signal_state_label") }}</th><th>{{ t("attention.evidence") }}</th></tr></thead>
+          <div class="table-wrap"><table class="table attention-table" data-sortable-table>
+            <thead><tr><th data-sort-col="0" data-sort-type="text">{{ t("attention.severity_label") }}</th><th data-sort-col="1" data-sort-type="text">{{ t("attention.category_label") }}</th><th data-sort-col="2" data-sort-type="text">{{ t("attention.reason_label") }}</th><th data-sort-col="3" data-sort-type="text">{{ t("attention.target_label") }}</th><th data-sort-col="4" data-sort-type="text">{{ t("attention.signal_state_label") }}</th><th data-sort-col="5" data-sort-type="date">{{ t("attention.evidence") }}</th></tr></thead>
             <tbody>
               {% for item in items %}
                 <tr class="attention-row attention-severity-{{ item.severity }}">

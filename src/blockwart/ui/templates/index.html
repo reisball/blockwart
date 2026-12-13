@@ -178,6 +178,7 @@
   <tr
     class="asset-row depth-{{ depth }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
     tabindex="0"
+    data-health="{{ asset.health or 'unknown' }}"
     data-asset-ref="{{ asset.ref }}"
     {% if tree_parent %}data-tree-row data-tree-parent="{{ tree_parent }}" data-tree-depth="{{ tree_depth }}" hidden{% endif %}
     {% if has_children %}data-tree-node="{{ asset.ref }}" data-tree-label="{{ asset.label }}"{% endif %}
@@ -219,7 +220,7 @@
         <span class="bw-mono">{{ asset.relationship_count or 0 }}</span>
       </td>
     {% endif %}
-    <td><a class="row-detail" href="/objects/{{ asset.id }}?{{ detail_query_string }}" aria-label="{{ t('asset.details') }}" data-detail-trigger>›</a></td>
+    <td><a class="row-detail" href="/objects/{{ asset.id }}?{{ detail_query_string }}" aria-label="{{ t('asset.details') }}" data-detail-trigger data-stop-row>{{ t("overview.open") }} →</a></td>
   </tr>
 {%- endmacro %}
 
@@ -305,7 +306,7 @@
     </script>
     <link rel="stylesheet" href="/static/app.css?v=062" />
     <link rel="stylesheet" href="/static/explorer.css?v=011" />
-    <link rel="stylesheet" href="/static/shell.css?v=002" />
+    <link rel="stylesheet" href="/static/shell.css?v=003" />
     <script>
       window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
       window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|tojson }};
@@ -364,7 +365,7 @@
       };
     </script>
     <script src="/static/theme.js?v=054" defer></script>
-    <script src="/static/shell.js?v=002" defer></script>
+    <script src="/static/shell.js?v=003" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
     <script src="/static/index.js?v=064" defer></script>
     <script src="/static/detail.js?v=004" defer></script>
@@ -611,6 +612,16 @@
               <h1>{{ t("catalog.title") }}</h1>
               <span>{% if is_filtered %}{{ t("catalog.results", count=objects|length) }}{% else %}{{ t("catalog.subtitle", count=total_objects) }}{% endif %}</span>
             </div>
+            <div class="bw-health-strip" role="group" aria-label="{{ t('asset.health') }}">
+              {% for h_key in ("healthy", "degraded", "down") %}
+                <button type="button" class="bw-health-chip" data-health-filter="{{ h_key }}" aria-pressed="false">
+                  <i class="status-dot {{ h_key }}"></i>
+                  <b>{{ health_counts[h_key] or 0 }}</b>
+                  <span>{{ t("health." ~ h_key) }}</span>
+                </button>
+              {% endfor %}
+              <button type="button" class="bw-link-btn" data-health-filter-reset hidden>{{ t("project.workspace.clear") }}</button>
+            </div>
           </header>
           <div class="query-bar">
             <div class="query-pills">
@@ -771,7 +782,9 @@
           {% endif %}
         </section>
 
+        <div id="bw-inspector-backdrop" class="bw-inspector-backdrop" aria-hidden="true"></div>
         <aside class="asset-inspector" data-inspector>
+          <button type="button" class="bw-icon-btn bw-inspector-close" data-inspector-close aria-label="{{ t('asset.close') }}">✕</button>
           <header class="inspector-head">
             <div class="selected-kind" data-inspector-kind>{{ t("catalog.inspector") }}</div>
             <h2 data-inspector-title>{{ t("catalog.select_asset") }}</h2>
