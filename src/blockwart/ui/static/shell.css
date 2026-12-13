@@ -736,7 +736,7 @@ html[data-page="detail"] .topology-detail-main {
   padding: 2px 9px;
 }
 
-/* ---------- UNIFIED HERO CARD + DOCKED GRAPHICAL ICON TABS ---------- */
+/* ---------- UNIFIED HERO CARD + LOWER TABBED CONTENT CONTAINER ---------- */
 
 .bw-hero-card {
   border-radius: var(--bw-radius);
@@ -755,6 +755,19 @@ html[data-page="detail"] .topology-detail-main {
   background: transparent;
 }
 
+.bw-content-shell {
+  border-radius: var(--bw-radius);
+  border: 1px solid var(--bw-border);
+  background: color-mix(in srgb, var(--bw-bg) 35%, var(--bw-surface));
+  box-shadow: var(--bw-shadow);
+  overflow: hidden;
+  padding: 0 0 18px;
+}
+
+.bw-content-shell > .panel {
+  margin: 16px 18px 0;
+}
+
 .bw-tabs-bar {
   display: flex;
   align-items: center;
@@ -769,13 +782,13 @@ html[data-page="detail"] .topology-detail-main {
   box-shadow: var(--bw-shadow);
 }
 
-.bw-hero-card .bw-tabs-bar {
+.bw-content-shell > .bw-tabs-bar {
   margin: 0;
   border: 0;
-  border-top: 1px solid var(--bw-border);
+  border-bottom: 1px solid var(--bw-border);
   border-radius: 0;
   box-shadow: none;
-  background: color-mix(in srgb, var(--bw-bg) 52%, var(--bw-surface));
+  background: color-mix(in srgb, var(--bw-bg) 56%, var(--bw-surface));
 }
 
 .bw-tab-btn {

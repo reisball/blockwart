@@ -45,7 +45,6 @@
               <h1>{{ detail.principal.display_name }}</h1>
               <div class="subtle"><code>{{ detail.principal.login }}</code> · {{ t("admin.type." ~ detail.principal.principal_type.value) }}</div>
             </div>
-            <div data-bw-tabs-anchor></div>
           </div>
 
           {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
@@ -60,6 +59,9 @@
               </div>
             </section>
           {% endif %}
+
+          <div class="bw-content-shell stack">
+            <div data-bw-tabs-anchor></div>
 
           <section class="panel" data-bw-tab-section="account">
             <h2 class="section-title">{{ t("admin.principal.account_title") }}</h2>
@@ -175,6 +177,7 @@
             <h2 class="section-title">{{ t("admin.assignments.effective_title") }}</h2>
             <div class="table-wrap"><table><thead><tr><th>{{ t("admin.assignments.object") }}</th><th>{{ t("admin.assignments.permissions") }}</th><th>{{ t("admin.assignments.source") }}</th></tr></thead><tbody>{% for item in detail.effective_access %}<tr><td>{{ item.object_label }}<br /><code>{{ item.object_kind }}:{{ item.object_id }}</code></td><td>{{ item.permissions | map(attribute='value') | join(', ') }}</td><td>{% for authority in item.global_authorities %}<span class="badge">{{ t("admin.catalog_role." ~ authority.source) }}</span><br />{% endfor %}{% for source in item.sources %}<code>{{ source.anchor_object_kind }}:{{ source.anchor_object_id }}</code> · {{ source.role.value }}/{{ source.scope.value }}{% if not loop.last %}<br />{% endif %}{% else %}{% if not item.global_authorities %}<span class="muted">{{ t("admin.assignments.source_restricted") }}</span>{% endif %}{% endfor %}</td></tr>{% else %}<tr><td colspan="3" class="muted">{{ t("admin.assignments.empty") }}</td></tr>{% endfor %}</tbody></table></div>
           </section>
+          </div>
         </main>
       </div>
     </div>

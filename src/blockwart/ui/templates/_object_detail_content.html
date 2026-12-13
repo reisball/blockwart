@@ -89,9 +89,6 @@
         <span>{{ object.kind }}:{{ object.id }}</span>
       </div>
     </header>
-    {% if object.visibility != "stub" %}
-      <div data-bw-tabs-anchor></div>
-    {% endif %}
   </div>
   {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
   {% if object.visibility == "stub" %}
@@ -130,7 +127,8 @@
     </div>
   {% else %}
   <div class="page detail-grid integrated-detail-grid">
-      <section class="stack" data-bw-detail-stack>
+      <section class="stack bw-content-shell" data-bw-detail-stack>
+        <div data-bw-tabs-anchor></div>
         <section class="panel" data-bw-tab-section="overview">
           <div class="panel-head">
             <h2 class="section-title">{{ t("detail.overview") }}</h2>
