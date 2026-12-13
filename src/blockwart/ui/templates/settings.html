@@ -7,66 +7,72 @@
     <link rel="icon" href="data:," />
     <title>{{ title }}</title>
     <script>
-      if (localStorage.getItem("blockwart-theme") === "light") {
-        document.documentElement.dataset.theme = "light";
-      }
+      if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
     </script>
     <link rel="stylesheet" href="/static/app.css?v=063" />
+    <link rel="stylesheet" href="/static/shell.css?v=001" />
     <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=001" defer></script>
   </head>
-  <body>
-    <header class="topbar">
-      <div class="topbar-inner">
-        <a class="breadcrumb" href="/">{{ t("detail.back") }}</a>
-        <div class="title-row">
+  <body class="bw-has-shell">
+    <div class="bw-shell">
+      {% with nav_active="settings" %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
+        <header class="bw-sub-topbar">
+          <div class="bw-sub-topbar-left">
+            {% include "_shell_topbar_toggle.html" %}
+            <a class="breadcrumb" href="/">{{ t("detail.back") }}</a>
+            <span class="muted">/</span>
+            <span class="bw-sub-topbar-title">{{ t("settings.title") }}</span>
+          </div>
+        </header>
+
+        <main class="page stack">
           <div>
             <h1>{{ t("settings.title") }}</h1>
             <div class="subtle">{{ t("settings.subtitle") }}</div>
           </div>
-        </div>
-      </div>
-    </header>
 
-    <main class="page">
-      <div class="stack">
-        <section class="panel" aria-labelledby="settings-appearance-title">
-          <div class="panel-head">
-            <div>
-              <h2 class="section-title" id="settings-appearance-title">{{ t("settings.appearance") }}</h2>
-              <p class="meta">{{ t("settings.appearance_description") }}</p>
-            </div>
-          </div>
-          <div class="top-actions">
-            {% include "_language_switcher.html" %}
-            <div class="theme-toggle" role="group" aria-label="{{ t('nav.theme') }}">
-              <button class="theme-option" type="button" data-theme-value="dark">{{ t("nav.dark") }}</button>
-              <button class="theme-option" type="button" data-theme-value="light">{{ t("nav.light") }}</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel" aria-labelledby="settings-schema-title">
-          <div class="panel-head">
-            <div>
-              <h2 class="section-title" id="settings-schema-title">{{ t("schema.title") }}</h2>
-              <p class="meta">{{ t("settings.schema_description") }}</p>
-            </div>
-            <a class="button button-small" href="/settings/schema">{{ t("settings.open") }}</a>
-          </div>
-        </section>
-
-        {% if is_platform_admin %}
-          <section class="panel" aria-labelledby="settings-principals-title">
+          <section class="panel" aria-labelledby="settings-appearance-title">
             <div class="panel-head">
               <div>
-                <h2 class="section-title" id="settings-principals-title">{{ t("admin.principals.title") }}</h2>
-                <p class="meta">{{ t("settings.principals_description") }}</p>
+                <h2 class="section-title" id="settings-appearance-title">{{ t("settings.appearance") }}</h2>
+                <p class="meta">{{ t("settings.appearance_description") }}</p>
               </div>
-              <a class="button button-small" href="/admin/principals">{{ t("settings.open") }}</a>
+            </div>
+            <div class="top-actions">
+              {% include "_language_switcher.html" %}
+              <div class="theme-toggle" role="group" aria-label="{{ t('nav.theme') }}">
+                <button class="theme-option" type="button" data-theme-value="dark">{{ t("nav.dark") }}</button>
+                <button class="theme-option" type="button" data-theme-value="light">{{ t("nav.light") }}</button>
+              </div>
             </div>
           </section>
-        {% endif %}
+
+          <section class="panel" aria-labelledby="settings-schema-title">
+            <div class="panel-head">
+              <div>
+                <h2 class="section-title" id="settings-schema-title">{{ t("schema.title") }}</h2>
+                <p class="meta">{{ t("settings.schema_description") }}</p>
+              </div>
+              <a class="button button-small" href="/settings/schema">{{ t("settings.open") }}</a>
+            </div>
+          </section>
+
+          {% if is_platform_admin %}
+            <section class="panel" aria-labelledby="settings-principals-title">
+              <div class="panel-head">
+                <div>
+                  <h2 class="section-title" id="settings-principals-title">{{ t("admin.principals.title") }}</h2>
+                  <p class="meta">{{ t("settings.principals_description") }}</p>
+                </div>
+                <a class="button button-small" href="/admin/principals">{{ t("settings.open") }}</a>
+              </div>
+            </section>
+          {% endif %}
+        </main>
       </div>
-    </main>
+    </div>
   </body>
 </html>

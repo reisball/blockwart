@@ -40,6 +40,14 @@
     setInspectorValue(root, "[data-inspector-summary]", asset.summary);
     setInspectorValue(root, "[data-inspector-address]", asset.address);
     setInspectorValue(root, "[data-inspector-platform]", asset.platform);
+    const nonInfraKinds = new Set(["runbook", "decision", "project", "credential_reference"]);
+    const isNonInfra = nonInfraKinds.has(asset.kind);
+    for (const sel of ["[data-inspector-address]", "[data-inspector-platform]", "[data-inspector-endpoint]"]) {
+      const row = root.querySelector(sel)?.closest("div");
+      if (row) {
+        row.hidden = isNonInfra && !asset[sel.replace("[data-inspector-", "").replace("]", "")];
+      }
+    }
     const lifecycle = asset.lifecycle
       ? (copy.lifecycle?.[asset.lifecycle] || asset.lifecycle)
       : (copy.status?.[asset.status] || asset.status);

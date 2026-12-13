@@ -267,9 +267,13 @@
       if (localStorage.getItem("blockwart-theme") === "light") {
         document.documentElement.dataset.theme = "light";
       }
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") {
+        document.documentElement.dataset.sidebarPinned = "false";
+      }
     </script>
     <link rel="stylesheet" href="/static/app.css?v=062" />
     <link rel="stylesheet" href="/static/explorer.css?v=011" />
+    <link rel="stylesheet" href="/static/shell.css?v=001" />
     <script>
       window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
       window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|tojson }};
@@ -318,26 +322,41 @@
         kind: {{ kind|tojson }},
         selectedRef: {{ selected_asset_ref|tojson }}
       };
+      window.BLOCKWART_DETAIL_TAB_LABELS = {
+        overview: {{ t("detail.tab.overview")|tojson }},
+        architecture: {{ t("detail.tab.architecture")|tojson }},
+        monitoring: {{ t("detail.tab.monitoring")|tojson }},
+        permissions: {{ t("detail.tab.permissions")|tojson }},
+        activity: {{ t("detail.tab.activity")|tojson }},
+        all: {{ t("detail.tab.all")|tojson }}
+      };
     </script>
     <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=001" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
     <script src="/static/index.js?v=064" defer></script>
     <script src="/static/detail.js?v=004" defer></script>
   </head>
-  <body class="explorer-body explorer-{{ view }}">
+  <body class="explorer-body explorer-{{ view }} bw-has-shell">
+    <div class="bw-shell">
+      {% with nav_active=view %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
     <header class="explorer-topbar">
-      <a class="explorer-brand" href="/" aria-label="{{ t('app.name') }}">
-        <span class="brand-cube" aria-hidden="true">
-          <svg viewBox="0 0 32 32">
-            <path d="M5.5 10.2 16 4.5l10.5 5.7v11.6L16 27.5 5.5 21.8Z"></path>
-            <path d="m5.5 10.2 10.5 5.7 10.5-5.7M16 15.9v11.6"></path>
-          </svg>
-        </span>
-        <span class="brand-copy">
-          <strong>{{ t("app.name") }}</strong>
-          <small>{% if view == "topology" %}{{ t("app.topology_tagline") }}{% else %}{{ t("app.catalog_tagline") }}{% endif %}</small>
-        </span>
-      </a>
+      <div class="explorer-topbar-left">
+        {% include "_shell_topbar_toggle.html" %}
+        <a class="explorer-brand" href="/" aria-label="{{ t('app.name') }}">
+          <span class="brand-cube" aria-hidden="true">
+            <svg viewBox="0 0 32 32">
+              <path d="M5.5 10.2 16 4.5l10.5 5.7v11.6L16 27.5 5.5 21.8Z"></path>
+              <path d="m5.5 10.2 10.5 5.7 10.5-5.7M16 15.9v11.6"></path>
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong>{{ t("app.name") }}</strong>
+            <small>{% if view == "topology" %}{{ t("app.topology_tagline") }}{% else %}{{ t("app.catalog_tagline") }}{% endif %}</small>
+          </span>
+        </a>
+      </div>
 
       <nav class="mode-nav" aria-label="{{ t('nav.view') }}">
         <a {% if view == "catalog" %}class="active"{% endif %} href="/?view=catalog&q={{ q|urlencode }}&kind={{ kind }}">{{ t("nav.catalog") }}</a>
@@ -368,7 +387,7 @@
       <div class="explorer-top-actions">
         <a class="icon-button" href="/settings" aria-label="{{ t('nav.settings') }}">⚙</a>
         {% if can_create_root %}
-          <a class="primary-button" href="/?{{ detail_query_string }}&create_root=1" aria-label="{{ t('asset.create_root') }}">
+          <a class="primary-button bw-btn-secondary" href="/?{{ detail_query_string }}&create_root=1" aria-label="{{ t('asset.create_root') }}">
             ＋ <span class="asset-create-full">{{ t("asset.create_root") }}</span><span class="asset-create-short">{{ t("asset.create_short") }}</span>
           </a>
         {% endif %}
@@ -959,5 +978,7 @@
         </section>
       </main>
     {% endif %}
+      </div>
+    </div>
   </body>
 </html>

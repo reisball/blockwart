@@ -6,70 +6,177 @@
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" href="data:," />
     <title>{{ title }}</title>
-    <script>if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";</script>
+    <script>
+      if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
+    </script>
     <link rel="stylesheet" href="/static/app.css?v=063" />
+    <link rel="stylesheet" href="/static/shell.css?v=001" />
     <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=001" defer></script>
   </head>
-  <body>
-    <header class="topbar"><div class="topbar-inner">
-      <a class="breadcrumb" href="/admin/principals">{{ t("admin.principals.back") }}</a>
-      <div class="title-row">
-        <div><h1>{{ detail.principal.display_name }}</h1><div class="subtle"><code>{{ detail.principal.login }}</code> · {{ t("admin.type." ~ detail.principal.principal_type.value) }}</div></div>
+  <body class="bw-has-shell">
+    {% set is_platform_admin = true %}
+    {% set is_service = detail.principal.principal_type.value == "service_account" %}
+    <div class="bw-shell">
+      {% with nav_active="principals" %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
+        <header class="bw-sub-topbar">
+          <div class="bw-sub-topbar-left">
+            {% include "_shell_topbar_toggle.html" %}
+            <a class="breadcrumb" href="/admin/principals">{{ t("admin.principals.back") }}</a>
+            <span class="muted">/</span>
+            <span class="bw-sub-topbar-title">{{ detail.principal.display_name }}</span>
+          </div>
+          <div class="bw-sub-topbar-actions">
+            <span class="badge {% if is_service %}bw-audience-mcp{% endif %}">{{ t("admin.type." ~ detail.principal.principal_type.value) }}</span>
+            <span class="badge">{{ t("admin.status.active" if detail.principal.active else "admin.status.inactive") }}</span>
+          </div>
+        </header>
+
+        <main
+          class="page stack"
+          data-bw-tabs-root="true"
+          data-bw-initial-tab="{{ 'tokens' if (one_time_token and is_service) else ('tokens' if is_service else 'account') }}"
+          data-bw-tab-labels='{{ {"account": t("admin.tab.account"), "tokens": t("admin.tab.tokens"), "grants": t("admin.tab.grants"), "all": t("admin.tab.all")}|tojson }}'
+        >
+          <div>
+            <h1>{{ detail.principal.display_name }}</h1>
+            <div class="subtle"><code>{{ detail.principal.login }}</code> · {{ t("admin.type." ~ detail.principal.principal_type.value) }}</div>
+          </div>
+
+          {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+
+          {% if one_time_token %}
+            <section class="panel bw-one-time-panel" role="status" aria-live="polite">
+              <h2 class="section-title">{{ t("admin.token.one_time_title") }}</h2>
+              <p class="error">{{ t("admin.token.one_time_hint") }}</p>
+              <div class="bw-token-box">
+                <pre><code id="bw-one-time-token-code">{{ one_time_token }}</code></pre>
+                <button type="button" class="bw-copy-btn" data-copy-target="bw-one-time-token-code" data-copied-label="{{ t('detail.copy_success') }}">{{ t("admin.token.copy") }}</button>
+              </div>
+            </section>
+          {% endif %}
+
+          <div data-bw-tabs-anchor></div>
+
+          <section class="panel" data-bw-tab-section="account">
+            <h2 class="section-title">{{ t("admin.principal.account_title") }}</h2>
+            <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" />
+              <div class="bw-filter-inline">
+                <label>{{ t("admin.principals.name") }}<input name="display_name" value="{{ detail.principal.display_name }}" maxlength="255" required /></label>
+                <label>{{ t("admin.principals.status") }}<select name="active"><option value="active" {% if detail.principal.active %}selected{% endif %}>{{ t("admin.status.active") }}</option><option value="inactive" {% if not detail.principal.active %}selected{% endif %}>{{ t("admin.status.inactive") }}</option></select></label>
+                <label>{{ t("admin.principals.role") }}<select name="platform_role"><option value="" {% if not detail.principal.platform_role %}selected{% endif %}>{{ t("admin.role.none") }}</option><option value="admin" {% if detail.principal.platform_role %}selected{% endif %}>{{ t("admin.role.admin") }}</option></select></label>
+              </div>
+              <div class="button-row"><button type="submit">{{ t("asset.save") }}</button></div>
+            </form>
+            <dl class="detail-list"><div><dt>ID</dt><dd><code>{{ detail.principal.id }}</code></dd></div><div><dt>{{ t("admin.principal.revision") }}</dt><dd>{{ detail.principal.revision }}</dd></div><div><dt>{{ t("admin.principal.catalog_role") }}</dt><dd>{{ t("admin.catalog_role." ~ detail.principal.catalog_role.value) if detail.principal.catalog_role else t("admin.role.none") }}</dd></div><div><dt>{{ t("asset.updated") }}</dt><dd>{{ detail.principal.updated_at }}</dd></div></dl>
+          </section>
+
+          <section class="panel" data-bw-tab-section="account">
+            <div class="panel-head">
+              <h2 class="section-title">{{ t("admin.catalog_role.title") }}</h2>
+              <span class="bw-stepup-badge">{{ t("admin.step_up_badge") }}</span>
+            </div>
+            <p class="meta">{{ t("admin.catalog_role.hint") }}</p>
+            <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/catalog-role" autocomplete="off">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" />
+              <div class="bw-filter-inline">
+                <label>{{ t("admin.principal.catalog_role") }}<select name="catalog_role"><option value="" {% if not detail.principal.catalog_role %}selected{% endif %}>{{ t("admin.role.none") }}</option>{% for catalog_role in catalog_roles %}<option value="{{ catalog_role.value }}" {% if detail.principal.catalog_role == catalog_role %}selected{% endif %}>{{ t("admin.catalog_role." ~ catalog_role.value) }}</option>{% endfor %}</select></label>
+                <label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
+              </div>
+              <div class="button-row"><button type="submit">{{ t("asset.save") }}</button></div>
+            </form>
+          </section>
+
+          <section class="panel" data-bw-tab-section="account">
+            <div class="panel-head">
+              <h2 class="section-title">{{ t("admin.project_creator.title") }}</h2>
+              <span class="bw-stepup-badge">{{ t("admin.step_up_badge") }}</span>
+            </div>
+            <p class="meta">{{ t("admin.project_creator.hint") }}</p>
+            <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/project-creator" autocomplete="off">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" />
+              <div class="bw-filter-inline">
+                <label>{{ t("admin.project_creator.title") }}<select name="project_creator"><option value="0" {% if not detail.principal.project_creator %}selected{% endif %}>{{ t("admin.project_creator.disabled") }}</option><option value="1" {% if detail.principal.project_creator %}selected{% endif %}>{{ t("admin.project_creator.enabled") }}</option></select></label>
+                <label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
+              </div>
+              <div class="button-row"><button type="submit">{{ t("asset.save") }}</button></div>
+            </form>
+          </section>
+
+          {% if detail.principal.principal_type.value == "human" %}
+            <section class="panel" data-bw-tab-section="account">
+              <div class="panel-head">
+                <h2 class="section-title">{{ t("admin.password.title") }}</h2>
+                <span class="bw-stepup-badge">{{ t("admin.step_up_badge") }}</span>
+              </div>
+              <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/password" autocomplete="off">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" />
+                <div class="bw-filter-inline">
+                  <label>{{ t("admin.password.new") }}<input name="new_password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required /></label>
+                  <label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
+                </div>
+                <div class="button-row"><button type="submit">{{ t("admin.password.reset") }}</button></div>
+              </form>
+            </section>
+          {% endif %}
+
+          {% if is_service %}
+            <section class="panel" id="tokens" data-bw-tab-section="tokens">
+              <div class="panel-head">
+                <h2 class="section-title">{{ t("admin.token.title") }}</h2>
+                <span class="bw-stepup-badge">{{ t("admin.step_up_badge") }}</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>{{ t("admin.token.name") }}</th><th>{{ t("admin.token.audience") }}</th><th>{{ t("admin.principals.status") }}</th><th>{{ t("admin.principals.last_used") }}</th><th>{{ t("admin.assignments.actions") }}</th></tr></thead>
+                  <tbody>
+                    {% for token in detail.service_tokens %}
+                      <tr>
+                        <td><strong>{{ token.name }}</strong><br /><code>{{ token.token_prefix }}…</code></td>
+                        <td><span class="badge {% if token.audience == 'mcp' %}bw-audience-mcp{% else %}bw-audience-api{% endif %}"><code>{{ token.audience }}</code></span></td>
+                        <td><span class="badge">{{ t("admin.status.active" if token.active else "admin.status.inactive") }}</span></td>
+                        <td>{{ token.last_used_at or t("asset.no_value") }}</td>
+                        <td><form method="post" action="/admin/principals/{{ detail.principal.id }}/tokens/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" /><input type="hidden" name="name" value="{{ token.name }}" /><button class="button-muted" type="submit">{{ t("admin.token.revoke") }}</button></form></td>
+                      </tr>
+                    {% else %}
+                      <tr><td colspan="5" class="muted">{{ t("admin.token.empty") }}</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/tokens" autocomplete="off">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" /><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}" />
+                <div class="bw-filter-inline">
+                  <label>{{ t("admin.token.name") }}<input name="name" maxlength="128" required /></label>
+                  <label>{{ t("admin.token.audience") }}<select name="audience"><option value="api">API</option><option value="mcp">MCP</option></select></label>
+                  <label>{{ t("admin.token.expires") }}<input name="expires_in_seconds" type="number" min="300" max="31536000" /></label>
+                  <label>{{ t("admin.token.operation") }}<select name="rotate"><option value="0">{{ t("admin.token.issue") }}</option><option value="1">{{ t("admin.token.rotate") }}</option></select></label>
+                  <label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
+                </div>
+                <div class="button-row"><button type="submit">{{ t("admin.token.submit") }}</button></div>
+              </form>
+            </section>
+          {% endif %}
+
+          <section class="panel" data-bw-tab-section="grants">
+            <h2 class="section-title">{{ t("admin.assignments.direct_title") }}</h2>
+            <div class="table-wrap"><table><thead><tr><th>{{ t("admin.assignments.object") }}</th><th>{{ t("admin.assignments.role") }}</th><th>{{ t("admin.assignments.scope") }}</th><th>{{ t("admin.assignments.actions") }}</th></tr></thead><tbody>
+              {% for grant in detail.direct_grants %}<tr><td><a href="/objects/{{ grant.object_id }}">{{ grant.object_label }}</a><br /><code>{{ grant.object_kind }}:{{ grant.object_id }}</code></td><td colspan="3"><form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/grants/{{ grant.grant_id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="object_id" value="{{ grant.object_id }}" /><input type="hidden" name="if_match" value="{{ grant.object_etag }}" /><label><span class="visually-hidden">{{ t("admin.assignments.role") }}</span><select name="role">{% for item in roles %}<option value="{{ item.value }}" {% if item == grant.role %}selected{% endif %}>{{ item.value }}</option>{% endfor %}</select></label><label><span class="visually-hidden">{{ t("admin.assignments.scope") }}</span><select name="scope">{% for item in scopes %}<option value="{{ item.value }}" {% if item == grant.scope %}selected{% endif %}>{{ item.value }}</option>{% endfor %}</select></label><button type="submit">{{ t("asset.save") }}</button></form><form method="post" action="/admin/principals/{{ detail.principal.id }}/grants/{{ grant.grant_id }}/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="object_id" value="{{ grant.object_id }}" /><input type="hidden" name="if_match" value="{{ grant.object_etag }}" /><button class="button-muted" type="submit">{{ t("admin.assignments.revoke") }}</button></form></td></tr>{% else %}<tr><td colspan="4" class="muted">{{ t("admin.assignments.empty") }}</td></tr>{% endfor %}
+            </tbody></table></div>
+            <h3>{{ t("admin.assignments.add_title") }}</h3>
+            <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/grants" data-grant-create><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{% if manageable_objects %}&quot;rev-{{ manageable_objects[0].revision }}&quot;{% endif %}" data-grant-etag /><div class="bw-filter-inline"><label>{{ t("admin.assignments.object") }}<select name="object_id" required data-grant-object>{% for object in manageable_objects %}<option value="{{ object.id }}" data-etag='"rev-{{ object.revision }}"'>{{ object.kind }}:{{ object.id }} · {{ object.label }}</option>{% endfor %}</select></label><label>{{ t("admin.assignments.role") }}<select name="role">{% for item in roles %}<option value="{{ item.value }}">{{ item.value }}</option>{% endfor %}</select></label><label>{{ t("admin.assignments.scope") }}<select name="scope">{% for item in scopes %}<option value="{{ item.value }}">{{ item.value }}</option>{% endfor %}</select></label></div><div class="button-row"><button type="submit">{{ t("admin.assignments.add") }}</button></div></form>
+          </section>
+
+          <section class="panel" data-bw-tab-section="grants">
+            <h2 class="section-title">{{ t("admin.assignments.effective_title") }}</h2>
+            <div class="table-wrap"><table><thead><tr><th>{{ t("admin.assignments.object") }}</th><th>{{ t("admin.assignments.permissions") }}</th><th>{{ t("admin.assignments.source") }}</th></tr></thead><tbody>{% for item in detail.effective_access %}<tr><td>{{ item.object_label }}<br /><code>{{ item.object_kind }}:{{ item.object_id }}</code></td><td>{{ item.permissions | map(attribute='value') | join(', ') }}</td><td>{% for authority in item.global_authorities %}<span class="badge">{{ t("admin.catalog_role." ~ authority.source) }}</span><br />{% endfor %}{% for source in item.sources %}<code>{{ source.anchor_object_kind }}:{{ source.anchor_object_id }}</code> · {{ source.role.value }}/{{ source.scope.value }}{% if not loop.last %}<br />{% endif %}{% else %}{% if not item.global_authorities %}<span class="muted">{{ t("admin.assignments.source_restricted") }}</span>{% endif %}{% endfor %}</td></tr>{% else %}<tr><td colspan="3" class="muted">{{ t("admin.assignments.empty") }}</td></tr>{% endfor %}</tbody></table></div>
+          </section>
+        </main>
       </div>
-    </div></header>
-    <main class="page">
-      {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
-      {% if one_time_token %}<section class="panel" role="status" aria-live="polite"><h2 class="section-title">{{ t("admin.token.one_time_title") }}</h2><p class="error">{{ t("admin.token.one_time_hint") }}</p><pre><code>{{ one_time_token }}</code></pre></section>{% endif %}
-
-      <section class="panel">
-        <h2 class="section-title">{{ t("admin.principal.account_title") }}</h2>
-        <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" />
-          <label>{{ t("admin.principals.name") }}<input name="display_name" value="{{ detail.principal.display_name }}" maxlength="255" required /></label>
-          <label>{{ t("admin.principals.status") }}<select name="active"><option value="active" {% if detail.principal.active %}selected{% endif %}>{{ t("admin.status.active") }}</option><option value="inactive" {% if not detail.principal.active %}selected{% endif %}>{{ t("admin.status.inactive") }}</option></select></label>
-          <label>{{ t("admin.principals.role") }}<select name="platform_role"><option value="" {% if not detail.principal.platform_role %}selected{% endif %}>{{ t("admin.role.none") }}</option><option value="admin" {% if detail.principal.platform_role %}selected{% endif %}>{{ t("admin.role.admin") }}</option></select></label>
-          <div class="button-row"><button type="submit">{{ t("asset.save") }}</button></div>
-        </form>
-        <dl class="detail-list"><div><dt>ID</dt><dd><code>{{ detail.principal.id }}</code></dd></div><div><dt>{{ t("admin.principal.revision") }}</dt><dd>{{ detail.principal.revision }}</dd></div><div><dt>{{ t("admin.principal.catalog_role") }}</dt><dd>{{ t("admin.catalog_role." ~ detail.principal.catalog_role.value) if detail.principal.catalog_role else t("admin.role.none") }}</dd></div><div><dt>{{ t("asset.updated") }}</dt><dd>{{ detail.principal.updated_at }}</dd></div></dl>
-      </section>
-
-      <section class="panel">
-        <h2 class="section-title">{{ t("admin.catalog_role.title") }}</h2>
-        <p class="meta">{{ t("admin.catalog_role.hint") }}</p>
-        <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/catalog-role" autocomplete="off">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" />
-          <label>{{ t("admin.principal.catalog_role") }}<select name="catalog_role"><option value="" {% if not detail.principal.catalog_role %}selected{% endif %}>{{ t("admin.role.none") }}</option>{% for catalog_role in catalog_roles %}<option value="{{ catalog_role.value }}" {% if detail.principal.catalog_role == catalog_role %}selected{% endif %}>{{ t("admin.catalog_role." ~ catalog_role.value) }}</option>{% endfor %}</select></label>
-          <label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
-          <div class="button-row"><button type="submit">{{ t("asset.save") }}</button></div>
-        </form>
-      </section>
-
-      <section class="panel">
-        <h2 class="section-title">{{ t("admin.project_creator.title") }}</h2>
-        <p class="meta">{{ t("admin.project_creator.hint") }}</p>
-        <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/project-creator" autocomplete="off">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" />
-          <label>{{ t("admin.project_creator.title") }}<select name="project_creator"><option value="0" {% if not detail.principal.project_creator %}selected{% endif %}>{{ t("admin.project_creator.disabled") }}</option><option value="1" {% if detail.principal.project_creator %}selected{% endif %}>{{ t("admin.project_creator.enabled") }}</option></select></label>
-          <label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
-          <div class="button-row"><button type="submit">{{ t("asset.save") }}</button></div>
-        </form>
-      </section>
-
-      <section class="panel">
-        <h2 class="section-title">{{ t("admin.assignments.direct_title") }}</h2>
-        <div class="table-wrap"><table><thead><tr><th>{{ t("admin.assignments.object") }}</th><th>{{ t("admin.assignments.role") }}</th><th>{{ t("admin.assignments.scope") }}</th><th>{{ t("admin.assignments.actions") }}</th></tr></thead><tbody>
-          {% for grant in detail.direct_grants %}<tr><td><a href="/objects/{{ grant.object_id }}">{{ grant.object_label }}</a><br /><code>{{ grant.object_kind }}:{{ grant.object_id }}</code></td><td colspan="3"><form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/grants/{{ grant.grant_id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="object_id" value="{{ grant.object_id }}" /><input type="hidden" name="if_match" value="{{ grant.object_etag }}" /><label><span class="visually-hidden">{{ t("admin.assignments.role") }}</span><select name="role">{% for item in roles %}<option value="{{ item.value }}" {% if item == grant.role %}selected{% endif %}>{{ item.value }}</option>{% endfor %}</select></label><label><span class="visually-hidden">{{ t("admin.assignments.scope") }}</span><select name="scope">{% for item in scopes %}<option value="{{ item.value }}" {% if item == grant.scope %}selected{% endif %}>{{ item.value }}</option>{% endfor %}</select></label><button type="submit">{{ t("asset.save") }}</button></form><form method="post" action="/admin/principals/{{ detail.principal.id }}/grants/{{ grant.grant_id }}/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="object_id" value="{{ grant.object_id }}" /><input type="hidden" name="if_match" value="{{ grant.object_etag }}" /><button class="button-muted" type="submit">{{ t("admin.assignments.revoke") }}</button></form></td></tr>{% else %}<tr><td colspan="4" class="muted">{{ t("admin.assignments.empty") }}</td></tr>{% endfor %}
-        </tbody></table></div>
-        <h3>{{ t("admin.assignments.add_title") }}</h3>
-        <form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/grants" data-grant-create><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{% if manageable_objects %}&quot;rev-{{ manageable_objects[0].revision }}&quot;{% endif %}" data-grant-etag /><label>{{ t("admin.assignments.object") }}<select name="object_id" required data-grant-object>{% for object in manageable_objects %}<option value="{{ object.id }}" data-etag='"rev-{{ object.revision }}"'>{{ object.kind }}:{{ object.id }} · {{ object.label }}</option>{% endfor %}</select></label><label>{{ t("admin.assignments.role") }}<select name="role">{% for item in roles %}<option value="{{ item.value }}">{{ item.value }}</option>{% endfor %}</select></label><label>{{ t("admin.assignments.scope") }}<select name="scope">{% for item in scopes %}<option value="{{ item.value }}">{{ item.value }}</option>{% endfor %}</select></label><div class="button-row"><button type="submit">{{ t("admin.assignments.add") }}</button></div></form>
-      </section>
-
-      <section class="panel"><h2 class="section-title">{{ t("admin.assignments.effective_title") }}</h2><div class="table-wrap"><table><thead><tr><th>{{ t("admin.assignments.object") }}</th><th>{{ t("admin.assignments.permissions") }}</th><th>{{ t("admin.assignments.source") }}</th></tr></thead><tbody>{% for item in detail.effective_access %}<tr><td>{{ item.object_label }}<br /><code>{{ item.object_kind }}:{{ item.object_id }}</code></td><td>{{ item.permissions | map(attribute='value') | join(', ') }}</td><td>{% for authority in item.global_authorities %}<span class="badge">{{ t("admin.catalog_role." ~ authority.source) }}</span><br />{% endfor %}{% for source in item.sources %}<code>{{ source.anchor_object_kind }}:{{ source.anchor_object_id }}</code> · {{ source.role.value }}/{{ source.scope.value }}{% if not loop.last %}<br />{% endif %}{% else %}{% if not item.global_authorities %}<span class="muted">{{ t("admin.assignments.source_restricted") }}</span>{% endif %}{% endfor %}</td></tr>{% else %}<tr><td colspan="3" class="muted">{{ t("admin.assignments.empty") }}</td></tr>{% endfor %}</tbody></table></div></section>
-
-      {% if detail.principal.principal_type.value == "human" %}<section class="panel"><h2 class="section-title">{{ t("admin.password.title") }}</h2><form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/password" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" /><label>{{ t("admin.password.new") }}<input name="new_password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required /></label><label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label><div class="button-row"><button type="submit">{{ t("admin.password.reset") }}</button></div></form></section>{% endif %}
-
-      {% if detail.principal.principal_type.value == "service_account" %}<section class="panel"><h2 class="section-title">{{ t("admin.token.title") }}</h2><div class="table-wrap"><table><thead><tr><th>{{ t("admin.token.name") }}</th><th>{{ t("admin.token.audience") }}</th><th>{{ t("admin.principals.status") }}</th><th>{{ t("admin.principals.last_used") }}</th><th>{{ t("admin.assignments.actions") }}</th></tr></thead><tbody>{% for token in detail.service_tokens %}<tr><td>{{ token.name }}<br /><code>{{ token.token_prefix }}…</code></td><td><code>{{ token.audience }}</code></td><td>{{ t("admin.status.active" if token.active else "admin.status.inactive") }}</td><td>{{ token.last_used_at or t("asset.no_value") }}</td><td><form method="post" action="/admin/principals/{{ detail.principal.id }}/tokens/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" /><input type="hidden" name="name" value="{{ token.name }}" /><button class="button-muted" type="submit">{{ t("admin.token.revoke") }}</button></form></td></tr>{% else %}<tr><td colspan="5" class="muted">{{ t("admin.token.empty") }}</td></tr>{% endfor %}</tbody></table></div><form class="form-grid" method="post" action="/admin/principals/{{ detail.principal.id }}/tokens" autocomplete="off"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ detail.principal.etag }}" /><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}" /><label>{{ t("admin.token.name") }}<input name="name" maxlength="128" required /></label><label>{{ t("admin.token.audience") }}<select name="audience"><option value="api">API</option><option value="mcp">MCP</option></select></label><label>{{ t("admin.token.expires") }}<input name="expires_in_seconds" type="number" min="300" max="31536000" /></label><label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label><label>{{ t("admin.token.operation") }}<select name="rotate"><option value="0">{{ t("admin.token.issue") }}</option><option value="1">{{ t("admin.token.rotate") }}</option></select></label><div class="button-row"><button type="submit">{{ t("admin.token.submit") }}</button></div></form></section>{% endif %}
-    </main>
+    </div>
     <script>document.querySelectorAll("[data-grant-create]").forEach((form) => { const object = form.querySelector("[data-grant-object]"); const etag = form.querySelector("[data-grant-etag]"); const sync = () => { etag.value = object.selectedOptions[0]?.dataset.etag || ""; }; object.addEventListener("change", sync); sync(); });</script>
   </body>
 </html>
