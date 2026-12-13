@@ -76,18 +76,23 @@
   data-return-state="{{ return_state }}"
   data-return-view="{{ view }}"
 >
-  <header class="integrated-detail-heading">
-    <a
-      class="detail-back-button"
-      href="{{ detail_return_href }}"
-      data-detail-back
-    >← {{ detail_back_label }}</a>
-    <div>
-      <p class="eyebrow">{{ t("detail.asset_details") }}</p>
-      <h1 id="asset-detail-title" tabindex="-1" data-detail-heading>{{ object.label }}</h1>
-      <span>{{ object.kind }}:{{ object.id }}</span>
-    </div>
-  </header>
+  <div class="bw-hero-card">
+    <header class="integrated-detail-heading">
+      <a
+        class="detail-back-button"
+        href="{{ detail_return_href }}"
+        data-detail-back
+      >← {{ detail_back_label }}</a>
+      <div>
+        <p class="eyebrow">{{ t("detail.asset_details") }}</p>
+        <h1 id="asset-detail-title" tabindex="-1" data-detail-heading>{{ object.label }}</h1>
+        <span>{{ object.kind }}:{{ object.id }}</span>
+      </div>
+    </header>
+    {% if object.visibility != "stub" %}
+      <div data-bw-tabs-anchor></div>
+    {% endif %}
+  </div>
   {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
   {% if object.visibility == "stub" %}
     <div class="page detail-grid integrated-detail-grid">
@@ -126,7 +131,6 @@
   {% else %}
   <div class="page detail-grid integrated-detail-grid">
       <section class="stack" data-bw-detail-stack>
-        <div data-bw-tabs-anchor></div>
         <section class="panel" data-bw-tab-section="overview">
           <div class="panel-head">
             <h2 class="section-title">{{ t("detail.overview") }}</h2>

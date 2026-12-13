@@ -736,7 +736,24 @@ html[data-page="detail"] .topology-detail-main {
   padding: 2px 9px;
 }
 
-/* ---------- MODERN GRAPHICAL DETAIL & ADMIN TABS ---------- */
+/* ---------- UNIFIED HERO CARD + DOCKED GRAPHICAL ICON TABS ---------- */
+
+.bw-hero-card {
+  border-radius: var(--bw-radius);
+  border: 1px solid var(--bw-border);
+  background: var(--bw-surface);
+  box-shadow: var(--bw-shadow);
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+
+.bw-hero-card-body,
+.bw-hero-card > .integrated-detail-heading {
+  padding: 18px 20px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
 
 .bw-tabs-bar {
   display: flex;
@@ -744,12 +761,21 @@ html[data-page="detail"] .topology-detail-main {
   gap: 6px;
   overflow-x: auto;
   white-space: nowrap;
-  padding: 6px;
+  padding: 10px 16px;
   margin: 4px 0 18px;
   border-radius: 12px;
   border: 1px solid var(--bw-border-strong);
   background: var(--bw-surface-2);
   box-shadow: var(--bw-shadow);
+}
+
+.bw-hero-card .bw-tabs-bar {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--bw-border);
+  border-radius: 0;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--bw-bg) 52%, var(--bw-surface));
 }
 
 .bw-tab-btn {
@@ -784,11 +810,25 @@ html[data-page="detail"] .topology-detail-main {
   border-color: var(--bw-border);
 }
 
-.bw-tab-btn[aria-selected="true"] {
-  background: var(--bw-primary);
-  color: var(--bw-primary-fg);
-  border-color: var(--bw-primary);
+.bw-tab-btn[aria-selected="true"],
+.bw-tab-btn[aria-current="page"] {
+  background: var(--bw-primary) !important;
+  color: var(--bw-primary-fg) !important;
+  border-color: var(--bw-primary) !important;
   box-shadow: 0 2px 10px color-mix(in srgb, var(--bw-primary) 35%, transparent);
+}
+
+.bw-tabs-bar a.bw-tab-btn {
+  text-decoration: none;
+  background: transparent;
+  border-color: transparent;
+  color: var(--bw-muted);
+}
+
+.bw-tabs-bar a.bw-tab-btn:hover {
+  background: var(--bw-surface);
+  border-color: var(--bw-border);
+  color: var(--bw-text);
 }
 
 .bw-tab-count {

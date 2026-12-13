@@ -237,7 +237,8 @@
       bar.append(btn);
     }
 
-    const anchor = container.querySelector("[data-bw-tabs-anchor]");
+    const anchor = container.querySelector("[data-bw-tabs-anchor]")
+      || container.closest(".integrated-detail")?.querySelector("[data-bw-tabs-anchor]");
     if (anchor) {
       anchor.replaceWith(bar);
     } else {

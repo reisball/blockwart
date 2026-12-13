@@ -40,9 +40,12 @@
           data-bw-initial-tab="{{ 'tokens' if (one_time_token and is_service) else ('tokens' if is_service else 'account') }}"
           data-bw-tab-labels='{{ {"account": t("admin.tab.account"), "tokens": t("admin.tab.tokens"), "grants": t("admin.tab.grants"), "all": t("admin.tab.all")}|tojson }}'
         >
-          <div>
-            <h1>{{ detail.principal.display_name }}</h1>
-            <div class="subtle"><code>{{ detail.principal.login }}</code> · {{ t("admin.type." ~ detail.principal.principal_type.value) }}</div>
+          <div class="bw-hero-card">
+            <div class="bw-hero-card-body">
+              <h1>{{ detail.principal.display_name }}</h1>
+              <div class="subtle"><code>{{ detail.principal.login }}</code> · {{ t("admin.type." ~ detail.principal.principal_type.value) }}</div>
+            </div>
+            <div data-bw-tabs-anchor></div>
           </div>
 
           {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
@@ -57,8 +60,6 @@
               </div>
             </section>
           {% endif %}
-
-          <div data-bw-tabs-anchor></div>
 
           <section class="panel" data-bw-tab-section="account">
             <h2 class="section-title">{{ t("admin.principal.account_title") }}</h2>
