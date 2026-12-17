@@ -24,6 +24,7 @@ from blockwart.services.project_workspace import (
     save_record,
     search_workspace,
 )
+from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.paths import TEMPLATE_DIR
 from blockwart.ui.security import (
@@ -375,8 +376,9 @@ def _structured_values(form, kind, values):
 
 
 @router.post("/projects/{object_id}/workspace", dependencies=[Depends(require_browser_write_csrf)])
-async def save_project_record_ui(
+def save_project_record_ui(
     request: Request,
+    form: ParsedForm,
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
     kind: Annotated[RecordKind, Form()],
@@ -386,7 +388,6 @@ async def save_project_record_ui(
     record_id: Annotated[str | None, Form()] = None,
 ):
     access = read_access_from_request(request)
-    form = await request.form()
     try:
         values = (
             dict(
@@ -508,14 +509,14 @@ def project_record_detail_ui(
     "/projects/{object_id}/workspace/record/{record_id}",
     dependencies=[Depends(require_browser_write_csrf)],
 )
-async def project_record_action_ui(
+def project_record_action_ui(
     request: Request,
+    form: ParsedForm,
     object_id: str,
     record_id: str,
     session: Annotated[Session, Depends(get_session)],
 ):
     access = read_access_from_request(request)
-    form = await request.form()
     try:
         action = str(form.get("action") or "")
         data = {"action": action}
@@ -572,11 +573,13 @@ async def project_record_action_ui(
     "/projects/{object_id}/workspace/import-legacy",
     dependencies=[Depends(require_browser_write_csrf)],
 )
-async def import_legacy_ui(
-    request: Request, object_id: str, session: Annotated[Session, Depends(get_session)]
+def import_legacy_ui(
+    request: Request,
+    form: ParsedForm,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
 ):
     access = read_access_from_request(request)
-    form = await request.form()
     try:
         index = int(str(form.get("index") or ""))
         if (

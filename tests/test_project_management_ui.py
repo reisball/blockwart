@@ -5,6 +5,8 @@ from __future__ import annotations
 import html
 import json
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from uuid import uuid4
@@ -719,3 +721,39 @@ def test_informed_by_browser_pin_drift_and_successor_links(project, root_client,
     assert "Abgelöst durch" in german.text
     german_editor = client.get(f"/projects/work/workspace?edit_id={task['id']}&lang=de")
     assert '<option value="informed_by" selected>Basiert auf</option>' in german_editor.text
+
+
+def test_ui_sync_keeps_same_worker_responsive(project, root_client, root_state, monkeypatch):
+    client, state = root_client, root_state
+    repo = _record(client, state, {
+        "kind": "repository", "title": "Synthetic", "owner": "example", "name": "project",
+        "github_id": 42, "sync_enabled": True,
+    })
+    task = _record(client, state, {
+        "kind": "item", "title": "Sync",
+        "github_references": [{"repository_id": repo["id"], "kind": "issue", "number": 12}],
+    })
+    _browser(client, state)
+    started, release = threading.Event(), threading.Event()
+
+    def fake_get(path, token, *, timeout):
+        if path == "/repositories/42":
+            started.set()
+            assert release.wait(15), "the event loop was blocked during acquisition"
+            return {"id": 42, "full_name": "example/project"}
+        assert path == "/repos/example/project/issues/12"
+        return {"number": 12, "state": "open"}
+
+    monkeypatch.setenv("BLOCKWART_PROJECT_GITHUB_SYNC_ENABLED", "true")
+    monkeypatch.setattr("blockwart.services.project_github._github_get", fake_get)
+    # Both requests use the same TestClient lifespan and event loop.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        action = pool.submit(_action, client, state, task, action="sync_github")
+        try:
+            assert started.wait(10)
+            live = pool.submit(client.get, "/api/health/live")
+            assert live.result(timeout=5).status_code == 200
+            assert not action.done()
+        finally:
+            release.set()
+        assert action.result(timeout=10).status_code == 303
