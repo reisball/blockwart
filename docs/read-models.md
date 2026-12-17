@@ -4,6 +4,13 @@ Blockwart separates HTTP and template delivery from catalog read orchestration.
 `blockwart.services.queries` owns the FastAPI-independent query boundary used by
 the current catalog JSON API and the HTML UI.
 
+## UI module responsibilities
+
+Keep HTTP routing, dependencies, response rendering and redirects in
+`ui/routes.py`. Add object detail context and navigation to `ui/object_detail.py`,
+form parsers to `ui/object_forms.py`, and reusable object field definitions
+and value adapters to `ui/object_fields.py`. Keep database queries in services.
+
 ## Catalog read model
 
 The catalog model is the faithful read representation of a stored object. It
