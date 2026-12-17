@@ -1,0 +1,108 @@
+"""Bounded input rows for known identities and unfiltered catalog pages."""
+
+import json
+from collections.abc import Collection
+
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import Session
+
+from blockwart.domain.auth import ObjectVisibility, Permission
+from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE
+from blockwart.domain.search import EMPTY_SEARCH
+from blockwart.models import CatalogObject, Relationship
+from blockwart.services.pagination import (
+    CursorPage,
+    InvalidCursor,
+    SortDirection,
+    decode_page_cursor,
+    encode_page_cursor,
+)
+from blockwart.services.read_access import ReadAccess
+
+
+def id_page(
+    session: Session,
+    access: ReadAccess,
+    *,
+    resource: str,
+    direction: SortDirection,
+    limit: int,
+    cursor: str | None,
+    include_total: bool,
+) -> CursorPage[str] | None:
+    """Apply the exact snapshot before LIMIT, including discover-only stubs."""
+    ids = access.policy.authorized_ids(Permission.DISCOVER) | access.policy.authorized_ids(
+        Permission.READ
+    )
+    # Canonical IDs are lowercase ASCII. Preserve the full resolver's Python
+    # casefold order for legacy data outside that domain.
+    if any(not key.isascii() or key != key.casefold() for key in ids):
+        return None
+    options = dict(
+        resource=resource,
+        sort="id",
+        direction=direction,
+        query={"access": access.cursor_scope, **EMPTY_SEARCH.cursor_fields()},
+    )
+    position = decode_page_cursor(cursor, **options)
+    postgres = session.get_bind().dialect.name == "postgresql"
+    key = CatalogObject.id.collate("C" if postgres else "BINARY")
+    # Use one parameter even for a global policy larger than SQLite's bind limit.
+    payload = json.dumps(list(ids), separators=(",", ":"))
+    if postgres:
+        visible = select(func.json_array_elements_text(payload))
+    else:
+        visible = select(func.json_each(payload).table_valued("value").c.value)
+    permitted = CatalogObject.id.in_(visible)
+    total = (
+        session.scalar(select(func.count()).select_from(CatalogObject).where(permitted))
+        if include_total
+        else None
+    )
+    statement = select(CatalogObject.id).where(permitted)
+    if position is not None:
+        primary, tie_breaker = position
+        if primary != tie_breaker or not primary.isascii() or "\x00" in primary:
+            raise InvalidCursor("Invalid object ID position")
+        statement = statement.where(key > primary if direction == "asc" else key < primary)
+    order = key.asc() if direction == "asc" else key.desc()
+    window = session.scalars(statement.order_by(order).limit(limit + 1)).all()
+    items = list(window[:limit])
+    next_cursor = None
+    if len(window) > limit and items:
+        next_cursor = encode_page_cursor(**options, primary=items[-1], tie_breaker=items[-1])
+    return CursorPage(items=items, next_cursor=next_cursor, total=total)
+
+
+def catalog_neighborhood(
+    session: Session, access: ReadAccess, ids: Collection[str], *, context: bool
+) -> tuple[list[CatalogObject], list[Relationship]]:
+    """Load direct context edges and at most two canonical placement levels."""
+    requested = {key for key in ids if access.policy.visibility_for(key) != ObjectVisibility.NONE}
+    ref = CatalogObject.kind + ":" + CatalogObject.id
+    roots = select(ref).where(CatalogObject.id.in_(requested))
+    hosts = Relationship.relation_type == CANONICAL_PLACEMENT_RELATION_TYPE
+    parents = select(Relationship.from_ref).where(hosts, Relationship.to_ref.in_(roots))
+    # A service may inherit network fields through a system from its host.
+    incoming = Relationship.to_ref.in_(roots)
+    direct = or_(incoming, Relationship.from_ref.in_(roots)) if context else and_(hosts, incoming)
+    edges = list(
+        session.scalars(
+            select(Relationship)
+            .where(or_(direct, and_(hosts, Relationship.to_ref.in_(parents))))
+            .order_by(Relationship.relation_type, Relationship.from_ref, Relationship.to_ref)
+        )
+    )
+    neighbors = set(requested)
+    for edge in edges:
+        for endpoint in (edge.from_ref, edge.to_ref):
+            neighbors.add(endpoint.partition(":")[2])
+    objects = []
+    keys = sorted(neighbors)
+    for start in range(0, len(keys), 500):
+        objects.extend(
+            session.scalars(
+                select(CatalogObject).where(CatalogObject.id.in_(keys[start : start + 500]))
+            )
+        )
+    return objects, edges
