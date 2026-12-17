@@ -224,7 +224,7 @@ def test_ui_object_and_relationship_are_one_transaction(
         raise RuntimeError("forced relationship failure")
 
     monkeypatch.setattr(
-        "blockwart.services.commands.create_relationship",
+        "blockwart.services.object_commands.create_relationship",
         fail_relationship,
     )
     error_records: list[str] = []

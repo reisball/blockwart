@@ -43,10 +43,11 @@ from blockwart.models import (
     SecurityEvent,
 )
 from blockwart.schemas.catalog import CatalogObjectIn
-from blockwart.services import commands as commands_module
+from blockwart.services import command_support
 from blockwart.services import grant_management as grant_management_module
 from blockwart.services import identity as identity_module
 from blockwart.services import markdown_import as markdown_import_module
+from blockwart.services import relationship_commands as commands_module
 from blockwart.services import seeds as seeds_module
 from blockwart.services.access import (
     LastOwnerError,
@@ -1140,7 +1141,7 @@ def test_owner_grant_write_failure_rolls_back_the_created_object(
     def fail_owner_grant(*_args, **_kwargs):
         raise RuntimeError("simulated owner grant failure")
 
-    monkeypatch.setattr(commands_module, "assign_initial_owner", fail_owner_grant)
+    monkeypatch.setattr(command_support, "assign_initial_owner", fail_owner_grant)
     with ownerless_state["session_factory"]() as session:
         parent_revision = _revision(session, "healthy-host")
 

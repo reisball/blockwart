@@ -916,7 +916,7 @@ def test_rest_create_root_rolls_back_when_audit_write_fails(
         raise RuntimeError("simulated audit write failure")
 
     monkeypatch.setattr(
-        "blockwart.services.commands.add_audit_event",
+        "blockwart.services.command_support.add_audit_event",
         fail_audit,
     )
     response = root_client.post(
