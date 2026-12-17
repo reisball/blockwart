@@ -52,6 +52,7 @@ from blockwart.services.commands import (
 )
 from blockwart.services.pagination import paginate_items
 from blockwart.services.policy import policy_for_principal
+from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.read_access import ReadAccess
 
 
@@ -66,7 +67,13 @@ def read_project(session: Session, access: ReadAccess, object_id: str) -> Catalo
     return row
 
 
-def _record(session, project, record_id):
+def _record(session, project, record_id, snapshot=None):
+    if snapshot is not None:
+        snapshot.check(project.instance_id)
+        row = snapshot.by_id.get(record_id) or snapshot.by_code.get(record_id)
+        if row is None:
+            raise CommandNotFound("Project record not found")
+        return row
     row = session.scalar(
         select(ProjectRecord)
         .where(
@@ -80,22 +87,29 @@ def _record(session, project, record_id):
     return row
 
 
-def _projected_data(session, access, raw):
+def _projected_data(session, access, raw, snapshot=None):
     data = json.loads(raw)
     refs = data.get("related_objects", [])
     if refs:
-        data["related_objects"] = [ref for ref in refs if _visible_ref(session, access, ref)]
+        data["related_objects"] = [
+            ref for ref in refs if _visible_ref(session, access, ref, snapshot)
+        ]
     ref = data.get("credential_reference")
-    if ref and not _visible_ref(session, access, ref):
+    if ref and not _visible_ref(session, access, ref, snapshot):
         data.pop("credential_reference", None)
     return data
 
 
-def _visible_ref(session, access, value):
+def _visible_ref(session, access, value, snapshot=None):
     try:
         ref = TypedReference.parse(value)
     except ValueError:
         return False
+    if snapshot is not None:
+        return (
+            snapshot.reference_kinds.get(ref.object_id) == ref.kind
+            and access.policy.visibility_for(ref.object_id) == ObjectVisibility.DETAIL
+        )
     target = session.get(CatalogObject, ref.object_id)
     return (
         target is not None
@@ -104,12 +118,12 @@ def _visible_ref(session, access, value):
     )
 
 
-def record_out(session, access, row):
-    data = _projected_data(session, access, row.data_json)
+def record_out(session, access, row, snapshot=None):
+    data = _projected_data(session, access, row.data_json, snapshot)
     due = data.get("due_at")
     from blockwart.services.project_management import record_context
 
-    derived = record_context(session, row)
+    derived = record_context(session, row, snapshot)
     effective = derived["external"]["effective_status"]
     return ProjectRecordOut(
         context=derived,
@@ -143,20 +157,18 @@ def list_records(
     blocked: bool | None = None,
     limit: int = 50,
     cursor: str | None = None,
+    snapshot: ProjectSnapshot | None = None,
 ) -> ProjectRecordPageOut:
     project = read_project(session, access, object_id)
-    rows = session.scalars(
-        select(ProjectRecord).where(
-            ProjectRecord.project_instance_id == project.instance_id,
-            ProjectRecord.kind == kind,
-        )
-    ).all()
+    snapshot = snapshot or ProjectSnapshot(session, project.instance_id)
+    snapshot.check(project.instance_id)
+    rows = [row for row in snapshot.rows if row.kind == kind]
     if depends_on is not None:
-        dependency = _record(session, project, depends_on)
+        dependency = _record(session, project, depends_on, snapshot)
         if dependency.kind != "item":
             raise CommandNotFound(depends_on)
         depends_on = dependency.id
-    items = [record_out(session, access, row) for row in rows]
+    items = [record_out(session, access, row, snapshot) for row in rows]
     items = [
         item
         for item in items
@@ -214,9 +226,10 @@ def record_history(
     record_id: str,
     limit: int = 50,
     cursor: str | None = None,
+    snapshot: ProjectSnapshot | None = None,
 ) -> ProjectHistoryPageOut:
     project = read_project(session, access, object_id)
-    row = _record(session, project, record_id)
+    row = _record(session, project, record_id, snapshot)
     versions = session.scalars(
         select(ProjectRecordVersion).where(ProjectRecordVersion.entry_id == row.id)
     ).all()
@@ -551,6 +564,7 @@ def search_workspace(
     q: str,
     limit: int = 50,
     cursor: str | None = None,
+    snapshot: ProjectSnapshot | None = None,
 ) -> ProjectSearchPageOut:
     project = read_project(session, access, object_id)
     term = normalize_search_text(q)
@@ -570,11 +584,15 @@ def search_workspace(
             continue
         text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
         hits.append(ProjectSearchHitOut(kind="field", id=key, title=key, text=text))
-    rows = session.scalars(
-        select(ProjectRecord).where(ProjectRecord.project_instance_id == project.instance_id)
-    ).all()
+    if snapshot is not None:
+        snapshot.check(project.instance_id)
+        rows = snapshot.rows
+    else:
+        rows = session.scalars(
+            select(ProjectRecord).where(ProjectRecord.project_instance_id == project.instance_id)
+        ).all()
     for row in rows:
-        data = _projected_data(session, access, row.data_json)
+        data = _projected_data(session, access, row.data_json, snapshot)
         # Secret locations and even visible credential IDs are not indexed as prose.
         text = "\n".join(
             value
@@ -623,14 +641,9 @@ def search_workspace(
 
 def item_summary(session: Session, access: ReadAccess, object_id: str) -> dict:
     project = read_project(session, access, object_id)
-    rows = session.scalars(
-        select(ProjectRecord)
-        .where(
-            ProjectRecord.project_instance_id == project.instance_id, ProjectRecord.kind == "item"
-        )
-        .order_by(ProjectRecord.created_at, ProjectRecord.id)
-    ).all()
-    items = [record_out(session, access, row) for row in rows]
+    snapshot = ProjectSnapshot(session, project.instance_id)
+    rows = [row for row in snapshot.rows if row.kind == "item"]
+    items = [record_out(session, access, row, snapshot) for row in rows]
     pending = [
         item
         for item in items

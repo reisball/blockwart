@@ -811,3 +811,26 @@ def test_mcp_record_kind_is_required_before_rest_request(field):
             },
             requester=unexpected_request,
         )
+
+
+def test_workspace_page_and_selectors_reuse_one_snapshot(project, root_client, root_state):
+    from sqlalchemy import event
+
+    assert _save(root_client, root_state, {"kind": "item", "title": "First"}).is_success
+    _browser(root_client, root_state)
+    engine = root_state["session_factory"].kw["bind"]
+    reads = []
+
+    def track(conn, cursor, statement, params, context, many):
+        if statement.startswith("SELECT"):
+            for table in ("project_records", "project_record_events"):
+                if f"FROM {table} " in " ".join(statement.split()) + " ":
+                    reads.append(table)
+
+    event.listen(engine, "before_cursor_execute", track)
+    try:
+        page = root_client.get("/projects/work/workspace")
+    finally:
+        event.remove(engine, "before_cursor_execute", track)
+    assert page.status_code == 200 and "First" in page.text
+    assert sorted(reads) == ["project_record_events", "project_records"]

@@ -127,3 +127,13 @@ endpoint domain contracts. See `api-v1.md`.
 The existing `/api`, UI URL, redirect, form, and template contracts remain
 compatible. Query extraction and v1 delivery do not make HTML templates part
 of the machine API.
+
+## Project workspace
+
+After checking detail access, the workspace loads one project instance's
+current records and ordered events once per request. A request-local
+`ProjectSnapshot` indexes records, events, successors, evidence and implementations.
+The list, overview, edit form and hierarchy share it. Tree and selector rows
+project only the fields used for links and choices. External references still
+require detail access to the matching kind. Derived filters run before pagination.
+Never cache a snapshot across writes, sessions or requests.

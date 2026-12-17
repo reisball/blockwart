@@ -17,6 +17,7 @@ from blockwart.schemas.project_workspace import RECORD_ADAPTER, ProjectActionIn,
 from blockwart.services import project_management as management
 from blockwart.services.commands import CommandNotFound, CommandValidationFailed, revision_etag
 from blockwart.services.pagination import InvalidCursor
+from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import (
     list_records,
     read_project,
@@ -106,25 +107,15 @@ NULLABLE = {
 BOOL_FIELDS = {"mandatory", "archived", "sync_enabled"}
 
 
-def _all_records(session, access, object_id, kind):
-    records, cursor = [], None
-    while True:
-        page = list_records(session, access, object_id=object_id, kind=kind, cursor=cursor)
-        records.extend(page.items)
-        cursor = page.next_cursor
-        if not cursor:
-            return records
-
-
 def _hierarchy(items, visible):
     """Keep ancestors/filtered branches navigable without implying a complete page."""
     nodes = {
-        r.id: {"record": r, "children": [], "filtered": r.id not in visible, "missing": False}
+        r["id"]: {"record": r, "children": [], "filtered": r["id"] not in visible, "missing": False}
         for r in items
     }
     roots = []
     for node in nodes.values():
-        parent = node["record"].data.get("parent_id")
+        parent = node["record"]["data"].get("parent_id")
         if parent in nodes:
             nodes[parent]["children"].append(node)
         else:
@@ -133,13 +124,13 @@ def _hierarchy(items, visible):
     return roots
 
 
-def _context(request, session, access, project):
+def _context(request, session, access, project, snapshot):
     references = (
         session.query(CatalogObject).filter(CatalogObject.kind == "credential_reference").all()
     )
-    items = _all_records(session, access, project.id, "item")
-    repositories = _all_records(session, access, project.id, "repository")
-    pages = _all_records(session, access, project.id, "page")
+    items = snapshot.selection("item")
+    repositories = snapshot.selection("repository")
+    pages = snapshot.selection("page")
     return {
         "object": project,
         "choices": CHOICES,
@@ -191,9 +182,11 @@ def project_records_ui(
         raise HTTPException(422, "Invalid filter")
     try:
         project = read_project(session, access, object_id)
+        snapshot = ProjectSnapshot(session, project.instance_id)
         page = list_records(
             session,
             access,
+            snapshot=snapshot,
             object_id=object_id,
             kind=kind,
             status=status,
@@ -206,7 +199,9 @@ def project_records_ui(
             cursor=cursor,
         )
         editing = (
-            management.get_record(session, access, object_id=object_id, record_id=edit_id)
+            management.get_record(
+                session, access, object_id=object_id, record_id=edit_id, snapshot=snapshot
+            )
             if edit_id
             else None
         )
@@ -214,18 +209,24 @@ def project_records_ui(
             raise CommandNotFound("Record not found")
         history = (
             record_history(
-                session, access, object_id=object_id, record_id=history_id, cursor=history_cursor
+                session, access, object_id=object_id, record_id=history_id, cursor=history_cursor,
+                snapshot=snapshot,
             )
             if history_id
             else None
         )
         search = (
-            search_workspace(session, access, object_id=object_id, q=q, cursor=search_cursor)
+            search_workspace(
+                session, access, object_id=object_id, q=q, cursor=search_cursor,
+                snapshot=snapshot,
+            )
             if q
             else None
         )
-        ctx = _context(request, session, access, project)
-        overview = management.project_overview(session, access, object_id=object_id)
+        ctx = _context(request, session, access, project, snapshot)
+        overview = management.project_overview(
+            session, access, object_id=object_id, snapshot=snapshot
+        )
     except CommandNotFound as exc:
         raise HTTPException(404, "Resource not found") from exc
     except InvalidCursor as exc:
@@ -465,7 +466,10 @@ def project_record_detail_ui(
         raise HTTPException(422, "Invalid event filter")
     try:
         project = read_project(session, access, object_id)
-        record = management.get_record(session, access, object_id=object_id, record_id=record_id)
+        snapshot = ProjectSnapshot(session, project.instance_id)
+        record = management.get_record(
+            session, access, object_id=object_id, record_id=record_id, snapshot=snapshot
+        )
         events = management.record_events(
             session,
             access,
@@ -473,11 +477,13 @@ def project_record_detail_ui(
             record_id=record_id,
             kind=event_kind or None,
             cursor=event_cursor,
+            snapshot=snapshot,
         )
         history = record_history(
-            session, access, object_id=object_id, record_id=record_id, cursor=history_cursor
+            session, access, object_id=object_id, record_id=record_id, cursor=history_cursor,
+            snapshot=snapshot,
         )
-        ctx = _context(request, session, access, project)
+        ctx = _context(request, session, access, project, snapshot)
     except CommandNotFound as exc:
         raise HTTPException(404, "Resource not found") from exc
     except InvalidCursor as exc:
@@ -497,7 +503,7 @@ def project_record_detail_ui(
                 )
                 for e in events.items
             },
-            "by_id": {r.id: r for r in ctx["targets"] + ctx["repositories"]},
+            "by_id": {r["id"]: r for r in ctx["targets"] + ctx["repositories"]},
         }
     )
     response = templates.TemplateResponse(request, "project_record_detail.html", ctx)
