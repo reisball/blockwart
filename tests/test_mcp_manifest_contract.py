@@ -257,3 +257,16 @@ def test_safe_reconciliation_manifest_delta_is_explicit():
     assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
         "4adaea66354cf559dd1ad6cc4465acb23bcf6e700a9d07291de53d1024f35cf8"
     )
+
+
+def test_every_tool_has_one_handler_and_duplicate_registration_fails(monkeypatch):
+    import pytest
+
+    handlers = server.TOOL_HANDLERS
+    assert sorted(handlers) == sorted(tool["name"] for tool in TOOLS)
+    assert all(callable(handler) for handler in handlers.values())
+    monkeypatch.setitem(
+        server.write_tools.HANDLERS, "blockwart.search", handlers["blockwart.search"]
+    )
+    with pytest.raises(RuntimeError, match="Duplicate MCP handler"):
+        server._tool_handlers()

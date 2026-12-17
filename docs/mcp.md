@@ -817,3 +817,13 @@ See [the complete shared contract](auth-rbac.md#explicit-operational-responsibil
 
 See [the workspace search contract](project-workspace.md#cross-project-workspace-search)
 for the exact field projection, exclusions and pagination behavior.
+
+## Adding a tool handler
+
+Keep the published definition and validation contract in `mcp/server.py`.
+Register the handler once in the appropriate family module under `mcp/`
+(`read_tools`, `project_tools`, `write_tools` or `access_tools`). Use the
+provided fetch and request callables for upstream work. The server owns
+correlation IDs, transport, error mapping and the local schema handler.
+Shared argument and payload adapters live in `tool_support.py`. The registry
+checks for missing, extra or duplicate registrations on import.
