@@ -136,6 +136,7 @@ from blockwart.services.release_monitoring import (
     query_release_overview,
     release_monitoring_settings,
 )
+from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.paths import TEMPLATE_DIR
 from blockwart.ui.project_forms import (
@@ -3446,8 +3447,9 @@ def update_object(
     response_class=HTMLResponse,
     dependencies=[Depends(require_browser_write_csrf)],
 )
-async def update_installed_software(
+def update_installed_software(
     request: Request,
+    form: ParsedForm,
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
 ):
@@ -3471,7 +3473,6 @@ async def update_installed_software(
             status_code=422,
             detail="Installed software is supported only for hosts and systems",
         )
-    form = await request.form()
     if_match = str(form.get("if_match") or "")
     submitted_rows = _submitted_form_rows(
         form,
@@ -3952,8 +3953,9 @@ def _execute_service_component_ui_update(
     response_class=HTMLResponse,
     dependencies=[Depends(require_browser_write_csrf)],
 )
-async def update_network(
+def update_network(
     request: Request,
+    form: ParsedForm,
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
 ):
@@ -3972,7 +3974,6 @@ async def update_network(
     existing_object = get_object(session, object_id)
     if existing_object is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
-    form = await request.form()
     if_match = str(form.get("if_match") or "")
     submitted_rows = _network_form_rows(form)
     translator = translation_context(request)["t"]
@@ -4049,8 +4050,9 @@ async def update_network(
     response_class=HTMLResponse,
     dependencies=[Depends(require_browser_write_csrf)],
 )
-async def update_access(
+def update_access(
     request: Request,
+    form: ParsedForm,
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
 ):
@@ -4073,7 +4075,6 @@ async def update_access(
     )
     if read_model is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
-    form = await request.form()
     if_match = str(form.get("if_match") or "")
     submitted_rows = _access_form_rows(form, read_model)
     translator = translation_context(request)["t"]

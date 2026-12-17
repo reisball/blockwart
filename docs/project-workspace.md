@@ -269,3 +269,11 @@ Projects remain strict stubs and concealed Projects remain indistinguishable fro
 missing ones. Records are scoped by Project instance, preventing cross-Project
 and deleted/recreated-Project reuse. UI permission guidance is unconditional and
 does not reveal whether a hidden credential exists.
+
+## Form execution
+
+FastAPI reads repeated form fields asynchronously, then runs the synchronous
+handler in a worker thread. This keeps database operations and optional GitHub
+requests off the event loop. Each command uses its request session sequentially.
+The GitHub workflow releases its database transaction before network I/O and
+rechecks authority and revisions before storing observations.
