@@ -65,6 +65,7 @@ from blockwart.schemas.catalog import CatalogRecordDiagnostic
 from blockwart.schemas.comments import CommentOut
 from blockwart.schemas.projects import ProjectChronologyEntryOut
 from blockwart.schemas.v1 import ObjectSortField, SortDirection
+from blockwart.services.catalog_page import catalog_neighborhood, id_page
 from blockwart.services.commands import revision_etag
 from blockwart.services.comments import (
     recent_comments_for_object,
@@ -250,7 +251,7 @@ def get_agent_object_context(
     object_id: str,
     access: ReadAccess,
 ) -> AgentCatalogContextRead | None:
-    resolver = _AgentCatalogResolver(session, access)
+    resolver = _AgentCatalogResolver(session, access, ids=[object_id])
     catalog_object = resolver.object_by_id.get(object_id)
     if catalog_object is None or access.policy.visibility_for(object_id) == ObjectVisibility.NONE:
         return None
@@ -282,7 +283,7 @@ def query_agent_object_contexts(
     regardless of whether the object row exists, so the two cases do not take
     observably different shortcuts.
     """
-    resolver = _AgentCatalogResolver(session, access)
+    resolver = _AgentCatalogResolver(session, access, ids=object_ids)
     ordered_unique_ids: list[str] = []
     seen: set[str] = set()
     for object_id in object_ids:
@@ -345,6 +346,26 @@ def _query_agent_rows_page(
     include_total: bool,
     resource: str,
 ) -> _AgentRowsPage:
+    if sort == "id" and search == EMPTY_SEARCH:
+        keys = id_page(
+            session, access, resource=resource, direction=direction,
+            limit=limit, cursor=cursor, include_total=include_total,
+        )
+        if keys is not None:
+            resolver = _AgentCatalogResolver(
+                session, access, ids=keys.items, context=resource == "context"
+            )
+            return _AgentRowsPage(
+                resolver=resolver,
+                page=CursorPage(
+                    items=[
+                        resolver.object_by_id[key]
+                        for key in keys.items if key in resolver.object_by_id
+                    ],
+                    total=keys.total,
+                    next_cursor=keys.next_cursor,
+                ),
+            )
     resolver = _AgentCatalogResolver(session, access)
     matches = resolver.search(search)
     page = paginate_items(
@@ -367,27 +388,30 @@ def _query_agent_rows_page(
 
 
 class _AgentCatalogResolver:
-    def __init__(self, session: Session, access: ReadAccess) -> None:
+    def __init__(
+        self, session: Session, access: ReadAccess, *,
+        ids: list[str] | None = None, context: bool = True,
+    ) -> None:
         self.external_access = {}
         self.session = session
         self.access = access
         self.now = datetime.now(UTC)
-        self.objects = list(
-            session.scalars(
+        self.complete_catalog = ids is None
+        if ids is None:
+            self.objects = list(session.scalars(
                 select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
-            ).all()
-        )
+            ))
+            self.relationships = list(session.scalars(
+                select(Relationship).order_by(
+                    Relationship.relation_type, Relationship.from_ref, Relationship.to_ref,
+                )
+            ))
+        else:
+            self.objects, self.relationships = catalog_neighborhood(
+                session, access, ids, context=context
+            )
         self.object_by_id = {obj.id: obj for obj in self.objects}
         self.object_by_ref = {_object_ref(obj): obj for obj in self.objects}
-        self.relationships = list(
-            session.scalars(
-                select(Relationship).order_by(
-                    Relationship.relation_type,
-                    Relationship.from_ref,
-                    Relationship.to_ref,
-                )
-            ).all()
-        )
         self.placements = PlacementGraph(self.objects, self.relationships)
         # One bounded observation read is restricted to service objects this
         # principal may read in full. Discover-only and concealed services do
@@ -397,6 +421,7 @@ class _AgentCatalogResolver:
             obj.id
             for obj in self.objects
             if obj.kind == "service"
+            and (ids is None or obj.id in ids)
             and self.access.policy.visibility_for(obj.id) == ObjectVisibility.DETAIL
         ]
         self.observations = load_observation_index(
@@ -799,7 +824,7 @@ class _AgentCatalogResolver:
                 self.session,
                 self.access,
                 objects,
-                object_by_ref=self.object_by_ref,
+                object_by_ref=self.object_by_ref if self.complete_catalog else None,
             )
             if enabled
             else {}

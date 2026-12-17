@@ -452,7 +452,9 @@ def test_batch_object_and_relationship_queries_do_not_grow_per_object(
         with alembic_database.sessions() as session:
             access = _unrestricted_read_access(session)
             select_counts.clear()
-            query_agent_object_contexts(session, access, ["alpha"])
+            # Compare batches containing services so both include monitoring.
+            # Host-only reads now skip the two service observation queries.
+            query_agent_object_contexts(session, access, ["gamma"])
             one_object_selects = len(select_counts)
             select_counts.clear()
             query_agent_object_contexts(
@@ -980,3 +982,32 @@ def test_missing_and_concealed_have_identical_query_count(
     assert missing_selects == concealed_selects
     assert mixed_selects == missing_selects
     assert missing_selects <= 5
+
+
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+def test_bounded_pages_match_full_resolver(session_factory, direction, monkeypatch):
+    from blockwart.services import agent
+
+    with session_factory() as session:
+        access = _restricted_access(
+            session, _RestrictedState(frozenset({"alpha", "gamma"}), frozenset({"beta"}))
+        )
+
+        def pages(query):
+            result = []
+            cursor = None
+            for _ in range(3):
+                page = query(
+                    session, access, limit=1, cursor=cursor, direction=direction, include_total=True
+                )
+                assert page.total == 3
+                result.append(page)
+                cursor = page.next_cursor
+            assert cursor is None
+            return result
+
+        summaries = pages(agent.query_agent_objects_page)
+        contexts = pages(agent.query_agent_context_page)
+        monkeypatch.setattr(agent, "id_page", lambda *args, **kwargs: None)
+        assert summaries == pages(agent.query_agent_objects_page)
+        assert contexts == pages(agent.query_agent_context_page)

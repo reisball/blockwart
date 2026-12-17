@@ -274,3 +274,14 @@ authorized answer is serialized.
 - [MCP server](mcp.md)
 - [Object comments](object-comments.md)
 - [Authentication and object authorization](auth-rbac.md)
+
+## Database work
+
+Known-ID contexts load the requested identities, direct relationships and
+canonical placement ancestors in batches. For unfiltered ID-sorted pages,
+SQL applies the authorized identity set before the cursor and limit. The
+resolver then loads only the selected neighborhood. Discover-only stubs
+remain eligible. The policy snapshot and its cursor fingerprint still scale
+with the number of authorized IDs. Ranked searches, other sorts and complex
+filters retain the full resolver. Projection controls response fields after
+authorization and pagination on both paths.
