@@ -86,3 +86,11 @@ alone can precede AFTER-trigger corrections). PostgreSQL conflict resolution and
 the atomic clock UPSERT serialize successful ID reuse without reserving skipped
 attempts. The regression checks ignored inserts, no-op upserts/updates and a real
 REST relationship create/GET/delete using the returned ETag on both databases.
+
+## Command modules
+
+Import application commands through `services.commands`. Object lifecycle,
+preview and rename workflows live in `object_commands`. Relationship mutations
+live in `relationship_commands`, and service credential linking lives in
+`credential_commands`. Reuse the authority, revision, idempotency and audit
+helpers in `command_support`. Keep transaction ownership with the caller.

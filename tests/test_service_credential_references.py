@@ -1458,7 +1458,7 @@ def test_a_failed_audit_write_rolls_back_the_object_grant_and_link(
     monkeypatch: pytest.MonkeyPatch,
     failing_action: str,
 ) -> None:
-    from blockwart.services import commands
+    from blockwart.services import command_support as commands
 
     original = commands.add_audit_event
 
