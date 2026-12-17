@@ -7,10 +7,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Annotated
 
 from alembic import command
+from fastapi import Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 from blockwart import __version__
@@ -74,6 +76,42 @@ def _readiness(database_url: str):
     return TestClient(
         create_app(settings=Settings(database_url=database_url))
     ).get("/api/health/ready")
+
+
+def test_request_sessions_follow_each_apps_readiness_database(tmp_path: Path) -> None:
+    def make_app(name: str, timeout: int):
+        url = _database_url(tmp_path / f"{name}.sqlite3")
+        upgrade_database(url)
+        _add_complete_owner_coverage(url)
+        app = create_app(Settings(database_url=url, sqlite_busy_timeout_ms=timeout))
+
+        @app.post("/marker/{value}")
+        def mark(value: str, session: Annotated[Session, Depends(get_session)]):
+            with transaction(session):
+                session.execute(text("CREATE TABLE IF NOT EXISTS markers (value TEXT)"))
+                session.execute(text("INSERT INTO markers VALUES (:value)"), {"value": value})
+                return {
+                    "markers": session.scalars(
+                        text("SELECT value FROM markers ORDER BY rowid")
+                    ).all(),
+                    "timeout": session.scalar(text("PRAGMA busy_timeout")),
+                }
+
+        return app
+
+    first, second = make_app("a", 750), make_app("b", 900)
+    disposed = []
+    for app in (first, second):
+        event.listen(app.state.engine, "engine_disposed", disposed.append)
+    with TestClient(first) as a:
+        with TestClient(second) as b:
+            assert a.get("/api/health/ready").status_code == 200
+            assert b.get("/api/health/ready").status_code == 200
+            assert a.post("/marker/a").json() == {"markers": ["a"], "timeout": 750}
+            assert b.post("/marker/b").json() == {"markers": ["b"], "timeout": 900}
+        assert disposed == [second.state.engine]
+        assert a.post("/marker/c").json() == {"markers": ["a", "c"], "timeout": 750}
+    assert disposed == [second.state.engine, first.state.engine]
 
 
 def test_liveness_endpoints_do_not_depend_on_database(tmp_path: Path) -> None:
@@ -446,6 +484,9 @@ def _readiness_response_for_read_only_database(database_url: str) -> tuple[int, 
     script = """
 import json
 import sys
+from typing import Annotated
+
+from fastapi import Depends
 from fastapi.testclient import TestClient
 from blockwart.config import Settings
 from blockwart.main import create_app

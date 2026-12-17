@@ -1,6 +1,6 @@
 import hashlib
 import shutil
-from collections.abc import Generator, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 from sqlalchemy import create_engine, event, make_url
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from blockwart.config import get_settings
 
@@ -248,10 +248,6 @@ def _is_persistent_sqlite(database: str | None) -> bool:
     return normalized != ":memory:" and not normalized.startswith("file::memory:")
 
 
-engine = build_engine()
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-
-
 @contextmanager
 def transaction(session: Session) -> Iterator[None]:
     """Commit one application use case or roll back all of its changes."""
@@ -294,8 +290,3 @@ def _has_pending_mutations(session: Session) -> bool:
         session.is_modified(instance, include_collections=False)
         for instance in session.dirty
     )
-
-
-def get_session() -> Generator[Session, None, None]:
-    with SessionLocal() as session:
-        yield session
