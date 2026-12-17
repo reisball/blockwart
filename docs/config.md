@@ -2,6 +2,15 @@
 
 Blockwart configuration uses environment variables prefixed with `BLOCKWART_`.
 
+## Application database lifetime
+
+Each `create_app(settings=...)` call binds its own request session factory to
+the supplied database URL and SQLite options. Without explicit settings the
+factory resolves the environment at app creation. Readiness uses the same
+configuration. Requests close their own sessions and application shutdown
+disposes the app's connection pool. CLI commands and migrations retain their
+own explicit engines.
+
 ## Server settings
 
 This is the environment-variable reference for `blockwart.config.Settings`.

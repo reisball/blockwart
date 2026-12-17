@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import sessionmaker
 
 from blockwart import __version__
 from blockwart.api.errors import (
@@ -13,6 +14,7 @@ from blockwart.api.errors import (
 )
 from blockwart.api.routes import admin, agent, auth, catalog, credential_safe, health, v1
 from blockwart.config import Settings, get_settings
+from blockwart.db.session import build_engine
 from blockwart.domain.schema_projection import object_schema_projection
 from blockwart.services.login_protection import LoginProtector
 from blockwart.services.monitoring import run_monitoring_poller
@@ -33,7 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="Blockwart",
         version=__version__,
-        lifespan=_monitoring_lifespan(resolved_settings),
+        lifespan=_app_lifespan(resolved_settings),
         # Security hardening (T-0363): keep the OpenAPI/Swagger surface off the
         # wire. Machine consumers read the schema through app.openapi() and the
         # authenticated /api/v1/mcp-contract endpoint; the UI does not link the
@@ -43,6 +45,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=None,
     )
     app.state.settings = resolved_settings
+    app.state.engine = build_engine(
+        resolved_settings.database_url,
+        sqlite_busy_timeout_ms=resolved_settings.sqlite_busy_timeout_ms,
+        sqlite_wal_enabled=resolved_settings.sqlite_wal_enabled,
+    )
+    app.state.session_factory = sessionmaker(bind=app.state.engine, autoflush=False)
     app.state.login_protector = LoginProtector(
         window_seconds=resolved_settings.auth_login_rate_window_seconds,
         source_attempt_limit=resolved_settings.auth_login_source_attempt_limit,
@@ -83,11 +91,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-def _monitoring_lifespan(
+def _app_lifespan(
     settings: Settings,
 ) -> Callable[[FastAPI], AsyncIterator[None]]:
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stop_event = asyncio.Event()
         tasks: list[asyncio.Task[None]] = []
         if settings.monitoring_poller_enabled:
@@ -97,9 +105,11 @@ def _monitoring_lifespan(
         try:
             yield
         finally:
-            if tasks:
+            try:
                 stop_event.set()
                 await asyncio.gather(*tasks)
+            finally:
+                await asyncio.to_thread(app.state.engine.dispose)
 
     return lifespan
 
