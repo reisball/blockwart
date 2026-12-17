@@ -324,3 +324,24 @@ random databases. Without that variable its six tests explicitly skip; a SQLite
 pass does not prove the PostgreSQL lock behavior. The real optional-backend smoke
 also checks operator recovery-share persistence and the runtime-only credential
 directory, without printing initialization material.
+
+## Read performance regression tests
+
+Run `pytest -q -ra tests/test_read_cost.py tests/test_read_projection_budget.py`
+with the disposable PostgreSQL server described above. These tests are part
+of normal pytest discovery. Keep response byte budgets separate from read costs.
+
+- Compare 10 and 300 tasks. The project lookup, current records and ordered
+  events need three SELECTs per page or standalone hierarchy. The fixture
+  has no external references. The larger tree spans multiple UI pages.
+- Add 5,000 unrelated hosts and 2,500 relationships to a fixed neighborhood.
+  A one-ID summary page including its total needs at most four SELECTs
+  (count, IDs, placement edges, objects). A mixed known-ID batch needs at
+  most three (edges, objects, comments). Count ORM loads too, so one unbounded
+  SELECT cannot pass just because it executes once.
+
+Use `measure_reads` from `tests/read_cost.py` inside a fresh session per call.
+Construct fixtures and the synthetic policy before measuring. Authentication,
+global permission materialization and template rendering are separate costs.
+The resolver still computes the policy fingerprint for a page. Report elapsed
+time only as a local diagnostic. Never use wall-clock timing as a CI threshold.
