@@ -34,6 +34,7 @@ from blockwart.services.commands import (
     CommandValidationFailed,
 )
 from blockwart.services.pagination import paginate_items
+from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import (
     _record,
     _visible_ref,
@@ -256,20 +257,25 @@ def _requirement_at_revision(session, row, revision):
     raise CommandValidationFailed("Requirement revision not found")
 
 
-def get_record(session, access, *, object_id, record_id):
+def get_record(session, access, *, object_id, record_id, snapshot=None):
     project = read_project(session, access, object_id)
-    return record_out(session, access, _record(session, project, record_id))
+    return record_out(session, access, _record(session, project, record_id, snapshot), snapshot)
 
 
-def record_events(session, access, *, object_id, record_id, kind=None, limit=50, cursor=None):
+def record_events(
+    session, access, *, object_id, record_id, kind=None, limit=50, cursor=None, snapshot=None
+):
     project = read_project(session, access, object_id)
-    record = _record(session, project, record_id)
-    rows = session.scalars(
-        select(ProjectRecordEvent).where(
-            ProjectRecordEvent.project_instance_id == project.instance_id,
-            ProjectRecordEvent.record_id == record.id,
-        )
-    ).all()
+    record = _record(session, project, record_id, snapshot)
+    if snapshot is not None:
+        rows = snapshot.by_record[record.id]
+    else:
+        rows = session.scalars(
+            select(ProjectRecordEvent).where(
+                ProjectRecordEvent.project_instance_id == project.instance_id,
+                ProjectRecordEvent.record_id == record.id,
+            )
+        ).all()
     items = [
         ProjectEventOut(
             id=r.id,
@@ -609,43 +615,32 @@ def _optional_string(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def project_overview(session, access, *, object_id):
+def project_overview(session, access, *, object_id, snapshot=None):
     project = read_project(session, access, object_id)
-    rows = _rows(session, project)
-    graph = {r.id: json.loads(r.data_json) for r in rows}
-    events = _all_events(session, project)
-    by_id = {row.id: row for row in rows}
+    snapshot = snapshot or ProjectSnapshot(session, project.instance_id)
+    snapshot.check(project.instance_id)
+    rows, graph, events, by_id = snapshot.rows, snapshot.graph, snapshot.events, snapshot.by_id
     requirements = []
     for row in rows:
         data = graph[row.id]
         if data.get("item_type") != "requirement" or data.get("archived", False):
             continue
-        implementations = [
-            key
-            for key, value in graph.items()
-            if value.get("item_type") == "task"
-            and any(
-                e["relation"] == "implements" and e["target_id"] == row.id
-                for e in value.get("relations", [])
-            )
-        ]
-        evidence = [
-            key
-            for key, value in graph.items()
-            if (value.get("evidence") or {}).get("requirement_id") == row.id
-        ]
-        assessment = _last_assessment(events, row.id, row.requirement_revision)
+        implementations = snapshot.implementations[row.id]
+        evidence = [r.id for r in snapshot.evidence[row.id]]
+        record = record_out(session, access, row, snapshot)
+        fulfillment = record.context["fulfillment"]
+        assessment = _last_assessment(snapshot.by_record[row.id], row.id, row.requirement_revision)
         if assessment and not _review_current(assessment, row, rows, events):
             assessment = {**assessment, "stale": True}
         requirements.append(
             {
-                "record": record_out(session, access, row).model_dump(mode="json"),
+                "record": record.model_dump(mode="json"),
                 "implementations": implementations,
                 "evidence": evidence,
                 "assessment": assessment,
-                "fulfillment": _fulfillment(row, rows, events),
+                "fulfillment": fulfillment,
                 "without_implementation": not implementations,
-                "without_verification": not _fulfillment(row, rows, events)["evidence_ids"],
+                "without_verification": not fulfillment["evidence_ids"],
                 "mandatory": data.get("mandatory", True),
                 "blocked_by": sorted(
                     {
@@ -974,7 +969,7 @@ def _external_for(row, rows, events, *, now=None):
 
     data = json.loads(row.data_json)
     external = external_state([e for e in events if e.record_id == row.id], data, now=now)
-    by_id = {r.id: r for r in rows}
+    by_id = rows if isinstance(rows, dict) else {r.id: r for r in rows}
     leading = data.get("leading_reference")
     for observation in (external.get("last_attempt") or {}).get("observations", []):
         if data.get("status_authority") == "github" and observation["reference"] != leading:
@@ -996,19 +991,14 @@ def _work_status(row, rows, events):
     return effective_record_status(row, rows, events)
 
 
-def record_context(session, row):
+def record_context(session, row, snapshot=None):
     """Derived context contains only same-project records, never secret metadata."""
-    rows = session.scalars(
-        select(ProjectRecord).where(ProjectRecord.project_instance_id == row.project_instance_id)
-    ).all()
-    by_id = {r.id: r for r in rows}
-    data = json.loads(row.data_json)
-    events = session.scalars(
-        select(ProjectRecordEvent)
-        .where(ProjectRecordEvent.project_instance_id == row.project_instance_id)
-        .order_by(ProjectRecordEvent.created_at, ProjectRecordEvent.id)
-    ).all()
-    assessment = _last_assessment(events, row.id, row.requirement_revision)
+    snapshot = snapshot or ProjectSnapshot(session, row.project_instance_id)
+    snapshot.check(row.project_instance_id)
+    rows, events, by_id = snapshot.rows, snapshot.events, snapshot.by_id
+    data = snapshot.graph[row.id]
+    own_events = snapshot.by_record[row.id]
+    assessment = _last_assessment(own_events, row.id, row.requirement_revision)
     if assessment:
         assessment = {**assessment, "stale": not _review_current(assessment, row, rows, events)}
     blockers = []
@@ -1017,10 +1007,12 @@ def record_context(session, row):
         target = by_id.get(edge["target_id"])
         if target is None:
             continue
-        target_data = json.loads(target.data_json)
+        target_data = snapshot.graph[target.id]
         if (
             edge["relation"] in {"depends_on", "blocked_by"}
-            and _work_status(target, rows, events) != "done"
+            and effective_record_status(
+                target, by_id, snapshot.by_record[target.id], now=snapshot.now
+            ) != "done"
         ):
             blockers.append(
                 {
@@ -1032,20 +1024,13 @@ def record_context(session, row):
             )
         if edge.get("target_version") and target.version != edge["target_version"]:
             stale_links.append(edge["target_id"])
-    external = _external_for(row, rows, events)
+    external = _external_for(row, by_id, own_events, now=snapshot.now)
     return {
         "assessment": assessment,
-        "fulfillment": _fulfillment(row, rows, events)
+        "fulfillment": _fulfillment(row, snapshot.evidence[row.id], own_events)
         if data.get("item_type") == "requirement"
         else None,
-        "successors": [
-            r.id
-            for r in rows
-            if any(
-                e["relation"] == "supersedes" and e["target_id"] == row.id
-                for e in json.loads(r.data_json).get("relations", [])
-            )
-        ],
+        "successors": snapshot.successors[row.id],
         "blockers": blockers,
         "stale_relations": stale_links,
         "external": external,
