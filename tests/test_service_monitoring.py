@@ -1556,8 +1556,15 @@ def test_agent_projection_uses_effective_health_without_leaking_to_stubs(
     assert malformed_readable.monitoring.interval_seconds is None
     assert malformed_stub is not None and malformed_stub.visibility == "stub"
     assert "monitoring" not in malformed_stub.model_dump()
-    assert observation_scopes
-    assert set(observation_scopes) == {("malformed-readable", "readable")}
+    # Each context requests observations only for its own readable service.
+    # Stubs and concealed IDs pass an empty scope, never an unrestricted one.
+    assert observation_scopes == [
+        ("readable",),
+        (),
+        (),
+        ("malformed-readable",),
+        (),
+    ]
 
 
 def test_monitoring_settings_keep_probe_and_lease_bounds_consistent() -> None:
