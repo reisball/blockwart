@@ -84,6 +84,8 @@ PY
 }
 
 docker image inspect "$IMAGE" >/dev/null
+docker run --pull=never --rm -i --network none --entrypoint python "$IMAGE" - \
+  < "$(dirname "$0")/container_trust.py"
 docker volume create "$EMPTY_VOLUME" >/dev/null
 docker run -d \
   --name "$EMPTY_CONTAINER" \
