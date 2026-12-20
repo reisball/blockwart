@@ -175,6 +175,16 @@
                   </select>
                 </label>
               {% endif %}
+              {% if object.environment %}
+                <label>{{ schema_fields_by_key.environment.label }}
+                  <select name="environment">
+                    {% for value in environment_values %}
+                      <option value="{{ value }}"{% if value == object.environment %} selected{% endif %}>{{ t("environment." ~ value) }}</option>
+                    {% endfor %}
+                  </select>
+                  <small>{{ t("field.environment.help") }}</small>
+                </label>
+              {% endif %}
               <label>{{ t("asset.summary") }}
                 <textarea class="summary-input" name="summary" placeholder="{{ t('field.summary.placeholder') }}">{{ object.summary or "" }}</textarea>
               </label>
@@ -217,6 +227,12 @@
                   <span>{{ t("asset.status") }}</span>
                   <strong>{{ t("status." ~ object.status) }}</strong>
                 </div>
+                {% if object.environment and schema_fields_by_key.environment.visible_in_detail %}
+                  <div class="overview-label">
+                    <span>{{ schema_fields_by_key.environment.label }}</span>
+                    <strong>{{ t("environment." ~ object.environment) }}</strong>
+                  </div>
+                {% endif %}
                 {% if ui_schema.supports_platform %}
                   <div class="overview-label">
                     <span>{{ t("asset.platform") }}</span>

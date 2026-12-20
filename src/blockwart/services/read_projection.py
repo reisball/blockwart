@@ -148,7 +148,7 @@ def _project_object(
     }
     if summary.parent is not None:
         projected["parent_ref"] = summary.parent.ref
-    for name in ("lifecycle", "health", "placement_state"):
+    for name in ("lifecycle", "health", "environment", "placement_state"):
         _copy_present(projected, summary, name)
 
     if projection.includes("knowledge"):

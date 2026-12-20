@@ -22,7 +22,10 @@ A projected read and the full read of the same request agree on all of:
   indistinguishable under every profile and every field mask.
 
 Because of that, `identity` and `state` are not selectable sections. They carry
-exactly those invariants and are always serialized.
+exactly those invariants and are always serialized. For readable hosts, systems
+and services, state includes the object's own [operating environment](domain-model.md#operating-environment)
+as `environment`, including `unclassified` when unset. Discover-only stubs
+never include it.
 
 The contract version is published as `READ_PROJECTION_VERSION` and echoed in
 every projected response. It is currently `1`.
@@ -38,9 +41,7 @@ every projected response. It is currently `1`.
 | `full` | the complete historical contract, including the comment preview | unchanged existing behavior |
 
 `full` is the default. Sending no projection argument, or sending
-`projection=full` with no field mask, returns exactly the response the surface
-returned before this contract existed — same keys, same bytes. No existing
-client is affected.
+`projection=full` with no field mask, returns the same complete response.
 
 ## The field mask
 

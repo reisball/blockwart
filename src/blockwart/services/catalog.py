@@ -11,6 +11,7 @@ from blockwart.domain.asset_state import (
     AssetHealth,
     AssetLifecycle,
     AssetState,
+    operating_environment,
     resolve_asset_state,
     state_from_record,
 )
@@ -92,6 +93,7 @@ def _to_schema(
         health=asset_state.health if asset_state is not None else None,
         summary=row.summary,
         data=data,
+        environment=operating_environment(row.kind, data),
         provenance=provenance_for_read(provenance),
         revision=row.revision,
         created_at=format_rfc3339_utc(row.created_at),
