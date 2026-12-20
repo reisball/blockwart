@@ -50,7 +50,7 @@
             <tbody>
               {% for item in items %}
                 <tr class="attention-row">
-                  <td><time>{{ item.occurred_at }}</time></td>
+                  <td data-sort-value="{{ item.occurred_at }}"><time>{{ item.occurred_at }}</time></td>
                   <td><span class="badge">{{ t("activity.type." ~ item.event_type) }}</span></td>
                   <td><a href="{{ item.detail_path }}"><strong>{{ item.object.label or item.object.object_id }}</strong></a><br /><code>{{ item.object.ref }}</code></td>
                   <td>{{ item.summary }}</td>

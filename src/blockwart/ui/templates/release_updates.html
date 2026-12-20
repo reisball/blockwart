@@ -52,8 +52,8 @@
               <td><code>{{ release.latest_version or t("asset.no_value") }}</code></td>
               <td><span class="badge release-status-{{ release.status }}">{{ t("release_monitoring.status." ~ release.status) }}</span><div class="bw-cell-sub">{{ t("release_monitoring.freshness") }}: {{ t("release_monitoring.freshness." ~ release.freshness) }}</div>{% if release.error_code %}<div class="bw-cell-sub"><code>{{ t("release_monitoring.error." ~ release.error_code) }}</code></div>{% endif %}</td>
               <td>{% if release.release_url %}<a href="{{ release.release_url }}" rel="noreferrer noopener">{{ release.latest_tag }}</a>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
-              <td>{% if release.last_success_at %}<time>{{ release.last_success_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
-              <td>{% if release.next_due_at %}<time>{{ release.next_due_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
+              <td data-sort-value="{{ release.last_success_at or '' }}">{% if release.last_success_at %}<time>{{ release.last_success_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
+              <td data-sort-value="{{ release.next_due_at or '' }}">{% if release.next_due_at %}<time>{{ release.next_due_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
             </tr>{% endfor %}</tbody>
           </table></div>
         {% else %}<p class="meta">{{ t("release_updates.empty") }}</p>{% endif %}

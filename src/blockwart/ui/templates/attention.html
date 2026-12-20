@@ -114,7 +114,7 @@
                     {% endif %}
                   </td>
                   <td><span class="badge attention-state-{{ item.signal_state }}">{{ t("attention.signal_state." ~ item.signal_state) }}</span></td>
-                  <td>{% if item.detail_code %}<code>{{ item.detail_code }}</code><br />{% endif %}{% if item.observed_at %}<time>{{ item.observed_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
+                  <td data-sort-value="{{ item.observed_at or '' }}">{% if item.detail_code %}<code>{{ item.detail_code }}</code><br />{% endif %}{% if item.observed_at %}<time>{{ item.observed_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
                 </tr>
               {% endfor %}
             </tbody>

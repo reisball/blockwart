@@ -848,6 +848,8 @@ html[data-inspector-open="true"] .bw-has-shell .catalog-shell .asset-inspector {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  /* The pills wrap here; a scroll container would clip the column menu. */
+  overflow: visible;
   padding: 12px 14px;
   margin-bottom: 16px;
   border-radius: var(--bw-radius);
@@ -1940,6 +1942,22 @@ body.bw-auth-page .page {
   gap: 2px;
   max-height: 260px;
   overflow-y: auto;
+}
+
+@media (max-width: 820px) {
+  .bw-col-picker-menu {
+    left: 0;
+    right: auto;
+  }
+
+  .bw-col-picker-list {
+    max-height: min(260px, 24vh);
+  }
+
+  .bw-query-tools .tree-controls {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
 }
 
 .bw-col-picker-list label {

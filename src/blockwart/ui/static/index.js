@@ -120,6 +120,9 @@
   const catalogRows = Array.from(document.querySelectorAll("[data-catalog-table] tbody tr"));
   const healthChips = Array.from(document.querySelectorAll("[data-health-filter]"));
   const healthReset = document.querySelector("[data-health-filter-reset]");
+  const resultLabels = Array.from(document.querySelectorAll("[data-catalog-results]"), (node) => ({
+    node, original: node.textContent,
+  }));
   let activeHealth = "";
   const treeNodes = new Map(
     Array.from(document.querySelectorAll("[data-tree-node]")).map((node) => [
@@ -167,8 +170,13 @@
 
   function applyTreeState() {
     // A health filter shows flat matches without mutating the saved expansion map.
+    let matches = 0;
     for (const row of catalogRows) {
       row.hidden = activeHealth ? row.dataset.health !== activeHealth : !treeRowIsVisible(row);
+      if (!row.hidden) matches += 1;
+    }
+    for (const {node, original} of resultLabels) {
+      node.textContent = activeHealth ? copy.results.replace("{count}", matches) : original;
     }
     for (const chip of healthChips) {
       chip.setAttribute("aria-pressed", String(chip.dataset.healthFilter === activeHealth));

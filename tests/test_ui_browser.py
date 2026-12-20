@@ -5,12 +5,15 @@ import os
 import re
 import shutil
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 from test_ui_shell_redesign import shell_client  # noqa: F401
 
 from blockwart.db.session import transaction
+from blockwart.models import AuditEvent
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import create_relationship, upsert_object
 
@@ -68,6 +71,11 @@ def test_catalog_and_detail_in_chrome(
                     to_ref=f"service:{name}",
                 )
 
+        # German day numbers above 12 cannot be parsed as US months by Chrome.
+        events = session.scalars(select(AuditEvent).order_by(AuditEvent.id))
+        for day, event in enumerate(events, start=16):
+            event.created_at = datetime(2026, 3, day, 12, tzinfo=UTC)
+
     detail = shell_client.get("/objects/billing-api?lang=en")
     detail.raise_for_status()
     error = shell_client.post(
@@ -84,7 +92,9 @@ def test_catalog_and_detail_in_chrome(
     assert error.status_code == 422
     catalog = shell_client.get("/?lang=en")
     catalog.raise_for_status()
-    pages = [catalog, detail, error]
+    activity = shell_client.get("/activity?lang=de").raise_for_status()
+    german_catalog = shell_client.get("/?lang=de").raise_for_status()
+    pages = [catalog, detail, error, activity, german_catalog]
     assets = {
         path for page in pages for path in re.findall(r'(?:href|src)="(/static/[^"]+)"', page.text)
     }

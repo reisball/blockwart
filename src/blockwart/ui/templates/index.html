@@ -307,7 +307,7 @@
     </script>
     <link rel="stylesheet" href="/static/app.css?v=062" />
     <link rel="stylesheet" href="/static/explorer.css?v=011" />
-    <link rel="stylesheet" href="/static/shell.css?v=008" />
+    <link rel="stylesheet" href="/static/shell.css?v=009" />
     <script>
       window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
       window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|tojson }};
@@ -317,6 +317,7 @@
         {% endfor %}
       };
       window.BLOCKWART_UI_COPY = {
+        results: {{ t("catalog.results", count="{count}")|tojson }},
         selectAsset: {{ t("catalog.select_asset")|tojson }},
         noValue: {{ t("asset.no_value")|tojson }},
         details: {{ t("asset.details")|tojson }},
@@ -368,7 +369,7 @@
     <script src="/static/theme.js?v=054" defer></script>
     <script src="/static/shell.js?v=008" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
-    <script src="/static/index.js?v=065" defer></script>
+    <script src="/static/index.js?v=066" defer></script>
     <script src="/static/detail.js?v=004" defer></script>
   </head>
   <body class="explorer-body explorer-{{ view }} bw-has-shell">
@@ -611,7 +612,7 @@
             <div>
               <p class="eyebrow">{{ t("catalog.eyebrow") }}</p>
               <h1>{{ t("catalog.title") }}</h1>
-              <span>{% if is_filtered %}{{ t("catalog.results", count=objects|length) }}{% else %}{{ t("catalog.subtitle", count=total_objects) }}{% endif %}</span>
+              <span data-catalog-results>{% if is_filtered %}{{ t("catalog.results", count=objects|length) }}{% else %}{{ t("catalog.subtitle", count=total_objects) }}{% endif %}</span>
             </div>
             <div class="bw-health-strip" role="group" aria-label="{{ t('asset.health') }}">
               {% for h_key in ("healthy", "degraded", "down") %}
@@ -779,7 +780,7 @@
               </tbody>
             </table>
           </div>
-          <footer class="table-footer">{{ t("catalog.results", count=objects|length) }}</footer>
+          <footer class="table-footer" data-catalog-results aria-live="polite">{{ t("catalog.results", count=objects|length) }}</footer>
           {% endif %}
         </section>
 

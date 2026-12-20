@@ -88,6 +88,49 @@ check("health reset restores the collapsed tree", 1440, async (page) => {
   assert.ok(await row.isVisible());
 });
 
+check("health matches update the heading and footer until reset", 1440, async (page) => {
+  const heading = page.locator(".content-heading h1 + span");
+  const footer = page.locator(".table-footer");
+  const original = await heading.innerText();
+  assert.equal(await footer.innerText(), "3 matching assets");
+  for (const [health, count] of [["healthy", 2], ["degraded", 0]]) {
+    await page.locator(`[data-health-filter="${health}"]`).click();
+    assert.equal(await footer.innerText(), `${count} matching assets`);
+    assert.equal(await heading.innerText(), `${count} matching assets`);
+  }
+  await page.locator("[data-health-filter-reset]").click();
+  assert.equal(await footer.innerText(), "3 matching assets");
+  assert.equal(await heading.innerText(), original);
+});
+
+check("mobile column picker is not clipped by the toolbar", 390, async (page) => {
+  await page.locator("[data-col-picker-toggle]").click();
+  const box = await page.locator("[data-col-picker-menu]").boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
+  const reset = page.locator("[data-col-picker-reset]");
+  assert.ok(await reset.evaluate((button) => {
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }));
+  const checkbox = page.locator('[data-col-toggle="labels"]');
+  await checkbox.check();
+  await reset.click();
+  assert.equal(await checkbox.isChecked(), false);
+}, "/?lang=de");
+
+check("German activity dates sort chronologically in both directions", 1440, async (page) => {
+  assert.equal(await page.locator("html").getAttribute("lang"), "de");
+  const dates = page.locator("tbody time");
+  const timestamps = () => dates.evaluateAll((nodes) => nodes.map((node) => Date.parse(node.title)));
+  const newestFirst = await timestamps();
+  assert.ok(newestFirst.length > 1 && newestFirst.every(Number.isFinite));
+  const sort = page.locator('th[data-sort-type="date"] button');
+  await sort.click();
+  assert.deepEqual(await timestamps(), [...newestFirst].sort((a, b) => a - b));
+  await sort.click();
+  assert.deepEqual(await timestamps(), newestFirst);
+}, "/activity?lang=de");
+
 check("column picker persists across reload and resets to defaults", 1440, async (page) => {
   const toggle = page.locator("[data-col-picker-toggle]");
   const checkbox = page.locator('[data-col-toggle="labels"]');
