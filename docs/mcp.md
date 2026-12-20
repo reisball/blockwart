@@ -15,6 +15,66 @@ This page is the detailed reference: [configuration](#configuration),
 [tool selection](#agent-intent-guide), and
 [wrapper/API compatibility](#wrapperapi-contract-evidence-and-controlled-refresh).
 
+## Streamable HTTP
+
+For a compatible remote client, use **`https://blockwart.example.org/mcp`**.
+Neither the site root nor the REST base URL (`/api/v1`) speaks MCP. This
+transport is optional; the local stdio wrapper still works independently.
+
+1. To enable the route on the existing application listener, configure
+   `BLOCKWART_MCP_HTTP_HOST=blockwart.example.org` (the exact Host header,
+   including a non-default port if used, not a URL). Empty or unset disables it.
+2. Terminate HTTPS at a trusted reverse proxy. Forward POST to **/mcp**
+   without redirects. Restrict backend access to that proxy, validate the
+   public host and preserve Host, Authorization, Accept, Content-Type, Origin
+   and MCP headers. Do not remove Origin: this non-browser endpoint rejects
+   browser origins. Replace untrusted forwarding headers and configure
+   `BLOCKWART_AUTH_TRUSTED_PROXY_CIDRS` only for actual trusted peers.
+   Disable caching and request/response body and authorization logging.
+   Limit body size to 1 MiB and set connection, upload and upstream timeouts.
+   The application also caps request bodies at 1 MiB and admits at most 16
+   concurrent MCP POSTs per worker (503 when busy).
+3. Issue a **dedicated** service-account token with audience `mcp`. Use a
+   separate account with only `catalog_viewer` for read-only access to current
+   and future objects, Projects and their workspace content. This role alone
+   cannot write, create Projects or read protected credential values. Audience
+   is not a grant. Additional grants still apply. Send the bearer on **every**
+   POST; never put it in a URL. No cookies or local wrapper are needed.
+   Revocation, expiry and permission changes take effect on subsequent requests,
+   not retroactively on completed or already authorized operations.
+
+The official Python SDK (1.30.0) negotiates `2024-11-05`, `2025-03-26`,
+`2025-06-18` and `2025-11-25` (default). Use a Streamable HTTP client
+(2025-03-26 or later), not a legacy SSE client. Send JSON-RPC with
+`Content-Type: application/json`, `Accept: application/json, text/event-stream`
+and the negotiated `MCP-Protocol-Version` after initialization. Responses
+use JSON; accepted notifications have no result. There is no long-lived
+GET stream or DELETE endpoint (405), no issued session ID, and any supplied
+`Mcp-Session-Id` is refused (404). Tools, schemas and errors are shared with
+stdio; calls run through the same authenticated v1 routes in-process.
+
+### Codex CLI example
+
+Make the token available to the client as `BLOCKWART_MCP_TOKEN` through a
+secret manager, then register only its variable name:
+
+```bash
+codex mcp add blockwart --url https://blockwart.example.org/mcp --bearer-token-env-var BLOCKWART_MCP_TOKEN
+codex mcp get blockwart
+```
+
+Start a new client session with that environment and check the tool inventory.
+For a first read use `blockwart.get_object_context` with an accessible object ID,
+then `blockwart.list_project_records` with a Project ID and `kind: "page"`.
+
+**Smoke evidence (2026-12-20):** Codex CLI 0.170.0 in a disposable profile
+registered the URL and bearer variable above and its app-server discovered
+49 tools. The [automated HTTP client smoke](../tests/test_mcp_http.py)
+initialized, listed tools, read a host and read a Project page through a real
+Uvicorn socket using a viewer token. Both used ephemeral loopback HTTP and
+fixture data, not a public HTTPS deployment. Run `pytest -q tests/test_mcp_http.py`
+to repeat the SDK and isolation checks.
+
 ## Wrapper/API contract evidence and controlled refresh
 
 The registered `TOOLS` source produces one canonical manifest. It contains
@@ -654,7 +714,7 @@ Start Blockwart separately, then run:
 BLOCKWART_API_BASE_URL=http://127.0.0.1:8000 blockwart-mcp
 ```
 
-The server speaks MCP over stdio. Each compact JSON-RPC message occupies exactly one UTF-8 line;
+The local wrapper speaks MCP over stdio. Each compact JSON-RPC message occupies exactly one UTF-8 line;
 `Content-Length` headers are not used. Standard output is reserved for MCP messages. Library and
 application logs go to standard error. During protocol serving, SDK/transport
 log records (including SDK calls to the root logger) are reduced to a fixed
@@ -664,7 +724,7 @@ SDK handlers. Blockwart's own tool errors retain their value-free operation and
 correlation diagnostics.
 
 Protocol versions are negotiated during `initialize`. The minimum supported SDK version
-(`mcp` 1.28.1) supports `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2025-11-25`; its current
+(`mcp` 1.30.0) supports `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2025-11-25`; its current
 client and server default is `2025-11-25`. The server also handles the standard initialized
 notification and ping request through the SDK protocol implementation.
 

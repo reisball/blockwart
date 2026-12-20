@@ -2427,14 +2427,7 @@ def _api_root(base_url: str | None) -> str:
     return root.rstrip("/")
 
 
-def fetch_json(
-    path: str,
-    params: JSON,
-    *,
-    base_url: str | None = None,
-    correlation_id: str | None = None,
-) -> JSON:
-    root = _api_root(base_url)
+def encode_query(params: JSON) -> str:
     # Publish list arguments as repeated query parameters. An empty field mask
     # is intentionally encoded as the present ``fields=`` marker rather than
     # disappearing under ``doseq``: it means the explicit core-only mask and
@@ -2449,7 +2442,18 @@ def fetch_json(
                 query_pairs.append((key, ""))
         else:
             query_pairs.append((key, value))
-    query = urlencode(query_pairs)
+    return urlencode(query_pairs)
+
+
+def fetch_json(
+    path: str,
+    params: JSON,
+    *,
+    base_url: str | None = None,
+    correlation_id: str | None = None,
+) -> JSON:
+    root = _api_root(base_url)
+    query = encode_query(params)
     url = f"{root}{path}"
     if query:
         url = f"{url}?{query}"
@@ -2633,12 +2637,25 @@ async def list_tools() -> list[types.Tool]:
 # call_tool validates the exact published schemas before any upstream request.
 @server.call_tool(validate_input=False)
 async def handle_call_tool(name: str, arguments: JSON) -> types.CallToolResult:
-    correlation_id = _safe_correlation_id(None)
+    return await execute_tool(name, arguments)
+
+
+async def execute_tool(
+    name: str,
+    arguments: JSON,
+    *,
+    fetcher: Fetcher | None = None,
+    requester: Requester | None = None,
+    correlation_id: str | None = None,
+) -> types.CallToolResult:
+    correlation_id = _safe_correlation_id(correlation_id)
     try:
         result = await asyncio.to_thread(
             call_tool,
             name,
             arguments,
+            fetcher=fetcher,
+            requester=requester,
             correlation_id=correlation_id,
         )
         return types.CallToolResult.model_validate(result)
@@ -2793,8 +2810,11 @@ def main() -> None:
 
 
 def _translate_http_error(exc: HTTPError) -> UpstreamError:
+    return translate_api_error(exc.read(65537))
+
+
+def translate_api_error(body: bytes) -> UpstreamError:
     try:
-        body = exc.read(65537)
         payload = None if len(body) > 65536 else json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         payload = None

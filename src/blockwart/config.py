@@ -8,6 +8,12 @@ RELEASE_MONITORING_MAX_RESPONSE_BYTES = 512 * 1024
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="BLOCKWART_", env_file=".env", extra="ignore")
 
+    mcp_http_host: str = Field(
+        default="",
+        pattern=r"^(?:[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)?$",
+        max_length=259,
+        description="Exact Host header for Streamable HTTP at /mcp. Empty disables it.",
+    )
     safe_url: str = ""
     safe_auth_file: str = ""
 

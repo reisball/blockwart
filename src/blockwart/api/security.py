@@ -41,7 +41,8 @@ def require_api_read_access(
     request_id = getattr(request.state, "correlation_id", None)
     channel = (
         "mcp"
-        if request.headers.get("X-Blockwart-Channel", "").casefold() == "mcp"
+        if request.scope["path"] == "/mcp"
+        or request.headers.get("X-Blockwart-Channel", "").casefold() == "mcp"
         else "api"
     )
     token = service_token_from_authorization(authorization)
@@ -91,7 +92,8 @@ def require_api_read_access(
                 access = read_access_for_principal(
                     session,
                     principal,
-                    materialize_global_permissions=request.url.path != "/api/v1/activity",
+                    materialize_global_permissions=request.scope["path"]
+                    not in {"/api/v1/activity", "/mcp"},
                 )
     if principal is None:
         raise HTTPException(
