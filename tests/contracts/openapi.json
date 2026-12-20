@@ -226,6 +226,22 @@
             "title": "Endpoints",
             "type": "array"
           },
+          "environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unclassified",
+                  "production",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
           "etag": {
             "title": "Etag",
             "type": "string"
@@ -739,6 +755,22 @@
             },
             "title": "Diagnostics",
             "type": "array"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unclassified",
+                  "production",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
           },
           "health": {
             "anyOf": [
@@ -1420,6 +1452,22 @@
               }
             ],
             "title": "Endpoints"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unclassified",
+                  "production",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
           },
           "etag": {
             "anyOf": [
@@ -2837,6 +2885,22 @@
             },
             "title": "Diagnostics",
             "type": "array"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unclassified",
+                  "production",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
           },
           "health": {
             "anyOf": [
@@ -25229,6 +25293,25 @@
               ]
             },
             {
+              "default": "unclassified",
+              "description": "Operating environment of this object only. Not inherited; grants no permissions.",
+              "enum": [
+                "production",
+                "test",
+                "unclassified"
+              ],
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "requirement": "optional",
+              "type": "enum",
+              "violations": [
+                "value_not_allowed"
+              ]
+            },
+            {
               "json_types": [
                 "array"
               ],
@@ -26033,6 +26116,7 @@
         },
         "minimal_example": {
           "data": {
+            "environment": "unclassified",
             "schema_version": 1
           },
           "id": "example-host",
@@ -26104,6 +26188,25 @@
               "type": "object",
               "violations": [
                 "field_not_allowed"
+              ]
+            },
+            {
+              "default": "unclassified",
+              "description": "Operating environment of this object only. Not inherited; grants no permissions.",
+              "enum": [
+                "production",
+                "test",
+                "unclassified"
+              ],
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "requirement": "optional",
+              "type": "enum",
+              "violations": [
+                "value_not_allowed"
               ]
             },
             {
@@ -26911,6 +27014,7 @@
         },
         "minimal_example": {
           "data": {
+            "environment": "unclassified",
             "schema_version": 1
           },
           "id": "example-system",
@@ -26980,6 +27084,19 @@
               "reason": "is obsolete; use depends_on relationships",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "reason": "is only valid for hosts, systems and services",
+              "requirement": "forbidden",
+              "type": "string",
               "violations": [
                 "field_not_allowed"
               ]
@@ -27649,6 +27766,19 @@
               "reason": "is obsolete; use depends_on relationships",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "reason": "is only valid for hosts, systems and services",
+              "requirement": "forbidden",
+              "type": "string",
               "violations": [
                 "field_not_allowed"
               ]
@@ -28454,6 +28584,25 @@
               "type": "object",
               "violations": [
                 "field_not_allowed"
+              ]
+            },
+            {
+              "default": "unclassified",
+              "description": "Operating environment of this object only. Not inherited; grants no permissions.",
+              "enum": [
+                "production",
+                "test",
+                "unclassified"
+              ],
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "requirement": "optional",
+              "type": "enum",
+              "violations": [
+                "value_not_allowed"
               ]
             },
             {
@@ -29690,6 +29839,7 @@
         },
         "minimal_example": {
           "data": {
+            "environment": "unclassified",
             "schema_version": 1
           },
           "id": "example-service",
@@ -30022,6 +30172,19 @@
               "reason": "is obsolete; use depends_on relationships",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "reason": "is only valid for hosts, systems and services",
+              "requirement": "forbidden",
+              "type": "string",
               "violations": [
                 "field_not_allowed"
               ]
@@ -30534,6 +30697,19 @@
               "reason": "is obsolete; use depends_on relationships",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "reason": "is only valid for hosts, systems and services",
+              "requirement": "forbidden",
+              "type": "string",
               "violations": [
                 "field_not_allowed"
               ]
@@ -32009,6 +32185,19 @@
             },
             {
               "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "reason": "is only valid for hosts, systems and services",
+              "requirement": "forbidden",
+              "type": "string",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
                 "array"
               ],
               "normalization": [],
@@ -32652,6 +32841,19 @@
               "reason": "is obsolete; use depends_on relationships",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "environment",
+              "reason": "is only valid for hosts, systems and services",
+              "requirement": "forbidden",
+              "type": "string",
               "violations": [
                 "field_not_allowed"
               ]
@@ -34666,7 +34868,7 @@
       "raw_secret_values_rejected": true
     },
     "source": "blockwart.domain.object_schema",
-    "version": 10,
+    "version": 11,
     "violation_policy": {
       "description": "A rejected write names the canonical public data path, one violation code, and the published rule when a schema postcondition rejected it. Rejected values are never returned.",
       "detail_fields": [

@@ -243,6 +243,13 @@ FIELD_DEFINITIONS: dict[str, UiField] = {
         "data_json.platform",
         visible_in_create=True,
     ),
+    "environment": UiField(
+        "environment",
+        "field.environment.label",
+        "select",
+        "data_json.environment",
+        visible_in_create=True,
+    ),
     "status": UiField(
         "status",
         "field.status.label",
@@ -578,6 +585,7 @@ ROOT_COMMON_FIELD_KEYS: tuple[str, ...] = (
     "device_manufacturer",
     "device_model",
     "platform",
+    "environment",
     "status",
     "summary",
 )
@@ -599,12 +607,14 @@ PLATFORM_CREATE_FIELDS = (
     "primary_name",
     "labels",
     "platform",
+    "environment",
     "status",
     "relationship",
     "relation_type",
     "summary",
 )
 
+CLASSIFIED_CREATE_FIELDS = tuple(key for key in PLATFORM_CREATE_FIELDS if key != "platform")
 COMMON_SCHEMA_FIELDS = COMMON_CREATE_FIELDS
 PLATFORM_SCHEMA_FIELDS = PLATFORM_CREATE_FIELDS
 HARDWARE_SCHEMA_FIELDS = (
@@ -755,8 +765,8 @@ UI_SCHEMAS: dict[str, UiTypeSchema] = {
         primary_name_label_key="field.primary_name.host.label",
         primary_name_storage="network_hostname",
         supports_platform=False,
-        fields=COMMON_SCHEMA_FIELDS + HARDWARE_SCHEMA_FIELDS + ENDPOINT_SCHEMA_FIELDS,
-        create_fields=COMMON_CREATE_FIELDS,
+        fields=CLASSIFIED_CREATE_FIELDS + HARDWARE_SCHEMA_FIELDS + ENDPOINT_SCHEMA_FIELDS,
+        create_fields=CLASSIFIED_CREATE_FIELDS,
         panels=INSTALLED_SOFTWARE_UI_PANELS,
     ),
     "system": UiTypeSchema(
@@ -791,8 +801,10 @@ UI_SCHEMAS: dict[str, UiTypeSchema] = {
         primary_name_label_key="field.primary_name.service.label",
         primary_name_storage="label",
         supports_platform=False,
-        fields=COMMON_SCHEMA_FIELDS + SERVICE_INFORMATION_SCHEMA_FIELDS + ENDPOINT_SCHEMA_FIELDS,
-        create_fields=COMMON_CREATE_FIELDS,
+        fields=(
+            CLASSIFIED_CREATE_FIELDS + SERVICE_INFORMATION_SCHEMA_FIELDS + ENDPOINT_SCHEMA_FIELDS
+        ),
+        create_fields=CLASSIFIED_CREATE_FIELDS,
         panels=SERVICE_UI_PANELS,
     ),
     "decision": UiTypeSchema(
@@ -1224,6 +1236,7 @@ def _parse_schema_overrides_document(document: str) -> dict[str, Any]:
             for key, settings in fields.items()
         ):
             raise SchemaOverridesError(f"schema override for {kind} has invalid fields")
+        _include_environment_field(schema, field_order, fields)
         try:
             _validate_field_order(schema, field_order)
             _validate_field_settings(schema, fields)
@@ -1292,6 +1305,7 @@ def _upgrade_v1_schema_overrides(raw_kinds: object) -> dict[str, Any]:
                 "required": required,
                 "visible_in_detail": visible,
             }
+        _include_environment_field(schema, field_order, fields)
         try:
             _validate_field_order(schema, field_order)
             _validate_field_settings(schema, fields)
@@ -1304,6 +1318,23 @@ def _upgrade_v1_schema_overrides(raw_kinds: object) -> dict[str, Any]:
             "fields": fields,
         }
     return upgraded
+
+
+def _include_environment_field(
+    schema: UiTypeSchema, field_order: list[str], fields: dict[str, Any]
+) -> None:
+    """Extend pre-environment overrides in memory, retaining the configured order."""
+    if "environment" in schema.fields and "environment" not in fields and (
+        "environment" not in field_order
+    ):
+        field_order.append("environment")
+        field = FIELD_DEFINITIONS["environment"]
+        fields["environment"] = {
+            "labels": {},
+            "placeholders": {},
+            "required": field.required,
+            "visible_in_detail": field.visible_in_detail,
+        }
 
 
 def _validate_field_order(schema: UiTypeSchema, field_order: list[str]) -> None:

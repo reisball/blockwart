@@ -2,7 +2,12 @@ from typing import Any, ClassVar, Literal, get_args
 
 from pydantic import BaseModel, Field, model_validator
 
-from blockwart.domain.asset_state import AssetHealth, AssetLifecycle, is_asset_kind
+from blockwart.domain.asset_state import (
+    AssetHealth,
+    AssetLifecycle,
+    OperatingEnvironment,
+    is_asset_kind,
+)
 from blockwart.domain.auth import Permission
 from blockwart.domain.input_validation import reject_input
 from blockwart.domain.interfaces import normalize_interface_data
@@ -190,6 +195,7 @@ class CatalogObjectOut(CatalogObjectIn):
     visibility: Literal["detail"] = "detail"
     capabilities: list[Permission] = Field(default_factory=list)
     provenance: CatalogProvenanceOut
+    environment: OperatingEnvironment | None = Field(default=None, exclude_if=lambda v: v is None)
     revision: int = Field(ge=1)
     created_at: str | None = None
     updated_at: str | None = None
