@@ -24,6 +24,7 @@ from test_service_credential_references import (
 from blockwart.db.session import transaction
 from blockwart.domain.auth import CatalogRole, GrantScope, Role
 from blockwart.models import CatalogObject, ObjectGrant
+from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
 from blockwart.services.catalog import create_relationship, upsert_object
 from blockwart.services.identity import create_human_principal, issue_browser_session
@@ -119,6 +120,46 @@ def test_distinct_service_reference_paths_and_stubs(browser, link_state):  # noq
     assert 'data-sort-value="owner"' in page.text
     assert 'href="/credentials?create=1"' not in page.text
     assert 'method="post" action="/credentials"' not in client.get("/credentials?create=1").text
+
+
+def test_usage_includes_only_readable_schema_links(browser, link_state):  # noqa: F811
+    direct = {"credential_references": [EXISTING_REFERENCE_REF]}
+    methods = {"access_methods": [{"type": "ssh", "auth_mode": "key", **direct}]}
+    assets = [
+        _asset(SERVICE_ID, "service", {"auth": direct}),
+        _asset(HOST_ID, "host", direct),
+        _asset("billing-vm", "system", methods),
+        _asset("billing-ups", "device", {"device": {"category": "ups"}, **direct}),
+        _asset("billing-router", "network", {"network": {"category": "router"}, **methods}),
+    ]
+    runbook = CatalogObjectIn(
+        id="billing-recovery",
+        kind="runbook",
+        label="Billing recovery",
+        data={"schema_version": 1, "runbook_status": "draft", "approval_required": False, **direct},
+    )
+    items = [*assets, runbook]
+    stub = {"credential_references": [f"credential_reference:{HIDDEN_REFERENCE_ID}"]}
+    with link_state["session_factory"]() as session, transaction(session):
+        for item in items:
+            upsert_object(session, item)
+        upsert_object(session, _asset(HIDDEN_SERVICE_ID, "service", {"auth": direct}))
+        upsert_object(
+            session,
+            _asset("unrelated", "service", {"auth": stub, "service_information": direct}),
+        )
+    client, _, _ = browser(
+        (EXISTING_REFERENCE_ID, Role.VIEWER),
+        (HIDDEN_REFERENCE_ID, Role.DISCOVERER),
+        (OTHER_SERVICE_ID, Role.DISCOVERER),
+        ("unrelated", Role.VIEWER),
+        *((item.id, Role.VIEWER) for item in items),
+    )
+    page = client.get("/credentials?lang=en")
+    assert page.status_code == 200
+    assert re.findall(r'class="bw-target-chip" href="/objects/([^"]+)"', page.text) == [
+        item.id for item in sorted(items, key=lambda item: item.kind)
+    ]
 
 
 @pytest.mark.parametrize("provider", ["safe", "vaultwarden"])

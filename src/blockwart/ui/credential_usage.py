@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from blockwart.domain.asset_state import is_asset_kind
 from blockwart.domain.auth import ObjectVisibility
 from blockwart.services.queries import CatalogBrowseReadModel, RelationshipReadModel
 
@@ -27,18 +28,22 @@ def credential_usage(
 
     for ref, item in readable.items():
         data = item.data if isinstance(item.data, Mapping) else {}
-        if item.kind == "service":
-            methods = data.get("access_methods", [])
-            sources = [data]
-            if isinstance(methods, list):
-                sources.extend(method for method in methods if isinstance(method, Mapping))
-            for source in sources:
-                references = source.get("credential_references")
-                if isinstance(references, list):
-                    for credential in references:
-                        if isinstance(credential, str) and credential in usage:
-                            usage[credential].add(ref)
-        elif ref in usage and isinstance(data.get("used_by"), Mapping):
+        # Only count schema-defined paths, not links embedded in free-form metadata.
+        sources = []
+        if item.kind in {"host", "system", "device", "service", "runbook"}:
+            sources.append(data)
+        if item.kind == "service" and isinstance(auth := data.get("auth"), Mapping):
+            sources.append(auth)
+        if is_asset_kind(item.kind) and isinstance(methods := data.get("access_methods"), list):
+            sources.extend(method for method in methods if isinstance(method, Mapping))
+        for source in sources:
+            references = source.get("credential_references")
+            if isinstance(references, list):
+                for credential in references:
+                    if isinstance(credential, str) and credential in usage:
+                        usage[credential].add(ref)
+
+        if ref in usage and isinstance(data.get("used_by"), Mapping):
             for kind in ("service", "system", "runbook"):
                 targets = data["used_by"].get(f"{kind}s")
                 if isinstance(targets, list):
