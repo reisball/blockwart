@@ -105,6 +105,21 @@ check("health matches update the heading and footer until reset", 1440, async (p
 
 for (const sortFirst of [false, true]) {
   const order = sortFirst ? "before" : "after";
+  check(`Updated sorted ${order} Down interleaves hosts and services`, 1440, async (page) => {
+    const updated = page.locator('th[data-col="updated"] button');
+    const refs = () => page.locator("[data-catalog-table] tbody tr:visible")
+      .evaluateAll((rows) => rows.map((row) => row.dataset.assetRef));
+    const ascending = ["host:reports-host", "service:ledger-api", "host:billing-host"];
+    if (sortFirst) await updated.click();
+    await page.locator('[data-health-filter="down"]').click();
+    if (!sortFirst) await updated.click();
+    assert.deepEqual(await refs(), ascending);
+    await updated.click();
+    assert.deepEqual(await refs(), [...ascending].reverse());
+    await page.locator("[data-health-filter-reset]").click();
+    assert.deepEqual(await refs(), ["host:billing-host", "host:reports-host"]);
+  });
+
   check(`Updated sorted ${order} Healthy orders matches across hosts`, 1440, async (page) => {
     const updated = page.locator('th[data-col="updated"] button');
     const healthy = page.locator('[data-health-filter="healthy"]');

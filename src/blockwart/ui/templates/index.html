@@ -172,9 +172,13 @@
   ><span aria-hidden="true"></span></button>
 {%- endmacro %}
 
+{% macro status_rank(asset) -%}
+  {% set _health_rank = 1 if asset.health == 'down' else (2 if asset.health == 'degraded' else (3 if asset.health == 'maintenance' else (4 if asset.health == 'healthy' else 5))) -%}
+  {% set _update_bonus = 0 if (asset.release_monitoring is defined and asset.release_monitoring and asset.release_monitoring.status == 'update_available') else 1 -%}
+  {{ _health_rank * 10 + _update_bonus }}
+{%- endmacro %}
+
 {% macro asset_row(asset, depth=0, tree_parent="", tree_depth=0, has_children=false) -%}
-  {% set _health_rank = 1 if asset.health == 'down' else (2 if asset.health == 'degraded' else (3 if asset.health == 'maintenance' else (4 if asset.health == 'healthy' else 5))) %}
-  {% set _update_bonus = 0 if (asset.release_monitoring is defined and asset.release_monitoring and asset.release_monitoring.status == 'update_available') else 1 %}
   <tr
     class="asset-row depth-{{ depth }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
     tabindex="0"
@@ -193,7 +197,7 @@
       </span>
     </td>
     <td data-sort-value="{{ t('kind.' ~ asset.kind) }}"><span class="type-tag">{{ t("kind." ~ asset.kind) }}</span></td>
-    <td data-col="status" data-sort-value="{{ _health_rank * 10 + _update_bonus }}">{{ health_badge(asset) }}</td>
+    <td data-col="status" data-sort-value="{{ status_rank(asset) }}">{{ health_badge(asset) }}</td>
     {% if asset.visibility == "stub" %}
       <td colspan="4" data-stub-colspan><span class="muted">{{ t("auth.stub_notice_short") }}</span></td>
     {% else %}
@@ -234,7 +238,23 @@
     data-tree-label="{{ asset.label }}"
     data-tree-depth="0"
   >
-    <td colspan="8">
+    {# The spanning tree header also participates in flat health-filter sorts.
+       Keys mirror the table's data-sort-col indices and asset_row visibility. #}
+    <td colspan="8"
+      data-sort-0="{{ asset.label }}"
+      data-sort-1="{{ t('kind.' ~ asset.kind) }}"
+      data-sort-2="{{ status_rank(asset) }}"
+      {% if asset.visibility != "stub" %}
+        data-sort-3="{{ asset.address or 'zzz' }}"
+        data-sort-4="{{ asset.platform or 'zzz' }}"
+        data-sort-5="{{ asset.endpoint or 'zzz' }}"
+        data-sort-6="{{ asset.updated_at or '' }}"
+        data-sort-7="{{ asset.lifecycle or 'zzz' }}"
+        data-sort-8="{{ (asset.labels or [])|join(', ') }}"
+        data-sort-9="{{ asset.monitoring_provider or 'zzz' }}"
+        data-sort-10="{{ asset.relationship_count or 0 }}"
+      {% endif %}
+    >
       {{ tree_toggle(asset.ref, asset.label) }}
       <span class="node-icon {{ asset.kind }}">{{ node_icon(asset.kind) }}</span>
       <strong>{{ asset.label }}</strong>
@@ -367,7 +387,7 @@
       };
     </script>
     <script src="/static/theme.js?v=054" defer></script>
-    <script src="/static/shell.js?v=008" defer></script>
+    <script src="/static/shell.js?v=009" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
     <script src="/static/index.js?v=066" defer></script>
     <script src="/static/detail.js?v=004" defer></script>

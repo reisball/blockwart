@@ -534,8 +534,11 @@
 
   function cellSortValue(row, colIndex, sortType) {
     const cell = row.children[colIndex];
-    if (!cell) return sortType === "number" || sortType === "rank" ? Number.MAX_SAFE_INTEGER : "";
-    const raw = (cell.dataset.sortValue !== undefined ? cell.dataset.sortValue : cell.textContent || "").trim();
+    const value = row.classList.contains("group-row")
+      ? row.cells[0].getAttribute(`data-sort-${colIndex}`)
+      : cell?.dataset.sortValue ?? cell?.textContent;
+    if (value == null) return sortType === "number" || sortType === "rank" ? Number.MAX_SAFE_INTEGER : "";
+    const raw = value.trim();
     if (sortType === "number" || sortType === "rank") {
       const n = Number(raw);
       return Number.isNaN(n) ? Number.MAX_SAFE_INTEGER : n;

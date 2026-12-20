@@ -74,7 +74,9 @@ def test_catalog_and_detail_in_chrome(
                 )
 
         # The newer healthy service belongs to the first host in tree order.
-        for day, name in enumerate(("reports-api", "billing-api", "ledger-api"), start=1):
+        # Down hosts straddle the down service in reverse tree order.
+        dates = ("reports-api", "billing-api", "reports-host", "ledger-api", "billing-host")
+        for day, name in enumerate(dates, start=1):
             session.get(CatalogObject, name).updated_at = datetime(2026, 3, day, 12, tzinfo=UTC)
 
         # German day numbers above 12 cannot be parsed as US months by Chrome.
