@@ -26,6 +26,7 @@ from blockwart.domain.decisions import (
     DecisionIntegrityError,
 )
 from blockwart.domain.object_schema import (
+    CREDENTIAL_PROVIDERS,
     DEVICE_CATEGORIES,
     INSTALLED_SOFTWARE_KINDS,
     NETWORK_CATEGORIES,
@@ -121,6 +122,7 @@ from blockwart.services.release_monitoring import (
     query_release_overview,
     release_monitoring_settings,
 )
+from blockwart.ui.credential_usage import credential_usage
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.object_detail import (
@@ -1086,8 +1088,21 @@ def credentials_overview(
     session: Annotated[Session, Depends(get_session)],
     q: str = "",
     provider: str = "",
+    create: bool = False,
 ):
     """Fail-closed overview of credential references. Never fetches secret values on GET."""
+    return _credentials_page(request, session, q=q, provider=provider, create=create)
+
+
+def _credentials_page(
+    request: Request,
+    session: Session,
+    *,
+    q: str = "",
+    provider: str = "",
+    create: bool = False,
+    status_code: int = 200,
+):
     access = read_access_from_request(request)
     read_model = query_catalog_browse(session, access)
     all_credentials = [
@@ -1095,8 +1110,8 @@ def credentials_overview(
         for item in read_model.all_objects
         if item.kind == "credential_reference"
     ]
-    visible_refs = {f"{item.kind}:{item.id}" for item in read_model.all_objects}
-    relationships = list_authorized_relationships(session, access)
+    usage = credential_usage(read_model, list_authorized_relationships(session, access))
+    grant_context = ui_write_context(request, access)
     normalized_q = q.strip().lower()
     normalized_provider = provider if provider in ("safe", "external") else ""
 
@@ -1121,7 +1136,11 @@ def credentials_overview(
         if is_stub:
             access_scope = "restricted"
         elif Permission.MANAGE_ACCESS in caps:
-            access_scope = "owner"
+            access_scope = (
+                "owner"
+                if actor_can_manage_owner_grants(grant_context, object_id=item.id)
+                else "access_manager"
+            )
         elif Permission.WRITE_REFERENCE_CONTENT in caps or Permission.WRITE in caps:
             access_scope = "write"
         elif Permission.READ_REFERENCE_CONTENT in caps:
@@ -1130,29 +1149,6 @@ def credentials_overview(
             access_scope = "metadata"
 
         item_ref = f"{item.kind}:{item.id}"
-        used_by: list[dict[str, str]] = []
-        seen_targets: set[str] = set()
-        if not is_stub:
-            for rel in relationships:
-                other_ref = (
-                    rel["to_ref"]
-                    if rel["from_ref"] == item_ref
-                    else (rel["from_ref"] if rel["to_ref"] == item_ref else None)
-                )
-                if not other_ref or other_ref not in visible_refs or other_ref in seen_targets:
-                    continue
-                target_id = object_id_from_ref(other_ref)
-                if not target_id:
-                    continue
-                seen_targets.add(other_ref)
-                used_by.append(
-                    {
-                        "id": target_id,
-                        "ref": other_ref,
-                        "label": read_model.display_names.get(target_id, target_id),
-                        "url": f"/objects/{target_id}",
-                    }
-                )
         rows.append(
             {
                 "id": item.id,
@@ -1162,7 +1158,7 @@ def credentials_overview(
                 "is_stub": is_stub,
                 "provider": "restricted" if is_stub else cred_provider,
                 "access_scope": access_scope,
-                "used_by": used_by,
+                "used_by": usage.get(item_ref, []),
                 "updated_at": "" if is_stub else (item.last_changed or item.updated_at or ""),
                 "can_write": (not is_stub) and (Permission.WRITE in caps),
                 "detail_url": f"/objects/{item.id}",
@@ -1189,9 +1185,15 @@ def credentials_overview(
     return templates.TemplateResponse(
         request,
         "credentials.html",
+        status_code=status_code,
         context={
             "title": i18n["t"]("credentials.overview.title"),
             "credentials": rows,
+            "show_create": create,
+            "create_error": status_code >= 400,
+            "providers": sorted(CREDENTIAL_PROVIDERS),
+            "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
+            "idempotency_key": uuid4().hex,
             "q": q,
             "selected_provider": normalized_provider,
             "kpi": {
@@ -1205,6 +1207,58 @@ def credentials_overview(
             "sidebar_counts": _sidebar_counts_from_browse(read_model),
             **i18n,
         },
+    )
+
+
+@router.post(
+    "/credentials",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def create_credential_reference_root(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    object_id: Annotated[str, Form()],
+    label: Annotated[str, Form()],
+    provider: Annotated[str, Form()],
+    idempotency_key: Annotated[str, Form(max_length=128)],
+):
+    """Create only reference metadata; no locator, value or service binding."""
+    access = read_access_from_request(request)
+    context = ui_write_context(request, access)
+    if not access.principal.may_create_root_kind("credential_reference"):
+        execute_ui_command(
+            session,
+            context,
+            lambda: _raise_command_denial(
+                object_id="<catalog-root>", permission=Permission.CREATE_CHILD
+            ),
+        )
+    try:
+        payload = CatalogObjectIn(
+            id=object_id.strip(),
+            kind="credential_reference",
+            label=label.strip() or object_id.strip(),
+            data={"schema_version": 1, "provider": provider, "secret_value_stored": False},
+        )
+        result = execute_ui_command(
+            session,
+            context,
+            lambda: create_catalog_root(
+                session,
+                context,
+                payload=payload,
+                idempotency_key=idempotency_key,
+                idempotency_ttl_seconds=request.app.state.settings.idempotency_ttl_seconds,
+            ),
+        )
+    except (HTTPException, ValueError) as exc:
+        status = exc.status_code if isinstance(exc, HTTPException) else 422
+        if status not in (409, 422):
+            raise
+        return _credentials_page(request, session, create=True, status_code=status)
+    return RedirectResponse(
+        url=_detail_redirect_url(request, result.catalog_object.id), status_code=303
     )
 
 

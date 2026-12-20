@@ -1633,6 +1633,8 @@
   "decisions.overview.scope": "Applies to",
   "decisions.overview.supersession": "Supersedes",
   "decisions.overview.empty": "No decisions match this filter.",
+  "credentials.create.help": "Create a standalone reference. Enter metadata only, never secrets or storage paths.",
+  "credentials.create.error": "Could not create the reference. Check the name, provider and unique object ID.",
   "credentials.overview.title": "Credentials & OpenBao Safe",
   "credentials.overview.help": "Overview of authorized credential references. Secret values and reference contents are never loaded on this overview.",
   "credentials.overview.create": "New credential ref",

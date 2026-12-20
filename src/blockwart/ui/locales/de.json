@@ -1633,6 +1633,8 @@
   "decisions.overview.scope": "Gilt für",
   "decisions.overview.supersession": "Ersetzt",
   "decisions.overview.empty": "Keine Decisions entsprechen diesem Filter.",
+  "credentials.create.help": "Erstellt eine eigenständige Referenz. Nur Metadaten eingeben, keine Geheimnisse oder Speicherpfade.",
+  "credentials.create.error": "Referenz konnte nicht erstellt werden. Bitte Namen, Anbieter und eindeutige Objekt-ID prüfen.",
   "credentials.overview.title": "Credentials & OpenBao Safe",
   "credentials.overview.help": "Übersicht aller autorisierten Credential-Referenzen. Klartext-Secrets und Referenzinhalte werden in dieser Übersicht niemals geladen.",
   "credentials.overview.create": "Neue Credential-Ref.",
