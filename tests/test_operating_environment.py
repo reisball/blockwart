@@ -24,17 +24,21 @@ CLASSIFIED = {"host", "system", "service"}
 @pytest.mark.parametrize("kind", BUILTIN_SCHEMAS)
 def test_environment_contract_and_examples(kind):
     projection = describe_schema_payload(kind)["kinds"][0]
-    field = next(f for f in projection["data"]["fields"] if f["path"] == "environment")
+    field = next(
+        f for f in projection["data"]["fields"] if f["path"] == "blockwart_operating_environment"
+    )
     data = minimal_object_data(kind)
-    assert ("environment" in projection["minimal_example"]["data"]) == (kind in CLASSIFIED)
+    assert ("blockwart_operating_environment" in projection["minimal_example"]["data"]) == (
+        kind in CLASSIFIED
+    )
     if kind in CLASSIFIED:
         assert field["requirement"] == "optional"
         assert field["enum"] == ["production", "test", "unclassified"]
-        assert field["default"] == data["environment"] == "unclassified"
+        assert field["default"] == data["blockwart_operating_environment"] == "unclassified"
         assert "environment" in UI_SCHEMAS[kind].create_fields
         validate_object_data(kind, {})
         for value in field["enum"]:
-            validate_object_data(kind, {"environment": value})
+            validate_object_data(kind, {"blockwart_operating_environment": value})
         invalid = ["TEST", "staging", "", None, True, [], {}]
     else:
         assert field["requirement"] == "forbidden"
@@ -43,8 +47,8 @@ def test_environment_contract_and_examples(kind):
         invalid = ["test", "unclassified"]
     for value in invalid:
         with pytest.raises(ObjectSchemaError) as error:
-            validate_object_data(kind, {**data, "environment": value})
-        assert error.value.path == "data.environment"
+            validate_object_data(kind, {**data, "blockwart_operating_environment": value})
+        assert error.value.path == "data.blockwart_operating_environment"
 
 
 @pytest.mark.parametrize("kind", sorted(CLASSIFIED))
@@ -90,7 +94,7 @@ def test_rest_and_mcp_classify_only_the_target(root_client, root_state):  # noqa
         "id": host["id"],
         "kind": "host",
         "label": host["label"],
-        "data": {**host["data"], "environment": "production"},
+        "data": {**host["data"], "blockwart_operating_environment": "production"},
     }
     changed = root_client.put(
         "/api/v1/objects/existing-object",
@@ -124,7 +128,7 @@ def test_rest_and_mcp_classify_only_the_target(root_client, root_state):  # noqa
     before = context("test-service")
     with root_state["session_factory"]() as session:
         grants = [g.id for g in _grants_for(session, "test-service")]
-    service["data"]["environment"] = "test"
+    service["data"]["blockwart_operating_environment"] = "test"
     result = call_tool(
         "blockwart.update_object",
         {"object_id": "test-service", "if_match": before["etag"], "object": service},
@@ -132,7 +136,7 @@ def test_rest_and_mcp_classify_only_the_target(root_client, root_state):  # noqa
     )
     assert result["isError"] is False
     after = context("test-service")
-    assert after["environment"] == after["data"]["environment"] == "test"
+    assert after["environment"] == after["data"]["blockwart_operating_environment"] == "test"
     assert after["data"]["criticality"] == "critical"
     assert (after["lifecycle"], after["health"]) == ("active", "degraded")
     assert after["capabilities"] == before["capabilities"]
@@ -196,3 +200,42 @@ def test_create_and_edit_environment_in_ui(root_client, root_state):  # noqa: F8
     assert updated.status_code == 303
     assert "<strong>Unclassified</strong>" in root_client.get("/objects/ui-vm?lang=en").text
     assert "<strong>Production</strong>" in root_client.get("/objects/ui-root?lang=en").text
+
+
+@pytest.mark.parametrize(
+    "kind,value", [("network", "lab"), ("device", "prod"), ("host", "staging")]
+)
+def test_legacy_environment_remains_free_form(kind, value):
+    data = {**minimal_object_data(kind), "environment": value}
+    validate_object_data(kind, data)
+
+
+@pytest.mark.parametrize("value", ["staging", "test"])
+def test_legacy_environment_survives_overview_edits(root_client, root_state, value):  # noqa: F811
+    from blockwart.models import CatalogObject
+
+    with root_state["session_factory"]() as session:
+        row = session.get(CatalogObject, "existing-object")
+        row.data_json = json.dumps({"schema_version": 1, "environment": value}, sort_keys=True)
+        session.commit()
+
+    _login(root_client, root_state["owner_session"])
+    headers = _authorization(root_state["owner_token"])
+    path = "/api/v1/objects/existing-object"
+    for old, new in (("unclassified", "unclassified"), ("unclassified", "production")):
+        current = root_client.get(path, headers=headers).json()
+        assert current["environment"] == old
+        response = root_client.post(
+            "/objects/existing-object",
+            data={
+                "csrf_token": root_state["owner_session"].csrf_token,
+                "if_match": current["etag"],
+                "summary": "Overview edit",
+                "environment": new,
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        updated = root_client.get(path, headers=headers).json()
+        assert updated["data"]["environment"] == value
+        assert updated["environment"] == new

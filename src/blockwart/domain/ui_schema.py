@@ -247,7 +247,7 @@ FIELD_DEFINITIONS: dict[str, UiField] = {
         "environment",
         "field.environment.label",
         "select",
-        "data_json.environment",
+        "data_json.blockwart_operating_environment",
         visible_in_create=True,
     ),
     "status": UiField(

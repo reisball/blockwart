@@ -25304,7 +25304,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "requirement": "optional",
               "type": "enum",
               "violations": [
@@ -26116,7 +26116,7 @@
         },
         "minimal_example": {
           "data": {
-            "environment": "unclassified",
+            "blockwart_operating_environment": "unclassified",
             "schema_version": 1
           },
           "id": "example-host",
@@ -26202,7 +26202,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "requirement": "optional",
               "type": "enum",
               "violations": [
@@ -27014,7 +27014,7 @@
         },
         "minimal_example": {
           "data": {
-            "environment": "unclassified",
+            "blockwart_operating_environment": "unclassified",
             "schema_version": 1
           },
           "id": "example-system",
@@ -27093,7 +27093,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "reason": "is only valid for hosts, systems and services",
               "requirement": "forbidden",
               "type": "string",
@@ -27775,7 +27775,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "reason": "is only valid for hosts, systems and services",
               "requirement": "forbidden",
               "type": "string",
@@ -28598,7 +28598,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "requirement": "optional",
               "type": "enum",
               "violations": [
@@ -29839,7 +29839,7 @@
         },
         "minimal_example": {
           "data": {
-            "environment": "unclassified",
+            "blockwart_operating_environment": "unclassified",
             "schema_version": 1
           },
           "id": "example-service",
@@ -30181,7 +30181,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "reason": "is only valid for hosts, systems and services",
               "requirement": "forbidden",
               "type": "string",
@@ -30706,7 +30706,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "reason": "is only valid for hosts, systems and services",
               "requirement": "forbidden",
               "type": "string",
@@ -32188,7 +32188,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "reason": "is only valid for hosts, systems and services",
               "requirement": "forbidden",
               "type": "string",
@@ -32850,7 +32850,7 @@
                 "string"
               ],
               "normalization": [],
-              "path": "environment",
+              "path": "blockwart_operating_environment",
               "reason": "is only valid for hosts, systems and services",
               "requirement": "forbidden",
               "type": "string",

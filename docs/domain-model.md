@@ -66,15 +66,31 @@ changes are named separately in object-update audit summaries.
 
 Set **Operating environment** when creating a host, system (VM or container),
 or service, or edit it under **Overview**. Each object has its own optional
-`data.environment`: `production`, `test`, or `unclassified`. No value is inferred
+`data.blockwart_operating_environment`: `production`, `test`, or `unclassified`. No value is inferred
 from lifecycle, health, service criticality, labels, or placement. Other kinds
 reject this field.
+
+**Upgrade check:** The free-form `data.environment` key remains user data on
+every kind. Even a legacy value of `test` does not classify the object.
+Before upgrading, check for custom use of the newly reserved key in the
+existing catalog. The following read-only query works on SQLite and PostgreSQL
+for the catalog's serialized JSON (inspect any matches for a top-level key):
+
+```sql
+SELECT id FROM catalog_objects
+WHERE data_json LIKE '%"blockwart_operating_environment"%';
+```
+
+If that key is already in use, move the custom data to a different key
+using the previous version before upgrading. Otherwise a matching enum
+would be treated as an explicit classification, or an invalid value would
+fail validation.
 
 On authorized API and MCP object reads, the top-level `environment` shows the
 effective value. A missing field resolves to `unclassified` without rewriting
 the stored document or changing its revision. To update a target, read its
 full context (`GET /api/v1/objects/{object_id}` or
-`blockwart.get_object_context`), change **`data.environment`** in the complete
+`blockwart.get_object_context`), change **`data.blockwart_operating_environment`** in the complete
 write document, and submit it with the current ETag via `PUT` or
 `blockwart.update_object`. Preserve the other fields: these are replacement
 writes, not patches. Use `unclassified` to clear a classification. The generated

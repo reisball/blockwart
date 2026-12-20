@@ -20,6 +20,7 @@ from blockwart.domain.asset_state import (
     ASSET_KINDS,
     ASSET_LIFECYCLES,
     DEFAULT_ENVIRONMENT,
+    ENVIRONMENT_DATA_KEY,
     ENVIRONMENT_KINDS,
     LegacyObjectStatus,
     is_asset_kind,
@@ -264,7 +265,7 @@ def field_projection(field: FieldSpec) -> dict[str, Any]:
             "write_validation": False,
             "violations": [],
         }
-    if field.path == "environment" and field.forbidden_message is None:
+    if field.path == ENVIRONMENT_DATA_KEY and field.forbidden_message is None:
         projected["default"] = DEFAULT_ENVIRONMENT
         projected["description"] = (
             "Operating environment of this object only. Not inherited; grants no permissions."
@@ -344,7 +345,7 @@ def minimal_object_data(kind: str) -> dict[str, Any]:
     """Build a minimal document showing safe defaults for this kind."""
     data: dict[str, Any] = {"schema_version": SCHEMA_DATA_VERSION}
     if kind in ENVIRONMENT_KINDS:
-        data["environment"] = DEFAULT_ENVIRONMENT
+        data[ENVIRONMENT_DATA_KEY] = DEFAULT_ENVIRONMENT
     for field in BUILTIN_SCHEMAS[kind].fields:
         if field.required:
             _assign_example_path(data, field.path.split("."), field)
