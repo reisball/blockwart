@@ -13,7 +13,11 @@ from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
 from blockwart.domain.activity import ACTIVITY_EVENT_TYPES
-from blockwart.domain.asset_state import DEFAULT_ENVIRONMENT, ENVIRONMENT_VALUES
+from blockwart.domain.asset_state import (
+    DEFAULT_ENVIRONMENT,
+    ENVIRONMENT_DATA_KEY,
+    ENVIRONMENT_VALUES,
+)
 from blockwart.domain.attention import (
     ATTENTION_CATEGORY_VALUES,
     ATTENTION_REASON_VALUES,
@@ -1667,7 +1671,7 @@ def save_object(
         else:
             data.pop("platform", None)
         if environment is not None:
-            data["environment"] = environment
+            data[ENVIRONMENT_DATA_KEY] = environment
         primary_value = (primary_name or hostname or label or object_id).strip()
         _apply_primary_name(data, ui_schema, primary_value)
         if kind == DEVICE_OBJECT_KIND:
@@ -1905,7 +1909,7 @@ def save_root(
             if platform:
                 data["platform"] = platform
         if environment is not None:
-            data["environment"] = environment
+            data[ENVIRONMENT_DATA_KEY] = environment
         primary_value = (primary_name or hostname or label or object_id).strip()
         _apply_primary_name(data, ui_schema, primary_value)
         if kind == DEVICE_OBJECT_KIND:
@@ -2489,9 +2493,9 @@ def update_object(
             _apply_primary_name(data, ui_schema, primary_value)
         # Do not materialize an implicit default on an unrelated overview edit.
         if environment is not None and (
-            environment != DEFAULT_ENVIRONMENT or "environment" in data
+            environment != DEFAULT_ENVIRONMENT or ENVIRONMENT_DATA_KEY in data
         ):
-            data["environment"] = environment
+            data[ENVIRONMENT_DATA_KEY] = environment
         if platform is not None:
             cleaned_platform = platform.strip()
             if ui_schema.supports_platform:
