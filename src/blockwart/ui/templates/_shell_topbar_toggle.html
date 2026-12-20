@@ -1,0 +1,30 @@
+<button
+  type="button"
+  class="bw-icon-btn bw-mobile-only"
+  data-sidebar-mobile-open
+  aria-label="{{ t('nav.sidebar.menu') }}"
+>
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <line x1="3" y1="6" x2="21" y2="6"></line>
+    <line x1="3" y1="12" x2="21" y2="12"></line>
+    <line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</button>
+<button
+  type="button"
+  class="bw-icon-btn bw-desktop-only"
+  data-sidebar-pin
+  data-pinned="true"
+  data-pin-title="{{ t('nav.sidebar.pin') }}"
+  data-unpin-title="{{ t('nav.sidebar.unpin') }}"
+  data-pinned-label="{{ t('nav.sidebar.pinned') }}"
+  data-compact-label="{{ t('nav.sidebar.compact') }}"
+  title="{{ t('nav.sidebar.unpin') }}"
+  aria-label="{{ t('nav.sidebar.unpin') }}"
+>
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+    <line x1="9" y1="3" x2="9" y2="21"></line>
+  </svg>
+  <span data-pin-label>{{ t("nav.sidebar.pinned") }}</span>
+</button>

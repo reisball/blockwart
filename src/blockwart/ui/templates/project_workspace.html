@@ -10,9 +10,27 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{{ title }}</title>
+    <script>
+      if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
+    </script>
     <link rel="stylesheet" href="/static/app.css" />
+    <link rel="stylesheet" href="/static/shell.css?v=007" />
+    <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=007" defer></script>
   </head>
-  <body>
+  <body class="bw-has-shell">
+    <div class="bw-shell">
+      {% with nav_active="projects" %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
+        <header class="bw-sub-topbar">
+          <div class="bw-sub-topbar-left">
+            {% include "_shell_topbar_toggle.html" %}
+            <a class="breadcrumb" href="/projects">{{ t("project.workspace.overview_title") }}</a>
+            <span class="muted">/</span>
+            <span class="bw-sub-topbar-title">{{ object.label }}</span>
+          </div>
+        </header>
     <main class="page stack">
       <header class="integrated-detail-heading">
         <a class="detail-back-button" href="/projects">← {{ t("project.workspace.back") }}</a>
@@ -82,6 +100,8 @@
         </section>
       {% endif %}
     </main>
+      </div>
+    </div>
     <script src="/static/detail.js" defer></script>
   </body>
 </html>

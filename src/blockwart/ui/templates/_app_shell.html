@@ -1,0 +1,205 @@
+{% set _nav_active = nav_active|default('') %}
+<div id="bw-sidebar-backdrop" class="bw-sidebar-backdrop" aria-hidden="true"></div>
+<div class="bw-sidebar-slot" aria-hidden="true"></div>
+<aside id="bw-sidebar" class="bw-sidebar" aria-label="{{ t('nav.view') }}">
+  <div class="bw-sb-head bw-sb-center">
+    <a class="bw-sb-brand" href="/?view=catalog&q=&kind=" aria-label="{{ t('app.name') }}">
+      <span class="bw-sb-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z"></path>
+          <path d="M12 22V12"></path>
+          <path d="m3 7 9 5 9-5"></path>
+        </svg>
+      </span>
+      <span class="bw-sb-brand-text bw-sb-label">
+        <strong>{{ t("app.name") }}</strong>
+        <small>{{ t("app.catalog_tagline") }}</small>
+      </span>
+    </a>
+    <div class="bw-sb-pin-wrap">
+      <button
+        type="button"
+        class="bw-icon-btn bw-desktop-only"
+        data-sidebar-pin
+        data-pinned="true"
+        data-pin-title="{{ t('nav.sidebar.pin') }}"
+        data-unpin-title="{{ t('nav.sidebar.unpin') }}"
+        data-pinned-label="{{ t('nav.sidebar.pinned') }}"
+        data-compact-label="{{ t('nav.sidebar.compact') }}"
+        title="{{ t('nav.sidebar.unpin') }}"
+        aria-label="{{ t('nav.sidebar.unpin') }}"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <line x1="12" y1="17" x2="12" y2="22"></line>
+          <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path>
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="bw-icon-btn bw-mobile-only"
+        data-sidebar-mobile-close
+        aria-label="{{ t('nav.sidebar.close') }}"
+      >✕</button>
+    </div>
+  </div>
+
+  <div class="bw-sb-search-wrap">
+    <button type="button" class="bw-sb-search-btn bw-sb-center" data-cmd-open title="{{ t('nav.quick_jump') }} (Ctrl+K)">
+      <span class="bw-sb-link-main">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7.5"></circle><path d="m20 20-3.8-3.8"></path></svg>
+        <span class="bw-sb-label">{{ t("nav.quick_jump") }}</span>
+      </span>
+      <span class="bw-kbd bw-sb-label">⌘K</span>
+    </button>
+  </div>
+
+  <nav class="bw-sb-nav">
+    <div>
+      <div class="bw-sb-group-title">{{ t("nav.group.explore") }}</div>
+      <div class="bw-sb-group-list">
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'catalog' %}active{% endif %}" href="/?view=catalog&q=&kind=" title="{{ t('nav.catalog') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
+            <span class="bw-sb-label">{{ t("nav.catalog") }}</span>
+          </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.catalog }}</span>{% endif %}
+        </a>
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'topology' %}active{% endif %}" href="/?view=topology&q=&kind=" title="{{ t('nav.topology') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"></circle><circle cx="19" cy="6" r="2.5"></circle><circle cx="19" cy="18" r="2.5"></circle><path d="M7.5 11 16.5 7M7.5 13l9 4"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.topology") }}</span>
+          </span>
+        </a>
+      </div>
+    </div>
+
+    <div>
+      <div class="bw-sb-group-title">{{ t("nav.group.knowledge") }}</div>
+      <div class="bw-sb-group-list">
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'runbooks' %}active{% endif %}" href="/runbooks" title="{{ t('nav.runbooks') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path><path d="M8 7h8M8 11h6"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.runbooks") }}</span>
+          </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.runbooks }}</span>{% endif %}
+        </a>
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'decisions' %}active{% endif %}" href="/decisions" title="{{ t('nav.decisions') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path><polyline points="14 2 14 8 20 8"></polyline><path d="m9 15 2 2 4-4"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.decisions") }}</span>
+          </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.decisions }}</span>{% endif %}
+        </a>
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'projects' %}active{% endif %}" href="/projects" title="{{ t('project.workspace.overview_title') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"></path></svg>
+            <span class="bw-sb-label">{{ t("project.workspace.overview_title") }}</span>
+          </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.projects }}</span>{% endif %}
+        </a>
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'workspace_search' %}active{% endif %}" href="/workspace/search" title="{{ t('workspace.search.title') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path><path d="M8 11h6"></path></svg>
+            <span class="bw-sb-label">{{ t("workspace.search.title") }}</span>
+          </span>
+        </a>
+      </div>
+    </div>
+
+    <div>
+      <div class="bw-sb-group-title">{{ t("nav.group.access") }}</div>
+      <div class="bw-sb-group-list">
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'credentials' %}active{% endif %}" href="/credentials" title="{{ t('nav.credentials') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.credentials") }}</span>
+          </span>
+          {% if sidebar_counts is defined %}<span class="bw-sb-count bw-sb-label">{{ sidebar_counts.credentials }}</span>{% endif %}
+        </a>
+        {% if is_platform_admin %}
+          <a class="bw-sb-link bw-sb-center {% if _nav_active == 'principals' %}active{% endif %}" href="/admin/principals" title="{{ t('admin.principals.title') }}">
+            <span class="bw-sb-link-main">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+              <span class="bw-sb-label">{{ t("admin.principals.title") }}</span>
+            </span>
+          </a>
+        {% endif %}
+      </div>
+    </div>
+
+    <div>
+      <div class="bw-sb-group-title">{{ t("nav.group.ops") }}</div>
+      <div class="bw-sb-group-list">
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'attention' %}active{% endif %}" href="/attention" title="{{ t('nav.attention') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"></path><path d="M12 9v4M12 17h.01"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.attention") }}</span>
+          </span>
+        </a>
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'releases' %}active{% endif %}" href="/release-updates" title="{{ t('nav.release_updates') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span class="bw-sb-label">{{ t("nav.release_updates") }}</span>
+          </span>
+        </a>
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'activity' %}active{% endif %}" href="/activity" title="{{ t('nav.activity') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+            <span class="bw-sb-label">{{ t("nav.activity") }}</span>
+          </span>
+        </a>
+      </div>
+    </div>
+
+    <div>
+      <div class="bw-sb-group-title">{{ t("nav.group.system") }}</div>
+      <div class="bw-sb-group-list">
+        <a class="bw-sb-link bw-sb-center {% if _nav_active == 'settings' %}active{% endif %}" href="/settings" title="{{ t('nav.settings') }}">
+          <span class="bw-sb-link-main">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path></svg>
+            <span class="bw-sb-label">{{ t("nav.settings") }}</span>
+          </span>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="bw-sb-footer">
+    <a class="bw-sb-link bw-sb-center {% if _nav_active == 'auth' %}active{% endif %}" href="/auth" title="{{ t('nav.session') }}">
+      <span class="bw-sb-link-main">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+        <span class="bw-sb-label">{{ t("nav.session") }}</span>
+      </span>
+    </a>
+  </div>
+</aside>
+
+<div id="bw-cmd-overlay" class="bw-cmd-overlay" aria-label="{{ t('nav.quick_jump') }}" hidden>
+  <div class="bw-cmd-dialog">
+    <div class="bw-cmd-input-row">
+      <input id="bw-cmd-input" type="search" placeholder="{{ t('nav.quick_jump_placeholder') }}" autocomplete="off" spellcheck="false" />
+      <button type="button" class="bw-icon-btn" data-cmd-close aria-label="{{ t('asset.close') }}">ESC</button>
+    </div>
+    <div class="bw-cmd-list">
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="catalog katalog assets" href="/?view=catalog&q=&kind="><span>{{ t("nav.catalog") }}</span><small>/</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="topology topologie placement network" href="/?view=topology&q=&kind="><span>{{ t("nav.topology") }}</span><small>/?view=topology</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="runbooks betriebsanleitungen recovery" href="/runbooks"><span>{{ t("nav.runbooks") }}</span><small>/runbooks</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="decisions adr entscheidungen" href="/decisions"><span>{{ t("nav.decisions") }}</span><small>/decisions</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="projects projekte workspace" href="/projects"><span>{{ t("project.workspace.overview_title") }}</span><small>/projects</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="workspace search suche" href="/workspace/search"><span>{{ t("workspace.search.title") }}</span><small>/workspace/search</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="credentials safe openbao secrets zugaenge" href="/credentials"><span>{{ t("nav.credentials") }}</span><small>/credentials</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="attention handlungsbedarf alerts" href="/attention"><span>{{ t("nav.attention") }}</span><small>/attention</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="release updates github versions" href="/release-updates"><span>{{ t("nav.release_updates") }}</span><small>/release-updates</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="activity audit aktivitaet" href="/activity"><span>{{ t("nav.activity") }}</span><small>/activity</small></a>
+      {% if is_platform_admin %}
+        <a class="bw-cmd-item" data-cmd-item data-cmd-search="admin principals accounts konten mcp tokens" href="/admin/principals"><span>{{ t("admin.principals.title") }}</span><small>/admin/principals</small></a>
+      {% endif %}
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="settings einstellungen theme language" href="/settings"><span>{{ t("nav.settings") }}</span><small>/settings</small></a>
+      <a class="bw-cmd-item" data-cmd-item data-cmd-search="auth login logout session konto" href="/auth"><span>{{ t("nav.session") }}</span><small>/auth</small></a>
+    </div>
+    <div class="bw-cmd-actions">
+      <a id="bw-cmd-catalog-search" class="button button-small button-muted" href="/?view=catalog&q=&kind=">{{ t("nav.quick_jump_catalog") }}</a>
+      <a id="bw-cmd-workspace-search" class="button button-small button-muted" href="/workspace/search">{{ t("nav.quick_jump_workspace") }}</a>
+    </div>
+  </div>
+</div>

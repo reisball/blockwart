@@ -1,22 +1,38 @@
 {% macro node_icon(kind) -%}
-  {% if kind == "host" %}□{% elif kind == "system" %}⬡{% elif kind == "service" %}◆{% elif kind == "network" %}⌁{% elif kind == "device" %}▣{% else %}?{% endif %}
+  {% if kind == "host" %}□{% elif kind == "system" %}⬡{% elif kind == "service" %}◆{% elif kind == "network" %}⌁{% elif kind == "device" %}▣{% elif kind == "runbook" %}▤{% elif kind == "decision" %}◇{% elif kind == "project" %}◈{% elif kind == "credential_reference" %}⚷{% else %}•{% endif %}
 {%- endmacro %}
 
 {% macro health_badge(asset) -%}
+  <div class="bw-status-cell">
   {% if asset.visibility == "stub" %}
     <span class="state-badge state-restricted"><i></i>{{ t("auth.restricted_short") }}</span>
   {% elif asset.kind == "decision" %}
-    <span class="state-badge"><i></i>{{ asset.decision_status or t("asset.no_value") }}</span>
+    <span class="badge {% if asset.decision_status %}bw-pill-{{ asset.decision_status }}{% endif %}">{{ t("decision.status." ~ asset.decision_status) if asset.decision_status else t("asset.no_value") }}</span>
   {% elif asset.kind == "project" %}
-    <span class="state-badge"><i></i>{{ asset.project_status or t("asset.no_value") }}</span>
+    <span class="badge {% if asset.project_status %}bw-pill-{{ asset.project_status }}{% endif %}">{{ t("project.status." ~ asset.project_status) if asset.project_status else t("asset.no_value") }}</span>
   {% elif asset.kind == "runbook" %}
-    <span class="state-badge"><i></i>{{ asset.runbook_status or t("asset.no_value") }}</span>
+    <span class="badge {% if asset.runbook_status %}bw-pill-{{ asset.runbook_status }}{% endif %}">{{ t("runbook.status." ~ asset.runbook_status) if asset.runbook_status else t("asset.no_value") }}</span>
   {% else %}
     {% set health = asset.health or "unknown" %}
     <span class="state-badge state-{{ health }}">
       <i></i>{{ t("health." ~ health) }}
     </span>
+    {% if asset.health_checked_at %}
+      <span class="bw-status-meta" data-relative-ts="{{ asset.health_checked_at }}" data-ts-prefix="{{ t('catalog.checked_prefix') }}" title="{{ asset.health_checked_at }}">{{ t("catalog.checked_prefix") }} {{ asset.health_checked_at[:16]|replace("T", " ") }}</span>
+    {% endif %}
+    {% if health in ("degraded", "down") and asset.health_since %}
+      <span class="bw-status-meta bw-status-since is-{{ health }}" data-relative-ts="{{ asset.health_since }}" data-ts-prefix="{{ t('catalog.since_prefix.' ~ health) }}" title="{{ asset.health_since }}">{{ t("catalog.since_prefix." ~ health) }} {{ asset.health_since[:16]|replace("T", " ") }}</span>
+    {% endif %}
+    {% if asset.release_monitoring and asset.release_monitoring.status == "update_available" %}
+      <div class="bw-status-update">
+        <a class="state-badge state-update" href="/objects/{{ asset.id }}?{{ detail_query_string }}#detail-monitoring" data-stop-row title="{{ t('catalog.update_available') }}"><i></i>{{ t("catalog.update_available") }}</a>
+        {% if asset.release_monitoring.latest_version or asset.release_monitoring.latest_tag %}
+          <span class="bw-status-version">{% if asset.release_monitoring.running_version %}{{ asset.release_monitoring.running_version }} → {% endif %}<strong>{{ asset.release_monitoring.latest_version or asset.release_monitoring.latest_tag }}</strong></span>
+        {% endif %}
+      </div>
+    {% endif %}
   {% endif %}
+  </div>
 {%- endmacro %}
 
 {% macro runbook_create_table(table, columns, prefix) -%}
@@ -157,14 +173,17 @@
 {%- endmacro %}
 
 {% macro asset_row(asset, depth=0, tree_parent="", tree_depth=0, has_children=false) -%}
+  {% set _health_rank = 1 if asset.health == 'down' else (2 if asset.health == 'degraded' else (3 if asset.health == 'maintenance' else (4 if asset.health == 'healthy' else 5))) %}
+  {% set _update_bonus = 0 if (asset.release_monitoring is defined and asset.release_monitoring and asset.release_monitoring.status == 'update_available') else 1 %}
   <tr
     class="asset-row depth-{{ depth }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
     tabindex="0"
+    data-health="{{ asset.health or 'unknown' }}"
     data-asset-ref="{{ asset.ref }}"
     {% if tree_parent %}data-tree-row data-tree-parent="{{ tree_parent }}" data-tree-depth="{{ tree_depth }}" hidden{% endif %}
     {% if has_children %}data-tree-node="{{ asset.ref }}" data-tree-label="{{ asset.label }}"{% endif %}
   >
-    <td>
+    <td data-sort-value="{{ asset.label }}">
       {% if depth > 0 %}<span class="tree-line"></span>{% endif %}
       {% if has_children %}{{ tree_toggle(asset.ref, asset.label) }}{% endif %}
       <span class="node-icon {{ asset.kind }}">{{ node_icon(asset.kind) }}</span>
@@ -173,21 +192,35 @@
         <small>{{ asset.ref }}</small>
       </span>
     </td>
-    <td><span class="type-tag">{{ t("kind." ~ asset.kind) }}</span></td>
-    <td>{{ health_badge(asset) }}</td>
+    <td data-sort-value="{{ t('kind.' ~ asset.kind) }}"><span class="type-tag">{{ t("kind." ~ asset.kind) }}</span></td>
+    <td data-col="status" data-sort-value="{{ _health_rank * 10 + _update_bonus }}">{{ health_badge(asset) }}</td>
     {% if asset.visibility == "stub" %}
-      <td colspan="4"><span class="muted">{{ t("auth.stub_notice_short") }}</span></td>
+      <td colspan="4" data-stub-colspan><span class="muted">{{ t("auth.stub_notice_short") }}</span></td>
     {% else %}
-      <td>
+      <td data-col="address" data-sort-value="{{ asset.address or 'zzz' }}">
         {% if asset.address %}<code>{{ asset.address }}</code>{% else %}<span class="muted">{{ t("asset.no_value") }}</span>{% endif %}
       </td>
-      <td>{{ asset.platform or t("asset.no_value") }}</td>
-      <td>
+      <td data-col="platform" data-sort-value="{{ asset.platform or 'zzz' }}">{{ asset.platform or t("asset.no_value") }}</td>
+      <td data-col="endpoint" data-sort-value="{{ asset.endpoint or 'zzz' }}">
         {% if asset.endpoint %}<code>{{ asset.endpoint }}</code>{% else %}<span class="muted">{{ t("asset.no_value") }}</span>{% endif %}
       </td>
-      <td class="updated-column">{{ asset.updated_at[:10] or t("asset.no_value") }}</td>
+      <td class="updated-column" data-col="updated" data-sort-value="{{ asset.updated_at or '' }}">
+        {% if asset.updated_at %}<time datetime="{{ asset.updated_at }}" data-relative-ts="{{ asset.updated_at }}" title="{{ asset.updated_at }}">{{ asset.updated_at[:10] }}</time>{% else %}<span class="muted">{{ t("asset.no_value") }}</span>{% endif %}
+      </td>
+      <td data-col="lifecycle" data-sort-value="{{ asset.lifecycle or 'zzz' }}" hidden>
+        {% if asset.lifecycle %}<span class="badge">{{ t("lifecycle." ~ asset.lifecycle) }}</span>{% else %}<span class="muted">{{ t("asset.no_value") }}</span>{% endif %}
+      </td>
+      <td data-col="labels" data-sort-value="{{ (asset.labels or [])|join(', ') }}" hidden>
+        {% if asset.labels %}<div class="bw-chip-list">{% for lbl in asset.labels %}<span class="bw-label-chip">{{ lbl }}</span>{% endfor %}</div>{% else %}<span class="muted">{{ t("asset.no_value") }}</span>{% endif %}
+      </td>
+      <td data-col="monitoring" data-sort-value="{{ asset.monitoring_provider or 'zzz' }}" hidden>
+        {% if asset.monitoring_provider %}<span class="badge">{{ asset.monitoring_provider }}</span>{% else %}<span class="muted">{{ t("asset.no_value") }}</span>{% endif %}
+      </td>
+      <td data-col="relationships" data-sort-value="{{ asset.relationship_count or 0 }}" hidden>
+        <span class="bw-mono">{{ asset.relationship_count or 0 }}</span>
+      </td>
     {% endif %}
-    <td><a class="row-detail" href="/objects/{{ asset.id }}?{{ detail_query_string }}" aria-label="{{ t('asset.details') }}" data-detail-trigger>›</a></td>
+    <td><a class="row-detail" href="/objects/{{ asset.id }}?{{ detail_query_string }}" aria-label="{{ t('asset.details') }}" data-detail-trigger data-stop-row>{{ t("overview.open") }} →</a></td>
   </tr>
 {%- endmacro %}
 
@@ -267,9 +300,13 @@
       if (localStorage.getItem("blockwart-theme") === "light") {
         document.documentElement.dataset.theme = "light";
       }
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") {
+        document.documentElement.dataset.sidebarPinned = "false";
+      }
     </script>
     <link rel="stylesheet" href="/static/app.css?v=062" />
     <link rel="stylesheet" href="/static/explorer.css?v=011" />
+    <link rel="stylesheet" href="/static/shell.css?v=007" />
     <script>
       window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
       window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|tojson }};
@@ -318,26 +355,49 @@
         kind: {{ kind|tojson }},
         selectedRef: {{ selected_asset_ref|tojson }}
       };
+      window.BLOCKWART_DETAIL_TAB_LABELS = {
+        overview: {{ t("detail.tab.overview")|tojson }},
+        architecture: {{ t("detail.tab.architecture")|tojson }},
+        monitoring: {{ t("detail.tab.monitoring")|tojson }},
+        permissions: {{ t("detail.tab.permissions")|tojson }},
+        activity: {{ t("detail.tab.activity")|tojson }},
+        all: {{ t("detail.tab.all")|tojson }}
+      };
     </script>
     <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=007" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
     <script src="/static/index.js?v=064" defer></script>
     <script src="/static/detail.js?v=004" defer></script>
   </head>
-  <body class="explorer-body explorer-{{ view }}">
+  <body class="explorer-body explorer-{{ view }} bw-has-shell">
+    <div class="bw-shell">
+      {% set _detail_nav = view %}
+      {% if detail_mode and object is defined %}
+        {% if object.kind == "runbook" %}{% set _detail_nav = "runbooks" %}
+        {% elif object.kind == "decision" %}{% set _detail_nav = "decisions" %}
+        {% elif object.kind == "credential_reference" %}{% set _detail_nav = "credentials" %}
+        {% elif object.kind == "project" %}{% set _detail_nav = "projects" %}
+        {% endif %}
+      {% endif %}
+      {% with nav_active=_detail_nav %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
     <header class="explorer-topbar">
-      <a class="explorer-brand" href="/" aria-label="{{ t('app.name') }}">
-        <span class="brand-cube" aria-hidden="true">
-          <svg viewBox="0 0 32 32">
-            <path d="M5.5 10.2 16 4.5l10.5 5.7v11.6L16 27.5 5.5 21.8Z"></path>
-            <path d="m5.5 10.2 10.5 5.7 10.5-5.7M16 15.9v11.6"></path>
-          </svg>
-        </span>
-        <span class="brand-copy">
-          <strong>{{ t("app.name") }}</strong>
-          <small>{% if view == "topology" %}{{ t("app.topology_tagline") }}{% else %}{{ t("app.catalog_tagline") }}{% endif %}</small>
-        </span>
-      </a>
+      <div class="explorer-topbar-left">
+        {% include "_shell_topbar_toggle.html" %}
+        <a class="explorer-brand" href="/" aria-label="{{ t('app.name') }}">
+          <span class="brand-cube" aria-hidden="true">
+            <svg viewBox="0 0 32 32">
+              <path d="M5.5 10.2 16 4.5l10.5 5.7v11.6L16 27.5 5.5 21.8Z"></path>
+              <path d="m5.5 10.2 10.5 5.7 10.5-5.7M16 15.9v11.6"></path>
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong>{{ t("app.name") }}</strong>
+            <small>{% if view == "topology" %}{{ t("app.topology_tagline") }}{% else %}{{ t("app.catalog_tagline") }}{% endif %}</small>
+          </span>
+        </a>
+      </div>
 
       <nav class="mode-nav" aria-label="{{ t('nav.view') }}">
         <a {% if view == "catalog" %}class="active"{% endif %} href="/?view=catalog&q={{ q|urlencode }}&kind={{ kind }}">{{ t("nav.catalog") }}</a>
@@ -368,7 +428,7 @@
       <div class="explorer-top-actions">
         <a class="icon-button" href="/settings" aria-label="{{ t('nav.settings') }}">⚙</a>
         {% if can_create_root %}
-          <a class="primary-button" href="/?{{ detail_query_string }}&create_root=1" aria-label="{{ t('asset.create_root') }}">
+          <a class="primary-button bw-btn-secondary" href="/?{{ detail_query_string }}&create_root=1" aria-label="{{ t('asset.create_root') }}">
             ＋ <span class="asset-create-full">{{ t("asset.create_root") }}</span><span class="asset-create-short">{{ t("asset.create_short") }}</span>
           </a>
         {% endif %}
@@ -552,6 +612,16 @@
               <h1>{{ t("catalog.title") }}</h1>
               <span>{% if is_filtered %}{{ t("catalog.results", count=objects|length) }}{% else %}{{ t("catalog.subtitle", count=total_objects) }}{% endif %}</span>
             </div>
+            <div class="bw-health-strip" role="group" aria-label="{{ t('asset.health') }}">
+              {% for h_key in ("healthy", "degraded", "down") %}
+                <button type="button" class="bw-health-chip" data-health-filter="{{ h_key }}" aria-pressed="false">
+                  <i class="status-dot {{ h_key }}"></i>
+                  <b>{{ health_counts[h_key] or 0 }}</b>
+                  <span>{{ t("health." ~ h_key) }}</span>
+                </button>
+              {% endfor %}
+              <button type="button" class="bw-link-btn" data-health-filter-reset hidden>{{ t("project.workspace.clear") }}</button>
+            </div>
           </header>
           <div class="query-bar">
             <div class="query-pills">
@@ -560,26 +630,60 @@
                 <a class="query-pill {% if kind == object_kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind={{ object_kind }}">{{ t("kind." ~ object_kind) }} <b>{{ object_counts[object_kind] or 0 }}</b></a>
               {% endfor %}
             </div>
-            {% if objects and not is_filtered %}
-              <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
-                <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
-                <button type="button" data-tree-level="1">{{ t("tree.expand_hosts") }}</button>
-                <button type="button" data-tree-level="2">{{ t("tree.expand_services") }}</button>
+            <div class="bw-query-tools">
+              <div class="bw-col-picker" data-col-picker>
+                <button type="button" class="bw-col-picker-btn" data-col-picker-toggle aria-expanded="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg>
+                  <span>{{ t("catalog.columns.button") }}</span>
+                  <span class="bw-col-picker-count" data-col-picker-count>5/9</span>
+                </button>
+                <div class="bw-col-picker-menu" data-col-picker-menu hidden>
+                  <div class="bw-col-picker-head">
+                    <strong>{{ t("catalog.columns.title") }}</strong>
+                    <button type="button" class="bw-icon-btn" data-col-picker-close aria-label="{{ t('asset.close') }}">✕</button>
+                  </div>
+                  <div class="bw-col-picker-list">
+                    <label><input type="checkbox" data-col-toggle="status" data-col-default="true" checked /><span>{{ t("catalog.status_and_updates") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
+                    <label><input type="checkbox" data-col-toggle="address" data-col-default="true" checked /><span>{{ t("asset.address") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
+                    <label><input type="checkbox" data-col-toggle="platform" data-col-default="true" checked /><span>{{ t("asset.platform_or_model") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
+                    <label><input type="checkbox" data-col-toggle="endpoint" data-col-default="false" /><span>{{ t("asset.endpoint") }}</span></label>
+                    <label><input type="checkbox" data-col-toggle="updated" data-col-default="true" checked /><span>{{ t("asset.updated") }}</span><em>{{ t("catalog.columns.default") }}</em></label>
+                    <label><input type="checkbox" data-col-toggle="lifecycle" data-col-default="false" /><span>{{ t("asset.lifecycle") }}</span></label>
+                    <label><input type="checkbox" data-col-toggle="labels" data-col-default="false" /><span>{{ t("catalog.columns.labels") }}</span></label>
+                    <label><input type="checkbox" data-col-toggle="monitoring" data-col-default="false" /><span>{{ t("catalog.columns.monitoring") }}</span></label>
+                    <label><input type="checkbox" data-col-toggle="relationships" data-col-default="false" /><span>{{ t("catalog.columns.relationships") }}</span></label>
+                  </div>
+                  <div class="bw-col-picker-foot">
+                    <button type="button" class="bw-link-btn" data-col-picker-all>{{ t("catalog.columns.all") }}</button>
+                    <button type="button" class="button button-small button-muted" data-col-picker-reset>{{ t("catalog.columns.reset") }}</button>
+                  </div>
+                </div>
               </div>
-            {% endif %}
+              {% if objects and not is_filtered %}
+                <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
+                  <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
+                  <button type="button" data-tree-level="1">{{ t("tree.expand_hosts") }}</button>
+                  <button type="button" data-tree-level="2">{{ t("tree.expand_services") }}</button>
+                </div>
+              {% endif %}
+            </div>
           </div>
 
           <div class="table-wrap">
-            <table class="asset-table">
+            <table class="asset-table" data-sortable-table data-catalog-table>
               <thead>
                 <tr>
-                  <th class="tree-column">{{ t("catalog.all") }}</th>
-                  <th>{{ t("asset.type") }}</th>
-                  <th>{{ t("asset.health") }}</th>
-                  <th>{{ t("asset.address") }}</th>
-                  <th>{{ t("asset.platform_or_model") }}</th>
-                  <th>{{ t("asset.endpoint") }}</th>
-                  <th class="updated-column">{{ t("asset.updated") }}</th>
+                  <th class="tree-column" data-sort-col="0" data-sort-type="text">{{ t("catalog.all") }}</th>
+                  <th data-sort-col="1" data-sort-type="text">{{ t("asset.type") }}</th>
+                  <th data-col="status" data-sort-col="2" data-sort-type="rank">{{ t("catalog.status_and_updates") }}</th>
+                  <th data-col="address" data-sort-col="3" data-sort-type="text">{{ t("asset.address") }}</th>
+                  <th data-col="platform" data-sort-col="4" data-sort-type="text">{{ t("asset.platform_or_model") }}</th>
+                  <th data-col="endpoint" data-sort-col="5" data-sort-type="text">{{ t("asset.endpoint") }}</th>
+                  <th class="updated-column" data-col="updated" data-sort-col="6" data-sort-type="date">{{ t("asset.updated") }}</th>
+                  <th data-col="lifecycle" data-sort-col="7" data-sort-type="text" hidden>{{ t("asset.lifecycle") }}</th>
+                  <th data-col="labels" data-sort-col="8" data-sort-type="text" hidden>{{ t("catalog.columns.labels") }}</th>
+                  <th data-col="monitoring" data-sort-col="9" data-sort-type="text" hidden>{{ t("catalog.columns.monitoring") }}</th>
+                  <th data-col="relationships" data-sort-col="10" data-sort-type="number" hidden>{{ t("catalog.columns.relationships") }}</th>
                   <th aria-label="{{ t('asset.details') }}"></th>
                 </tr>
               </thead>
@@ -678,7 +782,9 @@
           {% endif %}
         </section>
 
+        <div id="bw-inspector-backdrop" class="bw-inspector-backdrop" aria-hidden="true"></div>
         <aside class="asset-inspector" data-inspector>
+          <button type="button" class="bw-icon-btn bw-inspector-close" data-inspector-close aria-label="{{ t('asset.close') }}">✕</button>
           <header class="inspector-head">
             <div class="selected-kind" data-inspector-kind>{{ t("catalog.inspector") }}</div>
             <h2 data-inspector-title>{{ t("catalog.select_asset") }}</h2>
@@ -959,5 +1065,7 @@
         </section>
       </main>
     {% endif %}
+      </div>
+    </div>
   </body>
 </html>
