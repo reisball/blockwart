@@ -3,12 +3,21 @@ set -euo pipefail
 
 PROJECT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PYTHON_BIN=${PYTHON_BIN:-python3}
+EXPECTED_PIP_VERSION=26.3.1
 EXPECTED_PIP_TOOLS_VERSION=7.6.1
 MODE=${1:-update}
 
 if [[ "$MODE" != update && "$MODE" != --preserve && "$MODE" != --check ]]; then
   echo "usage: $0 [--preserve|--check]" >&2
   exit 2
+fi
+
+ACTUAL_PIP_VERSION=$(
+  "$PYTHON_BIN" -c 'from importlib.metadata import version; print(version("pip"))'
+)
+if [[ "$ACTUAL_PIP_VERSION" != "$EXPECTED_PIP_VERSION" ]]; then
+  echo "pip $EXPECTED_PIP_VERSION is required; found $ACTUAL_PIP_VERSION" >&2
+  exit 1
 fi
 
 ACTUAL_PIP_TOOLS_VERSION=$(
