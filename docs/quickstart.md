@@ -149,6 +149,8 @@ In the catalog, click a row or focus it and press **Enter** or **Space** to
 inspect an object. **Escape** closes the inspector. Use the arrow beside a
 group to expand it instead. The health filters count the current search and
 type selection; clearing a health filter restores the previous tree view.
+For a degraded or down service, the time since its last successful check
+is not the duration of an outage. A check gap may cover several hours.
 Use **Ctrl+K** (or **Cmd+K**) to jump to a page or search the catalog or workspace.
 
 ![Fictional host, runtime and service in the placement view](images/quickstart-topology.png)

@@ -20,8 +20,8 @@
     {% if asset.health_checked_at %}
       <span class="bw-status-meta" data-relative-ts="{{ asset.health_checked_at }}" data-ts-prefix="{{ t('catalog.checked_prefix') }}" title="{{ asset.health_checked_at }}">{{ t("catalog.checked_prefix") }} {{ asset.health_checked_at[:16]|replace("T", " ") }}</span>
     {% endif %}
-    {% if health in ("degraded", "down") and asset.health_since %}
-      <span class="bw-status-meta bw-status-since is-{{ health }}" data-relative-ts="{{ asset.health_since }}" data-ts-prefix="{{ t('catalog.since_prefix.' ~ health) }}" title="{{ asset.health_since }}">{{ t("catalog.since_prefix." ~ health) }} {{ asset.health_since[:16]|replace("T", " ") }}</span>
+    {% if health in ("degraded", "down") and asset.health_last_success_at %}
+      <span class="bw-status-meta bw-status-since is-{{ health }}" data-relative-ts="{{ asset.health_last_success_at }}" data-ts-prefix="{{ t('catalog.since_last_success') }}" title="{{ asset.health_last_success_at }}">{{ t("catalog.since_last_success") }} {{ asset.health_last_success_at[:16]|replace("T", " ") }}</span>
     {% endif %}
     {% if asset.release_monitoring and asset.release_monitoring.status == "update_available" %}
       <div class="bw-status-update">

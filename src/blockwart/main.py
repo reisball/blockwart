@@ -138,6 +138,8 @@ def _is_principal_scoped_path(path: str) -> bool:
             "/projects",
             "/runbooks",
             "/settings",
+            "/release-updates",
+            "/workspace/search",
         }
         or path.startswith(
             (

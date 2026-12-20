@@ -200,7 +200,7 @@ class ExplorerAssetDetailReadModel(TypedDict):
     release_monitoring: NotRequired[dict[str, Any]]
     monitoring_provider: NotRequired[str]
     health_checked_at: NotRequired[str]
-    health_since: NotRequired[str]
+    health_last_success_at: NotRequired[str]
     relationship_count: NotRequired[int]
 
 
@@ -1996,9 +1996,10 @@ def _explorer_asset(
             if isinstance(last_checked, str) and last_checked:
                 asset["health_checked_at"] = last_checked
             if effective in ("degraded", "down"):
-                since_val = monitoring.get("last_success_at") or last_checked
-                if isinstance(since_val, str) and since_val:
-                    asset["health_since"] = since_val
+                # A gap between observations does not establish when the outage started.
+                last_success = monitoring.get("last_success_at")
+                if isinstance(last_success, str) and last_success:
+                    asset["health_last_success_at"] = last_success
         release_mon = (release_monitoring_index or {}).get(catalog_object.id)
         if release_mon is not None:
             asset["release_monitoring"] = release_mon

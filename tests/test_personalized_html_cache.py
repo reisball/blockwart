@@ -8,6 +8,9 @@ from blockwart.main import _is_principal_scoped_path
 from blockwart.ui.security import AUTH_SESSION_COOKIE_NAME
 
 CASES = [
+    ("/workspace/search", 200),
+    ("/workspace/search?kind=access&q=Needle", 422),
+    ("/release-updates", 200),
     ("/activity", 200),
     ("/activity?event_type=object_revision", 200),
     ("/activity?since=2026-01-01T00:00:00Z", 200),
