@@ -112,6 +112,7 @@ def test_application_queries_build_catalog_relationship_audit_and_topology_model
         "runbook": 1,
     }
     assert browse.health_counts == {"unknown": 3}
+    assert filtered.health_counts == {"unknown": 1}
     assert browse.total_objects == 4
     assert [catalog_object.id for catalog_object in filtered.objects] == [
         "query-service"

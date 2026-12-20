@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, NotRequired, TypedDict
@@ -368,6 +368,31 @@ def get_catalog_object(
     return _project_catalog_object(catalog_object, access)
 
 
+def sidebar_counts(items: Iterable[tuple[str, ObjectVisibility]]) -> dict[str, int]:
+    """Count discoverable catalog entries and only projects readable in the workspace."""
+    by_kind: Counter[str] = Counter()
+    readable_projects = 0
+    for kind, visibility in items:
+        if visibility == ObjectVisibility.NONE:
+            continue
+        by_kind[kind] += 1
+        if kind == "project" and visibility == ObjectVisibility.DETAIL:
+            readable_projects += 1
+    return {
+        "catalog": sum(by_kind[kind] for kind in UI_VISIBLE_KINDS),
+        "runbooks": by_kind["runbook"],
+        "decisions": by_kind["decision"],
+        "projects": readable_projects,
+        "credentials": by_kind["credential_reference"],
+    }
+
+
+def query_sidebar_counts(session: Session, access: ReadAccess) -> dict[str, int]:
+    """Avoid projecting the catalog graph, service data or observations for navigation."""
+    rows = session.execute(select(CatalogObject.id, CatalogObject.kind))
+    return sidebar_counts((kind, access.policy.visibility_for(key)) for key, kind in rows)
+
+
 def query_catalog_browse(
     session: Session,
     access: ReadAccess,
@@ -398,12 +423,13 @@ def query_catalog_browse(
     monitoring_index = build_monitoring_index(session, all_objects)
     release_monitoring_index = build_release_monitoring_index(session, all_objects)
     object_counts = Counter(catalog_object.kind for catalog_object in public_objects)
-    # The rail counts and the state column must agree, so both read the same
+    # Count the current result set, not unrelated objects outside the filter.
+    # The health chips and the state column must agree, so both read the same
     # effective health: monitoring for enabled services, the manual value
     # otherwise, and manual maintenance ahead of either.
     health_counts = Counter(
         _effective_health_value(catalog_object, monitoring_index)
-        for catalog_object in public_objects
+        for catalog_object in objects
         if catalog_object.visibility == ObjectVisibility.DETAIL
         and is_asset_kind(catalog_object.kind)
     )

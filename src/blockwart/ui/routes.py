@@ -112,6 +112,8 @@ from blockwart.services.queries import (
     query_catalog_detail,
     query_device_graph,
     query_network_topology,
+    query_sidebar_counts,
+    sidebar_counts,
 )
 from blockwart.services.read_access import ReadAccess
 from blockwart.services.release_monitoring import (
@@ -824,7 +826,6 @@ def project_overview(
         else None
     )
     i18n = translation_context(request)
-    sidebar_browse = query_catalog_browse(session, access)
     return templates.TemplateResponse(
         request,
         "projects.html",
@@ -837,24 +838,14 @@ def project_overview(
             "project_statuses": PROJECT_STATUS_OPTIONS,
             "next_url": next_url,
             "can_create_root": access.principal.may_create_root_kind(PROJECT_KIND),
-            "sidebar_counts": _sidebar_counts_from_browse(sidebar_browse),
+            "sidebar_counts": query_sidebar_counts(session, access),
             **i18n,
         },
     )
 
 
 def _sidebar_counts_from_browse(read_model: CatalogBrowseReadModel) -> dict[str, int]:
-    counts = read_model.object_counts
-    credential_count = sum(
-        1 for item in read_model.all_objects if item.kind == "credential_reference"
-    )
-    return {
-        "catalog": read_model.total_objects,
-        "runbooks": counts.get("runbook", 0),
-        "decisions": counts.get("decision", 0),
-        "projects": counts.get("project", 0),
-        "credentials": credential_count,
-    }
+    return sidebar_counts((item.kind, item.visibility) for item in read_model.all_objects)
 
 
 def _resolve_visible_ref_links(
