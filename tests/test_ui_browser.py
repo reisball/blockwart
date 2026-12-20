@@ -13,7 +13,7 @@ from sqlalchemy import select
 from test_ui_shell_redesign import shell_client  # noqa: F401
 
 from blockwart.db.session import transaction
-from blockwart.models import AuditEvent
+from blockwart.models import AuditEvent, CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import create_relationship, upsert_object
 
@@ -47,10 +47,12 @@ def test_catalog_and_detail_in_chrome(
     alembic_session_factory,
 ):
     with alembic_session_factory() as session, transaction(session):
-        for kind, name, health in (
-            ("host", "billing-host", "healthy"),
-            ("service", "billing-api", "healthy"),
-            ("service", "ledger-api", "down"),
+        for kind, name, health, parent in (
+            ("host", "billing-host", "down", None),
+            ("service", "billing-api", "healthy", "billing-host"),
+            ("service", "ledger-api", "down", "billing-host"),
+            ("host", "reports-host", "down", None),
+            ("service", "reports-api", "healthy", "reports-host"),
         ):
             upsert_object(
                 session,
@@ -63,13 +65,17 @@ def test_catalog_and_detail_in_chrome(
                     data={"schema_version": 1},
                 ),
             )
-            if kind == "service":
+            if parent:
                 create_relationship(
                     session,
-                    from_ref="host:billing-host",
+                    from_ref=f"host:{parent}",
                     relation_type="hosts",
                     to_ref=f"service:{name}",
                 )
+
+        # The newer healthy service belongs to the first host in tree order.
+        for day, name in enumerate(("reports-api", "billing-api", "ledger-api"), start=1):
+            session.get(CatalogObject, name).updated_at = datetime(2026, 3, day, 12, tzinfo=UTC)
 
         # German day numbers above 12 cannot be parsed as US months by Chrome.
         events = session.scalars(select(AuditEvent).order_by(AuditEvent.id))

@@ -610,6 +610,56 @@
       const tbody = table.querySelector("tbody");
       if (!headers.length || !tbody) return;
 
+      const grouped = Boolean(tbody.querySelector("tr.group-row"));
+      let tree = null;
+      let activeHeader = null;
+      let direction = "none";
+
+      function showSort(header, order) {
+        activeHeader = header;
+        direction = order;
+        for (const th of headers) {
+          const state = th === header ? order : "none";
+          if (th.getAttribute("aria-sort") === state) continue;
+          th.setAttribute("aria-sort", state);
+          const icon = th.querySelector(".bw-sort-icon");
+          if (icon) icon.outerHTML = SORT_ICONS[state];
+        }
+      }
+
+      function sortRows() {
+        if (!activeHeader) return;
+        const colIndex = Number(activeHeader.dataset.sortCol);
+        const sortType = activeHeader.dataset.sortType || "text";
+        const dir = direction === "ascending" ? "asc" : "desc";
+        if (grouped && !tree) {
+          sortGroupedCatalogBody(tbody, colIndex, sortType, dir, lang);
+          return;
+        }
+        const rows = Array.from(tbody.rows).filter(
+          (row) => !row.classList.contains("empty-row") && (!tree || !row.hidden),
+        );
+        rows.sort((a, b) => compareRows(a, b, colIndex, sortType, dir, lang));
+        const frag = document.createDocumentFragment();
+        rows.forEach((row) => frag.append(row));
+        tbody.append(frag);
+      }
+
+      if (grouped) {
+        table.addEventListener("bw:health-filter", (event) => {
+          // Flat matches may cross group boundaries. Keep the tree's order and
+          // sort indicator intact, including when switching between health chips.
+          if (event.detail) {
+            tree ??= {rows: Array.from(tbody.rows), activeHeader, direction};
+            sortRows();
+          } else if (tree) {
+            tbody.append(...tree.rows);
+            showSort(tree.activeHeader, tree.direction);
+            tree = null;
+          }
+        });
+      }
+
       headers.forEach((th) => {
         const label = th.textContent.trim();
         th.setAttribute("aria-sort", "none");
@@ -622,39 +672,9 @@
         th.append(btn);
 
         btn.addEventListener("click", () => {
-          const colIndex = Number(th.dataset.sortCol);
-          const sortType = th.dataset.sortType || "text";
-          const nextDir = th.getAttribute("aria-sort") === "ascending" ? "desc" : "asc";
-          const nextAria = nextDir === "asc" ? "ascending" : "descending";
-
-          headers.forEach((other) => {
-            other.setAttribute("aria-sort", "none");
-            const otherIcon = other.querySelector(".bw-sort-icon");
-            if (otherIcon) {
-              const host = document.createElement("span");
-              host.innerHTML = SORT_ICONS.none;
-              otherIcon.replaceWith(host.firstElementChild);
-            }
-          });
-          th.setAttribute("aria-sort", nextAria);
-          const activeIcon = th.querySelector(".bw-sort-icon");
-          if (activeIcon) {
-            const host = document.createElement("span");
-            host.innerHTML = SORT_ICONS[nextAria];
-            activeIcon.replaceWith(host.firstElementChild);
-          }
-
-          if (tbody.querySelector("tr.group-row")) {
-            sortGroupedCatalogBody(tbody, colIndex, sortType, nextDir, lang);
-          } else {
-            const rows = Array.from(tbody.querySelectorAll("tr")).filter(
-              (row) => !row.classList.contains("empty-row"),
-            );
-            rows.sort((a, b) => compareRows(a, b, colIndex, sortType, nextDir, lang));
-            const frag = document.createDocumentFragment();
-            rows.forEach((row) => frag.append(row));
-            tbody.append(frag);
-          }
+          const descending = th === activeHeader && direction === "ascending";
+          showSort(th, descending ? "descending" : "ascending");
+          sortRows();
         });
       });
     });

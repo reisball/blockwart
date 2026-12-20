@@ -92,16 +92,46 @@ check("health matches update the heading and footer until reset", 1440, async (p
   const heading = page.locator(".content-heading h1 + span");
   const footer = page.locator(".table-footer");
   const original = await heading.innerText();
-  assert.equal(await footer.innerText(), "3 matching assets");
+  assert.equal(await footer.innerText(), "5 matching assets");
   for (const [health, count] of [["healthy", 2], ["degraded", 0]]) {
     await page.locator(`[data-health-filter="${health}"]`).click();
     assert.equal(await footer.innerText(), `${count} matching assets`);
     assert.equal(await heading.innerText(), `${count} matching assets`);
   }
   await page.locator("[data-health-filter-reset]").click();
-  assert.equal(await footer.innerText(), "3 matching assets");
+  assert.equal(await footer.innerText(), "5 matching assets");
   assert.equal(await heading.innerText(), original);
 });
+
+for (const sortFirst of [false, true]) {
+  const order = sortFirst ? "before" : "after";
+  check(`Updated sorted ${order} Healthy orders matches across hosts`, 1440, async (page) => {
+    const updated = page.locator('th[data-col="updated"] button');
+    const healthy = page.locator('[data-health-filter="healthy"]');
+    const refs = () => page.locator("[data-catalog-table] tbody tr:visible")
+      .evaluateAll((rows) => rows.map((row) => row.dataset.assetRef));
+    const newer = "service:billing-api";
+    const older = "service:reports-api";
+    await page.locator('[data-tree-level="2"]').click();
+    if (sortFirst) await updated.click();
+    const tree = await refs();
+    assert.deepEqual(tree, ["host:billing-host", newer, "service:ledger-api", "host:reports-host", older]);
+    await healthy.click();
+    if (!sortFirst) await updated.click();
+    assert.deepEqual(await refs(), [older, newer]);
+    await updated.click();
+    assert.deepEqual(await refs(), [newer, older]);
+    await page.locator("[data-health-filter-reset]").click();
+    assert.deepEqual(await refs(), tree);
+    const header = page.locator('th[data-col="updated"]');
+    assert.equal(await header.getAttribute("aria-sort"), sortFirst ? "ascending" : "none");
+    await healthy.click();
+    if (!sortFirst) await updated.click();
+    assert.deepEqual(await refs(), [older, newer]);
+    await healthy.click();
+    assert.deepEqual(await refs(), tree);
+  });
+}
 
 check("mobile column picker is not clipped by the toolbar", 390, async (page) => {
   await page.locator("[data-col-picker-toggle]").click();

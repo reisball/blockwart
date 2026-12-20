@@ -26,7 +26,8 @@ Each case gets an isolated browser context.
 The tests cover host clicks and keyboard selection of services, including
 inspector visibility and dismissal at 390, 1024 and 1440 CSS pixels wide.
 A 390 px check exercises the column picker and its reset control. Desktop cases
-cover health filtering, result counts, tree restoration, chronological sorting
+cover health filtering, result counts, sorting across hosts before and after
+filtering, tree restoration, chronological sorting
 of localized German activity dates, column preferences
 across a reload, detail tabs, fragment navigation and the tab containing the
 validation error. These are rendering and interaction checks, not tests of

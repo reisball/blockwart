@@ -117,7 +117,8 @@
     }
   }
 
-  const catalogRows = Array.from(document.querySelectorAll("[data-catalog-table] tbody tr"));
+  const catalogTable = document.querySelector("[data-catalog-table]");
+  const catalogRows = Array.from(catalogTable?.querySelectorAll("tbody tr") || []);
   const healthChips = Array.from(document.querySelectorAll("[data-health-filter]"));
   const healthReset = document.querySelector("[data-health-filter-reset]");
   const resultLabels = Array.from(document.querySelectorAll("[data-catalog-results]"), (node) => ({
@@ -175,6 +176,7 @@
       row.hidden = activeHealth ? row.dataset.health !== activeHealth : !treeRowIsVisible(row);
       if (!row.hidden) matches += 1;
     }
+    catalogTable?.dispatchEvent(new CustomEvent("bw:health-filter", {detail: activeHealth}));
     for (const {node, original} of resultLabels) {
       node.textContent = activeHealth ? copy.results.replace("{count}", matches) : original;
     }
