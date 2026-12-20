@@ -25,7 +25,7 @@
     {% endif %}
     {% if asset.release_monitoring and asset.release_monitoring.status == "update_available" %}
       <div class="bw-status-update">
-        <a class="state-badge state-update" href="/objects/{{ asset.id }}?{{ detail_query_string }}#detail-monitoring" data-stop-row title="{{ t('catalog.update_available') }}"><i></i>{{ t("catalog.update_available") }}</a>
+        <a class="state-badge state-update" href="/objects/{{ asset.id }}?{{ detail_query_string }}#release-monitoring-title" data-detail-trigger data-stop-row title="{{ t('catalog.update_available') }}"><i></i>{{ t("catalog.update_available") }}</a>
         {% if asset.release_monitoring.latest_version or asset.release_monitoring.latest_tag %}
           <span class="bw-status-version">{% if asset.release_monitoring.running_version %}{{ asset.release_monitoring.running_version }} → {% endif %}<strong>{{ asset.release_monitoring.latest_version or asset.release_monitoring.latest_tag }}</strong></span>
         {% endif %}
@@ -228,6 +228,7 @@
   <tr
     class="group-row {{ extra_class }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
     tabindex="0"
+    data-health="{{ asset.health or 'unknown' }}"
     data-asset-ref="{{ asset.ref }}"
     data-tree-node="{{ asset.ref }}"
     data-tree-label="{{ asset.label }}"
@@ -306,7 +307,7 @@
     </script>
     <link rel="stylesheet" href="/static/app.css?v=062" />
     <link rel="stylesheet" href="/static/explorer.css?v=011" />
-    <link rel="stylesheet" href="/static/shell.css?v=007" />
+    <link rel="stylesheet" href="/static/shell.css?v=008" />
     <script>
       window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
       window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|tojson }};
@@ -365,9 +366,9 @@
       };
     </script>
     <script src="/static/theme.js?v=054" defer></script>
-    <script src="/static/shell.js?v=007" defer></script>
+    <script src="/static/shell.js?v=008" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
-    <script src="/static/index.js?v=064" defer></script>
+    <script src="/static/index.js?v=065" defer></script>
     <script src="/static/detail.js?v=004" defer></script>
   </head>
   <body class="explorer-body explorer-{{ view }} bw-has-shell">
@@ -783,7 +784,7 @@
         </section>
 
         <div id="bw-inspector-backdrop" class="bw-inspector-backdrop" aria-hidden="true"></div>
-        <aside class="asset-inspector" data-inspector>
+        <aside class="asset-inspector" data-inspector inert>
           <button type="button" class="bw-icon-btn bw-inspector-close" data-inspector-close aria-label="{{ t('asset.close') }}">✕</button>
           <header class="inspector-head">
             <div class="selected-kind" data-inspector-kind>{{ t("catalog.inspector") }}</div>

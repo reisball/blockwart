@@ -630,6 +630,47 @@ html[data-sidebar-pinned="false"] .bw-sidebar-slot {
   color: var(--bw-text);
 }
 
+/* Keep contextual view links and search usable alongside the shell controls. */
+@media (max-width: 1080px) {
+  .explorer-body .explorer-topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .explorer-body .explorer-top-actions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .explorer-body .top-search {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  .explorer-body .explorer-topbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .explorer-topbar .mode-nav {
+    width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 520px) {
+  .explorer-topbar .brand-copy {
+    display: none;
+  }
+}
+
 /* ---------- REMOVE REDUNDANT RIGHT SIDEBAR & FILTER RAIL ON OBJECT DETAIL PAGES ---------- */
 
 html[data-page="detail"] .catalog-shell {
@@ -699,6 +740,8 @@ html[data-inspector-open="true"] .bw-inspector-backdrop {
 }
 
 .bw-has-shell .catalog-shell .asset-inspector {
+  /* The legacy explorer hides its inline inspector at tablet widths. */
+  display: block;
   position: fixed;
   top: 0;
   right: 0;

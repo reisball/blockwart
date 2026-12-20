@@ -153,8 +153,12 @@
         else closeCmd();
       }
     } else if (event.key === "Escape") {
-      closeCmd();
-      setMobileOpen(false);
+      if (cmdOverlay && !cmdOverlay.hidden) {
+        event.preventDefault();
+        closeCmd();
+      } else {
+        setMobileOpen(false);
+      }
     }
   }, true);
 
@@ -245,14 +249,17 @@
       sections[0].before(bar);
     }
 
-    // Choose smartest initial tab: explicit priority (edit form / error / hash / default)
-    let initial = container.dataset.bwInitialTab || order[0];
-    const hash = window.location.hash.replace(/^#/, "");
-    if (hash) {
-      const hashTarget = document.getElementById(hash);
-      const hashSection = hashTarget?.closest("[data-bw-tab-section]");
-      if (hashSection) initial = hashSection.dataset.bwTabSection;
+    // Initial tab priority: validation > edit > deep link > default.
+    function tabForFragment() {
+      const target = document.getElementById(window.location.hash.slice(1));
+      const section = target?.closest("[data-bw-tab-section]");
+      return sections.includes(section) ? section.dataset.bwTabSection : null;
     }
+    window.addEventListener("hashchange", () => {
+      const key = tabForFragment();
+      if (key) activate(key);
+    });
+    let initial = tabForFragment() || container.dataset.bwInitialTab || order[0];
     const urlParams = new URLSearchParams(window.location.search);
     const editParam = urlParams.get("edit");
     if (editParam) {
@@ -261,10 +268,9 @@
       else if (["relationship-add", "relationships", "components", "installed-software"].includes(editParam)) initial = "architecture";
       else initial = "overview";
     }
-    const errorSec = sections.find((sec) => sec.querySelector(".error, [role='alert']"));
-    if (errorSec && !editParam) {
-      initial = errorSec.dataset.bwTabSection;
-    }
+    // Monitoring diagnostics and ownerless notices are status messages, not validation.
+    const validation = sections.find((sec) => sec.querySelector(".error[role='alert']"));
+    if (validation) initial = validation.dataset.bwTabSection;
     if (!grouped.has(initial)) initial = order[0];
     activate(initial);
   }
@@ -313,13 +319,6 @@
         // Clipboard unavailable in insecure context.
       }
     });
-  });
-
-  // ---------- PREVENT ROW CLICK ON NESTED ACTION LINKS ----------
-  document.addEventListener("click", (ev) => {
-    if (ev.target && ev.target.closest("[data-stop-row]")) {
-      ev.stopPropagation();
-    }
   });
 
   // ---------- LOCALIZED RELATIVE TIMESTAMPS ----------
@@ -576,12 +575,12 @@
     }
     for (const section of sections) {
       if (section.items.length < 2) continue;
-      // Group depth-1 rows with their attached depth-2 children so tree hierarchy stays intact
+      // Direct services use depth 2 for level controls, but sort alongside systems.
+      // Only a service whose parent is a system belongs in that system's bundle.
       const bundles = [];
       let bundle = null;
       for (const row of section.items) {
-        const depth = Number(row.dataset.treeDepth || 1);
-        if (depth <= 1 || !bundle) {
+        if (!bundle || row.dataset.treeParent === section.header.dataset.treeNode) {
           bundle = { head: row, children: [] };
           bundles.push(bundle);
         } else {
@@ -661,89 +660,4 @@
     });
   }
   initSortableTables();
-
-  // ---------- SLIDE-OVER QUICK INSPECTOR DRAWER ON CATALOG ----------
-  function initCatalogInspectorDrawer() {
-    const table = document.querySelector("[data-catalog-table]");
-    const inspector = document.querySelector(".catalog-shell .asset-inspector");
-    const backdrop = document.getElementById("bw-inspector-backdrop");
-    if (!table || !inspector) return;
-
-    function openDrawer() {
-      root.dataset.inspectorOpen = "true";
-    }
-    function closeDrawer() {
-      delete root.dataset.inspectorOpen;
-    }
-
-    table.addEventListener("click", (ev) => {
-      const target = ev.target;
-      if (!target) return;
-      if (target.closest("[data-stop-row], [data-tree-toggle], a, button")) return;
-      const row = target.closest("tr.asset-row");
-      if (row) {
-        openDrawer();
-      }
-    });
-
-    if (backdrop) {
-      backdrop.addEventListener("click", closeDrawer);
-    }
-    inspector.querySelectorAll("[data-inspector-close]").forEach((btn) => {
-      btn.addEventListener("click", closeDrawer);
-    });
-    document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && root.dataset.inspectorOpen === "true") {
-        closeDrawer();
-      }
-    });
-  }
-  initCatalogInspectorDrawer();
-
-  // ---------- CATALOG HEALTH SUMMARY STRIP FILTER ----------
-  function initCatalogHealthFilter() {
-    const table = document.querySelector("[data-catalog-table]");
-    const chips = Array.from(document.querySelectorAll("[data-health-filter]"));
-    const resetBtn = document.querySelector("[data-health-filter-reset]");
-    if (!table || !chips.length) return;
-
-    let activeHealth = "";
-    const rows = Array.from(table.querySelectorAll("tbody tr.asset-row"));
-
-    function applyFilter() {
-      chips.forEach((btn) => {
-        btn.setAttribute("aria-pressed", btn.dataset.healthFilter === activeHealth ? "true" : "false");
-      });
-      if (resetBtn) {
-        resetBtn.hidden = !activeHealth;
-      }
-      rows.forEach((row) => {
-        if (!activeHealth) {
-          row.style.display = "";
-          return;
-        }
-        const match = (row.dataset.health || "") === activeHealth;
-        row.style.display = match ? "" : "none";
-        if (match && row.hidden) {
-          row.hidden = false;
-        }
-      });
-    }
-
-    chips.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const val = btn.dataset.healthFilter || "";
-        activeHealth = activeHealth === val ? "" : val;
-        applyFilter();
-      });
-    });
-
-    if (resetBtn) {
-      resetBtn.addEventListener("click", () => {
-        activeHealth = "";
-        applyFilter();
-      });
-    }
-  }
-  initCatalogHealthFilter();
 })();
