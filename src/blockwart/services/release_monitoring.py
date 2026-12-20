@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import secrets
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -97,6 +98,7 @@ class ReleaseOverviewItem:
 @dataclass(frozen=True, slots=True)
 class ReleaseOverviewPage:
     items: list[ReleaseOverviewItem]
+    status_counts: dict[str, int]
     next_cursor: str | None
     total: int | None
     generated_at: str
@@ -245,6 +247,7 @@ def query_release_overview(
     )
     return ReleaseOverviewPage(
         items=page.items,
+        status_counts=dict(Counter(item.release_monitoring["status"] for item in items)),
         next_cursor=page.next_cursor,
         total=page.total,
         generated_at=reference.isoformat().replace("+00:00", "Z"),

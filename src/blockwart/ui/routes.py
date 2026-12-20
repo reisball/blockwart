@@ -742,7 +742,7 @@ def release_updates_overview(
             limit=100,
             cursor=cursor,
             direction="asc",
-            include_total=False,
+            include_total=True,
         )
     except (InvalidCursor, ValueError) as exc:
         raise HTTPException(status_code=400, detail="Invalid release filter") from exc
@@ -759,6 +759,8 @@ def release_updates_overview(
         context={
             "title": i18n["t"]("release_updates.title"),
             "items": page.items,
+            "total": page.total,
+            "status_counts": page.status_counts,
             "statuses": RELEASE_STATUS_VALUES,
             "selected_status": status or "",
             "generated_at": page.generated_at,

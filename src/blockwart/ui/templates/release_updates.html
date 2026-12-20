@@ -27,13 +27,11 @@
       <header class="integrated-detail-heading">
         <div><p class="eyebrow">{{ t("release_updates.eyebrow") }}</p><h1>{{ t("release_updates.title") }}</h1><span>{{ t("release_updates.help") }}</span></div>
       </header>
-      {% set _rel_updates = items|selectattr('release_monitoring.status', 'equalto', 'update_available')|list|length %}
-      {% set _rel_current = items|selectattr('release_monitoring.status', 'equalto', 'current')|list|length %}
-      {% set _rel_errors = items|selectattr('release_monitoring.status', 'equalto', 'error')|list|length %}
+      {% set _rel_errors = status_counts.get("error", 0) %}
       <section class="bw-kpi-grid" aria-label="{{ t('release_updates.title') }}">
-        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_updates.eyebrow") }}</span><strong class="bw-kpi-value">{{ items|length }}</strong></div>
-        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.update_available") }}</span><strong class="bw-kpi-value is-primary">{{ _rel_updates }}</strong></div>
-        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.current") }}</span><strong class="bw-kpi-value is-success">{{ _rel_current }}</strong></div>
+        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_updates.eyebrow") }}</span><strong class="bw-kpi-value">{{ total }}</strong></div>
+        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.update_available") }}</span><strong class="bw-kpi-value is-primary">{{ status_counts.get("update_available", 0) }}</strong></div>
+        <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.current") }}</span><strong class="bw-kpi-value is-success">{{ status_counts.get("current", 0) }}</strong></div>
         <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("release_monitoring.status.error") }}</span><strong class="bw-kpi-value {% if _rel_errors > 0 %}is-danger{% endif %}">{{ _rel_errors }}</strong></div>
       </section>
       <section class="panel bw-filter-panel">
