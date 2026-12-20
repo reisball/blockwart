@@ -1,14 +1,19 @@
 """Resolve specific credential links against the authorized catalog projection."""
 
+import json
 from collections.abc import Mapping
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from blockwart.domain.asset_state import is_asset_kind
 from blockwart.domain.auth import ObjectVisibility
+from blockwart.models import CatalogObject, ProjectRecord
 from blockwart.services.queries import CatalogBrowseReadModel, RelationshipReadModel
 
 
 def credential_usage(
-    browse: CatalogBrowseReadModel, relationships: list[RelationshipReadModel]
+    session: Session, browse: CatalogBrowseReadModel, relationships: list[RelationshipReadModel]
 ) -> dict[str, list[dict[str, str]]]:
     """Only show links when both endpoints are readable, never discovery stubs."""
     readable = {
@@ -25,6 +30,28 @@ def credential_usage(
             usage[source].add(target)
         if target in usage and source in readable:
             usage[target].add(source)
+
+    # Workspace records live outside the catalog projection. Join only current
+    # instances of readable projects, without the access preview's row limit.
+    project_ids = [item.id for item in readable.values() if item.kind == "project"]
+    if usage and project_ids:
+        records = (
+            select(CatalogObject.id, ProjectRecord.data_json)
+            .join(ProjectRecord, ProjectRecord.project_instance_id == CatalogObject.instance_id)
+            .where(
+                CatalogObject.kind == "project",
+                CatalogObject.id.in_(project_ids),
+                ProjectRecord.kind.in_(("access", "repository")),
+            )
+        )
+        for project_id, raw in session.execute(records):
+            try:
+                record = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            credential = record.get("credential_reference") if isinstance(record, Mapping) else None
+            if isinstance(credential, str) and credential in usage:
+                usage[credential].add(f"project:{project_id}")
 
     for ref, item in readable.items():
         data = item.data if isinstance(item.data, Mapping) else {}

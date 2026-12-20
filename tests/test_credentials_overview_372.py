@@ -4,6 +4,8 @@ import json
 import re
 
 import pytest
+from test_project_records import _save
+from test_project_workspace import _create_project
 from test_service_credential_references import (
     EXISTING_REFERENCE_ID,
     EXISTING_REFERENCE_REF,
@@ -159,6 +161,51 @@ def test_usage_includes_only_readable_schema_links(browser, link_state):  # noqa
     assert page.status_code == 200
     assert re.findall(r'class="bw-target-chip" href="/objects/([^"]+)"', page.text) == [
         item.id for item in sorted(items, key=lambda item: item.kind)
+    ]
+
+
+def test_project_usage_requires_detail_on_both_ends(
+    browser,
+    link_state,  # noqa: F811
+    link_client,  # noqa: F811
+):
+    token = link_state["tokens"]["catalog_owner"]
+    access = {"kind": "access", "title": "Private access metadata"}
+    repo = {"kind": "repository", "title": "Private repo metadata", "owner": "team", "name": "app"}
+    projects = {
+        "access-project": [access, access],
+        "repo-project": [repo],
+        "stub-project": [access],
+        "hidden-project": [repo],
+        "other-project": [
+            {**access, "credential_reference": f"credential_reference:{HIDDEN_REFERENCE_ID}"}
+        ],
+    }
+    for project, records in projects.items():
+        _create_project(link_client, token, project)
+        for record in records:
+            response = _save(
+                link_client,
+                {"owner_token": token},
+                {"credential_reference": EXISTING_REFERENCE_REF, **record},
+                project=project,
+            )
+            assert response.status_code == 201, response.text
+
+    client, _, _ = browser(
+        (EXISTING_REFERENCE_ID, Role.VIEWER),
+        (HIDDEN_REFERENCE_ID, Role.DISCOVERER),
+        ("access-project", Role.VIEWER),
+        ("repo-project", Role.VIEWER),
+        ("stub-project", Role.DISCOVERER),
+        ("other-project", Role.VIEWER),
+    )
+    page = client.get("/credentials?lang=en")
+    assert page.status_code == 200
+    assert access["title"] not in page.text and repo["title"] not in page.text
+    assert re.findall(r'class="bw-target-chip" href="/objects/([^"]+)"', page.text) == [
+        "access-project",
+        "repo-project",
     ]
 
 

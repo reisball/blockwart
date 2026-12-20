@@ -1112,7 +1112,7 @@ def _credentials_page(
         for item in read_model.all_objects
         if item.kind == "credential_reference"
     ]
-    usage = credential_usage(read_model, list_authorized_relationships(session, access))
+    usage = credential_usage(session, read_model, list_authorized_relationships(session, access))
     grant_context = ui_write_context(request, access)
     normalized_q = q.strip().lower()
     normalized_provider = provider if provider in ("safe", "external") else ""
