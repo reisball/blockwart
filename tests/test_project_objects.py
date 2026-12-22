@@ -1654,6 +1654,7 @@ def test_create_root_asset_form_keeps_its_single_labels_control(
         "object_id",
         "primary_name",
         "labels",
+        "environment",
         "status",
         "summary",
     ]
