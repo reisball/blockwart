@@ -7,6 +7,14 @@ Notable product changes are recorded here. Versions follow the
 
 ### Added
 
+- Optional [Streamable HTTP endpoint](docs/mcp.md#streamable-http) for MCP
+  clients with per-request bearer authentication. Disabled by default; local
+  stdio remains available (#371).
+
+- Hosts, systems and services can each be classified as production, test or
+  unclassified in the UI, REST API and MCP. Classifications do not propagate
+  or change permissions (#358).
+
 - Opt-in integrated credential safe with an internal, pinned OpenBao KV-v2 backend,
   explicit UI/REST/MCP value actions, existing content rights, CAS version history,
   reversible deletion and static-key auto-unseal (#335). Existing references and

@@ -24,6 +24,9 @@ transport is optional; the local stdio wrapper still works independently.
 1. To enable the route on the existing application listener, configure
    `BLOCKWART_MCP_HTTP_HOST=blockwart.example.org` (the exact Host header,
    including a non-default port if used, not a URL). Empty or unset disables it.
+   The supplied Compose files do not forward this setting from `.env`.
+   For Compose, explicitly set `BLOCKWART_MCP_HTTP_HOST` in the
+   `blockwart` service's `environment` in a local override file.
 2. Terminate HTTPS at a trusted reverse proxy. Forward POST to **/mcp**
    without redirects. Restrict backend access to that proxy, validate the
    public host and preserve Host, Authorization, Accept, Content-Type, Origin

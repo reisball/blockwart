@@ -239,3 +239,25 @@ def test_legacy_environment_survives_overview_edits(root_client, root_state, val
         updated = root_client.get(path, headers=headers).json()
         assert updated["data"]["environment"] == value
         assert updated["environment"] == new
+
+
+def test_required_environment_stays_disabled_for_project(
+    root_client,  # noqa: F811
+    root_state,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    path = tmp_path / "overrides.json"
+    monkeypatch.setenv("BLOCKWART_SCHEMA_OVERRIDES_PATH", str(path))
+    kinds = {}
+    for kind in sorted(CLASSIFIED):
+        order, fields = _editable_settings(kind)
+        fields["environment"]["required"] = True
+        kinds[kind] = {"field_order": order, "fields": fields}
+    path.write_text(json.dumps({"version": 2, "kinds": kinds}))
+
+    _login(root_client, root_state["owner_session"])
+    form = root_client.get("/?create_root=1&kind=project")
+    assert form.status_code == 200
+    control = form.text.split('<select name="environment"', 1)[1].split(">", 1)[0]
+    assert "disabled" in control.split()
