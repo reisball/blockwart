@@ -258,3 +258,44 @@ def test_streamable_client(loopback):
                         assert not result.isError and expect in result.content[0].text
 
     asyncio.run(asyncio.wait_for(smoke(), timeout=30))
+
+
+def test_http_environment_update_respects_object_permissions(remote):
+    client, sessions, _, (viewer, _, _) = remote
+    with sessions.begin() as s:
+        owner = create_service_account(
+            s, login="remote.editor", display_name="Owner", catalog_role=CatalogRole.CATALOG_OWNER
+        )
+        writer = issue_service_token(s, principal_id=owner.id, name="writer", audience="mcp")
+
+    def read_host():
+        result = tool(client, viewer.value, "get_object_context", object_id="demo")
+        assert not result["isError"]
+        return json.loads(result["content"][0]["text"])["objects"][0]
+
+    def classify(token, etag, value):
+        return tool(
+            client,
+            token.value,
+            "update_object",
+            object_id="demo",
+            if_match=etag,
+            object={
+                "id": "demo",
+                "kind": "host",
+                "label": "Demo host",
+                "data": {"schema_version": 1, "blockwart_operating_environment": value},
+            },
+        )
+
+    initial = read_host()
+    assert initial["environment"] == "unclassified"
+    assert not classify(writer, initial["etag"], "production")["isError"]
+    updated = read_host()
+    assert updated["environment"] == "production"
+    assert updated["etag"] != initial["etag"]
+    denied = classify(viewer, updated["etag"], "test")
+    assert denied["isError"] and "forbidden" in str(denied)
+    after = read_host()
+    assert after["etag"] == updated["etag"]
+    assert after["data"]["blockwart_operating_environment"] == "production"

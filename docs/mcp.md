@@ -67,13 +67,17 @@ Start a new client session with that environment and check the tool inventory.
 For a first read use `blockwart.get_object_context` with an accessible object ID,
 then `blockwart.list_project_records` with a Project ID and `kind: "page"`.
 
-**Smoke evidence (2026-12-20):** Codex CLI 0.170.0 in a disposable profile
-registered the URL and bearer variable above and its app-server discovered
-49 tools. The [automated HTTP client smoke](../tests/test_mcp_http.py)
-initialized, listed tools, read a host and read a Project page through a real
-Uvicorn socket using a viewer token. Both used ephemeral loopback HTTP and
-fixture data, not a public HTTPS deployment. Run `pytest -q tests/test_mcp_http.py`
-to repeat the SDK and isolation checks.
+**Smoke evidence (2026-12-22):** In a disposable profile, Codex CLI 0.170.0
+discovered the exact 49 tool names via its app-server. A separate Python MCP
+SDK 1.30.0 client negotiated protocol `2025-11-25` without a session ID,
+listed the same tools and read a host, the project list and a workspace page
+as a catalog viewer. Both used ephemeral loopback HTTP and fixture data,
+not a public HTTPS deployment.
+
+Run `pytest -q tests/test_mcp_http.py` to repeat the [SDK socket smoke and
+authorization checks](../tests/test_mcp_http.py). The HTTP tool tests also
+check that a viewer sees an owner's change to a host's operating environment
+but cannot overwrite it, even with the current ETag.
 
 ## Wrapper/API contract evidence and controlled refresh
 
