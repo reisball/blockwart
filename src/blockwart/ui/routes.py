@@ -2828,7 +2828,9 @@ def update_installed_software(
             object_id,
             error=form_error(request, exc),
             edit_section="installed-software",
-            form_rows={"installed_software": submitted_rows},
+            form_rows={
+                "installed_software": redact_secret_values(submitted_rows, replacement="")
+            },
         )
     execute_ui_command(
         session,
@@ -3325,7 +3327,7 @@ def update_network(
             object_id,
             error=form_error(request, exc),
             edit_section="network",
-            form_rows=submitted_rows,
+            form_rows=redact_secret_values(submitted_rows, replacement=""),
         )
     execute_ui_command(
         session,

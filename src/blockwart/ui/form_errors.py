@@ -7,8 +7,10 @@ from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, Response
 from fastapi.routing import APIRoute
+from pydantic import ValidationError
 
 from blockwart.domain.auth import Permission
+from blockwart.domain.object_schema import ObjectSchemaError
 from blockwart.domain.placement import PlacementParentConflict
 from blockwart.services.identity import MIN_PASSWORD_LENGTH
 from blockwart.ui.i18n import translation_context
@@ -77,6 +79,15 @@ def form_error(request: Request, exc: Exception, *, fallback: str = "validation.
         return str(exc)
     if isinstance(exc, JSONDecodeError):
         return translate("validation.json")
+    if isinstance(exc, ValidationError):
+        for error in exc.errors(include_input=False, include_url=False):
+            cause = error.get("ctx", {}).get("error")
+            if (
+                isinstance(cause, ObjectSchemaError)
+                and cause.rule == "require_installed_software_fields"
+            ):
+                return translate("validation.missing")
+        return translate(fallback, minimum=MIN_PASSWORD_LENGTH)
     if isinstance(exc, HTTPException):
         if code := getattr(exc, "error_code", None):
             key = f"grant.error.{code}"
