@@ -18,6 +18,7 @@ from blockwart.domain.auth import (
     Role,
     permissions_for_role,
 )
+from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.relationships import (
     RelationshipIntegrityError,
 )
@@ -355,19 +356,13 @@ def _require_credential_reference_permission(
 
 
 def _stored_service_data(service: CatalogObject) -> dict[str, object]:
-    try:
-        data = json.loads(service.data_json)
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise CommandConflict(
-            "stored service record is invalid",
-            code=SERVICE_RECORD_INVALID,
-        ) from exc
-    if not isinstance(data, dict):
+    record = load_catalog_data(service.id, service.data_json)
+    if record.record_state == "corrupt":
         raise CommandConflict(
             "stored service record is invalid",
             code=SERVICE_RECORD_INVALID,
         )
-    return data
+    return record.data
 
 
 def _access_method_credential_references(

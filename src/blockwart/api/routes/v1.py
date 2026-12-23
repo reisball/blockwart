@@ -1255,6 +1255,7 @@ def update_v1_object(
             payload=payload,
             expected_revision=if_match,
             refresh_policy=True,
+            allow_corrupt_repair=True,
         ),
     )
     response.headers["ETag"] = result.etag
@@ -1301,6 +1302,7 @@ def preview_v1_object_update(
             payload=payload,
             expected_revision=if_match,
             refresh_policy=True,
+            allow_corrupt_repair=True,
         ),
     )
     response.headers["ETag"] = result.base_etag
