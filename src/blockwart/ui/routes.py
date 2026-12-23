@@ -72,6 +72,7 @@ from blockwart.services.attention import (
     query_attention_page,
 )
 from blockwart.services.catalog import get_object
+from blockwart.services.command_support import visible_knowledge_data
 from blockwart.services.commands import (
     CommandAuthorizationDenied,
     authorize_object_command,
@@ -999,12 +1000,11 @@ def update_project_workspace(
         existing = get_object(session, object_id)
         if existing is None or existing.kind != PROJECT_KIND:
             raise HTTPException(status_code=404, detail="Catalog object not found")
-        data = _editable_data_copy(existing.data)
+        data = visible_knowledge_data(existing.kind, existing.data, access.policy)
         apply_project_workspace_form_data(
             data,
             project_form,
             submitted_controls=submitted_controls,
-            concealed_references=_concealed_project_references(data, access),
             preserve_legacy_sources=project_has_legacy_rows(data, "sources"),
         )
         _reject_secret_shaped_form_data(data)
@@ -2461,7 +2461,9 @@ def update_object(
             raise HTTPException(status_code=404, detail="Catalog object not found")
         target_kind = kind or existing_object.kind
         data = _editable_data_copy(
-            existing_object.data if data_json is None else _parse_object_form_data(data_json)
+            visible_knowledge_data(existing_object.kind, existing_object.data, access.policy)
+            if data_json is None
+            else _parse_object_form_data(data_json)
         )
         if existing_object.kind == "credential_reference" and data_json is None:
             # Metadata forms that do not carry a JSON document must not echo
@@ -2562,14 +2564,12 @@ def update_object(
             apply_project_form_data(
                 data,
                 project_form,
-                concealed_references=_concealed_project_references(data, access),
                 preserve_legacy_sources=project_has_legacy_rows(data, "sources"),
             )
         if target_kind == RUNBOOK_KIND and submitted_runbook:
             apply_runbook_form_data(
                 data,
                 runbook_form,
-                concealed_references=_concealed_runbook_references(data, access),
                 preserve_legacy_sources=runbook_has_legacy_rows(data, "sources"),
             )
         if target_kind == DECISION_KIND and submitted_decision:
@@ -2577,7 +2577,6 @@ def update_object(
                 data,
                 decision_values,
                 decision_docs,
-                concealed_references=_concealed_decision_references(data, access),
                 preserve_legacy_docs=_decision_has_legacy_docs(data),
             )
         _reject_secret_shaped_form_data(data)

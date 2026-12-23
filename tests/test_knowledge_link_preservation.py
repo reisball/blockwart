@@ -1,0 +1,183 @@
+"""Replacement writes must round-trip the authorized knowledge projection."""
+
+import json
+
+import pytest
+from fastapi import Request
+from test_object_update_preview import (
+    KIND_DATA,
+    _auth,
+    _object,
+    _preview,
+    preview_client,  # noqa: F401
+    preview_state,  # noqa: F401
+)
+
+from blockwart.db.session import transaction
+from blockwart.mcp.server import call_tool
+from blockwart.models import CatalogObject, Principal
+from blockwart.services.catalog import get_object, upsert_object
+from blockwart.services.identity import principal_context
+from blockwart.services.policy import policy_for_principal
+from blockwart.services.read_access import ReadAccess
+from blockwart.ui.security import require_browser_read_access, require_browser_write_csrf
+
+
+def _seed(state, kind):
+    object_id = f"preview-{kind}"
+    field = "related_assets" if kind == "project" else "applies_to"
+    data = {
+        **KIND_DATA[kind],
+        field: ["service:preview-concealed", "service:preview-read-only"],
+    }
+    with state["session_factory"]() as session, transaction(session):
+        if kind != "project":
+            upsert_object(session, _object("hidden-successor", kind=kind))
+            data["superseded_by"] = f"{kind}:hidden-successor"
+        upsert_object(session, _object(object_id, kind=kind, data=data))
+    return object_id, field, data
+
+
+@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("channel", ["rest", "mcp"])
+def test_filtered_replacement(preview_client, preview_state, kind, channel):  # noqa: F811
+    client, state = preview_client, preview_state
+    object_id, field, stored = _seed(state, kind)
+    path = f"/api/v1/objects/{object_id}"
+    read = client.get(path, headers=_auth(state))
+    visible = read.json()["data"]
+    assert visible[field] == ["service:preview-read-only"]
+    assert "superseded_by" not in visible
+    proposal = _object(object_id, kind=kind, data=visible).model_dump(mode="json")
+
+    def requester(method, path, body, headers):
+        response = client.request(method, path, json=body, headers={**headers, **_auth(state)})
+        response.raise_for_status()
+        return response.json()
+
+    def submit(preview):
+        args = {"object_id": object_id, "if_match": read.headers["etag"], "object": proposal}
+        if channel == "mcp":
+            tool = "blockwart.preview_object_update" if preview else "blockwart.update_object"
+            result = call_tool(tool, args, requester=requester)
+            body = json.loads(result["content"][0]["text"])
+        else:
+            body = requester(
+                "POST" if preview else "PUT",
+                path + ("/update-preview" if preview else ""),
+                proposal,
+                {"If-Match": args["if_match"]},
+            )
+        assert "preview-concealed" not in json.dumps(body)
+        assert "hidden-successor" not in json.dumps(body)
+        return body
+
+    assert not submit(True)["changed"]
+    assert not submit(False)["changed"]
+    proposal["summary"] = "New summary"
+    assert [entry["path"] for entry in submit(True)["diff"]] == ["/summary"]
+    result = submit(False)
+    assert result["catalog_object"]["data"] == visible
+    audit = client.get(path + "/audit-events", headers=_auth(state)).json()["items"][0]
+    assert audit["action"] == "update"
+    assert "preview-concealed" not in json.dumps(audit)
+    assert "hidden-successor" not in json.dumps(audit)
+    with state["session_factory"]() as session:
+        saved = get_object(session, object_id)
+        assert saved.data == stored
+        assert saved.summary == "New summary"
+        assert saved.revision == read.json()["revision"] + 1
+
+
+@pytest.mark.parametrize("edit", ["mixed", "explicit", "kind", "successor"])
+def test_ambiguous_replacement_is_denied(preview_client, preview_state, edit):  # noqa: F811
+    client, state = preview_client, preview_state
+    object_id, field, stored = _seed(state, "decision")
+    path = f"/api/v1/objects/{object_id}"
+    read = client.get(path, headers=_auth(state))
+    data = read.json()["data"]
+    if edit == "mixed":
+        data.pop(field)
+    elif edit == "explicit":
+        data[field] = stored[field]
+    elif edit == "successor":
+        data["superseded_by"] = "decision:preview-decision"
+    kind = "system" if edit == "kind" else "decision"
+    proposal = _object(object_id, kind=kind, data=None if edit == "kind" else data)
+    payload = proposal.model_dump(mode="json")
+    etag = read.headers["etag"]
+    for response in (
+        _preview(client, state, object_id, payload, if_match=etag),
+        client.put(path, headers={**_auth(state), "If-Match": etag}, json=payload),
+    ):
+        assert response.status_code == 404
+        assert "preview-concealed" not in response.text
+        assert "hidden-successor" not in response.text
+    with state["session_factory"]() as session:
+        saved = get_object(session, object_id)
+        assert saved.data == stored and saved.revision == read.json()["revision"]
+
+
+@pytest.mark.parametrize("kind", ["project", "decision", "runbook", "workspace"])
+def test_ui_filtered_edit(preview_client, preview_state, kind):  # noqa: F811
+    client, state = preview_client, preview_state
+    workspace = kind == "workspace"
+    kind = "project" if workspace else kind
+    object_id, field, stored = _seed(state, kind)
+    with state["session_factory"]() as session:
+        principal = session.get(Principal, state["principal_id"])
+        access = ReadAccess(
+            principal=principal_context(principal),
+            policy=policy_for_principal(session, principal.id),
+        )
+
+    def browser_access(request: Request):
+        request.state.read_access = access
+        return access
+
+    client.app.dependency_overrides[require_browser_read_access] = browser_access
+    client.app.dependency_overrides[require_browser_write_csrf] = lambda: None
+    read = client.get(f"/api/v1/objects/{object_id}", headers=_auth(state))
+    response = client.post(
+        f"/projects/{object_id}/work" if workspace else f"/objects/{object_id}",
+        data={
+            "if_match": read.headers["etag"],
+            **{key: str(value).lower() for key, value in KIND_DATA[kind].items()},
+            field: "service:preview-read-only",
+            "current_summary" if workspace else "summary": "Updated",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text[:300]
+    with state["session_factory"]() as session:
+        saved = get_object(session, object_id)
+        assert saved.revision == read.json()["revision"] + 1
+        assert saved.data[field] == stored[field]
+        assert saved.data.get("superseded_by") == stored.get("superseded_by")
+        assert (saved.data["current_summary"] if workspace else saved.summary) == "Updated"
+
+@pytest.mark.parametrize("target_exists", [True, False])
+def test_omitted_list_requires_intact_targets(
+    preview_client, preview_state, target_exists,  # noqa: F811
+):
+    client, state = preview_client, preview_state
+    object_id = "preview-project"
+    path = f"/api/v1/objects/{object_id}"
+    target = "preview-concealed" if target_exists else "missing-target"
+    stored = {**KIND_DATA["project"], "related_assets": [f"service:{target}"]}
+    with state["session_factory"]() as session, transaction(session):
+        row = session.get(CatalogObject, object_id)
+        row.data_json = json.dumps(stored, sort_keys=True)
+    read = client.get(path, headers=_auth(state))
+    proposal = _object(object_id, kind="project", summary="Updated").model_dump(mode="json")
+    etag = read.headers["etag"]
+    for response in (
+        _preview(client, state, object_id, proposal, if_match=etag),
+        client.put(path, headers={**_auth(state), "If-Match": etag}, json=proposal),
+    ):
+        assert response.status_code == (200 if target_exists else 404)
+        assert target not in response.text
+    with state["session_factory"]() as session:
+        saved = get_object(session, object_id)
+        assert saved.data == stored
+        assert saved.revision == read.json()["revision"] + int(target_exists)

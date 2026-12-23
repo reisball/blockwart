@@ -73,6 +73,7 @@ from blockwart.services.command_support import (
     _claim_object_revision,
     _now,
     _object_snapshot,
+    _preserve_knowledge_links,
     _raw_object_snapshot,
     _replay_created_object,
     _require_knowledge_reference_access,
@@ -83,6 +84,7 @@ from blockwart.services.command_support import (
     refresh_write_context,
     reserve_idempotency_record,
     revision_etag,
+    visible_knowledge_data,
 )
 from blockwart.services.policy import policy_for_principal
 from blockwart.services.reference_content import authorized_reference_data
@@ -193,6 +195,7 @@ def plan_object_update(
             and not current_context.policy.can(Permission.READ_REFERENCE_CONTENT, object_id)
         ),
     )
+    payload = _preserve_knowledge_links(session, current_context, row, stored_data, payload)
     try:
         upsert_plan = plan_object_upsert(
             session,
@@ -294,6 +297,7 @@ def update_catalog_object(
     context = plan.context
     expected_revision = plan.expected_revision
     before = _object_snapshot(row)
+    _project_snapshot_links(before, context)
     try:
         apply_object_upsert(session, plan.upsert, write_audit=False)
     except RevisionConflict as exc:
@@ -307,7 +311,11 @@ def update_catalog_object(
         raise CommandNotFound("catalog object not found")
     result = result.model_copy(
         update={
-            "data": authorized_reference_data(result.kind, object_id, result.data, context.policy),
+            "data": visible_knowledge_data(
+                result.kind,
+                authorized_reference_data(result.kind, object_id, result.data, context.policy),
+                context.policy,
+            ),
             "capabilities": sorted(
                 context.policy.permissions_for(object_id),
                 key=lambda permission: permission.value,
@@ -316,6 +324,7 @@ def update_catalog_object(
     )
     if changed:
         after = _object_snapshot(row)
+        _project_snapshot_links(after, context)
         _write_command_audit(
             session,
             context,
@@ -335,6 +344,12 @@ def update_catalog_object(
         etag=revision_etag(result.revision),
         changed=changed,
     )
+
+
+def _project_snapshot_links(snapshot: dict[str, object], context: WriteContext) -> None:
+    data = snapshot.get("data")
+    if isinstance(data, dict):
+        snapshot["data"] = visible_knowledge_data(str(snapshot["kind"]), data, context.policy)
 
 
 def preview_catalog_object_update(
@@ -365,6 +380,8 @@ def preview_catalog_object_update(
     )
     before = _current_snapshot(plan.row)
     after = _proposed_snapshot(plan.upsert)
+    _project_snapshot_links(before, plan.context)
+    _project_snapshot_links(after, plan.context)
     rendered_before = _render_preview_snapshot(before, context=plan.context)
     rendered_after = _render_preview_snapshot(after, context=plan.context)
     digest_after = _render_preview_snapshot(after)

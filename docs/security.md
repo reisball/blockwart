@@ -81,6 +81,14 @@ visibility. Each request resolves current database role state, and cursor policy
 fingerprints reject reuse after assignment or revocation. Existing field-level
 secret redaction and no-discover concealment remain downstream of the same
 policy.
+For Project, Decision and Runbook replacements, submit the visible links
+unchanged when editing other fields. Preview and update restore filtered links
+from the ETag-matched record, preserving list order and scalar successors.
+An empty visible list may also be omitted. Changes to a filtered field or a
+kind change that would discard it are rejected. Explicitly submitted links
+still require target read access, even if the target is discoverable. Required
+input fields remain subject to schema validation before preservation.
+
 The ETag-bound object-update preview requires effective `write` on the exact
 object and applies the same concealment, validation, and strong-precondition
 policy as the real update. Its bounded diff redacts secret-shaped values and

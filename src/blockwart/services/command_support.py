@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -19,14 +20,26 @@ from blockwart.domain.auth import (
     Permission,
     PrincipalContext,
 )
-from blockwart.domain.decisions import iter_decision_references
-from blockwart.domain.projects import iter_project_references
+from blockwart.domain.decisions import (
+    decision_reference_paths,
+    iter_decision_references,
+    project_authorized_decision_data,
+)
+from blockwart.domain.projects import (
+    iter_project_references,
+    project_authorized_data,
+    project_reference_paths,
+)
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
     iter_typed_reference_strings,
     validate_relationship_metadata,
 )
-from blockwart.domain.runbooks import iter_runbook_references
+from blockwart.domain.runbooks import (
+    authorized_runbook_data,
+    iter_runbook_references,
+    runbook_reference_paths,
+)
 from blockwart.domain.security import REDACTED_SECRET_VALUE, redact_secret_values
 from blockwart.models import (
     CatalogObject,
@@ -711,6 +724,75 @@ def _changed_typed_reference_strings(
             )
     elif force or not isinstance(stored, str) or proposed != stored:
         yield from iter_typed_reference_strings(proposed)
+
+
+_KNOWLEDGE_LINKS = {
+    "decision": (decision_reference_paths, project_authorized_decision_data),
+    "project": (project_reference_paths, project_authorized_data),
+    "runbook": (runbook_reference_paths, authorized_runbook_data),
+}
+
+
+def visible_knowledge_data(kind: str, data: dict, policy: PolicySnapshot) -> dict:
+    """Use the same link projection as the catalog read for forms and write results."""
+    if kind not in _KNOWLEDGE_LINKS:
+        return data
+    _, project = _KNOWLEDGE_LINKS[kind]
+    return project(data, can_discover=lambda target: policy.can(Permission.DISCOVER, target))
+
+
+def _preserve_knowledge_links(
+    session: Session,
+    context: WriteContext,
+    row: CatalogObject,
+    stored: object,
+    payload: CatalogObjectIn,
+) -> CatalogObjectIn:
+    """Restore only server-owned omissions after authorizing the submitted document."""
+    if row.kind not in _KNOWLEDGE_LINKS:
+        return payload
+    message = f"{row.kind} reference target not found"
+    if not isinstance(stored, dict) or stored.get("record_state") == "corrupt":
+        raise CommandNotFound(message)
+    paths, _ = _KNOWLEDGE_LINKS[row.kind]
+    visible = visible_knowledge_data(row.kind, stored, context.policy)
+    restore = {}
+    for path in paths():
+        key = path.removesuffix("[]")
+        if key not in stored:
+            continue
+        raw = stored[key]
+        is_list = path.endswith("[]")
+        if not isinstance(raw, list if is_list else str):
+            raise CommandNotFound(message)
+        if raw == visible.get(key):
+            continue
+        # Structured forms omit empty lists. A partially visible list must
+        # round-trip exactly; never infer where an edit belongs among hidden links.
+        submitted = payload.data.get(key, [] if is_list else None)
+        if payload.kind != row.kind or submitted != visible.get(key):
+            raise CommandNotFound(message)
+        for value in raw if is_list else [raw]:
+            try:
+                ref = TypedReference.parse(value)
+            except (TypeError, ValueError):
+                raise CommandNotFound(message) from None
+            if not context.policy.can(Permission.DISCOVER, ref.object_id):
+                target = session.get(CatalogObject, ref.object_id)
+                if target is None or target.kind != ref.kind:
+                    raise CommandNotFound(message)
+        restore[key] = deepcopy(raw)
+    if not restore:
+        return payload
+    try:
+        restored = CatalogObjectIn.model_validate({
+            **payload.model_dump(), "data": {**payload.data, **restore},
+        })
+    except ValidationError:
+        raise CommandNotFound(message) from None
+    if any(restored.data.get(key) != value for key, value in restore.items()):
+        raise CommandNotFound(message)
+    return restored
 
 
 def _require_knowledge_reference_access(
