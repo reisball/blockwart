@@ -2,8 +2,9 @@ import json
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 
-from sqlalchemy import select, update
+from sqlalchemy import inspect, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
@@ -1149,32 +1150,82 @@ def typed_reference_holders(session: Session, object_ref: str) -> list[str]:
     return holders
 
 
-def _reference_blockers(session: Session, object_ref: str) -> tuple[list[str], bool]:
-    """Separate confirmed holders from uncertainty without exposing broken rows."""
-    holders = [
-        f"relationship:{relationship_id}"
-        for relationship_id in session.scalars(
-            select(Relationship.id)
-            .where(
-                (Relationship.from_ref == object_ref)
-                | (Relationship.to_ref == object_ref)
-            )
-            .order_by(Relationship.id)
-        )
-    ]
-    # A substring filter cannot prove absence in broken or escaped JSON.
-    # Stream only the two needed columns, including current live project records.
-    documents = select(CatalogObject.id, CatalogObject.data_json).order_by(CatalogObject.id)
-    workspace = select(ProjectRecord.id, ProjectRecord.data_json).join(
+def _pending_reference_rows[T](session: Session, model: type[T]) -> tuple[set[str | int], list[T]]:
+    """Match stored rows by their original primary key, not an edited attribute."""
+    dirty = [row for row in session.dirty if isinstance(row, model)]
+    shadowed = {
+        inspect(row).identity[0]
+        for row in (*dirty, *session.deleted)
+        if isinstance(row, model)
+    }
+    return shadowed, dirty + [row for row in session.new if isinstance(row, model)]
+
+
+def _reference_documents(session: Session) -> Iterable[tuple[str, str, str]]:
+    """Stream stored documents, overlaying only the current unit of work."""
+    replaced, objects = _pending_reference_rows(session, CatalogObject)
+    changed_entries, entries = _pending_reference_rows(session, ProjectRecord)
+
+    # Track only instances affected by pending rows, not the entire live catalog.
+    pending_owners = {entry.project_instance_id for entry in entries}
+    current = {row.instance_id for row in objects if row.instance_id is not None}
+    live = current.copy()
+    previous = set()
+    documents = select(
+        CatalogObject.id, CatalogObject.data_json, CatalogObject.instance_id,
+    ).order_by(CatalogObject.id)
+    for identity, raw, instance in session.execute(documents.execution_options(yield_per=256)):
+        if identity in replaced:
+            previous.add(instance)
+            continue
+        if instance in pending_owners:
+            live.add(instance)
+        yield "catalog_object", identity, raw
+    for row in objects:
+        yield "catalog_object", row.id, row.data_json
+
+    records = select(ProjectRecord.id, ProjectRecord.data_json, ProjectRecord.project_instance_id)
+    workspace = records.join(
         CatalogObject, CatalogObject.instance_id == ProjectRecord.project_instance_id,
     )
-    incomplete = False
-    for source, statement in (("catalog_object", documents), ("project_record", workspace)):
-        for identity, raw in session.execute(statement.execution_options(yield_per=256)):
+    for identity, raw, instance in session.execute(workspace.execution_options(yield_per=256)):
+        if identity not in changed_entries and (instance not in previous or instance in live):
+            yield "project_record", identity, raw
+
+    # An explicitly assigned new instance can also make stored entries live.
+    for batch in batched(current - previous, 256):
+        added = records.where(ProjectRecord.project_instance_id.in_(batch))
+        for identity, raw, _ in session.execute(added.execution_options(yield_per=256)):
+            if identity not in changed_entries:
+                yield "project_record", identity, raw
+    for entry in entries:
+        if entry.project_instance_id in live:
+            yield "project_record", entry.id, entry.data_json
+
+
+def _reference_blockers(session: Session, object_ref: str) -> tuple[list[str], bool]:
+    """Separate confirmed holders from uncertainty without exposing broken rows."""
+    with session.no_autoflush:
+        replaced, relationships = _pending_reference_rows(session, Relationship)
+        matches = select(Relationship.id).where(
+            (Relationship.from_ref == object_ref) | (Relationship.to_ref == object_ref)
+        ).order_by(Relationship.id)
+        holders = [
+            f"relationship:{identity}"
+            for identity in session.scalars(matches.execution_options(yield_per=256))
+            if identity not in replaced
+        ]
+        for row in relationships:
+            if object_ref in (row.from_ref, row.to_ref):
+                holders.append(f"relationship:{row.id if row.id is not None else 'pending'}")
+
+        # A substring filter cannot prove absence in broken or escaped JSON.
+        incomplete = False
+        for source, identity, raw in _reference_documents(session):
             record = load_catalog_data(identity, raw)
             if record.record_state == "corrupt":
                 incomplete = True
                 continue
             if object_ref in iter_typed_reference_strings(record.data):
                 holders.append(f"{source}:{identity}")
-    return holders, incomplete
+        return holders, incomplete

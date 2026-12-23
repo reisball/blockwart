@@ -155,7 +155,9 @@ reference. Deletion and kind changes still fail with HTTP 409 if the reference
 scan cannot establish absence. The conflict reports an incomplete check
 separately from any confirmed references. The scan covers catalog objects and
 current records of live projects, including when binding a new credential
-reference to exactly one location. Relationship writes also fail closed if a
+reference to exactly one location. It includes pending additions and edits
+and excludes pending deletions in the same transaction without flushing them
+during the check. Relationship writes also fail closed if a
 required graph endpoint cannot be validated. These errors do not name the
 unreadable rows.
 
