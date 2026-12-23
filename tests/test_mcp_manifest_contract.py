@@ -21,14 +21,38 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
     assert metadata == {
         "build_revision": "issue-188-236-245-248-249-250-251",
         "contract_version": "1",
-        "manifest_digest": "85b2592e73cc407741d3c67295e2fc8731b6d5a5de1f182201167129e77f085f",
+        "manifest_digest": "633d96f6bc69c5f93a8f6a3096b4ddd60a3861197ea2e391ed46883e45e6afd4",
         "tool_count": 49,
     }
 
 
-def _tools_before_agent_guidance() -> list[JSON]:
-    # Copy each tool separately because registration reuses scope and projection schemas.
+def _tools_before_safe_annotation() -> list[JSON]:
     previous = [copy.deepcopy(tool) for tool in TOOLS]
+    safe = next(tool for tool in previous if tool["name"] == "blockwart.credential_safe")
+    assert safe["annotations"]["destructiveHint"] is True
+    safe["annotations"]["destructiveHint"] = False
+    return previous
+
+
+def test_safe_annotation_is_the_only_manifest_change() -> None:
+    previous = _tools_before_safe_annotation()
+    assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
+        "85b2592e73cc407741d3c67295e2fc8731b6d5a5de1f182201167129e77f085f"
+    )
+
+
+def _tools_before_agent_guidance() -> list[JSON]:
+    return _restore_agent_guidance(_tools_before_safe_annotation())
+
+
+def test_reverting_guidance_restores_the_reviewed_branch_manifest() -> None:
+    previous = _restore_agent_guidance([copy.deepcopy(tool) for tool in TOOLS])
+    assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
+        "ebcb01b444041559dcf631fc9d4bf57ab1229489810bdae9fc592ae227d269f3"
+    )
+
+
+def _restore_agent_guidance(previous: list[JSON]) -> list[JSON]:
     original = json.loads(
         (Path(__file__).parent / "contracts" / "mcp_descriptions_before_378.json").read_text(
             encoding="utf-8"
