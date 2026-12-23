@@ -117,7 +117,12 @@ def release_monitoring_settings(settings: Settings) -> ReleaseMonitoringSettings
     )
 
 
-def current_release_monitoring_settings() -> ReleaseMonitoringSettings:
+def current_release_monitoring_settings(session: Session) -> ReleaseMonitoringSettings:
+    """Use the app snapshot; standalone sessions retain environment defaults."""
+
+    bound = session.info.get("blockwart.release_monitoring")
+    if bound is not None:
+        return bound
     return release_monitoring_settings(get_settings())
 
 
@@ -204,7 +209,7 @@ def query_release_overview(
         session,
         object_ids=[row.id for row in readable],
     )
-    settings = current_release_monitoring_settings()
+    settings = current_release_monitoring_settings(session)
     items: list[ReleaseOverviewItem] = []
     for row in readable:
         view = release_monitoring_projection(

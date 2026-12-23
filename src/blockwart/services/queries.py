@@ -447,7 +447,7 @@ def build_monitoring_index(
     monitoring never becomes a hidden-object hint.
     """
 
-    settings = current_monitoring_settings()
+    settings = current_monitoring_settings(session)
     readable_service_ids = [
         catalog_object.id
         for catalog_object in objects
@@ -496,7 +496,7 @@ def build_release_monitoring_index(
         for row in session.scalars(select(CatalogObject).where(CatalogObject.id.in_(ids))).all()
     }
     observations = load_release_observation_index(session, object_ids=ids)
-    settings = current_release_monitoring_settings()
+    settings = current_release_monitoring_settings(session)
     reference = now or datetime.now(UTC)
     projected: dict[str, dict[str, Any]] = {}
     for item in readable:

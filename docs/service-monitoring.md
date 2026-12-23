@@ -11,6 +11,11 @@ configuration, observation, lease, status, and runtime-switch contracts.
 
 ## Configuration and compatibility
 
+Each application resolves its service and release monitoring settings once at
+creation. Catalog, agent and release overview reads use that snapshot, not
+subsequent process environment changes. Recreate the application to apply new
+deployment settings. Invalid configuration still fails startup.
+
 A service may store this closed document below `data`:
 
 ```json

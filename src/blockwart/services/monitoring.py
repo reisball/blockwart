@@ -1301,15 +1301,12 @@ def monitoring_plan_entry_payload(entry: MonitoringPlanEntry) -> dict[str, Any]:
     }
 
 
-def current_monitoring_settings() -> MonitoringSettings:
-    """Resolve the deployment envelope from the process environment.
+def current_monitoring_settings(session: Session) -> MonitoringSettings:
+    """Use the app snapshot; standalone sessions retain environment defaults."""
 
-    An unusable allowlist or source binding must never fail a catalog read, so
-    a broken one degrades to the deny-everything default instead of raising
-    here. Startup already rejects both, so this path only covers an environment
-    mutated after the process began.
-    """
-
+    bound = session.info.get("blockwart.monitoring")
+    if bound is not None:
+        return bound
     try:
         return monitoring_settings(get_settings())
     except (MonitoringPolicyError, MonitoringSourceError):
