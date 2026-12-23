@@ -618,9 +618,17 @@ def test_blind_preview_repair_does_not_expose_unclassifiable_stored_data(
         create_object_grant(session, principal_id=boundary_state["writer"][0],
                             object_id=REF_ID, role=Role.EDITOR, scope=GrantScope.SELF)
         session.flush()
+        revision = row.revision
+        with pytest.raises(CommandConflict, match="requires a full object replacement"):
+            preview_catalog_object_update(
+                session, write_for(session, boundary_state, "writer"), object_id=REF_ID,
+                payload=document(), expected_revision=revision,
+            )
+        assert row.revision == revision
+        assert row.data_json == json.dumps(LOCATOR)
         preview = preview_catalog_object_update(
             session, write_for(session, boundary_state, "writer"), object_id=REF_ID,
-            payload=document(), expected_revision=row.revision,
+            payload=document(), expected_revision=revision, allow_corrupt_repair=True,
         )
         assert preview.changed is True
         assert LOCATOR not in json.dumps([entry.as_json() for entry in preview.diff])
