@@ -112,3 +112,43 @@ def test_followup_read_failure_does_not_repeat_creation(attempts):
     )
     assert writes == ["POST"] and attempts == ["GET"]
     assert result.isError and "Write outcome is unknown" in result.content[0].text
+
+
+@pytest.mark.parametrize("declared_length", ["100", "80000"])
+def test_short_http_error_preserves_unknown_write_outcome(monkeypatch, declared_length):
+    calls = []
+
+    class Opener:
+        def open(self, req, timeout):
+            calls.append(req.get_method())
+            # Even valid JSON is not authoritative when the response ended early.
+            body = BytesIO(b'{"error":{"code":"conflict","message":"private-marker"}}')
+            headers = {"Content-Length": declared_length}
+            raise HTTPError(req.full_url, 409, "Conflict", headers, body)
+
+    monkeypatch.setattr(server, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(server, "_api_token", lambda: None)
+    monkeypatch.setenv("BLOCKWART_API_BASE_URL", "https://example.invalid")
+    result = asyncio.run(
+        server.execute_tool(
+            "blockwart.delete_object",
+            {"object_id": "demo", "if_match": '"rev-2"'},
+            correlation_id="transport-test",
+        )
+    )
+    assert calls == ["DELETE"]
+    assert result.isError
+    assert "private-marker" not in result.model_dump_json()
+    error = json.loads(result.content[0].text)["error"]
+    assert error["code"] == "upstream_unavailable"
+    assert error["correlation_id"] == "transport-test"
+    assert "Write outcome is unknown" in error["message"]
+    assert "before retrying" in error["message"]
+
+
+def test_http_error_read_cap_is_not_premature_eof():
+    body = BytesIO(b"x" * 80000)
+    headers = {"Content-Length": "80000"}
+    with HTTPError("https://example.invalid", 503, "failed", headers, body) as exc:
+        assert server._translate_http_error(exc).code == "upstream_http_error"
+        assert body.tell() == 65537

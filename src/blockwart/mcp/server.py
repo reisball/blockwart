@@ -2870,7 +2870,19 @@ def main() -> None:
 
 
 def _translate_http_error(exc: HTTPError) -> UpstreamError:
-    return translate_api_error(exc.read(65537))
+    read_limit = 65537
+    raw = exc.read(read_limit)
+    # HTTPResponse.read(amt) can return early without raising IncompleteRead.
+    # Reaching our own limit is not evidence of a disconnect.
+    declared_length = exc.headers.get("Content-Length") if exc.headers else None
+    if declared_length is not None and len(raw) < read_limit:
+        try:
+            expected_length = int(declared_length)
+        except ValueError as error:
+            raise HTTPProtocolError("invalid response length") from error
+        if len(raw) < expected_length:
+            raise HTTPProtocolError("incomplete response")
+    return translate_api_error(raw)
 
 
 def translate_api_error(body: bytes) -> UpstreamError:
