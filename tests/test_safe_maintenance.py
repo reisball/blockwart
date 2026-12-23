@@ -62,7 +62,10 @@ def raft(tmp_path, monkeypatch):
     binary = os.environ.get("BLOCKWART_TEST_BAO_BINARY")
     if not binary:
         pytest.skip("explicit disposable OpenBao executable not configured")
-    assert "v2.7.2 " in subprocess.check_output([binary, "version"], text=True)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    env = {"HOME": str(home), "PATH": os.defpath}
+    assert "v2.7.2 " in subprocess.check_output([binary, "version"], text=True, env=env)
     sockets = [socket.socket(), socket.socket()]
     for sock in sockets:
         sock.bind(("127.0.0.1", 0))
@@ -94,7 +97,7 @@ def raft(tmp_path, monkeypatch):
     processes = []
     def start():
         process = subprocess.Popen([binary, "server", "-config=" + str(config)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         processes.append(process)
         backend.wait_ready(process)
         return process

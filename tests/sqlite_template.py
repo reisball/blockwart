@@ -39,7 +39,6 @@ TEMPLATE_MODULES = {
     "test_identity_ui.py",
     "test_interface_type_errors.py",
     "test_knowledge_link_preservation.py",
-    "test_login_challenge.py",
     "test_network_topology.py",
     "test_object_context_batch.py",
     "test_object_rename.py",

@@ -27,7 +27,10 @@ def native(tmp_path):
     binary = os.environ.get("BLOCKWART_TEST_BAO_BINARY")
     if not binary:
         pytest.skip("explicit disposable OpenBao executable not configured")
-    version = subprocess.check_output([binary, "version"], text=True)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    env = {"HOME": str(home), "PATH": os.defpath}
+    version = subprocess.check_output([binary, "version"], text=True, env=env)
     assert "v2.7.2 " in version
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -36,9 +39,10 @@ def native(tmp_path):
     config = tmp_path / "bao.hcl"
     config.write_text('disable_mlock = true\naudit "file" "blockwart" { options { '
                       'file_path = "' + str(audit) + '" log_raw = "false" mode = "0600" } }')
-    process = subprocess.Popen([binary, "server", "-dev", "-dev-root-token-id=synthetic-root",
+    process = subprocess.Popen([binary, "server", "-dev", "-dev-no-store-token",
+        "-dev-root-token-id=synthetic-root",
         "-dev-listen-address=127.0.0.1:" + str(port), "-config=" + str(config)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     backend = object.__new__(Bao)
     backend.url = "http://127.0.0.1:" + str(port)
     backend.auth_file = str(tmp_path / "broker.json")

@@ -102,7 +102,7 @@ PostgreSQL proof. Inspect the `-ra` summary for
 `PostgreSQL test database unreachable` and retain the actual passed/skipped
 results. CI provisions the equivalent service on port 5432 and explicitly sets
 the URL. The full job rejects any skipped case and requires a real PostgreSQL
-migration result in the pytest JUnit report. Remove only your example server after testing with
+migration result and the full set of selected tests in the pytest JUnit reports. Remove only your example server after testing with
 `docker stop blockwart-dev-postgres`.
 
 ## Conservative Documentation Path
@@ -377,8 +377,13 @@ loopback instances with fresh data, not a deployed service. Five audit cases
 cover session expiry, audit failures, lost responses and pre-send outcomes;
 five maintenance cases exercise restart and interrupted initialization.
 These are required on **every full run**, in addition to the container smoke.
-Missing groups, failures and skips cannot satisfy the full proof. The JUnit
-report is temporary and not published. For a local subset, plain pytest still
+The disposable server processes use a private home; the development server
+does not store a CLI token. The evidence checker independently collects the
+suite without subset options and compares exact class and parameterized case
+names against JUnit results. Mandatory backend and Node cases remain required
+even if a module disappears. Only an explicit `RUN_EXPORT=false` excludes the
+historical exporter. Missing, duplicate, unexpected, failed and skipped cases
+fail the proof. Reports are temporary and not published. For a local subset, plain pytest still
 supports optional prerequisites; retain skip reasons and do not claim a full
 proof for that run.
 

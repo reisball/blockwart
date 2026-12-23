@@ -1,55 +1,68 @@
 """CI must distinguish executed tests from absent or skipped prerequisites."""
 
-import subprocess
-import sys
+import runpy
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+checker = runpy.run_path(str(Path(__file__).parents[1] / "scripts/ci/check_evidence.py"))
+check = checker["check"]
+EXPORTER = checker["EXPORTER"]
+REQUIRED = checker["REQUIRED"]
+
+EXPORT = (EXPORTER, "test_export")
+PG = ("tests.test_safe_postgresql", "test_network_gap_releases_locks_and_rechecks_policy[True-ui]")
+PROOF = REQUIRED | {EXPORT, PG}
 
 
-def verify(tmp_path, cases):
-    report = tmp_path / "report.xml"
-    report.write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>")
-    return subprocess.run(
-        [sys.executable, str(ROOT / "scripts/ci/check_evidence.py"), str(report)],
-        capture_output=True, text=True,
-    )
+def report(path, cases, outcome=None):
+    suite = ET.Element("testsuite")
+    for module, name in cases:
+        child = ET.SubElement(suite, "testcase", classname=module, name=name)
+        if outcome:
+            ET.SubElement(child, outcome)
+    ET.ElementTree(suite).write(path)
+    return str(path)
 
 
-def case(module, name, outcome=""):
-    return f'<testcase classname="tests.test_{module}" name="{name}">{outcome}</testcase>'
+def test_full_proof_requires_successful_execution(tmp_path, capsys):
+    reports = [report(tmp_path / "one.xml", REQUIRED), report(tmp_path / "two.xml", {EXPORT, PG})]
+    check(reports, PROOF, run_export=True)
+    output = capsys.readouterr().out
+    assert "PostgreSQL" in output and "OpenBao" in output
+    with pytest.raises(SystemExit, match="Duplicate execution"):
+        check(reports + reports, PROOF, run_export=True)
 
 
-def proof():
-    return {
-        "postgres": case("postgresql_compat_regressions",
-                         "test_postgresql_fresh_migrations_match_model_schema"),
-        "node": case("responsibility_ui_320",
-                     "test_owner_scope_change_events_preserve_old_grants_and_do_not_leak_csrf"),
-        "audit": "".join(case("safe_native_audit", f"test_native_{i}") for i in range(5)),
-        "maintenance": "".join(case("safe_maintenance", f"test_real_{i}") for i in range(5)),
-    }
-
-
-def test_full_proof_requires_successful_execution(tmp_path):
-    result = verify(tmp_path, "".join(proof().values()))
-    assert result.returncode == 0, result.stderr
-    assert "PostgreSQL" in result.stdout and "OpenBao" in result.stdout
-
-
-@pytest.mark.parametrize("missing", ["postgres", "node", "audit", "maintenance"])
+@pytest.mark.parametrize("missing", sorted(PROOF))
 def test_missing_group_is_not_a_pass(tmp_path, missing):
-    cases = proof()
-    del cases[missing]
-    result = verify(tmp_path, "".join(cases.values()))
-    assert result.returncode != 0
-    assert "Missing execution" in result.stderr
+    # Replacing a parameter with a similar name must not satisfy the proof.
+    replacement = (missing[0], missing[1] + "_other")
+    cases = (PROOF - {missing}) | {replacement}
+    with pytest.raises(SystemExit, match="Missing execution"):
+        check([report(tmp_path / "report.xml", cases)], PROOF, run_export=True)
 
 
-def test_skip_outside_the_compatibility_module_is_not_a_pass(tmp_path):
-    cases = "".join(proof().values()) + case("ownerless_recovery", "test_pg", "<skipped/>")
-    result = verify(tmp_path, cases)
-    assert result.returncode != 0
-    assert "skipped" in result.stderr
+def test_missing_backend_or_exporter_module_is_not_a_pass(tmp_path):
+    for module in ("tests.test_safe_postgresql", EXPORTER):
+        cases = {case for case in PROOF if case[0] != module}
+        with pytest.raises(SystemExit, match="Missing execution"):
+            check([report(tmp_path / "report.xml", cases)], cases, run_export=True)
+
+
+def test_only_explicit_exporter_exclusion_allows_omission(tmp_path):
+    reports = [report(tmp_path / "report.xml", PROOF - {EXPORT})]
+    check(reports, PROOF, run_export=False)
+    with pytest.raises(SystemExit, match="Missing execution"):
+        check(reports, PROOF, run_export=True)
+
+
+@pytest.mark.parametrize("outcome", ["skipped", "failure", "error"])
+def test_skip_outside_the_compatibility_module_is_not_a_pass(tmp_path, outcome):
+    reports = [
+        report(tmp_path / "one.xml", PROOF),
+        report(tmp_path / "two.xml", {("tests.test_ownerless_recovery", "test_pg")}, outcome),
+    ]
+    with pytest.raises(SystemExit, match=outcome):
+        check(reports, PROOF, run_export=True)
