@@ -521,6 +521,58 @@ def test_source_bundle_and_unsafe_manifest_fail_without_database_mutation(tmp_pa
     assert not Path(args["backup_path"]).exists()
 
 
+def test_replay_ignores_unrelated_activity_but_rollback_does_not(tmp_path: Path) -> None:
+    args = _prepare_args(tmp_path)
+    applied = apply_knowledge(**args)
+    engine = build_engine(str(args["database_url"]))
+    try:
+        with Session(engine) as session:
+            add_audit_event(session, object_id=None, action="login", actor="another-user")
+            session.commit()
+    finally:
+        engine.dispose()
+
+    backup = tmp_path / "protected" / "replay.sqlite3"
+    database = tmp_path / "catalog.sqlite3"
+    before = database.read_bytes()
+    replay = apply_knowledge(**{**args, "backup_path": backup})
+    assert replay["replayed"] and not replay["changed"]
+    assert replay["database_state_digest"] == applied["database_state_digest"]
+    assert not backup.exists()
+    with pytest.raises(KnowledgeApplyError, match="rollback_database_drift"):
+        rollback_knowledge(**_rollback_args(args, replay))
+    assert database.read_bytes() == before
+
+
+@pytest.mark.parametrize("drift", ["edge", "owner", "source_claim"])
+def test_replay_rejects_missing_batch_state_before_backup(tmp_path: Path, drift: str) -> None:
+    args = _prepare_args(tmp_path)
+    apply_knowledge(**args)
+    engine = build_engine(str(args["database_url"]))
+    try:
+        with Session(engine) as session:
+            if drift == "edge":
+                session.delete(session.scalars(select(Relationship)).one())
+            elif drift == "owner":
+                grant = select(ObjectGrant).where(ObjectGrant.object_id == "demo-diagnosis")
+                session.delete(session.scalars(grant).one())
+            else:
+                audit = session.scalars(
+                    select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+                ).one()
+                details = load_audit_details(audit)
+                details["source_entry_keys"].pop()
+                audit.details_json = json.dumps(details)
+            session.commit()
+    finally:
+        engine.dispose()
+
+    backup = tmp_path / "protected" / "replay.sqlite3"
+    with pytest.raises(KnowledgeApplyError, match="idempotent_replay_drift"):
+        apply_knowledge(**{**args, "backup_path": backup})
+    assert not backup.exists()
+
+
 def test_replay_and_source_entry_idempotency_drift_fail_closed(tmp_path: Path) -> None:
     args = _prepare_args(tmp_path)
     applied = apply_knowledge(**args)

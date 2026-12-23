@@ -192,8 +192,7 @@ def apply_knowledge(
         allow_replay=True,
     )
     if replay is not None:
-        database_digest = _sqlite_database_digest(database_path)
-        return _replay_result(replay, database_digest=database_digest)
+        return _replay_result(replay)
 
     receipt, receipt_digest = _create_protected_backup(
         database_path=database_path,
@@ -221,10 +220,7 @@ def apply_knowledge(
                 )
                 if replay is not None:
                     session.rollback()
-                    return _replay_result(
-                        replay,
-                        database_digest=_sqlite_database_digest(database_path),
-                    )
+                    return _replay_result(replay)
                 before = _boundary_evidence(session, contract)
                 changed_object_ids: list[str] = []
                 changed_relation_keys: list[str] = []
@@ -612,15 +608,17 @@ def _transaction_preflight(
         if not allow_replay:
             raise KnowledgeApplyError("already_applied")
         actual = domain_digest("apply-post-state", _post_state(session, contract))
-        if prior.get("post_state_digest") != actual:
+        # Replay makes no writes. Check the batch and its ownership, not
+        # unrelated database activity. Only rollback requires a global match.
+        target_ids = sorted(target.object_id for target in contract.targets)
+        if (
+            prior["post_state_digest"] != actual
+            or prior["source_entry_keys"] != list(contract.source_entry_keys)
+            or prior["object_ids"] != target_ids
+            or prior["relationship_keys"] != sorted(edge.key for edge in contract.relations)
+            or not set(target_ids).issubset(owner_grant_covered_object_ids(session, lock=False))
+        ):
             raise KnowledgeApplyError("idempotent_replay_drift")
-        if session.bind.dialect.name == "sqlite":
-            stored_database_digest = prior.get("database_state_digest")
-            if (
-                not isinstance(stored_database_digest, str)
-                or _sqlite_connection_digest(session) != stored_database_digest
-            ):
-                raise KnowledgeApplyError("idempotent_replay_drift")
         if relationship_diagnostics(session):
             raise KnowledgeApplyError("relationship_integrity_failure")
         return prior
@@ -886,7 +884,7 @@ def _result_summary(evidence: Mapping[str, Any], *, audit_delta: int) -> dict[st
     }
 
 
-def _replay_result(details: Mapping[str, Any], *, database_digest: str) -> dict[str, Any]:
+def _replay_result(details: Mapping[str, Any]) -> dict[str, Any]:
     summary = dict(details["summary"])
     summary["objects_changed"] = 0
     summary["relationships_changed"] = 0
@@ -903,7 +901,7 @@ def _replay_result(details: Mapping[str, Any], *, database_digest: str) -> dict[
         "backup_digest": details["backup_digest"],
         "backup_receipt_digest": details["receipt_digest"],
         "post_state_digest": details["post_state_digest"],
-        "database_state_digest": database_digest,
+        "database_state_digest": details["database_state_digest"],
         "summary": summary,
         "evidence": {
             "objects": {"changed_ids": []},
