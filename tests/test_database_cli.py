@@ -4,6 +4,8 @@ import asyncio
 import importlib
 import json
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -40,6 +42,38 @@ def test_database_cli_upgrades_then_checks_database(tmp_path: Path, capsys) -> N
         monitoring_output
     )
     assert "scanned=0 enabled=0 diagnostics=0" in monitoring_output
+
+
+@pytest.mark.parametrize("action", ["check", "integrity", "interfaces", "placements"])
+def test_database_inspection_never_creates_missing_sqlite_file(
+    tmp_path: Path, capsys, action: str
+) -> None:
+    url = f"sqlite:///{tmp_path / 'missing.sqlite3'}"
+
+    assert database_cli.main(["--database-url", url, action]) == 1
+    assert capsys.readouterr().err.strip() == f"database_{action}_error=failed"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("action", ["check", "integrity", "interfaces", "placements"])
+def test_database_inspection_leaves_sqlite_sources_unchanged(
+    tmp_path: Path, capsys, action: str
+) -> None:
+    path = tmp_path / "source.sqlite3"
+    database_url = f"sqlite:///{path}"
+    assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
+    # A writable engine would switch this source to WAL, even without SQL mutations.
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+    before = path.read_bytes()
+    capsys.readouterr()
+
+    for url in (f"sqlite:///{path.as_uri()}?mode=ro&uri=true", database_url):
+        path.chmod(0o444 if url != database_url else 0o600)
+        assert database_cli.main(["--database-url", url, action]) == 0
+        assert f"database_{action}_ok" in capsys.readouterr().out
+        assert path.read_bytes() == before
+        assert list(tmp_path.iterdir()) == [path]
 
 
 def test_database_integrity_cli_reports_stable_codes(tmp_path: Path, capsys) -> None:

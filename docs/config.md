@@ -177,7 +177,10 @@ blockwart-db check
 ```
 
 `check` exits non-zero unless the configured database is at the exact revision expected by the
-installed application.
+installed application. For file-backed SQLite, `check`, `integrity`, and the default
+`interfaces` and `placements` previews inspect temporary snapshots. They neither
+create a missing database nor change the source journal mode. Use `--apply`
+with `interfaces` or `placements` to write the reviewed changes.
 
 The seed stores credential references only; it must not contain raw passwords, tokens, private keys,
 cookies, or `.env` file bodies.

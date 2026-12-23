@@ -129,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.action == "upgrade":
             revision = upgrade_database(args.database_url)
         elif args.action == "integrity":
-            revision = check_database_revision(args.database_url)
+            revision = check_database_revision(args.database_url, read_only=True)
             diagnostics = _relationship_diagnostics(args.database_url)
             if diagnostics:
                 for diagnostic in diagnostics:
@@ -174,7 +174,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.action == "adopt-owners":
             return _adopt_owners(args)
         elif args.action == "interfaces":
-            revision = check_database_revision(args.database_url)
+            revision = check_database_revision(args.database_url, read_only=not args.apply)
             plan = _interface_plan(args.database_url, apply=args.apply)
             for diagnostic in plan.diagnostics:
                 print(
@@ -190,7 +190,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         elif args.action == "placements":
-            revision = check_database_revision(args.database_url)
+            revision = check_database_revision(args.database_url, read_only=not args.apply)
             plan = _placement_plan(args.database_url, apply=args.apply)
             for diagnostic in plan.diagnostics:
                 print(
@@ -359,7 +359,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 1 if failed else 0
         else:
-            revision = check_database_revision(args.database_url)
+            revision = check_database_revision(args.database_url, read_only=True)
     except Exception:  # noqa: BLE001 - CLI boundary must redact database details
         print(f"database_{args.action.replace('-', '_')}_error=failed", file=sys.stderr)
         return 1
@@ -371,7 +371,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _relationship_diagnostics(database_url: str | None):
     config = build_alembic_config(database_url)
-    engine = build_engine(str(config.attributes["database_url"]))
+    engine = build_read_only_engine(str(config.attributes["database_url"]))
     try:
         with Session(engine) as session:
             return relationship_diagnostics(session)
@@ -496,7 +496,8 @@ def _compact_json(value: object) -> str:
 
 def _interface_plan(database_url: str | None, *, apply: bool):
     config = build_alembic_config(database_url)
-    engine = build_engine(str(config.attributes["database_url"]))
+    engine_builder = build_engine if apply else build_read_only_engine
+    engine = engine_builder(str(config.attributes["database_url"]))
     try:
         with Session(engine) as session:
             plan = build_interface_migration_plan(session)
@@ -510,7 +511,8 @@ def _interface_plan(database_url: str | None, *, apply: bool):
 
 def _placement_plan(database_url: str | None, *, apply: bool):
     config = build_alembic_config(database_url)
-    engine = build_engine(str(config.attributes["database_url"]))
+    engine_builder = build_engine if apply else build_read_only_engine
+    engine = engine_builder(str(config.attributes["database_url"]))
     try:
         with Session(engine) as session:
             plan = build_placement_migration_plan(session)
