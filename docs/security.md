@@ -81,6 +81,14 @@ visibility. Each request resolves current database role state, and cursor policy
 fingerprints reject reuse after assignment or revocation. Existing field-level
 secret redaction and no-discover concealment remain downstream of the same
 policy.
+For Project, Decision and Runbook replacements, submit the visible links
+unchanged when editing other fields. Preview and update restore filtered links
+from the ETag-matched record, preserving list order and scalar successors.
+An empty visible list may also be omitted. Changes to a filtered field or a
+kind change that would discard it are rejected. Explicitly submitted links
+still require target read access, even if the target is discoverable. Required
+input fields remain subject to schema validation before preservation.
+
 The ETag-bound object-update preview requires effective `write` on the exact
 object and applies the same concealment, validation, and strong-precondition
 policy as the real update. Its bounded diff redacts secret-shaped values and
@@ -148,6 +156,23 @@ deployment-configured Gatus source; catalog data cannot choose the URL, file
 or credential. Raw bodies and token values are never stored or returned. See
 [Service monitoring](service-monitoring.md) and [Gatus pull](gatus-pull.md).
 
+For Project, Decision and Runbook replacements, use the full object read's
+`links_tag` as `If-Links-Match` (MCP: `if_links_match`) alongside its strong
+ETag on both preview and update. This additional condition covers the visible
+declared links, not hidden targets. It is required to remove or replace visible
+links; older clients can still preserve or add them. On HTTP 412 reload and
+reconcile the edit rather than retrying the old payload with fresh conditions.
+
+To repair a legacy reference list containing invalid text, include the
+canonical list explicitly in the API or MCP replacement, even if it matches
+the visible list (including `[]`). Sending both current conditions with this
+list confirms removal of invalid text. A concealed typed target prevents
+this repair. Structured forms cannot confirm removal of undisplayed text.
+For invalid legacy text in a singular successor field, supply a valid
+replacement link with both conditions. Omission does not authorize removal.
+Preview marks the old field as redacted and the audit records an invalid-text
+marker, even when the visible list is unchanged. Neither includes the old text.
+
 ## Repairing unreadable catalog data
 
 An invalid JSON document or a non-object root is not evidence of a typed
@@ -174,7 +199,10 @@ For a full replacement:
 2. With object `write` permission, preview the validated same-kind replacement
    via `POST /api/v1/objects/{object_id}/update-preview`, then send the same
    body to `PUT /api/v1/objects/{object_id}`. Use the original ETag as
-   `If-Match` on both requests. Normal schema, target access and relationship
+   `If-Match` on both requests. For an unreadable project, decision or runbook,
+   also send the current read response's `links_tag` as `If-Links-Match` on
+   both requests to explicitly confirm replacing the unreadable document.
+   Normal schema, target access and relationship
    checks still apply. A stale revision requires a fresh read.
 3. Check the new revision and retry the blocked operation. The `update`
    audit records the actor, revisions and `repaired_corrupt_data` marker,

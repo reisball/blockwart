@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast
 
+from blockwart.domain.knowledge_links import project_links
 from blockwart.domain.object_schema import (
     BUILTIN_SCHEMAS,
     PROJECT_CATEGORY_FIELD_NAMES,
@@ -98,22 +98,7 @@ def project_authorized_data(
     can_discover: Callable[[str], bool],
 ) -> dict[str, Any]:
     """Remove typed links whose targets are concealed from the reader."""
-    projected = deepcopy(dict(data))
-    for declared_path in project_reference_paths():
-        key = declared_path.removesuffix("[]")
-        raw = projected.get(key)
-        if declared_path.endswith("[]"):
-            if isinstance(raw, list):
-                projected[key] = [
-                    value
-                    for value in raw
-                    if not isinstance(value, str)
-                    or _reference_is_discoverable(value, can_discover)
-                ]
-            continue
-        if isinstance(raw, str) and not _reference_is_discoverable(raw, can_discover):
-            projected.pop(key, None)
-    return projected
+    return project_links(data, project_reference_paths(), can_discover)
 
 
 def project_matches_filters(
@@ -228,16 +213,6 @@ def validate_related_object_filter(value: str) -> TypedReference:
     if parsed.kind not in allowed:
         raise ValueError("related_object must be a kind:id reference")
     return parsed
-
-
-def _reference_is_discoverable(
-    value: str,
-    can_discover: Callable[[str], bool],
-) -> bool:
-    try:
-        return can_discover(TypedReference.parse(value).object_id)
-    except ValueError:
-        return False
 
 
 def project_record_overdue(

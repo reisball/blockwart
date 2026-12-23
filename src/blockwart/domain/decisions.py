@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Mapping
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from blockwart.domain.asset_state import ASSET_KINDS
+from blockwart.domain.knowledge_links import project_links
 from blockwart.domain.object_schema import (
     BUILTIN_SCHEMAS,
 )
@@ -84,22 +84,7 @@ def project_authorized_decision_data(
     can_discover: Callable[[str], bool],
 ) -> dict[str, Any]:
     """Remove typed links whose targets are concealed from the reader."""
-    projected = deepcopy(dict(data))
-    for declared_path in decision_reference_paths():
-        key = declared_path.removesuffix("[]")
-        raw = projected.get(key)
-        if declared_path.endswith("[]"):
-            if isinstance(raw, list):
-                projected[key] = [
-                    value
-                    for value in raw
-                    if not isinstance(value, str)
-                    or _reference_is_discoverable(value, can_discover)
-                ]
-            continue
-        if isinstance(raw, str) and not _reference_is_discoverable(raw, can_discover):
-            projected.pop(key, None)
-    return projected
+    return project_links(data, decision_reference_paths(), can_discover)
 
 
 def decision_matches_filters(
@@ -185,16 +170,6 @@ def decision_contract_projection() -> dict[str, Any]:
             "writes": "must satisfy the canonical schema",
         },
     }
-
-
-def _reference_is_discoverable(
-    value: str,
-    can_discover: Callable[[str], bool],
-) -> bool:
-    try:
-        return can_discover(TypedReference.parse(value).object_id)
-    except ValueError:
-        return False
 
 
 def _decision_id(value: Any) -> str | None:

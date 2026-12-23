@@ -1242,6 +1242,7 @@ def update_v1_object(
     response: Response,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
+    if_links_match: Annotated[str | None, Header(alias="If-Links-Match")] = None,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> V1ObjectCommandOut:
     context = api_write_context(request, access)
@@ -1253,6 +1254,7 @@ def update_v1_object(
             context,
             object_id=object_id,
             payload=payload,
+            if_links_match=if_links_match,
             expected_revision=if_match,
             refresh_policy=True,
             allow_corrupt_repair=True,
@@ -1278,6 +1280,7 @@ def preview_v1_object_update(
     response: Response,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_only_access)],
+    if_links_match: Annotated[str | None, Header(alias="If-Links-Match")] = None,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> V1ObjectUpdatePreviewOut:
     """Resolve the proposed full-object update read-only and publish its diff.
@@ -1300,6 +1303,7 @@ def preview_v1_object_update(
             context,
             object_id=object_id,
             payload=payload,
+            if_links_match=if_links_match,
             expected_revision=if_match,
             refresh_policy=True,
             allow_corrupt_repair=True,

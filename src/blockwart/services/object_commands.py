@@ -74,6 +74,7 @@ from blockwart.services.command_support import (
     _claim_object_revision,
     _now,
     _object_snapshot,
+    _preserve_knowledge_links,
     _raw_object_snapshot,
     _replay_created_object,
     _require_knowledge_reference_access,
@@ -84,6 +85,7 @@ from blockwart.services.command_support import (
     refresh_write_context,
     reserve_idempotency_record,
     revision_etag,
+    visible_knowledge_data,
 )
 from blockwart.services.policy import policy_for_principal
 from blockwart.services.record_integrity import read_catalog_record_data
@@ -99,6 +101,7 @@ class ObjectUpdatePlan:
     expected_revision: int
     upsert: ObjectUpsertPlan
     context: WriteContext
+    repaired_link_fields: tuple[str, ...] = ()
     blind_reference_replacement: bool = False
 
     @property
@@ -130,6 +133,7 @@ def plan_object_update(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    if_links_match: str | None = None,
     allow_corrupt_repair: bool = False,
 ) -> ObjectUpdatePlan:
     """Resolve one full-object update completely, without mutating anything.
@@ -191,6 +195,14 @@ def plan_object_update(
             raise CommandConflict(
                 "unreadable credential data requires explicit reference replacement",
             )
+    # An unreadable root has no links to project. Only a confirmed, same-kind
+    # full repair can use its empty read projection. Decodable data, even if
+    # invalid against the schema, still goes through link preservation intact.
+    stored_data = stored.data
+    if stored.record_state == "corrupt" and (
+        not allow_corrupt_repair or payload.kind != row.kind or if_links_match is None
+    ):
+        stored_data = None
     if CREDENTIAL_REFERENCE_KIND in {row.kind, payload.kind}:
         if row.kind != payload.kind:
             if not current_context.policy.can(Permission.WRITE_REFERENCE_CONTENT, object_id):
@@ -215,6 +227,9 @@ def plan_object_update(
             and CREDENTIAL_REFERENCE_KIND in {row.kind, payload.kind}
             and not current_context.policy.can(Permission.READ_REFERENCE_CONTENT, object_id)
         ),
+    )
+    payload, repaired_link_fields = _preserve_knowledge_links(
+        session, current_context, row, stored_data, payload, if_links_match,
     )
     try:
         upsert_plan = plan_object_upsert(
@@ -249,6 +264,7 @@ def plan_object_update(
         expected_revision=resolved_revision,
         upsert=upsert_plan,
         context=current_context,
+        repaired_link_fields=repaired_link_fields,
         blind_reference_replacement=blind_reference_replacement,
     )
 
@@ -296,6 +312,7 @@ def update_catalog_object(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    if_links_match: str | None = None,
     allow_corrupt_repair: bool = False,
 ) -> ObjectCommandResult:
     """Plan and apply one authorized full-object update in this transaction.
@@ -313,12 +330,16 @@ def update_catalog_object(
         payload=payload,
         expected_revision=expected_revision,
         refresh_policy=refresh_policy,
+        if_links_match=if_links_match,
         allow_corrupt_repair=allow_corrupt_repair,
     )
     row = plan.row
     context = plan.context
     expected_revision = plan.expected_revision
     before = _object_snapshot(row)
+    _project_snapshot_links(before, context)
+    for field in plan.repaired_link_fields:
+        before["data"][field] = "[invalid link text]"
     try:
         apply_object_upsert(session, plan.upsert, write_audit=False)
     except RevisionConflict as exc:
@@ -332,7 +353,11 @@ def update_catalog_object(
         raise CommandNotFound("catalog object not found")
     result = result.model_copy(
         update={
-            "data": authorized_reference_data(result.kind, object_id, result.data, context.policy),
+            "data": visible_knowledge_data(
+                result.kind,
+                authorized_reference_data(result.kind, object_id, result.data, context.policy),
+                context.policy,
+            ),
             "capabilities": sorted(
                 context.policy.permissions_for(object_id),
                 key=lambda permission: permission.value,
@@ -341,6 +366,7 @@ def update_catalog_object(
     )
     if changed:
         after = _object_snapshot(row)
+        _project_snapshot_links(after, context)
         extra = {}
         if plan.blind_reference_replacement:
             extra["reference_content_replaced"] = True
@@ -368,6 +394,12 @@ def update_catalog_object(
     )
 
 
+def _project_snapshot_links(snapshot: dict[str, object], context: WriteContext) -> None:
+    data = snapshot.get("data")
+    if isinstance(data, dict):
+        snapshot["data"] = visible_knowledge_data(str(snapshot["kind"]), data, context.policy)
+
+
 def preview_catalog_object_update(
     session: Session,
     context: WriteContext,
@@ -376,6 +408,7 @@ def preview_catalog_object_update(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    if_links_match: str | None = None,
     allow_corrupt_repair: bool = False,
 ) -> ObjectUpdatePreviewResult:
     """Resolve the same update read-only and publish its safe bounded preview.
@@ -394,13 +427,21 @@ def preview_catalog_object_update(
         payload=payload,
         expected_revision=expected_revision,
         refresh_policy=refresh_policy,
+        if_links_match=if_links_match,
         allow_corrupt_repair=allow_corrupt_repair,
     )
     before = _current_snapshot(plan.row)
     after = _proposed_snapshot(plan.upsert)
+    _project_snapshot_links(before, plan.context)
+    _project_snapshot_links(after, plan.context)
     rendered_before = _render_preview_snapshot(before, context=plan.context)
     rendered_after = _render_preview_snapshot(after, context=plan.context)
     digest_after = _render_preview_snapshot(after)
+    # A confirmed repair may leave the visible projection identical. Mark
+    # only the repaired fields, never the number, content or position of omissions.
+    for field in plan.repaired_link_fields:
+        before["data"][field] = REDACTED_PREVIEW_VALUE
+        rendered_before["data"][field] = REDACTED_PREVIEW_VALUE
     if plan.payload.kind == CREDENTIAL_REFERENCE_KIND and not plan.context.policy.can(
         Permission.READ_REFERENCE_CONTENT, object_id,
     ):

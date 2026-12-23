@@ -44,6 +44,7 @@ from blockwart.schemas.catalog import (
     CatalogObjectIn,
     CatalogObjectOut,
 )
+from blockwart.services.command_support import form_links_tag
 from blockwart.services.commands import (
     revision_etag,
 )
@@ -727,6 +728,7 @@ def _detail_template_context(
         "grant_responsibility_eligible": catalog_object.kind in {"host", "system", "service"},
         "can_delete": Permission.DELETE in catalog_object.capabilities,
         "object_etag": revision_etag(catalog_object.revision),
+        "links_tag": None if error else form_links_tag(catalog_object.kind, object_data),
         "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
         **i18n,
     }

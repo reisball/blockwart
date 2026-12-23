@@ -66,6 +66,7 @@ from blockwart.schemas.comments import CommentOut
 from blockwart.schemas.projects import ProjectChronologyEntryOut
 from blockwart.schemas.v1 import ObjectSortField, SortDirection
 from blockwart.services.catalog_page import catalog_neighborhood, id_page
+from blockwart.services.command_support import visible_links_tag
 from blockwart.services.commands import revision_etag
 from blockwart.services.comments import (
     recent_comments_for_object,
@@ -792,6 +793,7 @@ class _AgentCatalogResolver:
             **self.summary(obj).model_dump(),
             external_access=self.external_access.get(obj.id),
             etag=revision_etag(obj.revision),
+            links_tag=visible_links_tag(obj.kind, data),
             data=data,
             relationships=relationships,
             parent_path=[

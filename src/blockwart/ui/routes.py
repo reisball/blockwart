@@ -78,6 +78,7 @@ from blockwart.services.attention import (
     query_attention_page,
 )
 from blockwart.services.catalog import get_object
+from blockwart.services.command_support import form_links_tag, visible_knowledge_data
 from blockwart.services.commands import (
     CommandAuthorizationDenied,
     authorize_object_command,
@@ -865,6 +866,11 @@ def normalize_project_filter_submission(
     return RedirectResponse(target, status_code=303)
 
 
+def _require_editable_links(kind: str, data: dict) -> None:
+    if kind in (PROJECT_KIND, DECISION_KIND, RUNBOOK_KIND) and not form_links_tag(kind, data):
+        raise HTTPException(400, "Repair legacy references before using the structured editor.")
+
+
 def _project_workspace_response(
     request: Request,
     session: Session,
@@ -947,6 +953,7 @@ def _project_workspace_response(
                 "note",
             ),
             "object_etag": revision_etag(project.revision),
+            "links_tag": None if error else form_links_tag(project.kind, project.data),
             "chronology_idempotency_key": f"ui-project-chronology-{uuid4().hex}",
             "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
             **i18n,
@@ -988,6 +995,7 @@ def update_project_workspace(
     session: Annotated[Session, Depends(get_session)],
     project_form: Annotated[ProjectForm, Depends()],
     submitted_controls: Annotated[frozenset[str], Depends(submitted_project_controls)],
+    if_links_match: Annotated[str | None, Form()] = None,
     if_match: Annotated[str, Form()] = "",
 ):
     access = read_access_from_request(request)
@@ -1006,12 +1014,12 @@ def update_project_workspace(
         existing = get_object(session, object_id)
         if existing is None or existing.kind != PROJECT_KIND:
             raise HTTPException(status_code=404, detail="Catalog object not found")
-        data = _editable_data_copy(existing.data)
+        data = visible_knowledge_data(existing.kind, existing.data, access.policy)
+        _require_editable_links(existing.kind, data)
         apply_project_workspace_form_data(
             data,
             project_form,
             submitted_controls=submitted_controls,
-            concealed_references=_concealed_project_references(data, access),
             preserve_legacy_sources=project_has_legacy_rows(data, "sources"),
         )
         _reject_secret_shaped_form_data(data)
@@ -1031,6 +1039,7 @@ def update_project_workspace(
                 context,
                 object_id=object_id,
                 payload=payload,
+                if_links_match=if_links_match,
                 expected_revision=_ui_expected_revision(
                     request,
                     if_match,
@@ -2402,6 +2411,7 @@ def update_object(
     doc_url: Annotated[list[str] | None, Form()] = None,
     doc_published_at: Annotated[list[str] | None, Form()] = None,
     data_json: Annotated[str | None, Form()] = None,
+    if_links_match: Annotated[str | None, Form()] = None,
     if_match: Annotated[str, Form()] = "",
 ):
     access = read_access_from_request(request)
@@ -2477,8 +2487,12 @@ def update_object(
             raise HTTPException(status_code=404, detail="Catalog object not found")
         target_kind = kind or existing_object.kind
         data = _editable_data_copy(
-            existing_object.data if data_json is None else _parse_object_form_data(data_json)
+            visible_knowledge_data(existing_object.kind, existing_object.data, access.policy)
+            if data_json is None
+            else _parse_object_form_data(data_json)
         )
+        if data_json is None:
+            _require_editable_links(existing_object.kind, data)
         if existing_object.kind == "credential_reference" and data_json is None:
             # Metadata forms that do not carry a JSON document must not echo
             # unreadable protected content into the shared command gate.
@@ -2583,14 +2597,12 @@ def update_object(
             apply_project_form_data(
                 data,
                 project_form,
-                concealed_references=_concealed_project_references(data, access),
                 preserve_legacy_sources=project_has_legacy_rows(data, "sources"),
             )
         if target_kind == RUNBOOK_KIND and submitted_runbook:
             apply_runbook_form_data(
                 data,
                 runbook_form,
-                concealed_references=_concealed_runbook_references(data, access),
                 preserve_legacy_sources=runbook_has_legacy_rows(data, "sources"),
             )
         if target_kind == DECISION_KIND and submitted_decision:
@@ -2598,7 +2610,6 @@ def update_object(
                 data,
                 decision_values,
                 decision_docs,
-                concealed_references=_concealed_decision_references(data, access),
                 preserve_legacy_docs=_decision_has_legacy_docs(data),
             )
         _reject_secret_shaped_form_data(data)
@@ -2618,6 +2629,7 @@ def update_object(
                 context,
                 object_id=object_id,
                 payload=payload,
+                if_links_match=if_links_match,
                 expected_revision=_ui_expected_revision(
                     request,
                     if_match,

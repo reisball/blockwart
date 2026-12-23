@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -20,14 +22,27 @@ from blockwart.domain.auth import (
     PrincipalContext,
 )
 from blockwart.domain.catalog_data import load_catalog_data
-from blockwart.domain.decisions import iter_decision_references
-from blockwart.domain.projects import iter_project_references
+from blockwart.domain.decisions import (
+    decision_reference_paths,
+    iter_decision_references,
+    project_authorized_decision_data,
+)
+from blockwart.domain.knowledge_links import knowledge_references
+from blockwart.domain.projects import (
+    iter_project_references,
+    project_authorized_data,
+    project_reference_paths,
+)
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
     iter_typed_reference_strings,
     validate_relationship_metadata,
 )
-from blockwart.domain.runbooks import iter_runbook_references
+from blockwart.domain.runbooks import (
+    authorized_runbook_data,
+    iter_runbook_references,
+    runbook_reference_paths,
+)
 from blockwart.domain.security import REDACTED_SECRET_VALUE, redact_secret_values
 from blockwart.models import (
     CatalogObject,
@@ -710,6 +725,150 @@ def _changed_typed_reference_strings(
             )
     elif force or not isinstance(stored, str) or proposed != stored:
         yield from iter_typed_reference_strings(proposed)
+
+
+_KNOWLEDGE_LINKS = {
+    "decision": (decision_reference_paths, project_authorized_decision_data),
+    "project": (project_reference_paths, project_authorized_data),
+    "runbook": (runbook_reference_paths, authorized_runbook_data),
+}
+
+
+def visible_knowledge_data(kind: str, data: dict, policy: PolicySnapshot) -> dict:
+    """Use the same link projection as the catalog read for forms and write results."""
+    if kind not in _KNOWLEDGE_LINKS:
+        return data
+    _, project = _KNOWLEDGE_LINKS[kind]
+    return project(data, can_discover=lambda target: policy.can(Permission.DISCOVER, target))
+
+
+def _knowledge_links(kind: str, data: Mapping) -> list[tuple[str, str]]:
+    """Count every declared typed link, including nested legacy values."""
+    if kind not in _KNOWLEDGE_LINKS:
+        return []
+    return [
+        (path, str(ref))
+        for path in _KNOWLEDGE_LINKS[kind][0]()
+        for ref in knowledge_references(data.get(path.removesuffix("[]")))
+    ]
+
+
+def visible_links_tag(kind: str, data: Mapping) -> str | None:
+    """Bind removals to the reader's visible links, never to hidden data."""
+    if kind not in _KNOWLEDGE_LINKS:
+        return None
+    document = json.dumps([kind, _knowledge_links(kind, data)], ensure_ascii=True)
+    return hashlib.sha256(document.encode("ascii")).hexdigest()
+
+
+def form_links_tag(kind: str, data: Mapping) -> str | None:
+    """Only confirm links the structured editor can represent losslessly."""
+    if kind not in _KNOWLEDGE_LINKS:
+        return None
+    for path in _KNOWLEDGE_LINKS[kind][0]():
+        value = data.get(path.removesuffix("[]"))
+        if value is None:
+            continue
+        if path.endswith("[]") and not isinstance(value, list):
+            return None
+        for item in value if path.endswith("[]") else [value]:
+            if not isinstance(item, str) or item != item.strip() or len(item.splitlines()) != 1:
+                return None
+    return visible_links_tag(kind, data)
+
+
+def _preserve_knowledge_links(
+    session: Session,
+    context: WriteContext,
+    row: CatalogObject,
+    stored: object,
+    payload: CatalogObjectIn,
+    if_links_match: str | None,
+) -> tuple[CatalogObjectIn, tuple[str, ...]]:
+    """Restore only server-owned omissions after authorizing the submitted document."""
+    repairs: list[str] = []
+    if row.kind not in _KNOWLEDGE_LINKS:
+        return payload, tuple(repairs)
+    message = f"{row.kind} reference target not found"
+    if not isinstance(stored, dict):
+        raise CommandNotFound(message)
+    paths, _ = _KNOWLEDGE_LINKS[row.kind]
+    visible = visible_knowledge_data(row.kind, stored, context.policy)
+    restore = {}
+    for path in paths():
+        key = path.removesuffix("[]")
+        if key not in stored:
+            continue
+        raw = stored[key]
+        is_list = path.endswith("[]")
+        # Legacy containers and individual list items can both be malformed.
+        # Only allow correction if it cannot discard a concealed target.
+        values = raw if is_list and isinstance(raw, list) else [raw]
+        if (is_list and not isinstance(raw, list)) or any(
+            not isinstance(value, str) for value in values
+        ):
+            for ref in knowledge_references(raw):
+                if not context.policy.can(Permission.DISCOVER, ref.object_id):
+                    raise CommandNotFound(message)
+        if raw == visible.get(key):
+            continue
+        if not isinstance(raw, list if is_list else str):
+            raise CommandNotFound(message)
+        # Structured forms omit empty lists. A partially visible list must
+        # round-trip exactly; never infer where an edit belongs among hidden links.
+        submitted = payload.data.get(key, [] if is_list else None)
+        if payload.kind != row.kind:
+            raise CommandNotFound(message)
+        # Reads omit invalid legacy strings as well as concealed links. A
+        # confirmed API replacement may repair just that text, even when the submitted
+        # list matches the projection. UI confirmations are automatic and do
+        # not express an intent to drop data the form could not display.
+        if not any(
+            not context.policy.can(Permission.DISCOVER, ref.object_id)
+            for ref in knowledge_references(raw)
+        ):
+            if key not in payload.data or context.channel == "ui":
+                raise CommandNotFound(message)
+            if not is_list and not isinstance(submitted, str):
+                raise CommandNotFound(message)
+            repairs.append(key)
+            continue
+        if submitted != visible.get(key):
+            raise CommandNotFound(message)
+        for value in raw if is_list else [raw]:
+            try:
+                ref = TypedReference.parse(value)
+            except (TypeError, ValueError):
+                raise CommandNotFound(message) from None
+            if not context.policy.can(Permission.DISCOVER, ref.object_id):
+                target = session.get(CatalogObject, ref.object_id)
+                if target is None or target.kind != ref.kind:
+                    raise CommandNotFound(message)
+        restore[key] = deepcopy(raw)
+    # Revision alone does not capture changes to target discoverability.
+    # Older clients may still add links or round-trip all visible ones.
+    current = visible_links_tag(row.kind, visible)
+    if repairs and if_links_match != current:
+        raise CommandPreconditionFailed(
+            "reload the object and confirm visible links and removal of invalid text"
+        )
+    if if_links_match != current and (
+        if_links_match is not None
+        or Counter(_knowledge_links(row.kind, visible))
+        - Counter(_knowledge_links(payload.kind, payload.data))
+    ):
+        raise CommandPreconditionFailed("reload the object and confirm visible links")
+    if not restore:
+        return payload, tuple(repairs)
+    try:
+        restored = CatalogObjectIn.model_validate({
+            **payload.model_dump(), "data": {**payload.data, **restore},
+        })
+    except ValidationError:
+        raise CommandNotFound(message) from None
+    if any(restored.data.get(key) != value for key, value in restore.items()):
+        raise CommandNotFound(message)
+    return restored, tuple(repairs)
 
 
 def _require_knowledge_reference_access(
