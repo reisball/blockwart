@@ -752,7 +752,7 @@ def _preserve_knowledge_links(
     if row.kind not in _KNOWLEDGE_LINKS:
         return payload
     message = f"{row.kind} reference target not found"
-    if not isinstance(stored, dict) or stored.get("record_state") == "corrupt":
+    if not isinstance(stored, dict):
         raise CommandNotFound(message)
     paths, _ = _KNOWLEDGE_LINKS[row.kind]
     visible = visible_knowledge_data(row.kind, stored, context.policy)

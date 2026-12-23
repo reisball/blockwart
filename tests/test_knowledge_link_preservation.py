@@ -210,3 +210,35 @@ def test_legacy_scalar_decision_scope_replacement(
         saved = get_object(session, object_id)
         assert saved.data == (corrected if allowed else stored)
         assert saved.revision == read.json()["revision"] + int(allowed)
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_extension_is_not_a_decode_status(
+    preview_client, preview_state, readable,  # noqa: F811
+):
+    client, state = preview_client, preview_state
+    object_id = "preview-decision"
+    path = f"/api/v1/objects/{object_id}"
+    data = {**KIND_DATA["decision"], "record_state": "corrupt"}
+    raw = json.dumps(data) if readable else "{"
+    with state["session_factory"]() as session, transaction(session):
+        row = session.get(CatalogObject, object_id)
+        row.data_json = raw
+    proposal = _object(object_id, kind="decision", data=KIND_DATA["decision"]).model_dump(
+        mode="json"
+    )
+    read = client.get(path, headers=_auth(state))
+    etag = read.headers["etag"]
+    revision = read.json()["revision"]
+    for response in (
+        _preview(client, state, object_id, proposal, if_match=etag),
+        client.put(path, headers={**_auth(state), "If-Match": etag}, json=proposal),
+    ):
+        assert response.status_code == (200 if readable else 404)
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, object_id)
+        assert saved.revision == revision + int(readable)
+        if readable:
+            assert json.loads(saved.data_json) == KIND_DATA["decision"]
+        else:
+            assert saved.data_json == raw

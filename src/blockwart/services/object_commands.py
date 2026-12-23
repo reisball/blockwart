@@ -20,6 +20,7 @@ from blockwart.domain.auth import (
     catalog_role_creates_root_kind,
     permissions_for_role,
 )
+from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
     RelationshipIntegrityError,
@@ -169,7 +170,8 @@ def plan_object_update(
     if row.revision != resolved_revision:
         raise CommandPreconditionFailed("object revision changed")
     replaces_reference = "reference" in payload.data
-    stored_data = _raw_object_snapshot(row).get("data")
+    stored = load_catalog_data(row.id, row.data_json)
+    stored_data = stored.data if stored.record_state == "valid" else None
     if CREDENTIAL_REFERENCE_KIND in {row.kind, payload.kind}:
         if row.kind != payload.kind:
             if not current_context.policy.can(Permission.WRITE_REFERENCE_CONTENT, object_id):
