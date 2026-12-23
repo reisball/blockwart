@@ -99,6 +99,9 @@ concealed, kind-mismatched, incomplete, ambiguous, or duplicate target
 evidence; an inactive/missing principal; or any dry-run blocker. A complete new
 manifest never erases prior current entries: omitted entries and sources are
 carried forward with `presence=absent`, which resolves to `missing_source`.
+A deleted target referenced only by absent entries stays in the reviewed
+target evidence but not in `missing_targets` or the blockers. Any present
+entry referencing it, even in a derived mapping, still blocks recording.
 New and changed entries continue to use the canonical source-coverage drift
 resolver. A semantically changed collection must use a `collected_at` later
 than the current snapshot; this prevents equal-time digest tie-breaking from

@@ -655,7 +655,19 @@ def build_collection_plan(
         and entry.intent == "expect_object"
     )
     duplicate = sorted(object_id for object_id, count in mapping_owner_counts.items() if count > 1)
-    missing = sorted(item.object_id for item in evidence.targets if item.state == "missing")
+    # Retain evidence for tombstones, but a deleted object only blocks a
+    # collection when a present source still references it (in any role).
+    active_target_ids = {
+        mapping.object_id
+        for entry in snapshot.entries
+        if entry.presence == "present"
+        for mapping in entry.mappings
+    }
+    missing = sorted(
+        item.object_id
+        for item in evidence.targets
+        if item.state == "missing" and item.object_id in active_target_ids
+    )
     concealed = sorted(item.object_id for item in evidence.targets if item.state == "concealed")
     kind_mismatches = sorted(
         item.object_id

@@ -564,6 +564,66 @@ def test_record_preserves_removed_entries_and_resolves_new_changed_and_missing(
         }
 
 
+def test_removed_source_and_deleted_target_do_not_block_later_runs(
+    tmp_path: Path, alembic_database
+) -> None:
+    database_url = alembic_database.database_url
+    with alembic_database.sessions() as session, transaction(session):
+        principal_id = _install_catalog(session, {"target-old", "target-live"})
+
+    def collect(entries, source_name, collected_at):
+        path, root, _ = _write_manifest(
+            tmp_path, entries, source_name=source_name, collected_at=collected_at
+        )
+        return dry_run(
+            database_url=database_url,
+            manifest_path=path,
+            source_root=root,
+            principal_id=principal_id,
+        )
+
+    def record(plan):
+        return _record_from_result(
+            tmp_path,
+            database_url,
+            tmp_path / "manifest.json",
+            tmp_path / "sources",
+            principal_id,
+            plan,
+        )
+
+    record(collect([_entry("old")], "alpha.md", NOW))
+    (tmp_path / "sources/knowledge/alpha.md").unlink()
+    with alembic_database.sessions() as session, transaction(session):
+        session.delete(session.get(CatalogObject, "target-old"))
+
+    for noop in (False, True):
+        plan = collect([_entry("live")], "beta.md", LATER)
+        assert plan["summary"]["state_counts"]["missing_source"] == 1
+        assert plan["record_ready"], plan["blockers"]
+        assert plan["missing_targets"] == []
+        assert any(
+            item["object_id"] == "target-old" and item["state"] == "missing"
+            for item in plan["target_evidence"]["targets"]
+        )
+        assert record(plan)["semantic_noop"] is noop
+
+    with alembic_database.sessions() as session:
+        snapshot = load_current_snapshot(session)
+        old = next(entry for entry in snapshot.entries if entry.entry_id == "old")
+        assert old.presence == "absent"
+        assert old.mappings[0].object_id == "target-old"
+
+    # The same missing ID is still a blocker if any present entry maps it.
+    active = _entry("live")
+    active["mappings"].append(_mapping("target-old", _sha("live"), role="derived"))
+    blocked = collect([active], "beta.md", "2026-08-20T14:00:00Z")
+    assert blocked["missing_targets"] == ["target-old"]
+    assert not blocked["record_ready"]
+    with pytest.raises(SourceCoverageManifestError, match="record_blocked"):
+        record(blocked)
+
+
 def test_record_requires_current_complete_evidence_and_is_a_semantic_noop(
     tmp_path: Path,
     alembic_database,
