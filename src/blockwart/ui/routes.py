@@ -3319,7 +3319,7 @@ def update_access(
     if read_model is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
     if_match = str(form.get("if_match") or "")
-    submitted_rows = _access_form_rows(form, read_model)
+    submitted_rows, original_endpoints = _access_form_rows(form, read_model)
     translator = translation_context(request)["t"]
     allowed_sources = {f"{read_model.catalog_object.kind}:{read_model.catalog_object.id}"}
     changed_objects: dict[str, CatalogObjectOut] = {}
@@ -3364,15 +3364,12 @@ def update_access(
                 methods.append({})
             if not isinstance(methods[index], dict):
                 methods[index] = {}
-            method_payload = {
-                **methods[index],
-                "type": method_type,
-                "endpoint": endpoint,
-            }
-            if endpoint != str(methods[index].get("endpoint") or "").strip():
+            method_payload = {**methods[index], "type": method_type}
+            if endpoint != original_endpoints.get((ref, index)):
                 # A changed URL selects a different destination, not a change
                 # to the shared listener. Let normal URL resolution bind it.
                 method_payload.pop("endpoint_id", None)
+                method_payload["endpoint"] = endpoint
             if auth_mode:
                 method_payload["auth_mode"] = auth_mode
             else:

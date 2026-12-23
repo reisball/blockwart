@@ -1,5 +1,6 @@
 """A host displayed in the network URL field is not itself a URL edit."""
 
+import json
 import re
 from html import unescape
 
@@ -7,6 +8,7 @@ import pytest
 import test_ui as ui
 
 from blockwart.domain.monitoring import resolve_monitoring_target
+from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import get_object
 from blockwart.ui.object_forms import _endpoint_payload
@@ -91,3 +93,59 @@ def test_replacing_host_with_absolute_url_refreshes_parts():
 def test_host_fallback_still_rejects_invalid_port():
     with pytest.raises(ValueError, match="port"):
         _endpoint_payload(HOST_ENDPOINT, "Web", HOST_ENDPOINT["host"], "65536")
+
+
+@pytest.mark.parametrize("with_url", [False, True])
+@pytest.mark.parametrize("port", [443, 8443, None])
+def test_network_independent_port_preserves_https_and_path(client, session_factory, with_url, port):
+    endpoint = dict(HOST_ENDPOINT)
+    if with_url:
+        endpoint["url"] = endpoint["host"]
+    method = {
+        "type": "admin_web",
+        "endpoint_id": "console",
+        "endpoint": endpoint.get("url", "https://console.example:443"),
+    }
+    data = {
+        "schema_version": 1,
+        "monitoring": {"enabled": True},
+        "endpoints": [endpoint],
+        "access_methods": [method],
+    }
+    with session_factory() as session:
+        ui.upsert_object(session, CatalogObjectIn(id="app", kind="service", label="App", data=data))
+
+    response = client.post(
+        "/objects/app/network",
+        data={
+            "endpoint_type": "Web",
+            "endpoint_url": "console.example",
+            "endpoint_port": str(port or ""),
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    with session_factory() as session:
+        stored = json.loads(session.get(CatalogObject, "app").data_json)
+    expected_origin = "https://console.example" + (":8443" if port == 8443 else "")
+    assert resolve_monitoring_target(stored).target.url == expected_origin + "/health"
+    expected = dict(endpoint)
+    if port is None:
+        del expected["port"]
+    else:
+        expected["port"] = port
+    assert stored["endpoints"] == [expected]
+    alias = endpoint.get("url", f"https://console.example:{port or 443}")
+    assert stored["access_methods"] == [{**method, "endpoint": alias}]
+
+
+@pytest.mark.parametrize("with_url", [False, True])
+def test_bare_host_change_does_not_supersede_protocol_or_path(with_url):
+    endpoint = dict(HOST_ENDPOINT)
+    if with_url:
+        endpoint["url"] = endpoint["host"]
+    updated = _endpoint_payload(endpoint, "Web", "new.example", "443")
+    assert updated["host"] == "new.example"
+    assert updated["protocol"] == "https"
+    assert updated["path"] == "/admin"
+    assert updated["port"] == 443

@@ -189,6 +189,8 @@ def normalize_interface_data(
         if fingerprint:
             endpoint_by_url[fingerprint] = endpoint
 
+    # Promotion may allocate new IDs, but cannot supply a missing explicit target.
+    declared_endpoints = {endpoint["id"]: endpoint for endpoint in endpoints}
     raw_access_methods = _optional_list(normalized, "access_methods")
     access_methods: list[dict[str, Any]] = []
     access_ids: set[str] = set()
@@ -211,16 +213,16 @@ def normalize_interface_data(
             )
         if endpoint_id is not None:
             endpoint_id = _require_identifier(endpoint_id, f"{location}.endpoint_id")
-            if endpoint_id not in endpoint_ids:
+            bound = declared_endpoints.get(endpoint_id)
+            if bound is None:
                 raise InterfaceContractError(
                     f"{location}.endpoint_id references a missing endpoint"
                 )
             # The compatibility URL is not a second listener. It may be
             # synthesized from host/port, or shared by multiple capabilities.
-            bound = next(item for item in endpoints if item["id"] == endpoint_id)
             if endpoint_url is not None:
                 alias = _require_nonempty_string(endpoint_url, f"{location}.endpoint")
-                if _url_fingerprint(alias) != _url_fingerprint(_endpoint_url(bound)):
+                if _url_fingerprint(alias) != _url_fingerprint(endpoint_alias(bound)):
                     if not (allow_legacy or allow_stale_access_aliases):
                         raise InterfaceContractError(
                             f"{location}.endpoint_id does not match data.endpoints"
@@ -232,7 +234,7 @@ def normalize_interface_data(
                             "reconciled a stale access URL with its bound endpoint",
                         )
                     )
-            endpoint_url = _endpoint_url(bound)
+            endpoint_url = endpoint_alias(bound)
         elif endpoint_url is not None:
             endpoint_url = _require_nonempty_string(
                 endpoint_url,
@@ -270,7 +272,7 @@ def normalize_interface_data(
                     )
                 )
             endpoint_id = endpoint["id"]
-            endpoint_url = _endpoint_url(endpoint)
+            endpoint_url = endpoint_alias(endpoint)
 
         access_type = _normalize_access_type(
             access_method.get("type"), location, path=f"data.access_methods[{index}].type"
@@ -698,7 +700,8 @@ def _url_fingerprint(value: str) -> str:
     return value.strip()
 
 
-def _endpoint_url(endpoint: dict[str, Any]) -> str:
+def endpoint_alias(endpoint: dict[str, Any]) -> str:
+    """Return the compatibility URL of a normalized endpoint."""
     url = endpoint.get("url")
     if isinstance(url, str):
         return url

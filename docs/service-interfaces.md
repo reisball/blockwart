@@ -49,6 +49,8 @@ separate port takes precedence over the protocol default. A
 host-only endpoint retains its separate fields. The network form displays
 its host in the URL field. Submitting that row unchanged preserves the
 protocol, port, path and bound access aliases without adding a URL.
+For a host or scheme-less URL, editing just the port preserves the explicit
+protocol and path. Existing host-based access aliases follow the new port.
 
 Editing a normalized URL in the network form refreshes the stored parts
 and the aliases of access methods bound to that ID. A submitted port that
@@ -83,7 +85,8 @@ runs the same contract before each write. The compatibility alias
 so existing UI reads do not break.
 A bound method resolves by ID first. Its optional alias must match the
 referenced URL (or the generated `protocol://host:port` for a host/port
-endpoint) on new writes. A missing ID target is always rejected. If an
+endpoint) on new writes. Only declared endpoints can satisfy explicit bindings;
+a URL promoted from another method cannot supply a missing ID. If an
 older network edit left a stale alias in storage, reads use the referenced
 endpoint without changing the row. Interface normalization reports
 `stale_access_endpoint`; applying the interface migration repairs the alias.
@@ -91,7 +94,9 @@ endpoint without changing the row. Interface normalization reports
 Changing a URL in the access form clears that method's previous binding
 without editing the listener. The unbound URL resolves to an existing
 matching endpoint or is promoted to a new one during normalization.
-Editing only the authentication mode keeps the original binding.
+The form displays the resolved endpoint even for an ID-only method.
+Editing only the authentication mode keeps the original binding without
+adding an optional alias.
 
 ## Controlled data normalization
 

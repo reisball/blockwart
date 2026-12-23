@@ -1,10 +1,13 @@
 """Network edits must keep stored, agent and monitoring origins aligned."""
 
+import json
+
 import pytest
 import test_ui as ui
 
 from blockwart.domain.interfaces import normalize_endpoint, normalize_interface_data
 from blockwart.domain.monitoring import resolve_monitoring_target
+from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.agent import get_agent_object_context
 from blockwart.services.catalog import get_object
@@ -55,6 +58,7 @@ def test_network_edit_reconciles_origin(
     )
     assert response.status_code == 303
     with session_factory() as session:
+        persisted = json.loads(session.get(CatalogObject, "edited").data_json)
         stored = get_object(session, "edited").data
         agent = get_agent_object_context(session, "edited", unrestricted_read_access(session))
     (endpoint,) = stored["endpoints"]
@@ -68,6 +72,7 @@ def test_network_edit_reconciles_origin(
     assert endpoint["id"] == "console"
     if bound:
         assert stored["access_methods"] == [{**data["access_methods"][0], "endpoint": new_url}]
+        assert persisted["access_methods"] == stored["access_methods"]
     assert agent.hostnames == ["new.example"]
     (projected,) = agent.endpoints
     assert projected.model_dump(exclude_none=True) == endpoint

@@ -1,6 +1,8 @@
 """Compatibility at stored-record and browser boundaries, not on new writes."""
 
 import json
+import re
+from html import unescape
 
 import pytest
 import test_ui as ui
@@ -163,3 +165,61 @@ def test_scheme_less_edit_uses_previous_type_to_identify_inherited_port(port, ex
     assert changed["host"] == "new.example"
     assert changed["protocol"] == "ssh"
     assert changed["port"] == expected
+
+
+@pytest.mark.parametrize("explicit_first", [False, True])
+def test_promoted_endpoint_cannot_satisfy_missing_binding(alembic_session_factory, explicit_first):
+    methods = [
+        {"type": "admin_web", "endpoint": "https://third.example"},
+        {"type": "admin_web", "endpoint_id": "web-443-third-example"},
+    ]
+    if explicit_first:
+        methods.reverse()
+    data = {**_service(), "access_methods": methods}
+    for legacy in (False, True):
+        with pytest.raises(InterfaceContractError, match="references a missing endpoint"):
+            normalize_interface_data(data, kind="service", allow_legacy=legacy)
+    with alembic_session_factory() as session:
+        row = _store_stale_alias(session)
+        row.data_json = json.dumps(data)
+        session.commit()
+        with pytest.raises(InterfaceContractError, match="references a missing endpoint"):
+            build_interface_migration_plan(session)
+        assert json.loads(row.data_json) == data
+
+
+@pytest.mark.parametrize(
+    ("capability", "method_type", "port", "alias"),
+    [
+        ("SSH", "ssh", 2222, "ssh://app.example:2222"),
+        ("HTTP", "admin_web", 8080, "http://app.example:8080"),
+    ],
+)
+def test_access_form_auth_edit_preserves_id_only_binding(
+    client, session_factory, capability, method_type, port, alias
+):
+    data = {
+        "schema_version": 1,
+        "endpoints": [{"id": "listener", "type": capability, "host": "app.example", "port": port}],
+        "access_methods": [{"type": method_type, "endpoint_id": "listener"}],
+    }
+    with session_factory() as session:
+        ui.upsert_object(session, CatalogObjectIn(id="app", kind="service", label="App", data=data))
+
+    page = client.get("/objects/app?edit=access")
+    assert page.status_code == 200
+    form = page.text.split('data-row-list="access-methods"', 1)
+    controls = form[0].rsplit("<form", 1)[1] + form[1].split("</tbody>", 1)[0]
+    action = unescape(re.search(r'action="([^"]+)"', controls)[1])
+    submitted = {
+        name: unescape(value)
+        for name, value in re.findall(r'<input [^>]*name="([^"]+)" value="([^"]*)"', controls)
+    }
+    assert submitted["method_endpoint"] == alias
+    submitted["method_auth_mode"] = "token"
+    response = client.post(action, data=submitted, follow_redirects=False)
+    assert response.status_code == 303
+    with session_factory() as session:
+        stored = json.loads(session.get(CatalogObject, "app").data_json)
+    assert stored["endpoints"] == data["endpoints"]
+    assert stored["access_methods"] == [{**data["access_methods"][0], "auth_mode": "token"}]

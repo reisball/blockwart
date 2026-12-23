@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from ipaddress import ip_address
 from typing import Any
 
-from blockwart.domain.interfaces import normalize_endpoint
+from blockwart.domain.interfaces import endpoint_alias, normalize_endpoint
 from blockwart.domain.object_schema import (
     is_safe_external_http_url,
 )
@@ -57,7 +57,9 @@ def _network_form_rows(form: Any) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def _access_form_rows(form: Any, read_model: Any) -> list[dict[str, Any]]:
+def _access_form_rows(
+    form: Any, read_model: Any
+) -> tuple[list[dict[str, Any]], dict[tuple[str, int], str]]:
     rows = _submitted_form_rows(
         form,
         {
@@ -69,16 +71,18 @@ def _access_form_rows(form: Any, read_model: Any) -> list[dict[str, Any]]:
         },
     )
     catalog_object = read_model.catalog_object
+    displayed = _display_access_methods(
+        catalog_object, read_model.relationship_groups, read_model.object_map
+    )
+    original_endpoints = {
+        (method["source_ref"], method["index"]): method["endpoint"] for method in displayed
+    }
     source_details = {
         str(method["source_ref"]): (
             str(method["source_kind"]),
             str(method["source_label"]),
         )
-        for method in _display_access_methods(
-            catalog_object,
-            read_model.relationship_groups,
-            read_model.object_map,
-        )
+        for method in displayed
     }
     source_details[f"{catalog_object.kind}:{catalog_object.id}"] = (
         catalog_object.kind,
@@ -91,7 +95,7 @@ def _access_form_rows(form: Any, read_model: Any) -> list[dict[str, Any]]:
         )
         row["source_kind"] = source_kind
         row["source_label"] = source_label
-    return rows
+    return rows, original_endpoints
 
 
 def _submitted_form_rows(
@@ -220,9 +224,9 @@ def _apply_endpoint_rows(
         payload = _endpoint_payload(original, endpoint_type, url, port)
         validated.append(payload)
         endpoint_id = original.get("id")
-        new_url = payload.get("url")
-        if isinstance(endpoint_id, str) and new_url and original.get("url") != new_url:
-            changed_urls[endpoint_id] = new_url
+        if isinstance(endpoint_id, str) and payload != original:
+            # Host-only aliases also change when just the separate port changes.
+            changed_urls[endpoint_id] = endpoint_alias(normalize_endpoint(payload))
     data["endpoints"] = validated
     # Keep existing compatibility aliases in sync, without converting
     # standalone legacy access URLs into bindings.
@@ -546,17 +550,29 @@ def _endpoint_payload(
         raise ValueError(f"endpoint type must be one of: {allowed}")
     port = int(port_value) if str(port_value).strip() else None
     old_url = endpoint.get("url")
-    # The URL control displays the host when no URL is stored. Re-parsing
-    # that unchanged fallback as a URL would discard the protocol and path.
+    submitted_url = str(url).strip()
+    previous_address = str(old_url or endpoint.get("host") or "").strip()
+    # Neither a displayed host nor a scheme-less URL supplies a protocol
+    # or path. Editing the independent port must not rebuild the address.
     if (
-        not old_url
-        and endpoint.get("host") == str(url).strip()
-        and endpoint.get("type") == normalized_type
-        and endpoint.get("port") == port
+        previous_address
+        and "://" not in previous_address
+        and (submitted_url == previous_address or "/" not in submitted_url)
+        and _normalize_endpoint_type(endpoint.get("type")) == normalized_type
     ):
+        if submitted_url != previous_address:
+            if old_url:
+                payload["url"] = submitted_url
+            if "host" in payload:
+                payload["host"] = submitted_url
+        if port is None:
+            payload.pop("port", None)
+        else:
+            payload["port"] = port
+        normalize_endpoint(payload)
         return payload
     payload["type"] = normalized_type
-    payload["url"] = str(url).strip()
+    payload["url"] = submitted_url
     if old_url and old_url != payload["url"] and port is not None and port == endpoint.get("port"):
         # The form also submits an unchanged port derived from the previous
         # URL. Retain a separate override, but recompute an inherited port.
