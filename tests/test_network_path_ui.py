@@ -285,3 +285,60 @@ def test_path_removal_requires_read_not_just_discovery_of_target(browsers, alemb
         assert client.post(visible, data=form, follow_redirects=False).status_code == 303
     after = _panel(owner)
     assert "192.0.2.42/32" in after and "2001:db8::/64" not in after
+
+
+@pytest.mark.parametrize(
+    ("relation", "target", "field", "safe"),
+    [
+        ("member_of", "network:path-lan", "interface", {"kind": "overlay"}),
+        ("routes_via", "service:path-vpn", "ingress_interface", HOST_ROUTE),
+    ],
+)
+def test_network_retry_redacts_sensitive_entries(browsers, relation, target, field, safe):
+    owner, _ = browsers
+    etag = owner.get(SOURCE).headers["etag"]
+    marker = "ghp_" + "x" * 24
+    entries = json.dumps([{**safe, field: marker}])
+    for payload in (entries, entries[:-1]):
+        failed = _save(owner, target, payload, relation=relation, etag=etag)
+        assert failed.status_code == 422
+        assert marker not in unescape(failed.text)
+        form = unescape(failed.text).split(f'name="relation_type" value="{relation}"')[1]
+        form = form.split("</form>", 1)[0]
+        draft = form.split('name="entries_json"', 1)[1].split(">", 1)[1].split("</textarea>")[0]
+        if payload == entries:
+            assert json.loads(draft) == [{**safe, field: ""}]
+        assert owner.get(SOURCE).headers["etag"] == etag
+
+
+def test_path_form_commands_record_original_instances(browsers, alembic_session_factory):
+    from sqlalchemy import select
+
+    from blockwart.models import AuditEvent, CatalogObject
+
+    owner, _ = browsers
+    target = "service:path-vpn"
+    for snat in (True, False):
+        assert _save(owner, target, [HOST_ROUTE | {"snat": snat}]).status_code == 303
+    action, data = _removal_form(owner, SOURCE, "routes_via", target)
+    assert owner.post(action, data=data, follow_redirects=False).status_code == 303
+    with alembic_session_factory() as session:
+        instances = {
+            f"{item.kind}:{item.id}": item.instance_id
+            for item in session.scalars(
+                select(CatalogObject).where(CatalogObject.id.in_(["path-client", "path-vpn"]))
+            )
+        }
+        events = session.scalars(select(AuditEvent).where(AuditEvent.object_id == "path-client"))
+        recorded = [
+            event
+            for event in events
+            if json.loads(event.details_json).get("relation_type") == "routes_via"
+        ]
+        assert sorted(event.action for event in recorded) == [
+            "relationship_create",
+            "relationship_delete",
+            "relationship_metadata_replace",
+        ]
+        for event in recorded:
+            assert json.loads(event.details_json)["path_instances"] == instances

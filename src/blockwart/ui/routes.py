@@ -2125,7 +2125,7 @@ def save_relationship(
             can_write_enabled=True,
             relationship_form={
                 "relation_type": relation_type,
-                "entries_json": entries_json,
+                "entries_json": _path_entries_draft(entries_json),
                 "if_match": _draft_etag(if_match),
                 "target_ref": target_ref,
                 "source_interface": source_interface,
@@ -3840,6 +3840,16 @@ def _require_existing_ref(session: Session, ref: str) -> None:
     target = get_object(session, object_id)
     if target is None or target.kind != kind:
         raise HTTPException(status_code=422, detail="Relationship target does not exist")
+
+
+def _path_entries_draft(raw: str) -> str:
+    """Only redisplay entries that can be parsed and redacted structurally."""
+    try:
+        entries = json.loads(raw)
+        cleaned = json.dumps(redact_secret_values(entries, replacement=""), indent=2)
+    except (ValueError, RecursionError):
+        return ""
+    return "" if find_secret_violations(cleaned) else cleaned
 
 
 def _reject_secret_shaped_form_data(data: object) -> None:

@@ -18,6 +18,8 @@ remove the entire direct link to withdraw its last entry.
 Create, replace and delete links on the source, with write access there and
 read access to the target. Detail history requires read access to both original
 object instances. Reusing an ID does not carry over that link history.
+The activity feed instead groups generic change notices by visible object ID;
+a notice does not identify a peer or prove a link on the current instance.
 
 For example, create separate network objects of category `segment` for two
 LANs and an overlay. Record the VM's three `member_of` relationships:
