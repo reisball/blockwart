@@ -553,14 +553,16 @@ def _endpoint_payload(
     old_url = endpoint.get("url")
     submitted_url = str(url).strip()
     previous_address = str(old_url or endpoint.get("host") or "").strip()
-    # Neither a displayed host nor a scheme-less URL supplies a protocol
-    # or path. Editing the independent port must not rebuild the address.
+    type_changed = _endpoint_form_type(endpoint) != normalized_type
+    # Keep independent protocol and path on type/port edits or bare host
+    # renames. A new address with a new type needs fresh protocol defaults.
     if (
         previous_address
         and "://" not in previous_address
-        and (submitted_url == previous_address or "/" not in submitted_url)
-        and _endpoint_form_type(endpoint) == normalized_type
+        and (submitted_url == previous_address or (not type_changed and "/" not in submitted_url))
     ):
+        if type_changed:
+            payload["type"] = normalized_type
         if submitted_url != previous_address:
             if old_url:
                 payload["url"] = submitted_url

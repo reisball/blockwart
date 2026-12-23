@@ -7,6 +7,7 @@ from html import unescape
 import pytest
 import test_ui as ui
 
+from blockwart.domain.monitoring import resolve_monitoring_target
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 
@@ -91,3 +92,36 @@ def test_explicit_type_edits_override_display_defaults(client, session_factory):
         client, session_factory, stored, "network", "network-endpoints", endpoint_type="REST API"
     )
     assert stored["endpoints"][0]["type"] == "REST API"
+
+
+@pytest.mark.parametrize("address", [{"host": "app.example"}, {"url": "app.example"}])
+@pytest.mark.parametrize("source", [{"name": "Web"}, {"type": "Web"}])
+@pytest.mark.parametrize("port", [443, 8443])
+def test_type_edit_preserves_origin_and_binding(client, session_factory, address, source, port):
+    endpoint = {
+        **source,
+        **address,
+        "id": "console",
+        "protocol": "https",
+        "port": 443,
+        "path": "/admin",
+    }
+    data = {
+        "schema_version": 1,
+        "monitoring": {"enabled": True},
+        "endpoints": [endpoint],
+        "access_methods": [{"endpoint_id": "console"}],
+    }
+    stored = _edit_one_row(
+        client,
+        session_factory,
+        data,
+        "network",
+        "network-endpoints",
+        endpoint_type="REST API",
+        endpoint_port=str(port),
+    )
+    assert stored["endpoints"] == [{**endpoint, "type": "REST API", "port": port}]
+    assert stored["access_methods"] == data["access_methods"]
+    origin = "https://app.example" + (f":{port}" if port != 443 else "")
+    assert resolve_monitoring_target(stored).target.url == f"{origin}/health"
