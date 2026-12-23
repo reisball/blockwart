@@ -813,6 +813,12 @@ and validated correlation ID. Legacy or malformed upstream error bodies become
 `upstream_http_error`. Catalog record-integrity markers and RFC3339 UTC timestamps pass through
 unchanged. See `api-boundary-contract.md`.
 
+The stdio wrapper reports API timeouts, disconnects and incomplete HTTP responses as
+`upstream_unavailable` with a correlation ID. For writes the outcome is unknown: the
+server may already have applied the change. Verify the result before retrying; never
+replay blindly or substitute a new idempotency key. The wrapper does not retry.
+`--doctor` reports an unknown API status if it cannot retrieve the metadata.
+
 Object-write and relationship tool validation failures (`blockwart.create_root`,
 `blockwart.create_child`, `blockwart.update_object`, `blockwart.preview_object_update`,
 `blockwart.rename_object`, `blockwart.preview_object_rename`,

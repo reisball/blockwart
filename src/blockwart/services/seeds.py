@@ -114,11 +114,20 @@ def import_seed_payload(
     ]
     validate_relationship_collection(relationships, endpoints)
 
+    # YAML extension values (e.g. unquoted dates) can pass schema validation
+    # but not JSON encoding. Prepare every row before writing the first one.
+    try:
+        data_by_id = {
+            obj.id: json.dumps(obj.data, sort_keys=True, allow_nan=False) for obj in objects
+        }
+    except TypeError as exc:
+        raise ValueError("Seed object data must be JSON serializable") from exc
+
     imported_objects = 0
     created_ids: list[str] = []
     for obj in objects:
         row = session.get(CatalogObject, obj.id)
-        data_json = json.dumps(obj.data, sort_keys=True)
+        data_json = data_by_id[obj.id]
         provenance_json = dump_provenance(obj.provenance)
         if row is not None:
             existing_provenance, valid = load_provenance(row.provenance_json)

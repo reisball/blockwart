@@ -91,8 +91,9 @@ The repository, release state root, backup root, and live data directory must
 be absolute, disjoint, symlink-free paths. Existing state, backup, data, live
 database, and optional environment files must be owned by the invoking user
 and not group/world writable. The service is always published on explicit
-IPv4 loopback using `127.0.0.1:HOST_PORT:CONTAINER_PORT`; TLS and the trusted
-reverse proxy remain outside this tool.
+IPv4 loopback using `127.0.0.1:HOST_PORT:8000`. The host port is configurable
+(1–65535); the container port must match the application listener on 8000.
+TLS and the trusted reverse proxy remain outside this tool.
 
 When the configured backup root is absent, apply creates that single directory
 as the invoking user with mode `0750`, durably records the parent update, and
@@ -130,7 +131,12 @@ Missing evidence, a stopped/missing managed
 service, or drift fails before backup or cutover.
 
 Bundles are staged in the release store, fsynced, renamed atomically, and
-replayed only when all immutable bytes match. Their canonical JSON uses sorted
+replayed only when all immutable bytes match. On failure before publication,
+the controller attempts to remove only its own incomplete staging directory
+so the release can be retried. Pre-existing staging blocks publication with
+`bundle_staging_exists` and is preserved for inspection.
+
+Canonical JSON uses sorted
 keys, compact separators, UTF-8, and no non-finite numbers. A manifest binds
 the exact source commit/tree, immutable image digest and build revision,
 container build metadata, expected and packaged Alembic head, host-neutral
@@ -193,7 +199,12 @@ snapshot, so that write is preserved, and the operator can retry in a quiet
 window. Only an unchanged database proceeds to start the exact candidate
 digest against the live persistent data directory,
 and repeats readiness, fresh container health, schema, and relationship
-integrity gates. Every command, poll, stop, start, cutover, rollback, and hook
+integrity gates. For both cutover and rollback the controller probes
+`http://127.0.0.1:HOST_PORT/api/health/ready` directly from the host and
+checks the expected schema and build revisions. Only the unpublished
+candidate uses an in-container readiness probe.
+
+Every command, poll, stop, start, cutover, rollback, and hook
 has a finite configured timeout.
 
 Stopping the managed service is the point of no return. Any timeout or failure

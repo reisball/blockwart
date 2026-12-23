@@ -1707,3 +1707,27 @@ def test_reconciliation_delta_requires_explanation(tmp_path: Path) -> None:
             path,
             {key: entry["count"] for key, entry in payload.items()},
         )
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_headerless_capped_pages_continue_until_empty(monkeypatch, repeat):
+    client = export_gitea.GiteaClient("https://git.example.test", TOKEN)
+    pages = [[{"id": 1}, {"id": 2}], [{"id": 3}], []]
+    calls = []
+
+    def request(path, *, optional):
+        number = int(parse_qs(urlsplit(path).query)["page"][0])
+        calls.append(number)
+        assert number <= 3
+        return json.dumps(pages[0 if repeat else number - 1]).encode(), {}
+
+    monkeypatch.setattr(client, "request_bytes", request)
+    if repeat:
+        with pytest.raises(export_gitea.ExportError, match="repeated page"):
+            client.paginate("items", params=None, key="items", require_total=False)
+        assert calls == [1, 2]
+    else:
+        items = client.paginate("items", params=None, key="items", require_total=False)
+        assert items == pages[0] + pages[1]
+        assert calls == [1, 2, 3]
+        assert client.page_counts["items"]["pages"] == 3

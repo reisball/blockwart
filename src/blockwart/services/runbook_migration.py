@@ -14,8 +14,6 @@ import yaml
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from yaml.constructor import ConstructorError
-from yaml.nodes import MappingNode
 
 from blockwart.domain.object_schema import (
     FORBIDDEN_DATA_VALUE_KEYS,
@@ -29,36 +27,11 @@ from blockwart.domain.security import find_secret_violations
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
+from blockwart.services.import_yaml import load_unique_yaml
 
 
 class RunbookMigrationError(RuntimeError):
     pass
-
-
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[Any, Any]:
-        self.flatten_mapping(node)
-        mapping: dict[Any, Any] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                duplicate = key in mapping
-            except TypeError as exc:
-                raise ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found an unhashable mapping key",
-                    key_node.start_mark,
-                ) from exc
-            if duplicate:
-                raise ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    f"found duplicate key {key!r}",
-                    key_node.start_mark,
-                )
-            mapping[key] = self.construct_object(value_node, deep=deep)
-        return mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,10 +87,7 @@ class RunbookMigrationPlan:
 
 def load_runbook_migration_mapping(path: str | Path) -> dict[str, dict[str, Any]]:
     try:
-        payload = yaml.load(
-            Path(path).read_text(encoding="utf-8"),
-            Loader=_UniqueKeySafeLoader,
-        )
+        payload = load_unique_yaml(Path(path).read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise RunbookMigrationError("runbook migration mapping is unreadable") from exc
     if (

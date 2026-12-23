@@ -27,7 +27,11 @@ Catalog browse and detail queries additionally resolve these internal models:
 - object audit history;
 - the five newest append-only object comments;
 - the canonical host → system → service topology;
-- relationship cards used by the existing HTML templates.
+- an optional relationship card index for application callers.
+
+The HTML explorer uses the shared hierarchy, not individual relationship cards.
+Only reading `browse.index_relationships` builds and caches that index from the
+already authorized snapshot, without further database access.
 
 Readable service nodes may project their bounded embedded component document for
 the detail and expandable topology views. Stub nodes never receive this field,

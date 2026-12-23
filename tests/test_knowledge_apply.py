@@ -450,6 +450,39 @@ def test_incomplete_provenance_and_unpermitted_asset_fields_fail_before_backup(
         assert not Path(args["backup_path"]).exists()
 
 
+def test_shared_relationship_is_counted_once_alongside_distinct_edge(tmp_path: Path) -> None:
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    shared = runbook["relations"][0]
+    asset["relations"] = [shared, shared, {**shared, "relation_type": "uses"}]
+    manifest_path = tmp_path / "manifest.json"
+    _write_json(manifest_path, manifest)
+    snapshot = json.loads(TARGET_PATH.read_text())
+    snapshot["relationships"].append({**snapshot["relationships"][0], "relation_type": "uses"})
+    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+    target_path = tmp_path / "target.json"
+    _write_json(target_path, snapshot)
+    args = _custom_args(tmp_path, manifest_path=manifest_path, target_path=target_path)
+
+    applied = apply_knowledge(**args)
+    assert applied["summary"]["relationships_changed"] == 2
+    assert len(set(applied["evidence"]["relationships"]["changed_keys"])) == 2
+    assert apply_knowledge(**args)["replayed"] is True
+
+
+def test_conflicting_shared_relationship_metadata_fails_before_backup(tmp_path: Path) -> None:
+    args = _prepare_args(tmp_path)
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    # Knowledge relationship types currently only permit empty metadata.
+    asset["relations"] = [{**runbook["relations"][0], "metadata": {"note": "different"}}]
+    args["manifest_path"] = tmp_path / "manifest.json"
+    _write_json(args["manifest_path"], manifest)
+    with pytest.raises(KnowledgeApplyError, match="invalid_manifest"):
+        apply_knowledge(**args)
+    assert not Path(args["backup_path"]).exists()
+
+
 def test_missing_relationship_evidence_requires_apply_ready_before_backup(tmp_path: Path) -> None:
     payload = json.loads(TARGET_PATH.read_text())
     payload["relationships"] = []
@@ -486,6 +519,58 @@ def test_source_bundle_and_unsafe_manifest_fail_without_database_mutation(tmp_pa
     with pytest.raises(KnowledgeApplyError, match="unsafe_manifest"):
         apply_knowledge(**args)
     assert not Path(args["backup_path"]).exists()
+
+
+def test_replay_ignores_unrelated_activity_but_rollback_does_not(tmp_path: Path) -> None:
+    args = _prepare_args(tmp_path)
+    applied = apply_knowledge(**args)
+    engine = build_engine(str(args["database_url"]))
+    try:
+        with Session(engine) as session:
+            add_audit_event(session, object_id=None, action="login", actor="another-user")
+            session.commit()
+    finally:
+        engine.dispose()
+
+    backup = tmp_path / "protected" / "replay.sqlite3"
+    database = tmp_path / "catalog.sqlite3"
+    before = database.read_bytes()
+    replay = apply_knowledge(**{**args, "backup_path": backup})
+    assert replay["replayed"] and not replay["changed"]
+    assert replay["database_state_digest"] == applied["database_state_digest"]
+    assert not backup.exists()
+    with pytest.raises(KnowledgeApplyError, match="rollback_database_drift"):
+        rollback_knowledge(**_rollback_args(args, replay))
+    assert database.read_bytes() == before
+
+
+@pytest.mark.parametrize("drift", ["edge", "owner", "source_claim"])
+def test_replay_rejects_missing_batch_state_before_backup(tmp_path: Path, drift: str) -> None:
+    args = _prepare_args(tmp_path)
+    apply_knowledge(**args)
+    engine = build_engine(str(args["database_url"]))
+    try:
+        with Session(engine) as session:
+            if drift == "edge":
+                session.delete(session.scalars(select(Relationship)).one())
+            elif drift == "owner":
+                grant = select(ObjectGrant).where(ObjectGrant.object_id == "demo-diagnosis")
+                session.delete(session.scalars(grant).one())
+            else:
+                audit = session.scalars(
+                    select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+                ).one()
+                details = load_audit_details(audit)
+                details["source_entry_keys"].pop()
+                audit.details_json = json.dumps(details)
+            session.commit()
+    finally:
+        engine.dispose()
+
+    backup = tmp_path / "protected" / "replay.sqlite3"
+    with pytest.raises(KnowledgeApplyError, match="idempotent_replay_drift"):
+        apply_knowledge(**{**args, "backup_path": backup})
+    assert not backup.exists()
 
 
 def test_replay_and_source_entry_idempotency_drift_fail_closed(tmp_path: Path) -> None:
@@ -823,3 +908,130 @@ def test_cli_reports_whether_a_failed_rollback_replaced_the_database(
     assert capsys.readouterr().err == (
         "knowledge_apply_error=synthetic_post_swap database_replaced=true\n"
     )
+
+
+def test_backup_resolves_encoded_local_sqlite_uri(tmp_path: Path) -> None:
+    path = tmp_path / "catalog space.sqlite3"
+    path.touch()
+    url = f"sqlite:///{path.as_uri()}?mode=ro&uri=true"
+    assert knowledge_apply_service._persistent_sqlite_path(url) == path
+
+
+def test_backup_rejects_memory_uri_even_if_filename_exists(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.sqlite3"
+    path.touch()
+    url = f"sqlite:///{path.as_uri()}?mode=memory&uri=true"
+    with pytest.raises(KnowledgeApplyError, match="persistent_sqlite_required"):
+        knowledge_apply_service._persistent_sqlite_path(url)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["classification_digest", "target_snapshot_digest", "source_bundle_digest", "source_count"],
+)
+def test_replay_rejects_mismatched_review_evidence(tmp_path: Path, field: str) -> None:
+    args = _prepare_args(tmp_path)
+    apply_knowledge(**args)
+    engine = build_engine(str(args["database_url"]))
+    try:
+        with Session(engine) as session:
+            audit = session.scalars(
+                select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+            ).one()
+            details = load_audit_details(audit)
+            details[field] = details[field] + 1 if field == "source_count" else "e" * 64
+            audit.details_json = json.dumps(details)
+            session.commit()
+    finally:
+        engine.dispose()
+
+    backup = tmp_path / "protected" / "replay.sqlite3"
+    with pytest.raises(KnowledgeApplyError, match="idempotent_replay_drift"):
+        apply_knowledge(**{**args, "backup_path": backup})
+    assert not backup.exists()
+
+
+def test_apply_and_rollback_preserve_sqlite_filename_boundaries(tmp_path: Path) -> None:
+    args = _prepare_args(tmp_path)
+    database = tmp_path / "catalog#%20.sqlite3"
+    (tmp_path / "catalog.sqlite3").rename(database)
+    args["database_url"] = f"sqlite:///{database.as_uri()}?uri=true"
+    args["backup_path"] = tmp_path / "protected" / "before#%20.sqlite3"
+    applied = apply_knowledge(**args)
+    assert applied["changed"]
+    assert rollback_knowledge(**_rollback_args(args, applied))["changed"]
+    assert not (tmp_path / "catalog").exists()
+
+
+def test_replay_rejects_inconsistent_summary(tmp_path: Path) -> None:
+    args = _prepare_args(tmp_path)
+    apply_knowledge(**args)
+    engine = build_engine(str(args["database_url"]))
+    try:
+        with Session(engine) as session:
+            audit = session.scalars(
+                select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+            ).one()
+            details = load_audit_details(audit)
+            details["summary"]["comments_changed"] = 1
+            audit.details_json = json.dumps(details)
+            session.commit()
+    finally:
+        engine.dispose()
+
+    with pytest.raises(KnowledgeApplyError, match="idempotent_replay_drift"):
+        apply_knowledge(**args)
+
+
+@pytest.mark.parametrize("wal_present", [True, False])
+def test_alias_rollback_checks_and_restores_real_database(
+    tmp_path: Path, wal_present: bool
+) -> None:
+    args = _prepare_args(tmp_path)
+    real = tmp_path / "catalog.sqlite3"
+    alias = tmp_path / "alias.sqlite3"
+    alias.symlink_to(real.name)
+    args["database_url"] = f"sqlite:///{alias}"
+    applied = apply_knowledge(**args)
+    if wal_present:
+        live_bytes = real.read_bytes()
+        wal = Path(f"{real}-wal")
+        wal.write_bytes(b"synthetic uncheckpointed WAL")
+        with pytest.raises(KnowledgeApplyError, match="rollback_active_sidecars_present"):
+            rollback_knowledge(**_rollback_args(args, applied))
+        assert real.read_bytes() == live_bytes
+        assert wal.read_bytes() == b"synthetic uncheckpointed WAL"
+    else:
+        assert rollback_knowledge(**_rollback_args(args, applied))["changed"]
+        engine = build_engine(f"sqlite:///{real}")
+        try:
+            with Session(engine) as session:
+                assert session.get(CatalogObject, "demo-diagnosis") is None
+                assert session.scalars(select(AuditEvent.action)).all() == ["knowledge_rollback"]
+        finally:
+            engine.dispose()
+    assert alias.is_symlink() and alias.samefile(real)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("comments_changed", False), ("audits_written", True), ("comments_changed", 0.0)],
+)
+def test_replay_rejects_noninteger_summary(tmp_path: Path, key: str, value: object) -> None:
+    args = _prepare_args(tmp_path)
+    apply_knowledge(**args)
+    engine = build_engine(str(args["database_url"]))
+    try:
+        with Session(engine) as session:
+            audit = session.scalars(
+                select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+            ).one()
+            details = load_audit_details(audit)
+            assert details["summary"][key] == value
+            details["summary"][key] = value
+            audit.details_json = json.dumps(details)
+            session.commit()
+    finally:
+        engine.dispose()
+    with pytest.raises(KnowledgeApplyError, match="invalid_apply_audit"):
+        apply_knowledge(**args)

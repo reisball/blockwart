@@ -5,7 +5,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
@@ -28,14 +27,13 @@ from blockwart.services.identity import (
 from blockwart.services.login_protection import LoginProtector
 from blockwart.services.token_failure_buckets import resolve_service_token_source
 from blockwart.ui.i18n import translation_context
-from blockwart.ui.paths import TEMPLATE_DIR
+from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     AUTH_SESSION_COOKIE_NAME,
     LOGIN_CHALLENGE_COOKIE_NAME,
 )
 
-templates = Jinja2Templates(directory=TEMPLATE_DIR)
 router = APIRouter(prefix="/auth", tags=["ui"], include_in_schema=False)
 
 REMEMBER_FORM_FIELD = "remember"

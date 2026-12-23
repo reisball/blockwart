@@ -11,8 +11,6 @@ from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-from yaml.constructor import ConstructorError
-from yaml.nodes import MappingNode
 
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
@@ -22,6 +20,7 @@ from blockwart.domain.relationships import (
 )
 from blockwart.domain.security import find_acl_data_violations, find_secret_violations
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.import_yaml import load_unique_yaml
 
 MANIFEST_SCHEMA_VERSION = 1
 TARGET_SCHEMA_VERSION = 1
@@ -199,6 +198,12 @@ class PlannedTarget(_ContractModel):
         return f"{self.kind}:{self.object_id}"
 
 
+def _relation_key(
+    from_ref: str, relation_type: str, to_ref: str, metadata: Mapping[str, Any]
+) -> tuple[str, str, str, str]:
+    return from_ref, relation_type, to_ref, canonical_json_text(metadata)
+
+
 class PlannedRelation(_ContractModel):
     from_ref: str
     relation_type: str
@@ -226,12 +231,7 @@ class PlannedRelation(_ContractModel):
 
     @property
     def key(self) -> tuple[str, str, str, str]:
-        return (
-            self.from_ref,
-            self.relation_type,
-            self.to_ref,
-            canonical_json_text(self.metadata),
-        )
+        return _relation_key(self.from_ref, self.relation_type, self.to_ref, self.metadata)
 
 
 class ClassificationEntry(_ContractModel):
@@ -407,12 +407,7 @@ class TargetRelationshipState(_ContractModel):
 
     @property
     def key(self) -> tuple[str, str, str, str]:
-        return (
-            self.from_ref,
-            self.relation_type,
-            self.to_ref,
-            canonical_json_text(self.metadata),
-        )
+        return _relation_key(self.from_ref, self.relation_type, self.to_ref, self.metadata)
 
 
 class TargetSnapshot(_ContractModel):
@@ -449,32 +444,6 @@ class TargetSnapshot(_ContractModel):
             ),
         )
         return payload
-
-
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[Any, Any]:
-        self.flatten_mapping(node)
-        result: dict[Any, Any] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                duplicate = key in result
-            except TypeError as exc:
-                raise ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found an unhashable mapping key",
-                    key_node.start_mark,
-                ) from exc
-            if duplicate:
-                raise ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found a duplicate mapping key",
-                    key_node.start_mark,
-                )
-            result[key] = self.construct_object(value_node, deep=deep)
-        return result
 
 
 def load_manifest(path: str | Path) -> KnowledgeManifest:
@@ -822,7 +791,7 @@ def _load_document(path: str | Path, code: str) -> Any:
         text = Path(path).read_text(encoding="utf-8")
         if str(path).lower().endswith(".json"):
             return json.loads(text, object_pairs_hook=_unique_json_object)
-        return yaml.load(text, Loader=_UniqueKeySafeLoader)
+        return load_unique_yaml(text)
     except (OSError, UnicodeError, json.JSONDecodeError, yaml.YAMLError, ValueError) as exc:
         raise KnowledgePlanError(code) from exc
 
@@ -932,7 +901,6 @@ def _resolve_targets(
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], Counter[str], bool]:
     blockers: list[dict[str, str]] = []
     results: list[dict[str, Any]] = []
-    relationship_counts: Counter[str] = Counter({"new": 0, "unchanged": 0})
     object_states = {item.ref: item for item in snapshot.objects}
     relationship_states = {item.key: item for item in snapshot.relationships}
     required_refs = set(grouped)
@@ -946,6 +914,15 @@ def _resolve_targets(
     if set(relationship_states) != required_relation_keys:
         complete = False
         blockers.append({"code": "missing_target_evidence"})
+
+    # Each endpoint may declare the same edge. Keep both declarations for
+    # review, but compute deltas once per edge as apply does.
+    relation_actions_by_key = {
+        key: "unchanged" if evidence.present else "new"
+        for key, evidence in relationship_states.items()
+        if key in required_relation_keys
+    }
+    relationship_counts = Counter(relation_actions_by_key.values())
 
     object_kinds: dict[str, str] = {}
     for state in object_states.values():
@@ -976,22 +953,13 @@ def _resolve_targets(
             blockers.append({"code": code, "target_ref": target_ref})
         relation_actions: list[dict[str, Any]] = []
         for key, relation in sorted(group["relations"].items()):
-            evidence = relationship_states.get(key)
-            if evidence is None:
-                relation_action = "blocked"
-            elif evidence.present:
-                relation_action = "unchanged"
-                relationship_counts["unchanged"] += 1
-            else:
-                relation_action = "new"
-                relationship_counts["new"] += 1
             relation_actions.append(
                 {
                     "from_ref": relation.from_ref,
                     "relation_type": relation.relation_type,
                     "to_ref": relation.to_ref,
                     "metadata": relation.metadata,
-                    "action": relation_action,
+                    "action": relation_actions_by_key.get(key, "blocked"),
                 }
             )
         results.append(_target_result(group, target_ref, action, relation_actions))

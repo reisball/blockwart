@@ -1,6 +1,6 @@
 """One closed contract shared by UI, REST and MCP project records."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
@@ -254,6 +254,88 @@ class ProjectRecordOut(BaseModel):
     requirement_revision: int = 1
     context: dict = Field(default_factory=dict)
     effective_status: ItemStatus | None = None
+
+
+class ProjectCoverageOut(BaseModel):
+    denominator: int
+    accepted: int
+    exceptions: int
+
+
+class ProjectLegacyEntryOut(BaseModel):
+    field: Literal["open_questions", "blockers", "next_actions"]
+    index: int
+    text: str
+    record_id: str | None
+    authority: Literal["legacy", "record", "reconciliation_required"]
+    reconciliation_required: bool
+
+
+class ProjectCriterionOutcomeOut(TypedDict):
+    id: str
+    description: str
+    required: NotRequired[bool]
+    outcome: Literal["pass", "fail", "inconclusive", "mixed", "unverified"]
+
+
+class ProjectFulfillmentOut(BaseModel):
+    status: Literal["verified", "partial", "unverified", "superseded", "deferred", "waived"]
+    criteria: list[ProjectCriterionOutcomeOut]
+    denominator: int
+    passed: int
+    evidence_ids: list[str]
+    requirement_revision: int
+
+
+class ProjectAssessmentBasisOut(TypedDict):
+    status: ItemStatus | None
+    mandatory: bool | None
+    archived: bool | None
+    item_type: ItemType | None
+    requirement_revision: NotRequired[int]
+    assessment_id: NotRequired[str | None]
+    assessment_evidence_versions: NotRequired[dict[str, int | None]]
+
+
+class ProjectAssessmentEvidenceOut(TypedDict):
+    id: str
+    version: int
+    evidence: dict
+
+
+class ProjectAssessmentOut(TypedDict):
+    result: Literal["accepted", "exception", "rejected", "reopened"]
+    reason: str
+    requirement_revision: int
+    record_version: int
+    evidence: list[ProjectAssessmentEvidenceOut]
+    missing_criteria: list[str]
+    open_work: list[str]
+    unaccepted_requirements: list[str]
+    basis: dict[str, ProjectAssessmentBasisOut]
+    stale: NotRequired[Literal[True]]
+
+
+class ProjectRequirementOverviewOut(BaseModel):
+    record: ProjectRecordOut
+    implementations: list[str]
+    evidence: list[str]
+    assessment: ProjectAssessmentOut | None
+    fulfillment: ProjectFulfillmentOut
+    without_implementation: bool
+    without_verification: bool
+    mandatory: bool
+    blocked_by: list[str]
+
+
+class ProjectWorkspaceOverviewOut(BaseModel):
+    agent_instructions: str | None
+    requirements: list[ProjectRequirementOverviewOut]
+    legacy: list[ProjectLegacyEntryOut]
+    coverage: ProjectCoverageOut
+    summary_authority: Literal["curated"]
+    work_authority: Literal["structured_records"]
+    project_revision: int
 
 
 class ProjectRecordPageOut(BaseModel):

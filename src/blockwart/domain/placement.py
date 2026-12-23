@@ -17,6 +17,14 @@ class PlacementError(ValueError):
     """The stored asset placement cannot produce one canonical hierarchy."""
 
 
+class PlacementParentConflict(PlacementError):
+    """Expose the existing parent separately for permission-aware UI messages."""
+
+    def __init__(self, child_ref: str, parent_ref: str) -> None:
+        self.parent_ref = parent_ref
+        super().__init__(f"{child_ref} already has placement parent {parent_ref}")
+
+
 def validate_placement_pair(parent_kind: str, child_kind: str) -> None:
     if (parent_kind, child_kind) not in SUPPORTED_PLACEMENT_PAIRS:
         raise PlacementError(

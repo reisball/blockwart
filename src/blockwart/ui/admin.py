@@ -8,7 +8,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -54,8 +53,9 @@ from blockwart.services.principal_management import (
     update_managed_principal,
     update_managed_principal_grant,
 )
+from blockwart.ui.form_errors import FormRoute, form_error
 from blockwart.ui.i18n import translation_context
-from blockwart.ui.paths import TEMPLATE_DIR
+from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     read_access_from_request,
@@ -64,8 +64,8 @@ from blockwart.ui.security import (
 )
 from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
-templates = Jinja2Templates(directory=TEMPLATE_DIR)
 router = APIRouter(
+    route_class=FormRoute,
     prefix="/admin/principals",
     tags=["ui"],
     include_in_schema=False,
@@ -176,11 +176,13 @@ def create_principal_from_ui(
         return _principal_list_error(
             request,
             session,
-            error="Platform admin permission denied",
+            error=translation_context(request)["t"]("validation.admin_denied"),
             status_code=403,
         )
     except (IdentityError, ValueError, ManagedPrincipalConflict, PlatformAdminDenied) as exc:
-        return _principal_list_error(request, session, error=str(exc))
+        return _principal_list_error(
+            request, session, error=form_error(request, exc, fallback="validation.invalid")
+        )
     return RedirectResponse(
         url=f"/admin/principals/{result.principal.id}",
         status_code=303,
@@ -236,7 +238,7 @@ def update_principal_from_ui(
             request,
             session,
             principal_id,
-            error=str(exc.detail),
+            error=form_error(request, exc, fallback="validation.invalid"),
             status_code=exc.status_code,
         )
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
@@ -275,7 +277,7 @@ def reset_principal_password_from_ui(
             request,
             session,
             principal_id,
-            error=str(exc.detail),
+            error=form_error(request, exc, fallback="validation.invalid"),
             status_code=exc.status_code,
         )
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
@@ -296,6 +298,16 @@ def set_principal_catalog_role_from_ui(
 ) -> HTMLResponse:
     access = read_access_from_request(request)
     try:
+        role = CatalogRole(catalog_role) if catalog_role else None
+    except ValueError:
+        return _render_principal_detail(
+            request,
+            session,
+            principal_id,
+            error=translation_context(request)["t"]("admin.catalog_role.invalid"),
+            status_code=422,
+        )
+    try:
         _execute_admin_ui(
             session,
             lambda: set_managed_catalog_role(
@@ -303,7 +315,7 @@ def set_principal_catalog_role_from_ui(
                 access,
                 principal_id=principal_id,
                 expected_revision=if_match,
-                catalog_role=CatalogRole(catalog_role) if catalog_role else None,
+                catalog_role=role,
                 actor_password=current_admin_password,
                 channel="ui",
                 request_id=request_correlation_id(request),
@@ -314,7 +326,7 @@ def set_principal_catalog_role_from_ui(
             request,
             session,
             principal_id,
-            error=str(exc.detail),
+            error=form_error(request, exc, fallback="validation.invalid"),
             status_code=exc.status_code,
         )
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
@@ -353,7 +365,7 @@ def set_principal_project_creator_from_ui(
             request,
             session,
             principal_id,
-            error=str(exc.detail),
+            error=form_error(request, exc, fallback="validation.invalid"),
             status_code=exc.status_code,
         )
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
@@ -417,7 +429,7 @@ def issue_principal_token_from_ui(
             request,
             session,
             principal_id,
-            error="Invalid token expiry",
+            error=translation_context(request)["t"]("validation.token_expiry"),
             status_code=422,
         )
     except HTTPException as exc:
@@ -425,7 +437,7 @@ def issue_principal_token_from_ui(
             request,
             session,
             principal_id,
-            error=str(exc.detail),
+            error=form_error(request, exc, fallback="validation.invalid"),
             status_code=exc.status_code,
         )
     response = _render_principal_detail(
@@ -472,7 +484,7 @@ def revoke_principal_token_from_ui(
             request,
             session,
             principal_id,
-            error=str(exc.detail),
+            error=form_error(request, exc, fallback="validation.invalid"),
             status_code=exc.status_code,
         )
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
@@ -510,10 +522,12 @@ def create_principal_grant_from_ui(
             ),
         )
     except (HTTPException, ValueError) as exc:
-        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-        status = exc.status_code if isinstance(exc, HTTPException) else 422
         return _render_principal_detail(
-            request, session, principal_id, error=str(detail), status_code=status
+            request,
+            session,
+            principal_id,
+            error=form_error(request, exc, fallback="validation.grant"),
+            status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
         )
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
 
@@ -552,10 +566,12 @@ def update_principal_grant_from_ui(
             ),
         )
     except (HTTPException, ValueError) as exc:
-        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-        status = exc.status_code if isinstance(exc, HTTPException) else 422
         return _render_principal_detail(
-            request, session, principal_id, error=str(detail), status_code=status
+            request,
+            session,
+            principal_id,
+            error=form_error(request, exc, fallback="validation.grant"),
+            status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
         )
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
 
@@ -594,7 +610,7 @@ def revoke_principal_grant_from_ui(
             request,
             session,
             principal_id,
-            error=str(exc.detail),
+            error=form_error(request, exc, fallback="validation.invalid"),
             status_code=exc.status_code,
         )
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
@@ -718,11 +734,11 @@ def _execute_admin_ui[T](
         if "last active platform admin" in cause:
             raise HTTPException(
                 status_code=409,
-                detail="At least one active platform admin is required",
+                detail="at least one active platform admin is required",
             ) from exc
         if "last active catalog owner" in cause:
             raise HTTPException(
                 status_code=409,
-                detail="At least one active catalog owner is required",
+                detail="at least one active catalog owner is required",
             ) from exc
         raise

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
@@ -10,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.config import Settings
 from blockwart.db.migrations import build_alembic_config
-from blockwart.db.session import build_engine
+from blockwart.db.session import build_engine, sqlite_database_path
 from blockwart.services.access import OwnerCoverageError, ensure_complete_owner_coverage
 
 CHECK_NAMES = ("database", "schema", "authorization", "writable", "sqlite")
@@ -38,14 +37,15 @@ class DatabaseReadinessError(RuntimeError):
 
 def check_database_readiness(settings: Settings) -> DatabaseReadiness:
     checks = {name: "unknown" for name in CHECK_NAMES}
-    missing_path = _missing_sqlite_path(settings.database_url)
-    if missing_path is not None:
-        checks["database"] = "error"
-        raise DatabaseReadinessError("database_missing", checks=checks)
-
     engine = None
     revision: str | None = None
     try:
+        parsed_url = make_url(settings.database_url)
+        database_path = sqlite_database_path(parsed_url)
+        if database_path is not None and not database_path.exists():
+            checks["database"] = "error"
+            raise DatabaseReadinessError("database_missing", checks=checks)
+
         config = build_alembic_config(settings.database_url)
         expected_heads = set(ScriptDirectory.from_config(config).get_heads())
         engine = build_engine(
@@ -81,9 +81,10 @@ def check_database_readiness(settings: Settings) -> DatabaseReadiness:
                 ) from exc
             checks["authorization"] = "ok"
 
-            parsed_url = make_url(settings.database_url)
             if parsed_url.get_backend_name() == "sqlite":
-                _verify_sqlite_runtime(connection, settings, checks)
+                _verify_sqlite_runtime(
+                    connection, settings, checks, persistent=database_path is not None
+                )
             else:
                 checks["sqlite"] = "not_applicable"
 
@@ -130,12 +131,12 @@ def check_database_readiness(settings: Settings) -> DatabaseReadiness:
     return DatabaseReadiness(revision=revision or "", checks=checks)
 
 
-def _verify_sqlite_runtime(connection, settings: Settings, checks: dict[str, str]) -> None:
+def _verify_sqlite_runtime(
+    connection, settings: Settings, checks: dict[str, str], *, persistent: bool
+) -> None:
     foreign_keys = int(connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one())
     busy_timeout_ms = int(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one())
     journal_mode = str(connection.exec_driver_sql("PRAGMA journal_mode").scalar_one()).lower()
-    parsed_url = make_url(settings.database_url)
-    persistent = _is_persistent_sqlite_database(parsed_url.database)
 
     expected_journal_mode = (
         ("wal" if settings.sqlite_wal_enabled else "delete") if persistent else None
@@ -149,20 +150,3 @@ def _verify_sqlite_runtime(connection, settings: Settings, checks: dict[str, str
         checks["sqlite"] = "error"
         raise DatabaseReadinessError("sqlite_configuration_invalid", checks=checks)
     checks["sqlite"] = "ok"
-
-
-def _missing_sqlite_path(database_url: str) -> Path | None:
-    parsed_url = make_url(database_url)
-    if parsed_url.get_backend_name() != "sqlite":
-        return None
-    if not _is_persistent_sqlite_database(parsed_url.database):
-        return None
-    database_path = Path(str(parsed_url.database))
-    return database_path if not database_path.exists() else None
-
-
-def _is_persistent_sqlite_database(database: str | None) -> bool:
-    if not database:
-        return False
-    normalized = database.lower()
-    return normalized != ":memory:" and not normalized.startswith("file::memory:")

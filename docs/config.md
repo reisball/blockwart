@@ -11,6 +11,11 @@ configuration. Requests close their own sessions and application shutdown
 disposes the app's connection pool. CLI commands and migrations retain their
 own explicit engines.
 
+For SQLite, use a plain SQLAlchemy path or enable native file URIs with
+`uri=true`, e.g. `sqlite:///file:/srv/blockwart/my%20catalog.sqlite3?uri=true`.
+Only an empty authority or `localhost` is supported. Readiness and inspection
+resolve the same file; readiness still requires a writable catalog.
+
 ## Server settings
 
 This is the environment-variable reference for `blockwart.config.Settings`.
@@ -172,7 +177,10 @@ blockwart-db check
 ```
 
 `check` exits non-zero unless the configured database is at the exact revision expected by the
-installed application.
+installed application. For file-backed SQLite, `check`, `integrity`, and the default
+`interfaces` and `placements` previews inspect temporary snapshots. They neither
+create a missing database nor change the source journal mode. Use `--apply`
+with `interfaces` or `placements` to write the reviewed changes.
 
 The seed stores credential references only; it must not contain raw passwords, tokens, private keys,
 cookies, or `.env` file bodies.

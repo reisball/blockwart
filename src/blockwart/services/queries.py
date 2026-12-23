@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cached_property
 from typing import Any, Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 
@@ -282,7 +283,7 @@ class AuditEventReadModel(TypedDict):
     created_at: str
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class CatalogBrowseReadModel:
     objects: list[CatalogObjectReadOut]
     all_objects: list[CatalogObjectReadOut]
@@ -292,8 +293,14 @@ class CatalogBrowseReadModel:
     object_counts: Counter[str]
     health_counts: Counter[str]
     total_objects: int
-    index_relationships: dict[str, ObjectRelationshipsReadModel]
     explorer: ExplorerReadModel
+    _relationships: list[RelationshipReadModel] = field(repr=False)
+
+    @cached_property
+    def index_relationships(self) -> dict[str, ObjectRelationshipsReadModel]:
+        """Build the optional card index only on demand, from the authorized snapshot."""
+        object_map = {f"{obj.kind}:{obj.id}": obj for obj in self.all_objects}
+        return _index_relationship_cards(self.objects, self._relationships, object_map)
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,10 +393,6 @@ def query_catalog_browse(
     ]
     systems = [catalog_object for catalog_object in all_objects if catalog_object.kind == "system"]
     relationships = _list_relationships(session, access)
-    object_map = {
-        f"{catalog_object.kind}:{catalog_object.id}": catalog_object
-        for catalog_object in all_objects
-    }
     monitoring_index = build_monitoring_index(session, all_objects)
     object_counts = Counter(catalog_object.kind for catalog_object in public_objects)
     # The rail counts and the state column must agree, so both read the same
@@ -417,11 +420,7 @@ def query_catalog_browse(
         object_counts=object_counts,
         health_counts=health_counts,
         total_objects=sum(object_counts.values()),
-        index_relationships=_index_relationship_cards(
-            objects,
-            relationships,
-            object_map,
-        ),
+        _relationships=relationships,
         explorer=build_explorer_read_model(
             public_objects,
             relationships,
@@ -448,7 +447,7 @@ def build_monitoring_index(
     monitoring never becomes a hidden-object hint.
     """
 
-    settings = current_monitoring_settings()
+    settings = current_monitoring_settings(session)
     readable_service_ids = [
         catalog_object.id
         for catalog_object in objects
@@ -497,7 +496,7 @@ def build_release_monitoring_index(
         for row in session.scalars(select(CatalogObject).where(CatalogObject.id.in_(ids))).all()
     }
     observations = load_release_observation_index(session, object_ids=ids)
-    settings = current_release_monitoring_settings()
+    settings = current_release_monitoring_settings(session)
     reference = now or datetime.now(UTC)
     projected: dict[str, dict[str, Any]] = {}
     for item in readable:

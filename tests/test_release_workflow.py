@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import stat
 import subprocess
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import Any
 
 import pytest
@@ -222,6 +226,23 @@ def test_plan_resolves_and_binds_an_existing_image(tmp_path: Path) -> None:
     assert report["manifest_digest"] is None
 
 
+@pytest.mark.parametrize("host_port", [1, 8000, 18080, 65535])
+def test_publish_allows_different_loopback_host_ports(tmp_path: Path, host_port: int) -> None:
+    publish = f"127.0.0.1:{host_port}:8000"
+    document = spec_document(build_installation(tmp_path), service={"publish": publish})
+    validate(document, json_schema("spec"))
+    assert parse_spec(document).service.publish == publish
+
+
+@pytest.mark.parametrize("publish", ["127.0.0.1:8080:8080", "0.0.0.0:8080:8000"])
+def test_publish_requires_loopback_and_application_listener(tmp_path: Path, publish: str) -> None:
+    document = spec_document(build_installation(tmp_path), service={"publish": publish})
+    with pytest.raises(ReleaseError, match="invalid_spec_document"):
+        parse_spec(document)
+    with pytest.raises(ValidationError):
+        validate(document, json_schema("spec"))
+
+
 def test_existing_image_schema_and_parser_both_require_digest(tmp_path: Path) -> None:
     document = Installation(tmp_path).spec.model_dump(mode="json")
     document["image"]["mode"] = "existing"
@@ -426,6 +447,53 @@ def test_apply_completes_candidate_and_cutover(tmp_path: Path) -> None:
     assert current.generation > previous.generation
 
 
+@pytest.mark.parametrize("wrong_build", [False, True])
+def test_published_readiness_checks_cutover_and_rollback_on_host_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong_build: bool
+) -> None:
+    requests: list[tuple[str, str]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            image = installation.host.containers["blockwart"].image
+            requests.append((self.path, image))
+            build = COMMIT if image == NEW_IMAGE and not wrong_build else "c" * 40
+            body = {"ok": True, "revision": SCHEMA_REVISION, "build_revision": build}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        publish = f"127.0.0.1:{server.server_port}:8000"
+        installation = Installation(
+            tmp_path, spec={"service": {"publish": publish}, "timeouts": {"readiness_seconds": 2}}
+        )
+        installation.seed_running_release()
+        fake_run = installation.host.run
+
+        def run(argv, **kwargs):
+            if argv[0] == sys.executable:
+                return SubprocessCommandRunner().run(argv, **kwargs)
+            return fake_run(argv, **kwargs)
+
+        monkeypatch.setattr(installation.host, "run", run)
+        thread = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        try:
+            outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+        finally:
+            server.shutdown()
+            thread.join()
+
+    expected_images = [NEW_IMAGE, OLD_IMAGE] if wrong_build else [NEW_IMAGE]
+    assert requests == [("/api/health/ready", image) for image in expected_images]
+    if wrong_build:
+        assert outcome.outcome == OUTCOME_ROLLED_BACK
+        assert outcome.report["error"] == "cutover_build_revision_mismatch"
+    else:
+        assert outcome.outcome == OUTCOME_SUCCEEDED
+
+
 def test_release_bundle_is_immutable_and_binds_release_evidence(tmp_path: Path) -> None:
     installation = Installation(tmp_path)
     installation.seed_running_release()
@@ -453,6 +521,106 @@ def test_release_bundle_is_immutable_and_binds_release_evidence(tmp_path: Path) 
     assert manifest_file.stat().st_mode & 0o222 == 0
     with pytest.raises(PermissionError):
         manifest_file.write_text("tampered", encoding="utf-8")
+
+
+def test_failed_bundle_write_cleans_own_staging_and_allows_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installation = Installation(tmp_path)
+    previous = installation.seed_running_release()
+    workflow = installation.workflow
+    store = workflow.store
+
+    def fail_sidecar(path: Path, payload: bytes, *, mode: int) -> None:
+        path.write_bytes(payload[:4])
+        raise OSError("write failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("blockwart.release.state.create_exclusive_bytes", fail_sidecar)
+        failed = workflow.apply(expect_current=previous.release_id)
+
+    assert gate(failed.report, "bundle_written")["status"] == "failed"
+    assert list(store.releases_dir.iterdir()) == [store.bundle_dir(previous.release_id)]
+    assert store.verify_bundle(previous.release_id) == previous.manifest_digest
+    assert workflow.apply(expect_current=previous.release_id).outcome == OUTCOME_SUCCEEDED
+
+
+@pytest.mark.parametrize(
+    ("replace", "fail"),
+    [(False, True), (True, True), (True, False)],
+    ids=["open_failure", "replaced_failure", "replaced_success"],
+)
+def test_staging_acquisition_removes_only_own_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace: bool, fail: bool
+) -> None:
+    installation = Installation(tmp_path)
+    previous = installation.seed_running_release()
+    workflow = installation.workflow
+    store = workflow.store
+    staging = store.releases_dir / f".{workflow.release_id}.staging"
+    original_open = os.open
+    injected = False
+
+    def open_staging(path: Any, *args: Any, **kwargs: Any) -> int:
+        nonlocal injected
+        if path == staging and not injected:
+            injected = True
+            if replace:
+                staging.rename(staging.with_suffix(".parked"))
+                staging.mkdir()  # Even empty staging may belong to another writer.
+            if fail:
+                raise OSError("staging open failed")
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", open_staging)
+        failed = workflow.apply(expect_current=previous.release_id)
+
+    assert injected
+    assert gate(failed.report, "bundle_written")["status"] == "failed"
+    assert store.verify_bundle(previous.release_id) == previous.manifest_digest
+    if replace:
+        assert staging.is_dir()
+        assert not list(staging.iterdir())
+    else:
+        assert not staging.exists()
+        assert workflow.apply(expect_current=previous.release_id).outcome == OUTCOME_SUCCEEDED
+
+
+@pytest.mark.parametrize("existing", [True, False], ids=["preexisting", "replaced"])
+def test_failed_bundle_preserves_foreign_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool
+) -> None:
+    installation = Installation(tmp_path)
+    workflow = installation.workflow
+    store = workflow.store
+    store.prepare()
+    staging = store.releases_dir / f".{workflow.release_id}.staging"
+    evidence = staging / "evidence"
+
+    def occupy_staging() -> None:
+        staging.mkdir()
+        evidence.write_bytes(b"other attempt")
+
+    def fail_rename(source: Path, target: Path) -> None:
+        if source == staging:
+            original_rename(staging, staging.with_suffix(".parked"))
+            occupy_staging()
+            raise OSError("rename failed")
+        original_rename(source, target)
+
+    original_rename = os.rename
+    if existing:
+        occupy_staging()
+    else:
+        monkeypatch.setattr(os, "rename", fail_rename)
+    outcome = workflow.apply(expect_current="none")
+
+    assert outcome.report["error"] == (
+        "bundle_staging_exists" if existing else "bundle_write_failed"
+    )
+    assert evidence.read_bytes() == b"other attempt"
+    assert not store.bundle_dir(workflow.release_id).exists()
 
 
 def test_manifest_and_report_are_schema_valid_and_host_configuration_free(
@@ -1137,3 +1305,75 @@ def test_report_failure_restores_complete_pointer_pair_with_existing_bundles(
     assert restored_previous == older
     assert restored_current is not None and store.bundle_dir(restored_current.release_id).is_dir()
     assert restored_previous is not None and store.bundle_dir(restored_previous.release_id).is_dir()
+
+
+def test_staging_identity_failure_allows_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installation = Installation(tmp_path)
+    workflow = installation.workflow
+    store = workflow.store
+    staging = store.releases_dir / f".{workflow.release_id}.staging"
+    original = Path.lstat
+    injected = False
+
+    def fail_identity(path: Path) -> os.stat_result:
+        nonlocal injected
+        if path == staging and not injected:
+            injected = True
+            raise OSError("transient staging identity failure")
+        return original(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", fail_identity)
+        outcome = workflow.apply(expect_current="none")
+    assert injected
+    assert outcome.report["error"] == "bundle_write_failed"
+    assert not staging.exists()
+    assert workflow.apply(expect_current="none").outcome == OUTCOME_SUCCEEDED
+
+
+def test_staging_identity_failure_preserves_empty_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = Installation(tmp_path).workflow
+    staging = workflow.store.releases_dir / f".{workflow.release_id}.staging"
+    original = Path.lstat
+    replacement = None
+
+    def swap(path: Path) -> os.stat_result:
+        nonlocal replacement
+        if path == staging and replacement is None:
+            staging.rename(staging.with_suffix(".original"))
+            staging.mkdir()
+            replacement = original(staging)
+            raise OSError("transient staging identity failure")
+        return original(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", swap)
+        outcome = workflow.apply(expect_current="none")
+    assert replacement is not None
+    assert gate(outcome.report, "bundle_written")["status"] == "failed"
+    assert os.path.samestat(replacement, staging.lstat())
+
+
+def test_staging_retries_transient_initial_stat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = Installation(tmp_path).workflow
+    staging = workflow.store.releases_dir / f".{workflow.release_id}.staging"
+    original = os.stat
+    injected = False
+
+    def fail_once(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        nonlocal injected
+        if path == staging and not injected and kwargs.get("follow_symlinks") is False:
+            injected = True
+            raise OSError("transient staging identity failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", fail_once)
+    assert workflow.apply(expect_current="none").outcome == OUTCOME_SUCCEEDED
+    assert injected
+    assert not staging.exists()

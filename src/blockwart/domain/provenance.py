@@ -133,7 +133,10 @@ def parse_rfc3339_utc(value: str | datetime) -> datetime:
         raise ValueError("timestamp must be RFC3339")
     if parsed.tzinfo is None:
         raise ValueError("timestamp must include an UTC offset")
-    return parsed.astimezone(UTC)
+    try:
+        return parsed.astimezone(UTC)
+    except OverflowError as exc:
+        raise ValueError("timestamp is outside the UTC calendar range") from exc
 
 
 def seed_timestamp(value: Any) -> str | None:

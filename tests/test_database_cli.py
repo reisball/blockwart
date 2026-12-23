@@ -4,6 +4,8 @@ import asyncio
 import importlib
 import json
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -40,6 +42,38 @@ def test_database_cli_upgrades_then_checks_database(tmp_path: Path, capsys) -> N
         monitoring_output
     )
     assert "scanned=0 enabled=0 diagnostics=0" in monitoring_output
+
+
+@pytest.mark.parametrize("action", ["check", "integrity", "interfaces", "placements"])
+def test_database_inspection_never_creates_missing_sqlite_file(
+    tmp_path: Path, capsys, action: str
+) -> None:
+    url = f"sqlite:///{tmp_path / 'missing.sqlite3'}"
+
+    assert database_cli.main(["--database-url", url, action]) == 1
+    assert capsys.readouterr().err.strip() == f"database_{action}_error=failed"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("action", ["check", "integrity", "interfaces", "placements"])
+def test_database_inspection_leaves_sqlite_sources_unchanged(
+    tmp_path: Path, capsys, action: str
+) -> None:
+    path = tmp_path / "source.sqlite3"
+    database_url = f"sqlite:///{path}"
+    assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
+    # A writable engine would switch this source to WAL, even without SQL mutations.
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+    before = path.read_bytes()
+    capsys.readouterr()
+
+    for url in (f"sqlite:///{path.as_uri()}?mode=ro&uri=true", database_url):
+        path.chmod(0o444 if url != database_url else 0o600)
+        assert database_cli.main(["--database-url", url, action]) == 0
+        assert f"database_{action}_ok" in capsys.readouterr().out
+        assert path.read_bytes() == before
+        assert list(tmp_path.iterdir()) == [path]
 
 
 def test_database_integrity_cli_reports_stable_codes(tmp_path: Path, capsys) -> None:
@@ -509,3 +543,50 @@ def test_startup_aborts_before_exec_on_owner_invariant_failure(
 
     assert start_cli.main() == 1
     assert capsys.readouterr().err.strip() == f"startup_error={error_code}"
+
+
+def test_inspection_follows_database_symlink_to_live_wal(tmp_path: Path) -> None:
+    from blockwart.db.session import build_read_only_engine
+
+    path = tmp_path / "source.sqlite3"
+    alias = tmp_path / "alias.sqlite3"
+    alias.symlink_to(path)
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE example (value INTEGER)")
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("INSERT INTO example VALUES (42)")
+        writer.commit()
+        wal = tmp_path / "source.sqlite3-wal"
+        before = (path.read_bytes(), wal.read_bytes())
+        engine = build_read_only_engine(f"sqlite:///{alias}")
+        try:
+            with engine.connect() as reader:
+                assert reader.scalar(text("SELECT value FROM example")) == 42
+        finally:
+            engine.dispose()
+        assert (path.read_bytes(), wal.read_bytes()) == before
+
+
+def test_snapshot_uri_escapes_literal_percent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    from blockwart.db.session import build_read_only_engine
+
+    directory = tmp_path / "temporary%20directory"
+    directory.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(directory))
+    path = tmp_path / "source.sqlite3"
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE example (value INTEGER)")
+        writer.execute("INSERT INTO example VALUES (42)")
+        writer.commit()
+    engine = build_read_only_engine(f"sqlite:///{path}")
+    try:
+        with engine.connect() as reader:
+            assert reader.scalar(text("SELECT value FROM example")) == 42
+    finally:
+        engine.dispose()
+    assert not list(directory.iterdir())

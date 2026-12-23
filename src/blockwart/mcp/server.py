@@ -11,7 +11,7 @@ from http.client import HTTPException as HTTPProtocolError
 from pathlib import Path
 from typing import Any, get_args
 from typing import get_args as _get_type_args
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
@@ -180,6 +180,18 @@ DELETE_ANNOTATIONS: JSON = {
     "destructiveHint": True,
     "idempotentHint": False,
     "openWorldHint": True,
+}
+IDEMPOTENCY_KEY_SCHEMA: JSON = {
+    "type": "string",
+    "minLength": 16,
+    "maxLength": 128,
+    "pattern": "^[!-~]+$",
+}
+# Python's $ also matches before a final LF. Exclude it explicitly in the
+# workspace tools without changing the six existing manifest entries.
+PROJECT_IDEMPOTENCY_KEY_SCHEMA: JSON = {
+    **IDEMPOTENCY_KEY_SCHEMA,
+    "not": {"pattern": r"\n"},
 }
 ETAG_SCHEMA: JSON = {
     "type": "string",
@@ -752,12 +764,7 @@ TOOLS: list[JSON] = [
             "properties": {
                 "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
                 "body": {"type": "string", "minLength": 1, "maxLength": 4000},
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
             },
             "required": ["object_id", "body", "idempotency_key"],
             "additionalProperties": False,
@@ -778,12 +785,7 @@ TOOLS: list[JSON] = [
                 "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
                 "kind": {"type": "string", "enum": list(PROJECT_CHRONOLOGY_KINDS)},
                 "body": {"type": "string", "minLength": 1, "maxLength": 4000},
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
             },
             "required": ["object_id", "kind", "body", "idempotency_key"],
             "additionalProperties": False,
@@ -1027,12 +1029,7 @@ TOOLS: list[JSON] = [
             "type": "object",
             "properties": {
                 "parent_id": {"type": "string", "minLength": 1, "maxLength": 128},
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
                 "object": OBJECT_WRITE_SCHEMA,
             },
             "required": ["parent_id", "idempotency_key", "object"],
@@ -1057,12 +1054,7 @@ TOOLS: list[JSON] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
                 "object": OBJECT_WRITE_SCHEMA,
             },
             "required": ["idempotency_key", "object"],
@@ -1220,12 +1212,7 @@ TOOLS: list[JSON] = [
             "type": "object",
             "properties": {
                 "parent_id": {"type": "string", "minLength": 1, "maxLength": 128},
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
                 "device": DEVICE_WRITE_SCHEMA,
                 "metadata": ATTACHED_DEVICE_METADATA_SCHEMA,
             },
@@ -1264,12 +1251,7 @@ TOOLS: list[JSON] = [
                     ),
                 },
                 "if_match": ETAG_SCHEMA,
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
                 "credential_reference": CREDENTIAL_REFERENCE_WRITE_SCHEMA,
             },
             "required": [
@@ -1583,7 +1565,7 @@ TOOLS.extend(
                     "record_id": {"type": "string", "minLength": 1, "maxLength": 36},
                     "record": RECORD_ADAPTER.json_schema(),
                     "if_match": {"type": "string", "pattern": '^"rev-[1-9][0-9]*"$'},
-                    "idempotency_key": {"type": "string", "minLength": 16, "maxLength": 128},
+                    "idempotency_key": PROJECT_IDEMPOTENCY_KEY_SCHEMA,
                 },
                 "required": ["object_id", "record", "if_match", "idempotency_key"],
                 "additionalProperties": False,
@@ -1705,7 +1687,7 @@ for _name, _description, _properties, _required in [
             "record_id": {"type": "string", "minLength": 1},
             "action": ProjectActionIn.model_json_schema(),
             "if_match": {"type": "string", "minLength": 1},
-            "idempotency_key": {"type": "string", "minLength": 16, "maxLength": 128},
+            "idempotency_key": PROJECT_IDEMPOTENCY_KEY_SCHEMA,
         },
         ["record_id", "action", "if_match", "idempotency_key"],
     ),
@@ -1721,7 +1703,7 @@ for _name, _description, _properties, _required in [
             "index": {"type": "integer", "minimum": 0},
             "text": {"type": "string", "minLength": 1, "maxLength": 4000},
             "if_match": {"type": "string", "pattern": '^"rev-[1-9][0-9]*"$'},
-            "idempotency_key": {"type": "string", "minLength": 16, "maxLength": 128},
+            "idempotency_key": PROJECT_IDEMPOTENCY_KEY_SCHEMA,
         },
         ["field", "index", "text", "if_match", "idempotency_key"],
     ),
@@ -2424,12 +2406,18 @@ def call_tool(
         ) from exc
 
     request_id = _safe_correlation_id(correlation_id)
+    # POST also serves reads. Keep the tool's intent across follow-up GETs
+    # (e.g. retrieving the parent after creating a child).
+    write_operation = not TOOL_DEFINITIONS[name]["annotations"]["readOnlyHint"]
+    if name == "blockwart.credential_safe" and args["action"] in {"read", "history"}:
+        write_operation = False
     fetch = fetcher or (
         lambda path, params: fetch_json(
             path,
             params,
             base_url=base_url,
             correlation_id=request_id,
+            write_operation=write_operation,
         )
     )
     upstream_request = requester or (
@@ -2440,6 +2428,7 @@ def call_tool(
             headers,
             base_url=base_url,
             correlation_id=request_id,
+            write_operation=write_operation,
             safe_operation=name == "blockwart.credential_safe",
         )
     )
@@ -2507,6 +2496,7 @@ def fetch_json(
     *,
     base_url: str | None = None,
     correlation_id: str | None = None,
+    write_operation: bool = False,
 ) -> JSON:
     root = _api_root(base_url)
     query = encode_query(params)
@@ -2520,6 +2510,7 @@ def fetch_json(
         headers={},
         base_url=base_url,
         correlation_id=correlation_id,
+        write_operation=write_operation,
         safe_operation=path.endswith("/safe"),
     )
 
@@ -2533,6 +2524,7 @@ def request_json(
     base_url: str | None = None,
     correlation_id: str | None = None,
     safe_operation: bool = False,
+    write_operation: bool = True,
 ) -> JSON:
     if method not in {"POST", "PUT", "DELETE"}:
         raise ValueError("unsupported MCP upstream method")
@@ -2545,6 +2537,7 @@ def request_json(
         headers=headers,
         base_url=base_url,
         correlation_id=correlation_id,
+        write_operation=write_operation,
         safe_operation=safe_operation or path.endswith("/safe"),
     )
 
@@ -2556,10 +2549,13 @@ def _http_json(
     body: JSON | None,
     headers: dict[str, str],
     base_url: str | None,
+    write_operation: bool | None = None,
     correlation_id: str | None = None,
     safe_operation: bool = False,
 ) -> JSON:
     del base_url
+    if write_operation is None:
+        write_operation = method != "GET"
     request_headers = dict(headers)
     request_headers["X-Correlation-ID"] = _safe_correlation_id(
         request_headers.get("X-Correlation-ID") or correlation_id
@@ -2592,35 +2588,43 @@ def _http_json(
         headers=request_headers,
         method=method,
     )
+    opener = build_opener(ProxyHandler({}), _RejectRedirectHandler())
+    correlation_id = request_headers["X-Correlation-ID"]
     try:
-        opener = build_opener(ProxyHandler({}), _RejectRedirectHandler())
-        with opener.open(request, timeout=10) as response:
+        try:
+            response = opener.open(request, timeout=10)
+        except HTTPError as exc:
+            # Reading an HTTP error body can itself time out or disconnect.
+            with exc:
+                translated = _translate_http_error(exc)
+            raise UpstreamError(
+                translated.code,
+                translated.public_message,
+                correlation_id,
+                details=translated.details,
+            ) from exc
+        with response:
+            raw = response.read(1048577) if is_safe else response.read()
             try:
-                raw = response.read(1048577) if is_safe else response.read()
-                expected_length = response.headers.get("Content-Length")
-                if expected_length is not None and len(raw) != int(expected_length):
-                    raise ValueError("incomplete response")
                 if is_safe and len(raw) > 1048576:
                     raise ValueError("response bound")
+                expected_length = response.headers.get("Content-Length")
+                if expected_length is not None and len(raw) != int(expected_length):
+                    raise HTTPProtocolError("incomplete response")
                 return json.loads(raw.decode("utf-8"))
-            except (HTTPProtocolError, UnicodeDecodeError, ValueError) as exc:
+            except ValueError as exc:
                 raise UpstreamError(
                     "upstream_invalid_response",
                     "Blockwart Agent API returned an invalid response.",
+                    correlation_id,
                 ) from exc
-    except HTTPError as exc:
-        translated = _translate_http_error(exc)
-        raise UpstreamError(
-            translated.code,
-            translated.public_message,
-            request_headers["X-Correlation-ID"],
-            details=translated.details,
-        ) from exc
-    except URLError as exc:
-        raise UpstreamError(
-            "upstream_unavailable",
-            "Blockwart Agent API is unavailable.",
-        ) from exc
+    except (OSError, HTTPProtocolError) as exc:
+        # urllib may wrap socket failures in URLError (an OSError) or
+        # propagate them directly, including while waiting for headers.
+        message = "Blockwart Agent API is unavailable."
+        if write_operation:
+            message += " Write outcome is unknown. Verify the result before retrying."
+        raise UpstreamError("upstream_unavailable", message, correlation_id) from exc
 
 
 def _require_safe_token_transport(url: str) -> None:
@@ -2866,7 +2870,19 @@ def main() -> None:
 
 
 def _translate_http_error(exc: HTTPError) -> UpstreamError:
-    return translate_api_error(exc.read(65537))
+    read_limit = 65537
+    raw = exc.read(read_limit)
+    # HTTPResponse.read(amt) can return early without raising IncompleteRead.
+    # Reaching our own limit is not evidence of a disconnect.
+    declared_length = exc.headers.get("Content-Length") if exc.headers else None
+    if declared_length is not None and len(raw) < read_limit:
+        try:
+            expected_length = int(declared_length)
+        except ValueError as error:
+            raise HTTPProtocolError("invalid response length") from error
+        if len(raw) < expected_length:
+            raise HTTPProtocolError("incomplete response")
+    return translate_api_error(raw)
 
 
 def translate_api_error(body: bytes) -> UpstreamError:

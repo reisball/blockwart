@@ -178,3 +178,52 @@ def test_unknown_keys_are_not_published_as_schema_paths(monkeypatch, key, nested
     assert rejected[0]["location"] == expected_location
     assert rejected[0]["path"] == expected_path
     assert "PRIVATE-VALUE" not in response.content[0].text
+
+
+@pytest.mark.parametrize(
+    ("tool", "payload"),
+    [
+        ("save_project_record", {"record": {"kind": "page", "title": "Example"}}),
+        (
+            "act_on_project_record",
+            {"record_id": "T1", "action": {"action": "comment", "body": "Ok"}},
+        ),
+        ("import_project_legacy", {"field": "next_actions", "index": 0, "text": "Example"}),
+    ],
+)
+@pytest.mark.parametrize(
+    ("key", "valid"),
+    [
+        ("x" * 15, False),
+        ("!" * 16, True),
+        ("~" * 128, True),
+        ("x" * 129, False),
+        ("".join(chr(c) for c in range(33, 127)), True),
+        (" " + "x" * 16, False),
+        ("x" * 16 + " ", False),
+        ("x" * 8 + "\t" + "x" * 8, False),
+        ("x" * 16 + "\n", False),
+        ("x" * 16 + "\x7f", False),
+        ("x" * 16 + "é", False),
+    ],
+)
+def test_project_idempotency_matches_visible_ascii_contract(tool, payload, key, valid):
+    sent = []
+
+    def request(method, path, body, headers):
+        sent.append(headers["Idempotency-Key"])
+        return {"changed": True}
+
+    result = asyncio.run(
+        server.execute_tool(
+            f"blockwart.{tool}",
+            {"object_id": "example", "if_match": '"rev-2"', "idempotency_key": key, **payload},
+            requester=request,
+        )
+    )
+    if valid:
+        assert not result.isError and sent == [key]
+    else:
+        assert not sent
+        assert result.isError
+        assert json.loads(result.content[0].text)["error"]["code"] == "invalid_arguments"

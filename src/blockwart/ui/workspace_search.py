@@ -4,7 +4,6 @@ from typing import Annotated
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
@@ -14,11 +13,10 @@ from blockwart.services.pagination import InvalidCursor
 from blockwart.services.project_chronology import project_chronology_out
 from blockwart.services.workspace_search import read_workspace_chronology_entry, search_workspaces
 from blockwart.ui.i18n import translation_context
-from blockwart.ui.paths import TEMPLATE_DIR
+from blockwart.ui.rendering import templates
 from blockwart.ui.security import read_access_from_request, require_browser_read_access
 
 router = APIRouter(include_in_schema=False, dependencies=[Depends(require_browser_read_access)])
-templates = Jinja2Templates(directory=TEMPLATE_DIR)
 
 
 @router.get("/workspace/search")

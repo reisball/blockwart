@@ -339,7 +339,7 @@
               {% for table in runbook_detail.legacy_rows_blocked %}<div class="error" role="alert">{{ t("runbook.validation.legacy_rows", section=schema_fields_by_key[table].label) }}</div>{% endfor %}
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
               {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ object_etag }}" />
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ knowledge_etag }}" />
                 {% for field in ui_schema.schema_fields if field.storage_path.startswith("data_json.") and field.key not in ["prerequisites", "steps", "verification", "rollback", "recovery", "sources"] %}
                   <label>{{ field.label }}
                     {% if field.key == "runbook_status" %}<select name="runbook_status" required>{% for option in runbook_statuses %}<option value="{{ option }}"{% if runbook_form.runbook_status == option %} selected{% endif %}>{{ t("runbook.status." ~ option) }}</option>{% endfor %}</select>
@@ -392,7 +392,7 @@
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
               {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                <input type="hidden" name="if_match" value="{{ object_etag }}" />
+                <input type="hidden" name="if_match" value="{{ knowledge_etag }}" />
                 <fieldset>
                   <legend>{{ t("project.section.classification") }}</legend>
                   <label>{{ schema_fields_by_key.category.label }}
@@ -700,7 +700,7 @@
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
               {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                <input type="hidden" name="if_match" value="{{ object_etag }}" />
+                <input type="hidden" name="if_match" value="{{ knowledge_etag }}" />
                 <label>{{ schema_fields_by_key.decision_status.label }}
                   <select name="decision_status" required>{% for decision_status in decision_statuses %}<option value="{{ decision_status }}"{% if decision_form.decision_status == decision_status %} selected{% endif %}>{{ t("decision.status." ~ decision_status) }}</option>{% endfor %}</select>
                 </label>
@@ -1593,6 +1593,12 @@
                             <span class="badge">{{ method.source_kind }}</span> {{ method.source_label }}
                             <input type="hidden" name="method_ref" value="{{ method.source_ref }}" />
                             <input type="hidden" name="method_index" value="{{ method.index }}" />
+                            {% if 0 <= method.index|int(-1) < access_add_row.index %}
+                              <select name="method_remove" aria-label="{{ t('access.action', row=loop.index) }}">
+                                <option value="">{{ t("access.keep") }}</option>
+                                <option value="{{ method.index }}">{{ t("access.remove") }}</option>
+                              </select>
+                            {% endif %}
                           </td>
                           <td><input name="method_type" value="{{ method.type or '' }}" autocomplete="off" data-required-when-row-filled /></td>
                           <td><input name="method_endpoint" value="{{ method.endpoint or '' }}" autocomplete="off" data-required-when-row-filled /></td>

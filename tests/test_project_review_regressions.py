@@ -211,7 +211,9 @@ def test_review_nonleading_failure_discards_leading_success(
     assert record["effective_status"] == "done"
 
 
-def test_review_decision_counts_as_implementation(project, root_client, root_state):
+def test_completed_decision_linked_via_implements_is_not_implementation_proof(
+    project, root_client, root_state
+):
     c, s = root_client, root_state
     req = requirement(c, s)
     make(
@@ -743,3 +745,121 @@ def test_github_acquisition_rechecks_before_next_get_and_persistence(
         assert db.get(ProjectRecord, task["id"]).version == version
         assert db.scalar(select(func.count()).select_from(ProjectRecordEvent)) == events
         assert db.scalar(select(func.count()).select_from(IdempotencyRecord)) == keys
+
+
+def test_github_freshness_rechecks_existing_acceptance_without_rewriting_history(
+    project, root_client, root_state, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from blockwart.services import project_github, project_management, project_snapshot
+
+    c, s = root_client, root_state
+    now = datetime(2026, 11, 1, tzinfo=UTC)
+    remote = "closed"
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    def get(path, token, timeout):
+        if path == "/repositories/123":
+            return {"id": 123, "full_name": "example/project"}
+        assert path == "/repos/example/project/issues/7"
+        return {"number": 7, "state": remote}
+
+    for module in (project_github, project_management, project_snapshot):
+        monkeypatch.setattr(module, "datetime", Clock)
+    monkeypatch.setenv("BLOCKWART_PROJECT_GITHUB_SYNC_ENABLED", "true")
+    monkeypatch.setattr(project_github, "_github_get", get)
+    repo = _save(
+        c,
+        s,
+        {
+            "kind": "repository",
+            "title": "Source",
+            "owner": "example",
+            "name": "project",
+            "github_id": 123,
+            "sync_enabled": True,
+        },
+    ).json()["record"]
+    ref = {"repository_id": repo["id"], "kind": "issue", "number": 7}
+    req = requirement(c, s)
+    proof = evidence(c, s, req, criteria=["component", "e2e"])
+    task = make(
+        c,
+        s,
+        "Remote work",
+        github_references=[ref],
+        status_authority="github",
+        leading_reference=ref,
+        relations=[{"relation": "implements", "target_id": req["id"]}],
+    )
+
+    def sync():
+        result = act(c, s, read(c, s, task), "sync_github")
+        assert result.status_code == 200, result.text
+        return result.json()["record"]["effective_status"]
+
+    def assessments():
+        events = c.get(
+            f"/api/v1/projects/work/workspace/events/{req['id']}?kind=assess",
+            headers=_auth(s["owner_token"]),
+        )
+        return events.json()["items"]
+
+    def check(stale):
+        view = overview(c, s)
+        entry = view["requirements"][0]
+        assert view["coverage"]["accepted"] == int(not stale)
+        assert entry["assessment"].get("stale", False) is stale
+        assert entry["record"]["context"]["assessment"]["stale"] is stale
+        assert entry["fulfillment"]["evidence_ids"] == [proof["id"]]
+
+    assert sync() == "done"
+    assert not assessments() and overview(c, s)["coverage"]["accepted"] == 0
+    accept(c, s, req, [proof])
+    history = assessments()
+    assert len(history) == 1
+    now += timedelta(seconds=900)
+    check(False)
+    now += timedelta(seconds=1)
+    assert read(c, s, task)["effective_status"] is None
+    check(True)
+    assert sync() == "done"
+    check(False)
+    now += timedelta(seconds=901)
+    remote = "open"
+    assert sync() == "open"
+    check(True)
+    assert assessments() == history
+
+    # A read that starts exactly at expiry must use the same clock for the
+    # task status and the assessment, even if projection takes another second.
+    remote = "closed"
+    now += timedelta(seconds=1)
+    assert sync() == "done"
+    now += timedelta(seconds=900)
+
+    class LaterClock(Clock):
+        @classmethod
+        def now(cls, tz):
+            return super().now(tz) + timedelta(seconds=1)
+
+    monkeypatch.setattr(project_github, "datetime", LaterClock)
+    assert read(c, s, task)["effective_status"] == "done"
+    check(False)
+    assert assessments() == history
+
+    now += timedelta(seconds=1)
+    _browser(c, s)
+    base = "/projects/work/workspace"
+    for path in (base, f"{base}/record/{req['id']}", f"{base}/record/{task['id']}"):
+        page = c.get(path, headers={"Accept-Language": "en"})
+        assert page.status_code == 200
+        assert "After 15 minutes" in page.text
+        assert "Sync never grants acceptance" in page.text
+    german = c.get(f"{base}/record/{req['id']}?lang=de")
+    assert "Nach 15 Minuten" in german.text

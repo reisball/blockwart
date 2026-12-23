@@ -16,6 +16,7 @@ from blockwart.domain.object_schema import (
     is_safe_external_http_url,
 )
 from blockwart.domain.security import redact_secret_values
+from blockwart.ui.form_errors import LocalizedFormError
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
     DECISION_REFERENCE_LIST_FIELDS,
@@ -139,11 +140,15 @@ def _validated_address_rows(
         if not ip_value and not interface and not scope:
             continue
         if not ip_value:
-            raise ValueError(translator("validation.network_ip_required", row=row_number))
+            raise LocalizedFormError(
+                translator("validation.network_ip_required", row=row_number)
+            )
         try:
             ip_address(ip_value)
         except ValueError as exc:
-            raise ValueError(translator("validation.network_ip_invalid", row=row_number)) from exc
+            raise LocalizedFormError(
+                translator("validation.network_ip_invalid", row=row_number)
+            ) from exc
         payload = dict(original)
         payload["ip"] = ip_value
         payload.pop("network", None)
@@ -206,9 +211,11 @@ def _apply_endpoint_rows(
             validated.append({})  # Keep row positions until bindings have been reconciled.
             continue
         if not endpoint_type:
-            raise ValueError(translator("validation.endpoint_type_required", row=row_number))
+            raise LocalizedFormError(
+                translator("validation.endpoint_type_required", row=row_number)
+            )
         if not _normalize_endpoint_type(endpoint_type):
-            raise ValueError(
+            raise LocalizedFormError(
                 translator(
                     "validation.endpoint_type_invalid",
                     row=row_number,
@@ -216,7 +223,9 @@ def _apply_endpoint_rows(
                 )
             )
         if not url:
-            raise ValueError(translator("validation.endpoint_url_required", row=row_number))
+            raise LocalizedFormError(
+                translator("validation.endpoint_url_required", row=row_number)
+            )
         port = (
             _validated_port(
                 port_text,
@@ -309,9 +318,13 @@ def _validated_port(
     try:
         port = int(value)
     except ValueError as exc:
-        raise ValueError(translator(message_key, row=row_number)) from exc
+        raise LocalizedFormError(
+            translator(message_key, row=row_number)
+        ) from exc
     if not 1 <= port <= 65535:
-        raise ValueError(translator(message_key, row=row_number))
+        raise LocalizedFormError(
+            translator(message_key, row=row_number)
+        )
     return port
 
 
@@ -357,7 +370,7 @@ def _safe_decision_form_docs(
 ) -> list[dict[str, str]]:
     safe_rows: list[dict[str, str]] = []
     for row in rows:
-        url = str(row.get("url") or "")
+        url = str(redact_secret_values(row.get("url") or ""))
         safe_rows.append(
             {
                 "source_type": str(redact_secret_values(row.get("source_type") or "")),

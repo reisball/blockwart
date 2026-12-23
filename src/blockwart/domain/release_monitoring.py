@@ -561,6 +561,8 @@ def release_freshness_for(
     *,
     interval_seconds: int,
     now: datetime,
+    object_id: str = "",
+    jitter_seconds: int = 0,
 ) -> ReleaseFreshness:
     """Classify how current the stored release evidence is.
 
@@ -572,7 +574,16 @@ def release_freshness_for(
 
     if record is None or record.last_success_at is None:
         return "pending"
-    expires_at = _aware(record.last_success_at) + timedelta(seconds=interval_seconds)
+    # Reconstruct the normal schedule from the successful check. The stored
+    # next_due_at may instead reflect a later failure, backoff or Retry-After.
+    expires_at = scheduled_release_due(
+        record.last_success_at,
+        object_id=object_id,
+        object_instance_id=record.object_instance_id,
+        provider=record.provider,
+        interval_seconds=interval_seconds,
+        jitter_seconds=jitter_seconds,
+    )
     return "stale" if _aware(now) > expires_at else "fresh"
 
 
@@ -709,6 +720,8 @@ def release_monitoring_view(
     )
     freshness = release_freshness_for(
         matching,
+        object_id=object_id,
+        jitter_seconds=jitter_seconds,
         interval_seconds=config.interval_seconds,
         now=now,
     )

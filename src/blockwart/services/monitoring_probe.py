@@ -48,6 +48,10 @@ _RESOLVER_WORKERS = 4
 _RESOLVER_QUEUE_SIZE = 64
 
 
+class _ResolverBusy(TimeoutError):
+    """No local slot; retain timeout compatibility for other resolver clients."""
+
+
 @dataclass(slots=True)
 class _ResolverTask:
     host: str
@@ -98,6 +102,14 @@ def probe_http_target(request: ProviderCheckRequest) -> MonitoringObservation:
                 limits.connect_timeout_ms / 1000,
                 limits.total_timeout_ms / 1000,
             ),
+        )
+    except _ResolverBusy:
+        return MonitoringObservation(
+            provider=_PROVIDER,
+            state="check_error",
+            checked_at=checked_at,
+            latency_ms=_elapsed_ms(started),
+            error_code="probe_failed",
         )
     except TimeoutError:
         return MonitoringObservation(
@@ -192,7 +204,7 @@ def _resolve(host: str, port: int, *, timeout: float) -> list[IPAddress]:
     try:
         _RESOLVER_QUEUE.put_nowait(task)
     except Full as exc:
-        raise TimeoutError("resolver capacity unavailable") from exc
+        raise _ResolverBusy("resolver capacity unavailable") from exc
     try:
         succeeded, payload = result.get(timeout=timeout)
     except Empty as exc:

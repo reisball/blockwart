@@ -17,8 +17,11 @@ from blockwart.config import Settings, get_settings
 from blockwart.db.session import build_engine
 from blockwart.domain.schema_projection import object_schema_projection
 from blockwart.services.login_protection import LoginProtector
-from blockwart.services.monitoring import run_monitoring_poller
-from blockwart.services.release_monitoring import run_release_monitoring_poller
+from blockwart.services.monitoring import monitoring_settings, run_monitoring_poller
+from blockwart.services.release_monitoring import (
+    release_monitoring_settings,
+    run_release_monitoring_poller,
+)
 from blockwart.ui.admin import router as admin_ui_router
 from blockwart.ui.auth import router as auth_router
 from blockwart.ui.credential_safe import router as safe_ui_router
@@ -50,7 +53,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sqlite_busy_timeout_ms=resolved_settings.sqlite_busy_timeout_ms,
         sqlite_wal_enabled=resolved_settings.sqlite_wal_enabled,
     )
-    app.state.session_factory = sessionmaker(bind=app.state.engine, autoflush=False)
+    # Each session inherits this application's immutable monitoring snapshots.
+    app.state.session_factory = sessionmaker(
+        bind=app.state.engine,
+        autoflush=False,
+        info={
+            "blockwart.monitoring": monitoring_settings(resolved_settings),
+            "blockwart.release_monitoring": release_monitoring_settings(resolved_settings),
+        },
+    )
     app.state.login_protector = LoginProtector(
         window_seconds=resolved_settings.auth_login_rate_window_seconds,
         source_attempt_limit=resolved_settings.auth_login_source_attempt_limit,

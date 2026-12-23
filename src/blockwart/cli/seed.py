@@ -5,6 +5,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+import yaml
 from sqlalchemy.orm import sessionmaker
 
 from blockwart.db.migrations import DatabaseMigrationError, upgrade_database
@@ -92,6 +93,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         except DatabaseTransactionError:
             print("seed_error=database_transaction_failed", file=sys.stderr)
             return 1
+        except (OSError, UnicodeError):
+            print("seed_error=unreadable_file", file=sys.stderr)
+            return 2
+        except yaml.YAMLError:
+            print("seed_error=invalid_yaml", file=sys.stderr)
+            return 2
+        except ValueError:
+            print("seed_error=invalid_payload", file=sys.stderr)
+            return 2
         print(
             "seed_imported "
             f"objects={result.objects_imported} "

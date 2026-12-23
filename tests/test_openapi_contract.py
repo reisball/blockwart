@@ -140,3 +140,23 @@ def test_safe_operation_uses_only_reviewed_closed_action_schema() -> None:
     assert schema["properties"]["operation_id"]["anyOf"] == [
         {"type": "string", "pattern": "^[a-f0-9]{64}$"}, {"type": "null"},
     ]
+
+
+def test_workspace_overview_and_legacy_import_publish_typed_schemas():
+    contract = create_app(settings=Settings()).openapi()
+    paths = contract["paths"]
+    base = "/api/v1/projects/{object_id}/workspace"
+    overview = paths[base + "/overview"]["get"]["responses"]["200"]
+    legacy = paths[base + "/import-legacy"]["post"]["requestBody"]
+    assert overview["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ProjectWorkspaceOverviewOut"
+    }
+    assert legacy["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/LegacyOriginIn"
+    }
+    schemas = contract["components"]["schemas"]
+    assert set(schemas["LegacyOriginIn"]["required"]) == {"field", "index", "text"}
+    fields = schemas["ProjectWorkspaceOverviewOut"]["properties"]
+    assert fields["requirements"]["items"]["$ref"].endswith("/ProjectRequirementOverviewOut")
+    assert fields["legacy"]["items"]["$ref"].endswith("/ProjectLegacyEntryOut")
+    assert fields["coverage"]["$ref"].endswith("/ProjectCoverageOut")

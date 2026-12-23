@@ -152,6 +152,14 @@ status and its completion timestamp are preserved. Effective status is shared by
 overdue calculations, summaries and UI/API/MCP. A stale/failed GitHub-led status is unknown,
 not successful completion; prior successful observations stay visible separately.
 
+A successful leading observation is fresh through **900 seconds** (inclusive). Each
+workspace snapshot uses one instant for status and assessment checks. Once the observation
+expires, a review based on a known status no longer matches: the assessment stays visible
+as stale, but does not count towards accepted or exception coverage. A manual sync that
+restores the assessed status makes the existing assessment current again only if the
+entire review basis and evidence versions still match. A different status (for example,
+a reopened issue) keeps it stale. Sync never creates an assessment or rewrites evidence.
+
 Observation requires both deployment `BLOCKWART_PROJECT_GITHUB_SYNC_ENABLED=true` and repository
 `sync_enabled=true`. Activation requires an explicit stable numeric repository ID. Lookup by that
 ID follows rename/transfer while verifying the returned identity; URLs are constructed from
@@ -194,6 +202,11 @@ All REST paths below start `/api/v1/projects/{id}/workspace`.
 | `GET /overview` | `get_project_overview` |
 | `POST /actions/{record_id}` | `act_on_project_record` |
 | `POST /import-legacy` | `import_project_legacy` |
+
+OpenAPI describes the overview response as `ProjectWorkspaceOverviewOut` (including
+coverage, requirements and legacy authority) and the import body as `LegacyOriginIn`.
+An overview assessment includes `stale` only when true; the record context always
+reports the flag for an existing assessment.
 
 Action payloads use `action=patch|comment|assess|reuse_evidence|sync_github`, validated by
 `ProjectActionIn`. Patch uses `changes`; comment uses `body`; assessment uses `result`, `reason`,

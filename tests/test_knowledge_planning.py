@@ -89,6 +89,37 @@ def test_complete_target_snapshot_produces_bound_plan_digest() -> None:
     assert result["blockers"] == []
 
 
+@pytest.mark.parametrize("present", [False, True])
+def test_shared_edge_preserves_both_targets_but_counts_one_delta(
+    tmp_path: Path, present: bool
+) -> None:
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    asset["relations"] = runbook["relations"]
+    manifest_path = tmp_path / "manifest.json"
+    _write_json(manifest_path, manifest)
+    snapshot = json.loads(TARGET_PATH.read_text())
+    snapshot["relationships"][0]["present"] = present
+    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+    target_path = tmp_path / "target.json"
+    _write_json(target_path, snapshot)
+
+    plan = build_knowledge_plan(
+        load_manifest(manifest_path),
+        source_root=SOURCE_ROOT,
+        implementation_commit=COMMIT,
+        implementation_tree=TREE,
+        target_snapshot=load_target_snapshot(target_path),
+    )
+    assert plan["apply_ready"]
+    assert [len(target["relations"]) for target in plan["targets"]] == [1, 1]
+    assert plan["summary"]["relationship_deltas"] == {
+        "new": int(not present),
+        "unchanged": int(present),
+        "removed": 0,
+    }
+
+
 def test_input_enumeration_order_does_not_change_output_or_digests(tmp_path: Path) -> None:
     manifest_payload = json.loads(MANIFEST_PATH.read_text())
     manifest_payload["entries"].reverse()

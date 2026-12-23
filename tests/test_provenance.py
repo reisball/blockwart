@@ -50,3 +50,15 @@ def test_invalid_stored_provenance_falls_back_without_leaking() -> None:
 
     assert valid is False
     assert provenance == CatalogProvenance()
+
+
+@pytest.mark.parametrize("stamp", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_provenance_utc_overflow_is_field_specific(stamp):
+    with pytest.raises(ValidationError) as error:
+        CatalogProvenance(observed_at=stamp)
+    assert error.value.errors()[0]["loc"] == ("observed_at",)
+
+
+@pytest.mark.parametrize("stamp", ["0001-01-01T01:00:00+01:00", "9999-12-31T22:59:59-01:00"])
+def test_provenance_utc_limits(stamp):
+    assert CatalogProvenance(observed_at=stamp).observed_at.endswith("Z")

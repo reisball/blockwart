@@ -85,7 +85,10 @@ class ServiceSpec(_StrictModel):
     container_name: str
     data_directory: str
     database_filename: str = "blockwart.sqlite3"
-    publish: str = "127.0.0.1:8000:8000"
+    publish: str = Field(
+        default="127.0.0.1:8000:8000",
+        pattern=r"^127\.0\.0\.1:[0-9]+:8000$",
+    )
     environment_file: str | None = None
     container_data_path: str = "/data"
 
@@ -106,15 +109,8 @@ class ServiceSpec(_StrictModel):
     @field_validator("publish")
     @classmethod
     def _loopback_publish(cls, value: str) -> str:
-        parts = value.split(":")
-        if len(parts) != 3 or parts[0] != "127.0.0.1":
-            raise ValueError("publish must use 127.0.0.1:HOST_PORT:CONTAINER_PORT")
-        try:
-            ports = tuple(int(port) for port in parts[1:])
-        except ValueError as exc:
-            raise ValueError("publish ports must be integers") from exc
-        if any(port < 1 or port > 65535 for port in ports):
-            raise ValueError("publish ports must be in 1..65535")
+        if not 1 <= int(value.split(":")[1]) <= 65535:
+            raise ValueError("published host port must be in 1..65535")
         return value
 
     @field_validator("container_data_path")

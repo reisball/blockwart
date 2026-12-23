@@ -113,3 +113,34 @@ def test_initialization_envelope_resumes_split_file_crashes(
     assert backend.load("root.json") == "synthetic-root"
     assert backend.load("recovery.json")["recovery_keys_base64"] == ["synthetic-share"]
     assert not (tmp_path / "init.json").exists()
+
+
+@pytest.mark.parametrize("failure,expected", [
+    ("sealed", "safe_backend_sealed"),
+    ("unreachable", "safe_backend_start_timeout"),
+    ("unknown", None),
+])
+def test_startup_diagnostics_are_fixed_codes(tmp_path, monkeypatch, capsys, failure, expected):
+    def status(*args):
+        if failure == "unknown":
+            raise RuntimeError("safe_backend_arbitrary_private_text")
+        if failure == "unreachable":
+            raise OSError("private_text")
+        return {"initialized": True, "sealed": True}
+
+    process = SimpleNamespace(poll=lambda: None, terminate=lambda: None, wait=lambda **kw: 0)
+    monkeypatch.setattr(backend.sys, "argv", ["supervisor"])
+    monkeypatch.setattr(backend, "ROOT", tmp_path)
+    monkeypatch.setattr(backend, "AUDIT_FILE", tmp_path / "audit.json")
+    monkeypatch.setattr(backend.os, "umask", lambda mask: None)
+    monkeypatch.setattr(backend.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(backend.subprocess, "Popen", lambda *args, **kw: process)
+    monkeypatch.setattr(backend.time, "sleep", lambda delay: None)
+    monkeypatch.setattr(backend, "call", status)
+    with pytest.raises(SystemExit) as exc:
+        backend.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert output.err == ""
+    codes = [expected] if expected else []
+    assert output.out.splitlines() == codes + ["safe_backend_unavailable"]

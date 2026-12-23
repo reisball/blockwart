@@ -7,7 +7,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -46,7 +45,7 @@ from blockwart.domain.release_monitoring import (
     RELEASE_STATUS_VALUES,
 )
 from blockwart.domain.schema_projection import minimal_object_data
-from blockwart.domain.security import find_secret_violations
+from blockwart.domain.security import find_secret_violations, redact_secret_values
 from blockwart.domain.service_components import (
     put_service_component,
     put_service_component_dependency,
@@ -64,10 +63,7 @@ from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import (
     OBJECT_KINDS as ATTENTION_OBJECT_KINDS,
 )
-from blockwart.schemas.catalog import (
-    CatalogObjectIn,
-    CatalogObjectOut,
-)
+from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.activity import (
     ActivityQueryError,
     query_activity_page,
@@ -81,6 +77,7 @@ from blockwart.services.catalog import get_object
 from blockwart.services.command_support import form_links_tag, visible_knowledge_data
 from blockwart.services.commands import (
     CommandAuthorizationDenied,
+    CommandPreconditionFailed,
     authorize_object_command,
     create_attached_device,
     create_catalog_root,
@@ -88,6 +85,7 @@ from blockwart.services.commands import (
     create_object_relationship,
     delete_catalog_object,
     delete_object_relationship,
+    parse_if_match,
     revision_etag,
     update_catalog_object,
 )
@@ -124,6 +122,7 @@ from blockwart.services.release_monitoring import (
     query_release_overview,
     release_monitoring_settings,
 )
+from blockwart.ui.form_errors import FormRoute, LocalizedFormError, form_error
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.object_detail import (
@@ -181,7 +180,6 @@ from blockwart.ui.object_forms import (
     _validated_address_rows,
     _validated_port_rows,
 )
-from blockwart.ui.paths import TEMPLATE_DIR
 from blockwart.ui.project_forms import (
     PROJECT_CATEGORY_OPTIONS,
     PROJECT_EVIDENCE_GRADE_OPTIONS,
@@ -203,6 +201,7 @@ from blockwart.ui.project_forms import (
     safe_project_form_values,
     submitted_project_controls,
 )
+from blockwart.ui.rendering import templates
 from blockwart.ui.runbook_forms import (
     RUNBOOK_CHANGE_FALLBACK_OPTIONS,
     RUNBOOK_REFERENCE_LIST_FIELDS,
@@ -225,8 +224,8 @@ from blockwart.ui.security import (
 )
 from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
-templates = Jinja2Templates(directory=TEMPLATE_DIR)
 router = APIRouter(
+    route_class=FormRoute,
     tags=["ui"],
     include_in_schema=False,
     dependencies=[Depends(require_browser_read_access)],
@@ -416,7 +415,6 @@ def _index_template_context(
         "create_parent_summary": create_parent_summary,
         "relation_types": RELATION_TYPES,
         "show_create_form": show_create_form,
-        "index_relationships": read_model.index_relationships,
         "explorer": explorer,
         "selected_asset_ref": selected_asset_ref,
         "detail_mode": detail_mode,
@@ -871,6 +869,14 @@ def _require_editable_links(kind: str, data: dict) -> None:
         raise HTTPException(400, "Repair legacy references before using the structured editor.")
 
 
+def _draft_etag(if_match: str) -> str:
+    """Keep the original precondition without reflecting arbitrary submitted text."""
+    try:
+        return revision_etag(parse_if_match(if_match))
+    except (CommandPreconditionFailed, ValueError):
+        return ""
+
+
 def _project_workspace_response(
     request: Request,
     session: Session,
@@ -879,6 +885,7 @@ def _project_workspace_response(
     error: str | None = None,
     edit: bool = False,
     submitted_form: ProjectForm | None = None,
+    submitted_etag: str = "",
     status_code: int = 200,
 ) -> HTMLResponse:
     access = read_access_from_request(request)
@@ -952,7 +959,11 @@ def _project_workspace_response(
                 "blocker",
                 "note",
             ),
-            "object_etag": revision_etag(project.revision),
+            "object_etag": (
+                revision_etag(project.revision)
+                if submitted_form is None
+                else _draft_etag(submitted_etag)
+            ),
             "links_tag": None if error else form_links_tag(project.kind, project.data),
             "chronology_idempotency_key": f"ui-project-chronology-{uuid4().hex}",
             "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
@@ -1053,12 +1064,13 @@ def update_project_workspace(
             session,
             object_id,
             error=(
-                str(exc.detail)
+                form_error(request, exc)
                 if isinstance(exc, HTTPException)
                 else _project_form_error(request, exc)
             ),
             edit=True,
             submitted_form=project_form,
+            submitted_etag=if_match,
             status_code=400,
         )
     return RedirectResponse(f"/projects/{object_id}", status_code=303)
@@ -1090,7 +1102,7 @@ def append_project_chronology_from_ui(
             request,
             session,
             object_id,
-            error="Invalid Project chronology kind",
+            error=translation_context(request)["t"]("validation.chronology"),
             status_code=400,
         )
     access = read_access_from_request(request)
@@ -1115,7 +1127,7 @@ def append_project_chronology_from_ui(
             request,
             session,
             object_id,
-            error=_safe_error_message(exc),
+            error=form_error(request, exc),
             status_code=400,
         )
     return RedirectResponse(f"/projects/{object_id}#chronology", status_code=303)
@@ -1186,6 +1198,7 @@ def _render_object_detail(
     can_write_enabled: bool,
     relationship_form: Mapping[str, Any] | None = None,
     data_json_override: str | None = None,
+    knowledge_if_match: str | None = None,
     form_rows: Mapping[str, list[Mapping[str, Any]]] | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
@@ -1321,6 +1334,13 @@ def _render_object_detail(
         context["external_access"] = project_access_previews(
             session, access, [session.get(CatalogObject, object_id)],
         ).get(object_id)
+    # Only the retained draft belongs to the submitted revision. Other forms
+    # and the response ETag still describe the current read model.
+    context["knowledge_etag"] = (
+        context.get("object_etag")
+        if knowledge_if_match is None
+        else _draft_etag(knowledge_if_match)
+    )
     context.update(navigation)
     context["detail_mode"] = True
     response = templates.TemplateResponse(
@@ -1413,7 +1433,7 @@ def create_object_grant_from_ui(
             request,
             session,
             object_id,
-            error="Unsupported grant role or scope.",
+            error=translation_context(request)["t"]("validation.grant"),
             status_code=422,
         )
     try:
@@ -1435,7 +1455,7 @@ def create_object_grant_from_ui(
             request,
             session,
             object_id,
-            error=_grant_error_message(request, exc),
+            error=form_error(request, exc, fallback="validation.grant"),
             status_code=exc.status_code,
         )
     return RedirectResponse(
@@ -1478,7 +1498,7 @@ def update_object_grant_from_ui(
             request,
             session,
             object_id,
-            error="Unsupported grant role or scope.",
+            error=translation_context(request)["t"]("validation.grant"),
             status_code=422,
         )
     try:
@@ -1500,7 +1520,7 @@ def update_object_grant_from_ui(
             request,
             session,
             object_id,
-            error=_grant_error_message(request, exc),
+            error=form_error(request, exc, fallback="validation.grant"),
             status_code=exc.status_code,
         )
     return RedirectResponse(
@@ -1545,7 +1565,7 @@ def adopt_ownerless_object_from_ui(
             request,
             session,
             object_id,
-            error=_grant_error_message(request, exc),
+            error=form_error(request, exc, fallback="validation.grant"),
             status_code=exc.status_code,
         )
     return RedirectResponse(
@@ -1595,7 +1615,7 @@ def revoke_object_grant_from_ui(
             request,
             session,
             object_id,
-            error=_grant_error_message(request, exc),
+            error=form_error(request, exc, fallback="validation.grant"),
             status_code=exc.status_code,
         )
     return RedirectResponse(
@@ -1771,11 +1791,11 @@ def save_object(
                 view="catalog",
                 form=form,
                 error=(
-                    str(exc.detail)
+                    form_error(request, exc)
                     if isinstance(exc, HTTPException)
                     else _decision_form_error(request, exc)
                     if kind == DECISION_KIND
-                    else _safe_error_message(exc)
+                    else form_error(request, exc)
                 ),
                 show_create_form=True,
                 can_write_enabled=True,
@@ -1975,7 +1995,7 @@ def save_root(
                 view="catalog",
                 form=form,
                 error=(
-                    str(exc.detail)
+                    form_error(request, exc)
                     if isinstance(exc, HTTPException)
                     else _decision_form_error(request, exc)
                     if kind == DECISION_KIND
@@ -1983,7 +2003,7 @@ def save_root(
                     if kind == PROJECT_KIND
                     else _runbook_form_error(request, exc)
                     if kind == RUNBOOK_KIND
-                    else _safe_error_message(exc)
+                    else form_error(request, exc)
                 ),
                 show_create_form=False,
                 show_create_root_form=True,
@@ -2076,7 +2096,7 @@ def save_relationship(
         RelationshipIntegrityError,
         ValueError,
     ) as exc:
-        error = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+        error = form_error(request, exc)
         return _render_object_detail(
             request,
             session,
@@ -2159,7 +2179,7 @@ def detach_relationship(
             request,
             session,
             object_id,
-            error=str(exc.detail),
+            error=form_error(request, exc),
             edit_section="relationships",
             can_write_enabled=True,
             status_code=exc.status_code,
@@ -2202,7 +2222,7 @@ def update_comment(
             request,
             session,
             object_id,
-            error=str(exc.detail),
+            error=form_error(request, exc),
             edit_section="",
             can_write_enabled=True,
             status_code=exc.status_code,
@@ -2645,31 +2665,37 @@ def update_object(
         )
         if read_model is None:
             raise HTTPException(status_code=404, detail="Catalog object not found") from exc
+        # Shared controls (review_after, related_projects, ...) also populate
+        # the decision fields. Only reopen the stored object's own editor.
+        stored_kind = read_model.catalog_object.kind
+        decision_edit = stored_kind == DECISION_KIND and submitted_decision
+        project_edit = stored_kind == PROJECT_KIND and submitted_project
+        runbook_edit = stored_kind == RUNBOOK_KIND and submitted_runbook
         return _render_object_detail(
             request,
             session,
             object_id,
             read_model=read_model,
             error=(
-                str(exc.detail)
+                form_error(request, exc)
                 if isinstance(exc, HTTPException)
                 else _decision_form_error(request, exc)
-                if submitted_decision
+                if decision_edit
                 else _project_form_error(request, exc)
-                if submitted_project
+                if project_edit
                 else _runbook_form_error(request, exc)
-                if submitted_runbook
+                if runbook_edit
                 else translation_context(request)["t"]("reference_content.metadata_invalid")
                 if read_model.catalog_object.kind == "credential_reference"
-                else _safe_error_message(exc)
+                else form_error(request, exc)
             ),
             edit_section=(
                 "decision"
-                if submitted_decision
+                if decision_edit
                 else "project"
-                if submitted_project
+                if project_edit
                 else "runbook"
-                if submitted_runbook
+                if runbook_edit
                 else "device"
                 if submitted_device
                 else "service-information"
@@ -2680,12 +2706,13 @@ def update_object(
             ),
             can_write_enabled=True,
             data_json_override=SAFE_DATA_JSON_FALLBACK,
+            knowledge_if_match=if_match,
             form_rows=(
                 {
                     "decision_form": [_safe_decision_form_values(decision_values)],
                     "decision_docs": _safe_decision_form_docs(decision_docs),
                 }
-                if submitted_decision
+                if decision_edit
                 else {
                     "project_form": [safe_project_form_values(project_form)],
                     **{
@@ -2693,7 +2720,7 @@ def update_object(
                         for table in PROJECT_TABLES
                     },
                 }
-                if submitted_project
+                if project_edit
                 else {
                     "runbook_form": [safe_runbook_form_values(runbook_form)],
                     **{
@@ -2701,7 +2728,7 @@ def update_object(
                         for table in RUNBOOK_TABLES
                     },
                 }
-                if submitted_runbook
+                if runbook_edit
                 else {
                     "device_fields": [
                         {
@@ -2799,9 +2826,11 @@ def update_installed_software(
             request,
             session,
             object_id,
-            error=_safe_error_message(exc),
+            error=form_error(request, exc),
             edit_section="installed-software",
-            form_rows={"installed_software": submitted_rows},
+            form_rows={
+                "installed_software": redact_secret_values(submitted_rows, replacement="")
+            },
         )
     execute_ui_command(
         session,
@@ -2914,7 +2943,7 @@ def update_service_monitoring_from_ui(
             request,
             session,
             object_id,
-            error=(str(exc.detail) if isinstance(exc, HTTPException) else _safe_error_message(exc)),
+            error=form_error(request, exc),
             edit_section="monitoring",
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
         )
@@ -3008,7 +3037,7 @@ def update_service_release_monitoring_from_ui(
             request,
             session,
             object_id,
-            error=(str(exc.detail) if isinstance(exc, HTTPException) else _safe_error_message(exc)),
+            error=form_error(request, exc),
             edit_section="release-monitoring",
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
         )
@@ -3218,7 +3247,7 @@ def _execute_service_component_ui_update(
             request,
             session,
             object_id,
-            error=(str(exc.detail) if isinstance(exc, HTTPException) else _safe_error_message(exc)),
+            error=form_error(request, exc),
             edit_section="components",
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
         )
@@ -3296,9 +3325,9 @@ def update_network(
             request,
             session,
             object_id,
-            error=_safe_error_message(exc),
+            error=form_error(request, exc),
             edit_section="network",
-            form_rows=submitted_rows,
+            form_rows=redact_secret_values(submitted_rows, replacement=""),
         )
     execute_ui_command(
         session,
@@ -3352,94 +3381,117 @@ def update_access(
     if read_model is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
     if_match = str(form.get("if_match") or "")
+    target = get_object(session, object_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Catalog object not found")
+    # Every row index (including new rows) belongs to one saved list. Check
+    # before validation; the update command still checks atomically on write.
+    if not if_match:
+        raise HTTPException(status_code=428, detail="If-Match is required")
+    if (
+        if_match.strip() != revision_etag(target.revision)
+        or read_model.catalog_object.revision != target.revision
+    ):
+        raise HTTPException(status_code=412, detail="object revision changed")
     submitted_rows, original_endpoints = _access_form_rows(form, read_model)
     translator = translation_context(request)["t"]
-    allowed_sources = {f"{read_model.catalog_object.kind}:{read_model.catalog_object.id}"}
-    changed_objects: dict[str, CatalogObjectOut] = {}
-    changed_data: dict[str, dict[str, Any]] = {}
-    seen_rows: set[tuple[str, int]] = set()
+    own_ref = f"{target.kind}:{target.id}"
+    data = _editable_data_copy(target.data)
+    methods = data.get("access_methods") or []
+    saved_count = len(methods)
+    next_index = saved_count
+    requested = [str(value) for value in form.getlist("method_remove") if value != ""]
+    removed: set[int] = set()
+    seen_rows: set[int] = set()
     try:
         for row_number, row in enumerate(submitted_rows, start=1):
             ref = str(row["source_ref"])
-            method_type = str(row["type"]).strip()
-            endpoint = str(row["endpoint"]).strip()
-            auth_mode = str(row["auth_mode"]).strip()
-            if not method_type and not endpoint and not auth_mode:
-                continue
-            if ref not in allowed_sources or ":" not in ref:
-                raise ValueError(translator("validation.access_source_invalid", row=row_number))
-            if not method_type:
-                raise ValueError(translator("validation.access_type_required", row=row_number))
-            if not endpoint:
-                raise ValueError(translator("validation.access_endpoint_required", row=row_number))
+            if ref != own_ref:
+                raise LocalizedFormError(
+                    translator("validation.access_source_invalid", row=row_number)
+                )
             try:
                 index = int(str(row["index"]))
             except ValueError as exc:
-                raise ValueError(
+                raise LocalizedFormError(
                     translator("validation.access_row_invalid", row=row_number)
                 ) from exc
-            if index < 0 or (ref, index) in seen_rows:
-                raise ValueError(translator("validation.access_row_invalid", row=row_number))
-            seen_rows.add((ref, index))
-            kind, target_id = ref.split(":", 1)
-            target = changed_objects.get(ref) or get_object(session, target_id)
-            if target is None or target.kind != kind:
-                raise ValueError(translator("validation.access_source_invalid", row=row_number))
-            changed_objects[ref] = target
-            data = changed_data.setdefault(ref, _editable_data_copy(target.data))
-            methods = data.get("access_methods")
-            if not isinstance(methods, list):
-                methods = []
-                data["access_methods"] = methods
-            if index > len(methods):
-                raise ValueError(translator("validation.access_row_invalid", row=row_number))
-            if index == len(methods):
-                methods.append({})
-            if not isinstance(methods[index], dict):
-                methods[index] = {}
-            method_payload = dict(methods[index])
-            # Do not materialize the displayed default on an existing sparse row.
-            if not method_payload or method_type != method_payload.get("type", DEFAULT_ACCESS_TYPE):
+            if index < 0 or index in seen_rows or index > next_index:
+                raise LocalizedFormError(
+                    translator("validation.access_row_invalid", row=row_number)
+                )
+            seen_rows.add(index)
+            saved = index < saved_count
+            if str(index) in requested:
+                if not saved:
+                    raise LocalizedFormError(
+                        translator("validation.access_row_invalid", row=row_number)
+                    )
+                if methods[index].get("credential_references"):
+                    raise LocalizedFormError(translator("validation.access_linked", row=row_number))
+                removed.add(index)
+                continue
+            method_type = str(row["type"]).strip()
+            endpoint = str(row["endpoint"]).strip()
+            auth_mode = str(row["auth_mode"]).strip()
+            if not saved:
+                next_index += 1
+                if not method_type and not endpoint and not auth_mode:
+                    continue
+            if not method_type:
+                raise LocalizedFormError(
+                    translator("validation.access_type_required", row=row_number)
+                )
+            if not endpoint:
+                raise LocalizedFormError(
+                    translator("validation.access_endpoint_required", row=row_number)
+                )
+            method_payload = methods[index] if saved else {}
+            # Do not materialize displayed defaults on existing sparse rows.
+            if not saved or method_type != method_payload.get("type", DEFAULT_ACCESS_TYPE):
                 method_payload["type"] = method_type
             if endpoint != original_endpoints.get((ref, index)):
                 # A changed URL selects a different destination, not a change
                 # to the shared listener. Let normal URL resolution bind it.
                 method_payload.pop("endpoint_id", None)
                 method_payload["endpoint"] = endpoint
-            if auth_mode:
-                method_payload["auth_mode"] = auth_mode
-            else:
+            if not auth_mode:
                 method_payload.pop("auth_mode", None)
-            methods[index] = method_payload
-        payloads: list[CatalogObjectIn] = []
-        for ref, data in changed_data.items():
-            _reject_secret_shaped_form_data(data)
-            target = changed_objects[ref]
-            payloads.append(
-                CatalogObjectIn(
-                    id=target.id,
-                    kind=target.kind,
-                    label=target.label,
-                    status=target.status,
-                    summary=target.summary,
-                    data=data,
-                )
-            )
+            elif not saved or auth_mode != method_payload.get("auth_mode", "unknown"):
+                method_payload["auth_mode"] = auth_mode
+            if not saved:
+                methods.append(method_payload)
+        if len(removed) != len(requested):
+            raise LocalizedFormError(translator("validation.access_remove_invalid"))
+        # All submitted indexes refer to the original revision, even when a
+        # preceding method was marked for removal or a blank new row skipped.
+        if removed or methods:
+            data["access_methods"] = [
+                method for index, method in enumerate(methods) if index not in removed
+            ]
+        _reject_secret_shaped_form_data(data)
+        payload = CatalogObjectIn(
+            id=target.id,
+            kind=target.kind,
+            label=target.label,
+            status=target.status,
+            summary=target.summary,
+            data=data,
+        )
     except (ValidationError, ValueError) as exc:
-        return _detail_form_error_response(
+        # Do not re-query the saved list and bind these rows to newer indexes.
+        return _render_object_detail(
             request,
             session,
             object_id,
-            error=_safe_error_message(exc),
+            read_model=read_model,
+            error=form_error(request, exc),
             edit_section="access",
-            form_rows={"access_methods": submitted_rows},
+            can_write_enabled=True,
+            form_rows={"access_methods": redact_secret_values(submitted_rows, replacement="")},
+            status_code=422,
         )
-    if len(payloads) > 1:
-        raise HTTPException(
-            status_code=409,
-            detail="One object may be changed per command",
-        )
-    if payloads:
+    if removed or methods:
         execute_ui_command(
             session,
             context,
@@ -3447,7 +3499,7 @@ def update_access(
                 session,
                 context,
                 object_id=object_id,
-                payload=payloads[0],
+                payload=payload,
                 expected_revision=_ui_expected_revision(
                     request,
                     if_match,
@@ -3515,21 +3567,6 @@ def _detail_form_error_response(
         form_rows=form_rows,
         status_code=status_code,
     )
-
-
-def _grant_error_message(request: Request, exc: HTTPException) -> str:
-    """Localize a structured grant-command reason; other errors keep their detail.
-
-    The reason is the same stable ``error_code`` REST and MCP publish, so the
-    browser, API, and agent surfaces stay semantically identical.
-    """
-    code = getattr(exc, "error_code", None)
-    if code is None:
-        return str(exc.detail)
-    translate = translation_context(request)["t"]
-    key = f"grant.error.{code}"
-    message = translate(key)
-    return str(exc.detail) if message == key else message
 
 
 def _grant_form_error_response(
@@ -3726,17 +3763,7 @@ def _require_existing_ref(session: Session, ref: str) -> None:
 def _reject_secret_shaped_form_data(data: object) -> None:
     violations = find_secret_violations(data)
     if violations:
-        raise ValueError("; ".join(violations))
-
-
-def _safe_error_message(exc: Exception) -> str:
-    if isinstance(exc, json.JSONDecodeError):
-        return f"data_json is not valid JSON: {exc.msg}"
-    if isinstance(exc, ValidationError):
-        return "Invalid catalog object payload."
-    if isinstance(exc, ValueError):
-        return str(exc)
-    return "Invalid catalog object payload."
+        raise ValueError("Catalog data contains secret-like content")
 
 
 def _decision_form_error(request: Request, exc: Exception) -> str:

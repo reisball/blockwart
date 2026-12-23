@@ -4,6 +4,7 @@ import json
 import math
 import os
 import shutil
+import sys
 import tarfile
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
@@ -535,7 +536,7 @@ class ReleaseWorkflow:
             self._verify_candidate_runtime_layout(state)
         with gates.gate("candidate_readiness"):
             state.candidate_readiness = self._await_readiness(
-                candidate_name,
+                candidate_container=candidate_name,
                 gate="candidate_readiness",
                 timeout_seconds=self.spec.timeouts.readiness_seconds,
                 expected_revision=self.spec.expected_schema_revision,
@@ -595,7 +596,6 @@ class ReleaseWorkflow:
             )
         with gates.gate("cutover_readiness"):
             state.service_readiness = self._await_readiness(
-                name,
                 gate="cutover_readiness",
                 timeout_seconds=self.spec.timeouts.readiness_seconds,
                 expected_revision=self.spec.expected_schema_revision,
@@ -962,7 +962,6 @@ class ReleaseWorkflow:
             )
         with gates.gate("rollback_readiness"):
             readiness = self._await_readiness(
-                name,
                 gate="rollback_readiness",
                 timeout_seconds=self.spec.timeouts.readiness_seconds,
                 expected_revision=(
@@ -1042,15 +1041,15 @@ class ReleaseWorkflow:
     # ------------------------------------------------------------------
     def _await_readiness(
         self,
-        name: str,
         *,
+        candidate_container: str | None = None,
         gate: str,
         timeout_seconds: int,
         expected_revision: str | None,
         expected_build_revision: str | None,
         prefix: str,
     ) -> ReadinessObservation:
-        """Poll Blockwart's own internal readiness contract inside the container."""
+        """Probe the published service from the host, or the isolated candidate in place."""
         deadline = self.clock.monotonic() + timeout_seconds
         last_code = f"{prefix}_readiness_timeout"
         while True:
@@ -1059,11 +1058,18 @@ class ReleaseWorkflow:
                 1,
                 min(self.spec.timeouts.command_seconds, math.ceil(max(remaining, 0))),
             )
-            result = self.engine.execute(
-                name,
-                ("python", "-c", READINESS_PROBE),
-                timeout_seconds=probe_timeout,
-            )
+            if candidate_container is not None:
+                result = self.engine.execute(
+                    candidate_container,
+                    ("python", "-c", READINESS_PROBE, "8000"),
+                    timeout_seconds=probe_timeout,
+                )
+            else:
+                host_port = self.spec.service.publish.split(":")[1]
+                result = self.runner.run(
+                    (sys.executable, "-I", "-c", READINESS_PROBE, host_port),
+                    timeout_seconds=probe_timeout,
+                )
             observed_at = self.clock.now()
             if result.ok:
                 payload = _parse_probe_json(result.stdout)
@@ -1101,7 +1107,7 @@ class ReleaseWorkflow:
         not_before: datetime,
         prefix: str,
     ) -> None:
-        """Container health is a separate gate from internal readiness.
+        """Container health is a separate gate from application readiness.
 
         Readiness can pass while the container healthcheck still reports its
         previous ``starting``/``unhealthy`` result. Accepting that stale

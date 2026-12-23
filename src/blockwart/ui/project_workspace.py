@@ -5,7 +5,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -27,7 +26,7 @@ from blockwart.services.project_workspace import (
 )
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
-from blockwart.ui.paths import TEMPLATE_DIR
+from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     read_access_from_request,
@@ -37,7 +36,6 @@ from blockwart.ui.security import (
 from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
 router = APIRouter(include_in_schema=False, dependencies=[Depends(require_browser_read_access)])
-templates = Jinja2Templates(directory=TEMPLATE_DIR)
 FIELDS = {
     "item": [
         "description",
@@ -135,6 +133,9 @@ def _context(request, session, access, project, snapshot):
         "object": project,
         "choices": CHOICES,
         "items": items,
+        "github_led": {
+            key for key, data in snapshot.graph.items() if data.get("status_authority") == "github"
+        },
         "repositories": repositories,
         "targets": items + pages,
         "references": [
@@ -491,6 +492,10 @@ def project_record_detail_ui(
     ctx.update(
         {
             "record": record,
+            "show_github_freshness": record.id in ctx["github_led"]
+            or not ctx["github_led"].isdisjoint(
+                (record.context.get("assessment") or {}).get("basis", {})
+            ),
             "events": events,
             "event_kind": event_kind or "",
             "history": history,

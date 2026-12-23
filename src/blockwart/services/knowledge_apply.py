@@ -18,7 +18,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from blockwart.db.migrations import check_database_revision
-from blockwart.db.session import _sqlite_database_path, build_engine, build_read_only_engine
+from blockwart.db.session import build_engine, build_read_only_engine, sqlite_database_path
 from blockwart.domain.auth import CatalogRole, Permission
 from blockwart.domain.provenance import load_provenance
 from blockwart.domain.relationships import canonical_relationship_metadata_json
@@ -35,6 +35,7 @@ from blockwart.services.knowledge_planning import (
     TargetSnapshot,
     _candidate_for_group,
     _group_targets,
+    _relation_key,
     build_knowledge_plan,
     canonical_json_bytes,
     domain_digest,
@@ -191,8 +192,7 @@ def apply_knowledge(
         allow_replay=True,
     )
     if replay is not None:
-        database_digest = _sqlite_database_digest(database_path)
-        return _replay_result(replay, database_digest=database_digest)
+        return _replay_result(replay)
 
     receipt, receipt_digest = _create_protected_backup(
         database_path=database_path,
@@ -220,10 +220,7 @@ def apply_knowledge(
                 )
                 if replay is not None:
                     session.rollback()
-                    return _replay_result(
-                        replay,
-                        database_digest=_sqlite_database_digest(database_path),
-                    )
+                    return _replay_result(replay)
                 before = _boundary_evidence(session, contract)
                 changed_object_ids: list[str] = []
                 changed_relation_keys: list[str] = []
@@ -547,11 +544,11 @@ def _materialize_contract(
             )
         )
         for relation_plan in planned["relations"]:
-            key = (
+            key = _relation_key(
                 relation_plan["from_ref"],
                 relation_plan["relation_type"],
                 relation_plan["to_ref"],
-                canonical_json_bytes(relation_plan["metadata"]).decode("utf-8"),
+                relation_plan["metadata"],
             )
             relations[key] = ApplyRelation(
                 from_ref=relation_plan["from_ref"],
@@ -611,15 +608,26 @@ def _transaction_preflight(
         if not allow_replay:
             raise KnowledgeApplyError("already_applied")
         actual = domain_digest("apply-post-state", _post_state(session, contract))
-        if prior.get("post_state_digest") != actual:
+        # Replay makes no writes. Check the batch and its ownership, not
+        # unrelated database activity. Only rollback requires a global match.
+        target_ids = sorted(target.object_id for target in contract.targets)
+        summary = plan["summary"]
+        expected_summary = {
+            "objects_changed": summary["new_count"] + summary["update_count"],
+            "relationships_changed": summary["relationship_deltas"]["new"],
+            "comments_changed": 0,
+            "audits_written": 1,
+        }
+        if (
+            prior["post_state_digest"] != actual
+            or prior["summary"] != expected_summary
+            or any(prior[key] != value for key, value in _plan_evidence(plan).items())
+            or prior["source_entry_keys"] != list(contract.source_entry_keys)
+            or prior["object_ids"] != target_ids
+            or prior["relationship_keys"] != sorted(edge.key for edge in contract.relations)
+            or not set(target_ids).issubset(owner_grant_covered_object_ids(session, lock=False))
+        ):
             raise KnowledgeApplyError("idempotent_replay_drift")
-        if session.bind.dialect.name == "sqlite":
-            stored_database_digest = prior.get("database_state_digest")
-            if (
-                not isinstance(stored_database_digest, str)
-                or _sqlite_connection_digest(session) != stored_database_digest
-            ):
-                raise KnowledgeApplyError("idempotent_replay_drift")
         if relationship_diagnostics(session):
             raise KnowledgeApplyError("relationship_integrity_failure")
         return prior
@@ -847,6 +855,17 @@ def _apply_evidence(
     }
 
 
+def _plan_evidence(plan: Mapping[str, Any]) -> dict[str, Any]:
+    """The reviewed batch fields reconstructed on every replay."""
+    return {
+        "classification_digest": plan["classification_digest"],
+        "plan_digest": plan["plan_digest"],
+        "source_bundle_digest": plan["source_snapshot"]["bundle_digest"],
+        "source_count": plan["summary"]["source_count"],
+        "target_snapshot_digest": plan["target_snapshot_digest"],
+    }
+
+
 def _audit_details(
     plan: Mapping[str, Any],
     contract: ApplyContract,
@@ -859,20 +878,16 @@ def _audit_details(
     evidence: Mapping[str, Any],
 ) -> dict[str, Any]:
     return {
+        **_plan_evidence(plan),
         "backup_digest": backup_digest,
-        "classification_digest": plan["classification_digest"],
         "database_state_digest": database_state_digest,
         "evidence_digest": evidence_digest,
         "object_ids": sorted(target.object_id for target in contract.targets),
-        "plan_digest": plan["plan_digest"],
         "post_state_digest": post_state_digest,
         "receipt_digest": receipt_digest,
         "relationship_keys": sorted(relation.key for relation in contract.relations),
-        "source_bundle_digest": plan["source_snapshot"]["bundle_digest"],
-        "source_count": plan["summary"]["source_count"],
         "source_entry_keys": list(contract.source_entry_keys),
         "summary": _result_summary(evidence, audit_delta=1),
-        "target_snapshot_digest": plan["target_snapshot_digest"],
     }
 
 
@@ -885,7 +900,7 @@ def _result_summary(evidence: Mapping[str, Any], *, audit_delta: int) -> dict[st
     }
 
 
-def _replay_result(details: Mapping[str, Any], *, database_digest: str) -> dict[str, Any]:
+def _replay_result(details: Mapping[str, Any]) -> dict[str, Any]:
     summary = dict(details["summary"])
     summary["objects_changed"] = 0
     summary["relationships_changed"] = 0
@@ -902,7 +917,7 @@ def _replay_result(details: Mapping[str, Any], *, database_digest: str) -> dict[
         "backup_digest": details["backup_digest"],
         "backup_receipt_digest": details["receipt_digest"],
         "post_state_digest": details["post_state_digest"],
-        "database_state_digest": database_digest,
+        "database_state_digest": details["database_state_digest"],
         "summary": summary,
         "evidence": {
             "objects": {"changed_ids": []},
@@ -946,7 +961,7 @@ def _create_protected_backup(
         with temporary.open("xb"):
             pass
         os.chmod(temporary, 0o600)
-        source = sqlite3.connect(f"file:{database_path}?mode=ro", uri=True)
+        source = sqlite3.connect(f"{database_path.absolute().as_uri()}?mode=ro", uri=True)
         destination = sqlite3.connect(temporary)
         try:
             source.backup(destination)
@@ -1082,7 +1097,7 @@ def _create_restore_candidate(database_path: Path) -> Path:
 
 
 def _copy_backup_to_candidate(backup_path: Path, candidate_path: Path) -> None:
-    source = sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True)
+    source = sqlite3.connect(f"{backup_path.absolute().as_uri()}?mode=ro", uri=True)
     destination = sqlite3.connect(candidate_path)
     try:
         source.backup(destination)
@@ -1233,7 +1248,7 @@ def _readback_restored_database(
         expected_database_state_digest,
         code="rollback_evidence_drift",
     )
-    connection = sqlite3.connect(f"file:{database_path}?mode=ro", uri=True)
+    connection = sqlite3.connect(f"{database_path.absolute().as_uri()}?mode=ro", uri=True)
     try:
         row = connection.execute(
             "SELECT details_json FROM audit_events WHERE id=? AND action=?",
@@ -1290,10 +1305,11 @@ def _persistent_sqlite_path(database_url: str) -> Path:
     url = make_url(database_url)
     if url.get_backend_name() != "sqlite" or not url.database:
         raise KnowledgeApplyError("protected_sqlite_backup_required")
-    path = _sqlite_database_path(str(url.database))
-    if str(path) == ":memory:" or not path.exists() or not path.is_file():
+    path = sqlite_database_path(url)
+    if path is None or not path.exists() or not path.is_file():
         raise KnowledgeApplyError("persistent_sqlite_required")
-    return path
+    # Replace the active file, never its alias, and check its real sidecars.
+    return path.resolve(strict=True)
 
 
 def _verify_protected_file(path: Path) -> None:
@@ -1306,7 +1322,7 @@ def _verify_protected_file(path: Path) -> None:
 
 
 def _sqlite_integrity(path: Path) -> None:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    connection = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
     try:
         row = connection.execute("PRAGMA integrity_check").fetchone()
         foreign_key = connection.execute("PRAGMA foreign_key_check").fetchone()
@@ -1317,7 +1333,7 @@ def _sqlite_integrity(path: Path) -> None:
 
 
 def _sqlite_database_digest(path: Path) -> str:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    connection = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
     try:
         return _sqlite_connection_database_digest(connection)
     finally:
@@ -1434,6 +1450,8 @@ def _validated_apply_audit(details: Mapping[str, Any]) -> dict[str, Any]:
         or len(relationship_keys) > _MAX_RELATIONSHIPS
         or not all(_valid_relationship_audit_key(value) for value in relationship_keys)
         or not isinstance(summary, Mapping)
+        or any(type(count) is not int for count in summary.values())
+        or isinstance(source_count, bool)
         or not isinstance(source_count, int)
         or source_count < 1
     ):

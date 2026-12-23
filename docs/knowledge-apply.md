@@ -50,7 +50,13 @@ Document bodies are never included either.
 An identical invocation finds the durable batch audit by `plan_digest`, checks
 stable `source_id/entry_id` ownership and the current post-state digest, and
 returns `changed=false`, `replayed=true` without a transaction, audit, or new
-backup. Reusing a source entry under another plan fails closed.
+backup. The stored classification, target snapshot, source bundle, source count
+and change summary must agree with the reviewed plan. The digest covers target revisions and canonical payloads, plus the
+presence and metadata of planned edges. Authorization, batch identities,
+target owner coverage and relationship integrity are still checked. Unrelated
+writes such as login activity do not invalidate replay. The returned
+`database_state_digest` is the original apply audit's rollback evidence, not
+a fresh snapshot. Reusing a source entry under another plan fails closed.
 
 ```bash
 blockwart-knowledge-apply apply \

@@ -28,6 +28,7 @@ from blockwart.domain.ui_schema import (
 from blockwart.main import create_app
 from blockwart.models import AuditEvent, CatalogObject, Relationship
 from blockwart.schemas.catalog import PUBLIC_OBJECT_KINDS, CatalogObjectIn
+from blockwart.services.audit import add_audit_event
 from blockwart.services.catalog import get_object
 from blockwart.services.catalog import upsert_object as flush_object
 from blockwart.services.commands import revision_etag
@@ -1332,6 +1333,40 @@ def test_object_data_updates_write_object_audit_for_public_kinds(
     }
 
 
+def test_detail_localizes_runbook_normalization_and_preserves_unknown_events(
+    client: TestClient, session_factory,
+) -> None:
+    with session_factory() as session, transaction(session):
+        flush_object(
+            session,
+            CatalogObjectIn(
+                id="audit-guide",
+                kind="runbook",
+                label="Guide",
+                data={"schema_version": 1, "runbook_status": "draft", "approval_required": False},
+            ),
+        )
+        for action in ("runbook_normalize", "future_event"):
+            add_audit_event(
+                session,
+                object_id="audit-guide",
+                action=action,
+                actor="runbook-migration",
+                details={"object_ref": "runbook:audit-guide"},
+            )
+
+    for lang, message in (
+        ("en", "Normalized Runbook contract for runbook:audit-guide"),
+        ("de", "Runbook-Vertrag für runbook:audit-guide normalisiert"),
+    ):
+        response = client.get(f"/objects/audit-guide?lang={lang}")
+        assert response.status_code == 200
+        summaries = re.findall(r'<ul class="audit-summary-lines">(.*?)</ul>', response.text, re.S)
+        assert any(message in summary for summary in summaries)
+        assert any("future_event" in summary for summary in summaries)
+        assert not any("runbook_normalize" in summary for summary in summaries)
+
+
 def test_object_detail_renders_multi_change_audit_summary_as_lines(
     client: TestClient,
     session_factory,
@@ -2114,6 +2149,48 @@ def test_create_service_form_can_set_host_system(
     assert relationship is not None
 
 
+@pytest.mark.parametrize(
+    ("lang", "invalid_json", "fallback", "missing"),
+    [
+        (
+            "en",
+            "Enter valid JSON.",
+            "Invalid catalog object payload.",
+            "A required field is missing.",
+        ),
+        ("de", "Gültiges JSON eingeben.", "Ungültige Katalogdaten.", "Ein Pflichtfeld fehlt."),
+    ],
+)
+def test_catalog_form_errors_use_safe_translations(
+    client: TestClient,
+    monkeypatch,
+    lang: str,
+    invalid_json: str,
+    fallback: str,
+    missing: str,
+) -> None:
+    url = f"/objects?lang={lang}"
+    fields = {"object_id": "bad-system", "kind": "system", "data_json": "{private-marker"}
+    malformed = client.post(url, data=fields)
+    assert malformed.status_code == 422
+    assert invalid_json in malformed.text
+    assert "private-marker" not in malformed.text
+    assert "Expecting property name" not in malformed.text
+
+    incomplete = client.post(url, data={"kind": "system"})
+    assert incomplete.status_code == 422
+    assert missing in incomplete.text
+
+    def unexpected(value):
+        raise ValueError("private-error-marker")
+
+    monkeypatch.setattr("blockwart.ui.routes._parse_object_form_data", unexpected)
+    unknown = client.post(url, data=fields)
+    assert unknown.status_code == 422
+    assert fallback in unknown.text
+    assert "private-error-marker" not in unknown.text
+
+
 def test_create_object_form_rejects_secret_values(client: TestClient) -> None:
     response = client.post(
         "/objects",
@@ -2311,6 +2388,19 @@ def test_detail_form_can_create_relationship(client: TestClient, session_factory
             to_ref="service:detail-service",
         ).one_or_none()
     assert relationship is not None
+
+
+@pytest.mark.parametrize(
+    ("lang", "message"),
+    [("en", "Invalid object reference."), ("de", "Ungültiger Objektverweis.")],
+)
+def test_detail_relationship_form_localizes_invalid_reference(client, lang, message) -> None:
+    response = client.post(
+        f"/objects/n8n-web-ui/relationships?lang={lang}",
+        data={"direction": "inbound", "relation_type": "hosts", "target_ref": "no-kind"},
+    )
+    assert response.status_code == 422
+    assert message in response.text
 
 
 def test_detail_form_rejects_second_placement_parent(

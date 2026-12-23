@@ -242,6 +242,63 @@ def test_admin_principal_list_rejects_invalid_active_filter_safely(
     assert "Internal Server Error" not in response.text
 
 
+@pytest.mark.parametrize(
+    ("lang", "invalid_role", "missing", "conflict"),
+    [
+        (
+            "en",
+            "Unsupported grant role or scope.",
+            "A required field is missing.",
+            "The change conflicts with the current state.",
+        ),
+        (
+            "de",
+            "Nicht unterstützte Rolle oder nicht unterstützter Geltungsbereich.",
+            "Ein Pflichtfeld fehlt.",
+            "Die Änderung steht im Konflikt mit dem aktuellen Stand.",
+        ),
+    ],
+)
+def test_admin_grant_errors_use_safe_translations(
+    principal_admin_ui_client: TestClient,
+    principal_admin_ui_state,
+    monkeypatch,
+    lang: str,
+    invalid_role: str,
+    missing: str,
+    conflict: str,
+) -> None:
+    from blockwart.services.commands import CommandConflict
+
+    issued = principal_admin_ui_state["admin_session"]
+    target_id = principal_admin_ui_state["target_id"]
+    client = principal_admin_ui_client
+    _login(client, issued)
+    url = f"/admin/principals/{target_id}/grants?lang={lang}"
+    fields = {
+        "csrf_token": issued.csrf_token,
+        "object_id": "ui-admin-root",
+        "scope": "self",
+        "if_match": '"rev-3"',
+    }
+    rejected = client.post(url, data={**fields, "role": "private-role-marker"})
+    assert rejected.status_code == 422
+    assert invalid_role in rejected.text
+    assert "private-role-marker" not in rejected.text
+    incomplete = client.post(url, data=fields)
+    assert incomplete.status_code == 422
+    assert missing in incomplete.text
+
+    def unexpected(*args, **kwargs):
+        raise CommandConflict("private-error-marker")
+
+    monkeypatch.setattr("blockwart.ui.admin.create_managed_principal_grant", unexpected)
+    unknown = client.post(url, data={**fields, "role": "viewer"})
+    assert unknown.status_code == 409
+    assert conflict in unknown.text
+    assert "private-error-marker" not in unknown.text
+
+
 def test_admin_ui_manages_assignment_from_principal_side(
     principal_admin_ui_client: TestClient,
     principal_admin_ui_state,

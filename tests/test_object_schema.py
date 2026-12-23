@@ -526,3 +526,14 @@ def test_markdown_plan_validates_through_catalog_schema(tmp_path) -> None:
     ]
 
     assert len(validated) == plan.object_count
+
+
+@pytest.mark.parametrize("stamp", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_object_timestamp_utc_overflow_is_field_specific(stamp):
+    with pytest.raises(ObjectSchemaError, match="review_after"):
+        validate_fields({"review_after": stamp}, (FieldSpec("review_after", "datetime"),))
+
+
+@pytest.mark.parametrize("stamp", ["0001-01-01T01:00:00+01:00", "9999-12-31T22:59:59-01:00"])
+def test_object_timestamp_utc_limits(stamp):
+    validate_fields({"review_after": stamp}, (FieldSpec("review_after", "datetime"),))

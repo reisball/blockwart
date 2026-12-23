@@ -417,7 +417,7 @@ class _AgentCatalogResolver:
         # One bounded observation read is restricted to service objects this
         # principal may read in full. Discover-only and concealed services do
         # not contribute rows, counts, or observation-dependent work.
-        self.monitoring_settings = current_monitoring_settings()
+        self.monitoring_settings = current_monitoring_settings(session)
         readable_service_ids = [
             obj.id
             for obj in self.objects
@@ -429,7 +429,7 @@ class _AgentCatalogResolver:
             session,
             object_ids=readable_service_ids,
         )
-        self.release_monitoring_settings = current_release_monitoring_settings()
+        self.release_monitoring_settings = current_release_monitoring_settings(session)
         self.release_observations = load_release_observation_index(
             session,
             object_ids=readable_service_ids,

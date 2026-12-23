@@ -11,6 +11,10 @@ The procedure below is the preserved pre-cutover runbook. Its authorization
 boundaries and statements about Gitea being canonical describe the state before
 the completed migration recorded above.
 
+For reproductions with the current exporter, a short page alone does not
+indicate completion. Where a total is optional and absent, the exporter reads
+until an empty page and rejects repeated nonempty pages.
+
 ## Required Inputs And Stop Conditions
 
 Before any cutover window, require all of the following:

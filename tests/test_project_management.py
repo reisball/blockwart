@@ -914,3 +914,66 @@ def test_github_credential_binding_must_be_scoped_to_project_instance_and_reposi
         denied.json()["record"]["context"]["external"]["last_attempt"]["observations"][0]["error"]
         == "credential_not_configured"
     )
+
+
+def test_overview_and_legacy_import_preserve_validation_and_access(
+    project, root_client, root_state
+):
+    c, s = root_client, root_state
+    base = "/api/v1/projects/work/workspace"
+    path = base + "/import-legacy"
+    origin = {"field": "next_actions", "index": 0, "text": "Missing"}
+    owner = _auth(s["owner_token"])
+    for invalid in ({}, {**origin, "index": -1}, {**origin, "extra": True}):
+        response = c.post(path, headers=owner, json=invalid)
+        assert response.status_code == 422
+        error = response.json()["error"]
+        assert error["code"] == "validation_error"
+        assert error["message"] == "Invalid legacy reference"
+        assert "details" not in error
+    malformed = c.post(path, headers=owner, json=[])
+    assert malformed.status_code == 422
+    assert malformed.json()["error"]["message"] == "Request validation failed."
+    assert c.post(path, headers=owner, json=origin).status_code == 400
+    hidden = _auth(s["scoped_token"], key=f"legacy-denied-{uuid4().hex}")
+    assert c.get(base + "/overview", headers=hidden).status_code == 404
+    assert c.post(path, headers=hidden, json=origin).status_code == 404
+
+
+def test_overview_preserves_assessment_snapshot_shape(project, root_client, root_state):
+    c, s = root_client, root_state
+    req = requirement(c, s)
+    proof = evidence(c, s, req, criteria=["component", "e2e"])
+    response = act(c, s, req, "assess", result="accepted", reason="OK", evidence_ids=[proof["id"]])
+    assert response.status_code == 200
+    view = overview(c, s)
+    assert view["agent_instructions"] is None
+    entry = view["requirements"][0]
+    assert entry["record"] == read(c, s, req)
+    assert entry["fulfillment"] == entry["record"]["context"]["fulfillment"]
+    current = entry["record"]["context"]["assessment"]
+    assert current.pop("stale") is False
+    assert entry["assessment"] == current
+
+
+def test_overview_preserves_original_indices_in_historical_lists(project, root_client, root_state):
+    with root_state["session_factory"]() as session:
+        row = session.get(CatalogObject, project)
+        data = json.loads(row.data_json)
+        data.pop("category", None)
+        data["next_actions"] = [{"title": "Historical action"}, "Import this"]
+        row.data_json = before = json.dumps(data)
+        session.commit()
+
+    assert overview(root_client, root_state)["legacy"] == [
+        {
+            "field": "next_actions",
+            "index": 1,
+            "text": "Import this",
+            "record_id": None,
+            "authority": "legacy",
+            "reconciliation_required": False,
+        }
+    ]
+    with root_state["session_factory"]() as session:
+        assert session.get(CatalogObject, project).data_json == before
