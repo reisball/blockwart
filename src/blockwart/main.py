@@ -79,6 +79,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ui_router)
     app.include_router(project_records_ui_router)
     app.include_router(workspace_search_ui_router)
+    if resolved_settings.mcp_http_host:
+        from blockwart.mcp.http import install_mcp_http
+
+        install_mcp_http(app, resolved_settings.mcp_http_host)
     install_request_context(app)
     default_openapi = app.openapi
 
@@ -129,7 +133,7 @@ async def principal_scoped_cache_control(request: Request, call_next):
 
 def _is_principal_scoped_path(path: str) -> bool:
     return (
-        path == "/"
+        path in {"/", "/mcp"}
         or path in {"/activity", "/attention", "/projects", "/settings"}
         or path.startswith(("/activity/", "/attention/", "/projects/"))
         or path.startswith("/objects")
