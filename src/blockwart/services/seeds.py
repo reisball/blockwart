@@ -17,6 +17,7 @@ from blockwart.domain.provenance import (
     seed_timestamp,
 )
 from blockwart.domain.relationships import (
+    RelationshipIntegrityError,
     canonical_relationship_metadata_json,
     dependency_relationships_from_data,
     endpoint_descriptor_map,
@@ -37,6 +38,7 @@ from blockwart.services.ownership import (
     ensure_objects_directly_owned,
     resolve_owner_principal,
 )
+from blockwart.services.record_integrity import read_catalog_record_data
 
 
 @dataclass(frozen=True)
@@ -132,6 +134,10 @@ def import_seed_payload(
                     {"object_ref": f"{row.kind}:{row.id}"},
                 )
                 continue
+            if read_catalog_record_data(row).record_state == "corrupt":
+                raise RelationshipIntegrityError(
+                    "corrupt_record", "unreadable data requires an authorized object update",
+                )
         current_state = (
             state_from_record(
                 kind=row.kind,

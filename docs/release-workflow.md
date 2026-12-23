@@ -201,12 +201,25 @@ from that point through hooks or pointer/history commit automatically:
 
 1. stops/removes the failed candidate container;
 2. re-verifies the exact pre-release backup;
-3. moves the failed live database and SQLite sidecars into preserved evidence;
-4. restores the verified backup by durable replacement;
+3. stages a private copy on the data filesystem, checks SQLite integrity,
+   foreign keys and the receipt SHA-256, then fsyncs the replacement;
+4. saves read-only copies of the failed database and any `-wal`, `-shm` and
+   `-journal` files, parks the sidecars locally and atomically replaces the
+   database at its original path;
 5. starts the exact previous image digest; and
 6. verifies its daemon-reported runtime layout, rollback readiness, a fresh
    health probe, packaged schema, and
    relationship integrity before restoring the pointer pair.
+
+Allow space for the staged database on the data filesystem and the failed
+file set in the backup directory. If staging or validation fails, the original
+database and sidecars remain in place, the backup and receipt remain available,
+and the same unused evidence names can be retried. If parking a sidecar or
+replacing the database fails, the workflow puts parked sidecars back and
+retains the saved evidence. Never overwrite an earlier attempt's evidence;
+use a fresh evidence destination for a retry. Only the main file switch is
+atomic: keep the service stopped and inspect the complete file set after an
+interruption or a failure to put sidecars back.
 
 Rollback never invokes Alembic downgrade. If no managed predecessor exists,
 the database is restored and the service stays stopped rather than selecting

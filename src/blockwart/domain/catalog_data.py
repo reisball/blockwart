@@ -24,7 +24,7 @@ def load_catalog_data(object_id: str, data_json: str | None) -> CatalogDataRead:
 
     try:
         data = json.loads(data_json)
-    except (TypeError, json.JSONDecodeError):
+    except (TypeError, ValueError, RecursionError):
         return corrupt_catalog_data(
             object_id,
             f"Catalog object {object_id} has invalid data_json",
