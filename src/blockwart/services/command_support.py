@@ -763,10 +763,20 @@ def _preserve_knowledge_links(
             continue
         raw = stored[key]
         is_list = path.endswith("[]")
+        if raw == visible.get(key):
+            # The projection leaves wrong-shaped legacy fields untouched.
+            # Allow correction only when no concealed link would be lost.
+            if not isinstance(raw, list if is_list else str):
+                for value in iter_typed_reference_strings(raw):
+                    try:
+                        ref = TypedReference.parse(value)
+                    except ValueError:
+                        continue
+                    if not context.policy.can(Permission.DISCOVER, ref.object_id):
+                        raise CommandNotFound(message)
+            continue
         if not isinstance(raw, list if is_list else str):
             raise CommandNotFound(message)
-        if raw == visible.get(key):
-            continue
         # Structured forms omit empty lists. A partially visible list must
         # round-trip exactly; never infer where an edit belongs among hidden links.
         submitted = payload.data.get(key, [] if is_list else None)

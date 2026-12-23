@@ -181,3 +181,32 @@ def test_omitted_list_requires_intact_targets(
         saved = get_object(session, object_id)
         assert saved.data == stored
         assert saved.revision == read.json()["revision"] + int(target_exists)
+
+
+@pytest.mark.parametrize("target", ["preview-read-only", "preview-concealed"])
+def test_legacy_scalar_decision_scope_replacement(
+    preview_client, preview_state, target,  # noqa: F811
+):
+    client, state = preview_client, preview_state
+    object_id = "preview-decision"
+    path = f"/api/v1/objects/{object_id}"
+    stored = {**KIND_DATA["decision"], "applies_to": f"service:{target}"}
+    with state["session_factory"]() as session, transaction(session):
+        row = session.get(CatalogObject, object_id)
+        row.data_json = json.dumps(stored, sort_keys=True)
+
+    read = client.get(path, headers=_auth(state))
+    etag = read.headers["etag"]
+    corrected = {**stored, "applies_to": ["service:preview-read-only"]}
+    proposal = _object(object_id, kind="decision", data=corrected).model_dump(mode="json")
+    allowed = target == "preview-read-only"
+    for response in (
+        _preview(client, state, object_id, proposal, if_match=etag),
+        client.put(path, headers={**_auth(state), "If-Match": etag}, json=proposal),
+    ):
+        assert response.status_code == (200 if allowed else 404), response.text
+        assert "preview-concealed" not in response.text
+    with state["session_factory"]() as session:
+        saved = get_object(session, object_id)
+        assert saved.data == (corrected if allowed else stored)
+        assert saved.revision == read.json()["revision"] + int(allowed)
