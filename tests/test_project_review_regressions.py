@@ -211,7 +211,9 @@ def test_review_nonleading_failure_discards_leading_success(
     assert record["effective_status"] == "done"
 
 
-def test_review_decision_counts_as_implementation(project, root_client, root_state):
+def test_completed_decision_linked_via_implements_is_not_implementation_proof(
+    project, root_client, root_state
+):
     c, s = root_client, root_state
     req = requirement(c, s)
     make(
