@@ -95,6 +95,9 @@ States are normalized as follows:
   `check_error`;
 - before the first observation, or once evidence expires: effective `unknown`.
 
+A full local DNS resolver queue yields `check_error` with `probe_failed`.
+The probe did not reach the service, so this is not an observed outage.
+
 Evidence expiry is calculated from `last_checked_at` plus the effective interval
 and deterministic jitter. `next_due_at` is the acquisition schedule, calculated
 from acquisition time; it is not an evidence-validity deadline. For Gatus, stale

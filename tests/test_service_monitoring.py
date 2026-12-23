@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
+from queue import Queue
 
 import pytest
 from fastapi.testclient import TestClient
@@ -595,6 +596,51 @@ def test_probe_never_resolves_denied_targets_and_pins_allowed_address(monkeypatc
     assert allowed.state == "down"
     assert allowed.http_status == 503
     assert allowed.error_code == "http_server_error"
+
+
+def test_resolver_saturation_is_local_and_recovery_allows_remote_timeout(monkeypatch):
+    class ResolverQueue(Queue):
+        def put_nowait(self, task):
+            super().put_nowait(task)
+            if task is not None:
+                self.get_nowait()
+                task.result.put_nowait((True, [(None, None, None, None, ("203.0.113.1", 8443))]))
+
+    queue = ResolverQueue(maxsize=1)
+    queue.put_nowait(None)
+    monkeypatch.setattr(monitoring_probe, "_RESOLVER_QUEUE", queue)
+    monkeypatch.setattr(monitoring_probe, "_ensure_resolver_workers", lambda: None)
+    attempts = []
+
+    def remote_timeout(address, *, timeout):
+        attempts.append(address)
+        assert 0 < timeout <= 1
+        raise TimeoutError
+
+    monkeypatch.setattr(monitoring_probe.socket, "create_connection", remote_timeout)
+    request = ProviderCheckRequest(
+        object_id="busy",
+        target=resolve_monitoring_target(
+            {"schema_version": 1, "endpoints": [_endpoint()]}, object_id="busy"
+        ).target,
+        diagnostic=None,
+        limits=ProbeLimits(
+            policy=parse_target_policy(allowed_networks="203.0.113.0/24", allowed_ports="8443"),
+            connect_timeout_ms=1000,
+        ),
+    )
+    busy = monitoring_probe.probe_http_target(request)
+    assert (busy.state, busy.error_code) == ("check_error", "probe_failed")
+    assert attempts == []
+    assert queue.get_nowait() is None
+
+    remote = monitoring_probe.probe_http_target(request)
+    assert attempts == [("203.0.113.1", 8443)]
+    assert (remote.state, remote.error_code) == ("down", "timeout")
+
+    monkeypatch.setattr(monitoring_probe, "_request_status", lambda **kwargs: 204)
+    recovered = monitoring_probe.probe_http_target(request)
+    assert (recovered.state, recovered.error_code) == ("healthy", None)
 
 
 def test_probe_dns_deadline_is_a_redacted_timeout(monkeypatch) -> None:
