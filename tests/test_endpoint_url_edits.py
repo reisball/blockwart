@@ -260,3 +260,53 @@ def test_clearing_bound_row_cannot_transfer_binding_to_colliding_row():
     _apply_endpoint_rows(data, [{}, {"type": "Web", "url": second["host"]}], None)
     with pytest.raises(InterfaceContractError, match="references a missing endpoint"):
         normalize_interface_data(data, kind="service")
+
+
+@pytest.mark.parametrize(
+    "submitted_urls",
+    [
+        ["https://app.example", "https://old.example", "https://app.example"],
+        ["https://new.example", "https://old.example"],
+    ],
+)
+def test_network_edit_rejects_rebinding_to_previously_duplicate_url(
+    client, session_factory, submitted_urls
+):
+    old = {"type": "Web", "url": "https://old.example"}
+    app = {"type": "Web", "url": "https://app.example"}
+    bound_id = "web-443-app-example"
+    # The duplicate URL hides the explicit ID, so the last row owns the binding.
+    data = {
+        "schema_version": 1,
+        "endpoints": [old, {**old, "id": bound_id}, app],
+        "access_methods": [{"endpoint_id": bound_id}],
+    }
+    canonical = normalize_interface_data(data, kind="service").data
+    assert canonical["access_methods"][0]["endpoint"] == app["url"]
+    with session_factory() as session:
+        ui.upsert_object(session, CatalogObjectIn(id="app", kind="service", label="App", data=data))
+        stored = session.get(CatalogObject, "app")
+        before = (stored.revision, stored.data_json)
+
+    response = client.post(
+        "/objects/app/network",
+        data={"endpoint_type": ["Web"] * len(submitted_urls), "endpoint_url": submitted_urls},
+        follow_redirects=False,
+    )
+    assert response.status_code == 422
+    with session_factory() as session:
+        stored = session.get(CatalogObject, "app")
+        assert (stored.revision, stored.data_json) == before
+
+
+def test_suppressed_explicit_id_does_not_block_edit_of_bound_row():
+    old = {"type": "Web", "url": "https://old.example"}
+    app = {"type": "Web", "url": "https://app.example"}
+    bound_id = "web-443-app-example"
+    endpoints = [old, {**old, "id": bound_id}, app]
+    data = {"endpoints": endpoints, "access_methods": [{"endpoint_id": bound_id}]}
+    updated = {**app, "url": "https://new.example"}
+    _apply_endpoint_rows(data, [old, old, updated], None)
+    assert data["endpoints"] == [*endpoints[:2], {**updated, "id": bound_id}]
+    canonical = normalize_interface_data(data, kind="service").data
+    assert canonical["access_methods"][0]["endpoint"] == updated["url"]

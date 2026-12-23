@@ -6,7 +6,12 @@ from collections.abc import Iterator, Mapping
 from ipaddress import ip_address
 from typing import Any
 
-from blockwart.domain.interfaces import endpoint_alias, endpoint_url_fingerprint, normalize_endpoint
+from blockwart.domain.interfaces import (
+    InterfaceContractError,
+    endpoint_alias,
+    endpoint_url_fingerprint,
+    normalize_endpoint,
+)
 from blockwart.domain.object_schema import (
     is_safe_external_http_url,
 )
@@ -278,7 +283,14 @@ def _preserve_endpoint_bindings(
         elif not payload.get("id") and endpoint["id"] in reserved:
             # An earlier row must not claim a later (or removed) binding.
             payload["id"] = normalize_endpoint(payload, used_ids=used_ids | reserved)["id"]
-        used_ids.add(payload.get("id") or endpoint["id"])
+        effective_id = payload.get("id") or endpoint["id"]
+        # URL deduplication can expose a previously hidden explicit ID.
+        # It must not inherit another row's binding, even if that row disappeared.
+        if effective_id in bound_ids and effective_id != endpoint_id:
+            raise InterfaceContractError(
+                f"Endpoint row {index + 1}: This ID is bound to another endpoint."
+            )
+        used_ids.add(effective_id)
 
     # Never promote standalone access URLs or add absent compatibility aliases.
     for method in methods:
