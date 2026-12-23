@@ -56,6 +56,10 @@ GET stream or DELETE endpoint (405), no issued session ID, and any supplied
 `Mcp-Session-Id` is refused (404). Tools, schemas and errors are shared with
 stdio; calls run through the same authenticated v1 routes in-process.
 
+The admission dependency must remain active until response processing ends.
+This requires [FastAPI 0.118.0 or later](https://fastapi.tiangolo.com/advanced/advanced-dependencies/).
+The supported lower bound is not a claim that every framework version was tested.
+
 ### Codex CLI example
 
 Make the token available to the client as `BLOCKWART_MCP_TOKEN` through a
