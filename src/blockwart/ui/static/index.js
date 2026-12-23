@@ -40,6 +40,14 @@
     setInspectorValue(root, "[data-inspector-summary]", asset.summary);
     setInspectorValue(root, "[data-inspector-address]", asset.address);
     setInspectorValue(root, "[data-inspector-platform]", asset.platform);
+    const nonInfraKinds = new Set(["runbook", "decision", "project", "credential_reference"]);
+    const isNonInfra = nonInfraKinds.has(asset.kind);
+    for (const sel of ["[data-inspector-address]", "[data-inspector-platform]", "[data-inspector-endpoint]"]) {
+      const row = root.querySelector(sel)?.closest("div");
+      if (row) {
+        row.hidden = isNonInfra && !asset[sel.replace("[data-inspector-", "").replace("]", "")];
+      }
+    }
     const lifecycle = asset.lifecycle
       ? (copy.lifecycle?.[asset.lifecycle] || asset.lifecycle)
       : (copy.status?.[asset.status] || asset.status);
@@ -67,26 +75,56 @@
     }
   }
 
+  const drawer = document.querySelector(".catalog-shell .asset-inspector");
+  let drawerTrigger = null;
+
+  function closeDrawer() {
+    if (!drawerTrigger) return;
+    delete document.documentElement.dataset.inspectorOpen;
+    drawer.inert = true;
+    drawerTrigger.focus({preventScroll: true});
+    drawerTrigger = null;
+  }
+
+  drawer?.querySelector("[data-inspector-close]")?.addEventListener("click", closeDrawer);
+  document.getElementById("bw-inspector-backdrop")?.addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (event) => {
+    if (!event.defaultPrevented && event.key === "Escape") closeDrawer();
+  });
+
   for (const node of selectableNodes) {
     node.addEventListener("click", (event) => {
-      const interactiveTarget = event.target.closest("a, button");
+      const interactiveTarget = event.target.closest("a, button, input, select, textarea, [data-stop-row]");
       if (interactiveTarget && interactiveTarget !== node) {
         return;
       }
       selectAsset(node.dataset.assetRef);
+      if (drawer && node.matches("tr")) {
+        drawerTrigger = node;
+        drawer.inert = false;
+        document.documentElement.dataset.inspectorOpen = "true";
+        drawer.querySelector("[data-inspector-close]")?.focus({preventScroll: true});
+      }
     });
     if (node.tagName !== "BUTTON") {
       node.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") {
+        if (event.target !== node || (event.key !== "Enter" && event.key !== " ")) {
           return;
         }
         event.preventDefault();
-        selectAsset(node.dataset.assetRef);
+        node.click();
       });
     }
   }
 
-  const treeRows = Array.from(document.querySelectorAll("[data-tree-row]"));
+  const catalogTable = document.querySelector("[data-catalog-table]");
+  const catalogRows = Array.from(catalogTable?.querySelectorAll("tbody tr") || []);
+  const healthChips = Array.from(document.querySelectorAll("[data-health-filter]"));
+  const healthReset = document.querySelector("[data-health-filter-reset]");
+  const resultLabels = Array.from(document.querySelectorAll("[data-catalog-results]"), (node) => ({
+    node, original: node.textContent,
+  }));
+  let activeHealth = "";
   const treeNodes = new Map(
     Array.from(document.querySelectorAll("[data-tree-node]")).map((node) => [
       node.dataset.treeNode,
@@ -132,16 +170,29 @@
   }
 
   function applyTreeState() {
-    for (const row of treeRows) {
-      row.hidden = !treeRowIsVisible(row);
+    // A health filter shows flat matches without mutating the saved expansion map.
+    let matches = 0;
+    for (const row of catalogRows) {
+      row.hidden = activeHealth ? row.dataset.health !== activeHealth : !treeRowIsVisible(row);
+      if (!row.hidden) matches += 1;
     }
+    catalogTable?.dispatchEvent(new CustomEvent("bw:health-filter", {detail: activeHealth}));
+    for (const {node, original} of resultLabels) {
+      node.textContent = activeHealth ? copy.results.replace("{count}", matches) : original;
+    }
+    for (const chip of healthChips) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.healthFilter === activeHealth));
+    }
+    if (healthReset) healthReset.hidden = !activeHealth;
     for (const toggle of treeToggles) {
+      toggle.hidden = Boolean(activeHealth);
       updateTreeToggle(toggle);
     }
     for (const button of treeLevelButtons) {
+      button.disabled = Boolean(activeHealth);
       button.classList.toggle(
         "active",
-        Number(button.dataset.treeLevel) === maximumTreeDepth,
+        !activeHealth && Number(button.dataset.treeLevel) === maximumTreeDepth,
       );
     }
   }
@@ -167,9 +218,17 @@
   for (const button of treeLevelButtons) {
     button.addEventListener("click", () => setTreeLevel(Number(button.dataset.treeLevel)));
   }
-  if (treeNodes.size) {
-    setTreeLevel(0);
+  for (const chip of healthChips) {
+    chip.addEventListener("click", () => {
+      activeHealth = activeHealth === chip.dataset.healthFilter ? "" : chip.dataset.healthFilter;
+      applyTreeState();
+    });
   }
+  healthReset?.addEventListener("click", () => {
+    activeHealth = "";
+    applyTreeState();
+  });
+  if (catalogRows.length) setTreeLevel(0);
 
   function readStoredState(token) {
     if (!token || !/^[A-Za-z0-9_-]{12,64}$/.test(token)) {
@@ -211,6 +270,7 @@
       scrollTop: Number(mainScroll?.scrollTop || 0),
       windowScrollY: Number(window.scrollY || 0),
       maximumTreeDepth,
+      activeHealth,
       expandedTreeNodes: Array.from(treeExpanded)
         .filter(([, expanded]) => expanded)
         .map(([treeNode]) => treeNode),
@@ -248,7 +308,9 @@
     ) {
       return false;
     }
-    if (treeNodes.size) {
+    if (catalogRows.length) {
+      activeHealth = healthChips.find((chip) => chip.dataset.healthFilter === state.activeHealth)
+        ?.dataset.healthFilter || "";
       const restoredDepth = Number(state.maximumTreeDepth);
       maximumTreeDepth = Number.isInteger(restoredDepth)
         ? Math.max(0, Math.min(2, restoredDepth))
@@ -286,7 +348,9 @@
         : "";
       const focusTarget = state.triggerKind === "row-detail" && selectedSelector
         ? document.querySelector(`${selectedSelector} .row-detail`)
-        : document.querySelector("[data-inspector-details]");
+        : drawer && selectedSelector
+          ? document.querySelector(selectedSelector)
+          : document.querySelector("[data-inspector-details]");
       focusTarget?.focus({preventScroll: true});
     });
     return true;
@@ -351,14 +415,6 @@
   } else {
     focusDetailHeading();
   }
-
-  const searchInput = document.querySelector('.top-search input[type="search"]');
-  document.addEventListener("keydown", (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-      event.preventDefault();
-      searchInput?.focus();
-    }
-  });
 
   const createKindSelect = document.querySelector("[data-kind-select]");
   const platformField = document.querySelector("[data-platform-field]");

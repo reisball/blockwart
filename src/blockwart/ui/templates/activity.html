@@ -4,12 +4,27 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{{ title }}</title>
+    <script>
+      if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
+    </script>
     <link rel="stylesheet" href="/static/app.css" />
+    <link rel="stylesheet" href="/static/shell.css?v=007" />
+    <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=007" defer></script>
   </head>
-  <body>
+  <body class="bw-has-shell">
+    <div class="bw-shell">
+      {% with nav_active="activity" %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
+        <header class="bw-sub-topbar">
+          <div class="bw-sub-topbar-left">
+            {% include "_shell_topbar_toggle.html" %}
+            <span class="bw-sub-topbar-title">{{ t("activity.title") }}</span>
+          </div>
+        </header>
     <main class="page stack">
       <header class="integrated-detail-heading">
-        <a class="detail-back-button" href="/">← {{ t("nav.catalog") }}</a>
         <div>
           <p class="eyebrow">{{ t("activity.eyebrow") }}</p>
           <h1>{{ t("activity.title") }}</h1>
@@ -17,31 +32,25 @@
         </div>
       </header>
 
-      <section class="panel">
-        <form class="form-grid" method="get" action="/activity">
-          <div class="project-filter-grid">
-            <label>{{ t("activity.type_label") }}
-              <select name="event_type">
-                <option value="">{{ t("activity.all_types") }}</option>
-                {% for option in event_types %}<option value="{{ option }}"{% if selected_event_type == option %} selected{% endif %}>{{ t("activity.type." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-            <label>{{ t("activity.since_label") }}
-              <input type="text" name="since" value="{{ selected_since }}" placeholder="2026-01-01T00:00:00Z" />
-            </label>
-          </div>
+      <section class="panel bw-filter-panel">
+        <form class="bw-filter-bar" method="get" action="/activity">
+          <select name="event_type" aria-label="{{ t('activity.type_label') }}">
+            <option value="">{{ t("activity.all_types") }}</option>
+            {% for option in event_types %}<option value="{{ option }}"{% if selected_event_type == option %} selected{% endif %}>{{ t("activity.type." ~ option) }}</option>{% endfor %}
+          </select>
+          <input type="text" name="since" value="{{ selected_since }}" placeholder="{{ t('activity.since_label') }} (2026-01-01T00:00:00Z)" aria-label="{{ t('activity.since_label') }}" />
           <div class="button-row"><button type="submit">{{ t("activity.filter") }}</button><a class="button button-muted" href="/activity">{{ t("activity.clear") }}</a></div>
         </form>
       </section>
 
-      <section class="panel">
+      <section class="panel bw-table-card">
         {% if items %}
-          <div class="table-wrap"><table class="table attention-table">
-            <thead><tr><th>{{ t("activity.occurred_at") }}</th><th>{{ t("activity.type_label") }}</th><th>{{ t("attention.target_label") }}</th><th>{{ t("audit.field.summary") }}</th><th>{{ t("project.column.author") }}</th></tr></thead>
+          <div class="table-wrap"><table class="table attention-table" data-sortable-table>
+            <thead><tr><th data-sort-col="0" data-sort-type="date">{{ t("activity.occurred_at") }}</th><th data-sort-col="1" data-sort-type="text">{{ t("activity.type_label") }}</th><th data-sort-col="2" data-sort-type="text">{{ t("attention.target_label") }}</th><th data-sort-col="3" data-sort-type="text">{{ t("audit.field.summary") }}</th><th data-sort-col="4" data-sort-type="text">{{ t("project.column.author") }}</th></tr></thead>
             <tbody>
               {% for item in items %}
                 <tr class="attention-row">
-                  <td><time>{{ item.occurred_at }}</time></td>
+                  <td data-sort-value="{{ item.occurred_at }}"><time>{{ item.occurred_at }}</time></td>
                   <td><span class="badge">{{ t("activity.type." ~ item.event_type) }}</span></td>
                   <td><a href="{{ item.detail_path }}"><strong>{{ item.object.label or item.object.object_id }}</strong></a><br /><code>{{ item.object.ref }}</code></td>
                   <td>{{ item.summary }}</td>
@@ -57,5 +66,7 @@
         <p class="meta">{{ t("attention.generated_at") }} <time>{{ generated_at }}</time></p>
       </section>
     </main>
+      </div>
+    </div>
   </body>
 </html>

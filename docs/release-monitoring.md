@@ -116,7 +116,8 @@ Readable service detail, REST/MCP context, `/release-updates`,
 reason share one projection. Authorization is applied before evidence,
 filtering, counts, ordering, and cursor construction. Discover-only stubs and
 concealed objects carry no release configuration, status, count, timing, or
-existence hint.
+existence hint. The summary cards on `/release-updates` count all readable
+monitors matching the selected status, including results on other pages.
 
 Stable acquisition codes distinguish DNS, connect, TLS, timeout, policy,
 redirect, not-found, rate-limit, client/server, size, JSON and release-contract

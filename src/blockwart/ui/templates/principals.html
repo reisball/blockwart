@@ -6,89 +6,118 @@
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" href="data:," />
     <title>{{ title }}</title>
-    <script>if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";</script>
+    <script>
+      if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") document.documentElement.dataset.sidebarPinned = "false";
+    </script>
     <link rel="stylesheet" href="/static/app.css?v=063" />
+    <link rel="stylesheet" href="/static/shell.css?v=007" />
     <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=007" defer></script>
   </head>
-  <body>
-    <header class="topbar">
-      <div class="topbar-inner">
-        <a class="breadcrumb" href="/settings">{{ t("settings.back") }}</a>
-        <div class="title-row">
-          <div>
-            <h1>{{ t("admin.principals.title") }}</h1>
-            <div class="subtle">{{ t("admin.principals.subtitle") }}</div>
+  <body class="bw-has-shell">
+    {% set is_platform_admin = true %}
+    <div class="bw-shell">
+      {% with nav_active="principals" %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
+        <header class="bw-sub-topbar">
+          <div class="bw-sub-topbar-left">
+            {% include "_shell_topbar_toggle.html" %}
+            <a class="breadcrumb" href="/settings">{{ t("settings.back") }}</a>
+            <span class="muted">/</span>
+            <span class="bw-sub-topbar-title">{{ t("admin.principals.title") }}</span>
           </div>
-        </div>
+        </header>
+
+        <main class="page stack">
+          <header class="integrated-detail-heading">
+            <div>
+              <p class="eyebrow">{{ t("nav.group.access") }}</p>
+              <h1>{{ t("admin.principals.title") }}</h1>
+              <span>{{ t("admin.principals.subtitle") }}</span>
+            </div>
+            <a class="button" href="#create-principal-panel">+ {{ t("admin.principals.create") }}</a>
+          </header>
+
+          {% set human_count = items | selectattr("principal_type.value", "equalto", "human") | list | length %}
+          {% set service_count = items | selectattr("principal_type.value", "equalto", "service_account") | list | length %}
+          {% set active_count = items | selectattr("active", "equalto", true) | list | length %}
+          <div class="bw-kpi-grid">
+            <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("admin.kpi.total") }}</span><strong class="bw-kpi-value">{{ items|length }}</strong></div>
+            <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("admin.kpi.humans") }}</span><strong class="bw-kpi-value">{{ human_count }}</strong></div>
+            <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("admin.kpi.service_accounts") }}</span><strong class="bw-kpi-value is-primary">{{ service_count }}</strong></div>
+            <div class="bw-kpi-card"><span class="bw-kpi-label">{{ t("admin.kpi.active") }}</span><strong class="bw-kpi-value is-success">{{ active_count }}</strong></div>
+          </div>
+
+          {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+
+          <section class="panel bw-filter-panel">
+            <form class="bw-filter-bar" method="get" action="/admin/principals">
+              <input name="q" type="search" value="{{ q }}" maxlength="100" placeholder="{{ t('admin.principals.search') }}" aria-label="{{ t('admin.principals.search') }}" />
+              <select name="principal_type" aria-label="{{ t('admin.principals.type') }}">
+                <option value="">{{ t("admin.principals.type") }}: {{ t("admin.filter.all") }}</option>
+                {% for item in principal_types %}<option value="{{ item.value }}" {% if principal_type_filter == item.value %}selected{% endif %}>{{ t("admin.type." ~ item.value) }}</option>{% endfor %}
+              </select>
+              <select name="active" aria-label="{{ t('admin.principals.status') }}">
+                <option value="">{{ t("admin.principals.status") }}: {{ t("admin.filter.all") }}</option>
+                <option value="active" {% if active_filter == "active" %}selected{% endif %}>{{ t("admin.status.active") }}</option>
+                <option value="inactive" {% if active_filter == "inactive" %}selected{% endif %}>{{ t("admin.status.inactive") }}</option>
+              </select>
+              <div class="button-row"><button type="submit">{{ t("search.submit") }}</button></div>
+            </form>
+          </section>
+
+          <section class="panel bw-table-card">
+            <div class="table-wrap">
+              <table class="table" data-sortable-table>
+                <thead><tr><th data-sort-col="0" data-sort-type="text">{{ t("admin.principals.login") }}</th><th data-sort-col="1" data-sort-type="text">{{ t("admin.principals.name") }}</th><th data-sort-col="2" data-sort-type="text">{{ t("admin.principals.type") }}</th><th data-sort-col="3" data-sort-type="text">{{ t("admin.principals.status") }}</th><th data-sort-col="4" data-sort-type="text">{{ t("admin.principals.role") }}</th><th data-sort-col="5" data-sort-type="text">{{ t("admin.principals.catalog_role") }}</th><th data-sort-col="6" data-sort-type="date">{{ t("admin.principals.last_used") }}</th></tr></thead>
+                <tbody>
+                  {% for item in items %}
+                    <tr>
+                      <td data-sort-value="{{ item.login }}"><a href="/admin/principals/{{ item.id }}"><code>{{ item.login }}</code></a></td>
+                      <td data-sort-value="{{ item.display_name }}"><a href="/admin/principals/{{ item.id }}"><strong>{{ item.display_name }}</strong></a></td>
+                      <td data-sort-value="{{ item.principal_type.value }}"><span class="badge {% if item.principal_type.value == 'service_account' %}bw-pill-primary{% endif %}">{{ t("admin.type." ~ item.principal_type.value) }}</span></td>
+                      <td data-sort-value="{{ 'active' if item.active else 'inactive' }}"><span class="badge {% if item.active %}bw-pill-active{% else %}bw-pill-danger{% endif %}">{{ t("admin.status.active" if item.active else "admin.status.inactive") }}</span></td>
+                      <td>{{ t("admin.role.admin") if item.platform_role else t("asset.no_value") }}</td>
+                      <td>{{ t("admin.catalog_role." ~ item.catalog_role.value) if item.catalog_role else t("asset.no_value") }}</td>
+                      <td data-sort-value="{{ item.last_used_at or '' }}">{% if item.last_used_at %}<time>{{ item.last_used_at }}</time>{% else %}<span class="muted">{{ t("asset.no_value") }}</span>{% endif %}</td>
+                    </tr>
+                  {% else %}
+                    <tr><td colspan="7" class="muted">{{ t("admin.principals.empty") }}</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% if next_url %}<div class="button-row"><nav aria-label="{{ t('admin.pagination.label') }}"><a class="button button-small button-muted" href="{{ next_url }}" rel="next">{{ t("admin.pagination.next") }}</a></nav></div>{% endif %}
+          </section>
+
+          <section class="panel" id="create-principal-panel">
+            <div class="panel-head">
+              <h2 class="section-title">{{ t("admin.principals.create_title") }}</h2>
+              <span class="bw-stepup-badge">{{ t("admin.step_up_badge") }}</span>
+            </div>
+            <p class="meta">{{ t("admin.principals.create_hint") }}</p>
+            <form class="form-grid" method="post" action="/admin/principals" autocomplete="off">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <div class="bw-form-two-col">
+                <label>{{ t("admin.principals.type") }}
+                  <select name="principal_type" required>
+                    {% for item in principal_types %}<option value="{{ item.value }}">{{ t("admin.type." ~ item.value) }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>{{ t("admin.principals.role") }}
+                  <select name="platform_role"><option value="">{{ t("admin.role.none") }}</option><option value="admin">{{ t("admin.role.admin") }}</option></select>
+                </label>
+                <label>{{ t("admin.principals.login") }}<input name="login" minlength="3" maxlength="128" required /></label>
+                <label>{{ t("admin.principals.name") }}<input name="display_name" maxlength="255" required /></label>
+                <label>{{ t("admin.principals.initial_password") }}<input name="initial_password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" /></label>
+                <label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
+              </div>
+              <div class="button-row"><button type="submit">{{ t("admin.principals.create") }}</button></div>
+            </form>
+          </section>
+        </main>
       </div>
-    </header>
-
-    <main class="page">
-      {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
-      <section class="panel">
-        <h2 class="section-title">{{ t("admin.principals.search_title") }}</h2>
-        <form class="form-grid" method="get" action="/admin/principals">
-          <label>{{ t("admin.principals.search") }}
-            <input name="q" type="search" value="{{ q }}" maxlength="100" />
-          </label>
-          <label>{{ t("admin.principals.type") }}
-            <select name="principal_type">
-              <option value="">{{ t("admin.filter.all") }}</option>
-              {% for item in principal_types %}<option value="{{ item.value }}" {% if principal_type_filter == item.value %}selected{% endif %}>{{ t("admin.type." ~ item.value) }}</option>{% endfor %}
-            </select>
-          </label>
-          <label>{{ t("admin.principals.status") }}
-            <select name="active">
-              <option value="">{{ t("admin.filter.all") }}</option>
-              <option value="active" {% if active_filter == "active" %}selected{% endif %}>{{ t("admin.status.active") }}</option>
-              <option value="inactive" {% if active_filter == "inactive" %}selected{% endif %}>{{ t("admin.status.inactive") }}</option>
-            </select>
-          </label>
-          <div class="button-row"><button type="submit">{{ t("search.submit") }}</button></div>
-        </form>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>{{ t("admin.principals.login") }}</th><th>{{ t("admin.principals.name") }}</th><th>{{ t("admin.principals.type") }}</th><th>{{ t("admin.principals.status") }}</th><th>{{ t("admin.principals.role") }}</th><th>{{ t("admin.principals.catalog_role") }}</th><th>{{ t("admin.principals.last_used") }}</th></tr></thead>
-            <tbody>
-              {% for item in items %}
-                <tr>
-                  <td><a href="/admin/principals/{{ item.id }}"><code>{{ item.login }}</code></a></td>
-                  <td>{{ item.display_name }}</td>
-                  <td>{{ t("admin.type." ~ item.principal_type.value) }}</td>
-                  <td>{{ t("admin.status.active" if item.active else "admin.status.inactive") }}</td>
-                  <td>{{ t("admin.role.admin") if item.platform_role else t("admin.role.none") }}</td>
-                  <td>{{ t("admin.catalog_role." ~ item.catalog_role.value) if item.catalog_role else t("admin.role.none") }}</td>
-                  <td>{{ item.last_used_at or t("asset.no_value") }}</td>
-                </tr>
-              {% else %}
-                <tr><td colspan="7" class="muted">{{ t("admin.principals.empty") }}</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% if next_url %}<nav aria-label="{{ t('admin.pagination.label') }}"><a href="{{ next_url }}" rel="next">{{ t("admin.pagination.next") }}</a></nav>{% endif %}
-      </section>
-
-      <section class="panel">
-        <h2 class="section-title">{{ t("admin.principals.create_title") }}</h2>
-        <p class="meta">{{ t("admin.principals.create_hint") }}</p>
-        <form class="form-grid" method="post" action="/admin/principals" autocomplete="off">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-          <label>{{ t("admin.principals.type") }}
-            <select name="principal_type" required>
-              {% for item in principal_types %}<option value="{{ item.value }}">{{ t("admin.type." ~ item.value) }}</option>{% endfor %}
-            </select>
-          </label>
-          <label>{{ t("admin.principals.login") }}<input name="login" minlength="3" maxlength="128" required /></label>
-          <label>{{ t("admin.principals.name") }}<input name="display_name" maxlength="255" required /></label>
-          <label>{{ t("admin.principals.initial_password") }}<input name="initial_password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" /></label>
-          <label>{{ t("admin.principals.role") }}
-            <select name="platform_role"><option value="">{{ t("admin.role.none") }}</option><option value="admin">{{ t("admin.role.admin") }}</option></select>
-          </label>
-          <label>{{ t("admin.reauthenticate") }}<input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
-          <div class="button-row"><button type="submit">{{ t("admin.principals.create") }}</button></div>
-        </form>
-      </section>
-    </main>
+    </div>
   </body>
 </html>

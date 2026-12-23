@@ -1387,6 +1387,7 @@ def test_overview_filters_after_authorization_without_hidden_counts(
         )
         assert [item.object_id for item in page.items] == ["visible"]
         assert page.total == 1
+        assert sum(page.status_counts.values()) == 1
         assert "stub" not in (page.next_cursor or "")
         assert "concealed" not in (page.next_cursor or "")
 
@@ -1587,3 +1588,51 @@ def test_ui_and_rest_publish_the_same_release_projection_in_english_and_german(
         german = client.get("/objects/ui-release?lang=de")
         assert "GitHub-Release-Monitoring" in german.text
         assert "Update verfügbar" in german.text
+
+
+def test_release_summary_counts_filtered_results_across_pages(
+    alembic_session_factory, install_unrestricted_read_access, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        release_service,
+        "fetch_latest_github_release",
+        lambda _request: ReleaseObservation(
+            provider="github_releases",
+            outcome="error",
+            checked_at=datetime.now(UTC),
+            error_code="http_server_error",
+            http_status=503,
+        ),
+    )
+    with alembic_session_factory() as session:
+        for index in range(101):
+            upsert_object(session, _service(f"monitor-{index:03d}"))
+        session.commit()
+        result = check_service_release(
+            session,
+            object_id="monitor-100",
+            settings=ReleaseMonitoringSettings(enabled=True),
+            manual=False,
+        )
+        assert result.outcome == "error"
+
+    app = create_app(Settings(release_monitoring_poller_enabled=False))
+    install_unrestricted_read_access(app)
+
+    def override_get_session():
+        with alembic_session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_get_session
+    with TestClient(app) as client:
+        first = client.get("/release-updates")
+        assert first.status_code == 200
+        assert 'href="/objects/monitor-100"' not in first.text
+        assert 'class="bw-kpi-value is-danger">1</strong>' in first.text
+        assert 'class="bw-kpi-value">101</strong>' in first.text
+        second = client.get(first.context["next_url"])
+        assert 'href="/objects/monitor-100"' in second.text
+        assert 'class="bw-kpi-value">101</strong>' in second.text
+        errors = client.get("/release-updates?status=error")
+        assert 'class="bw-kpi-value">1</strong>' in errors.text
+        assert 'class="bw-kpi-value is-danger">1</strong>' in errors.text

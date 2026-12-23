@@ -76,18 +76,20 @@
   data-return-state="{{ return_state }}"
   data-return-view="{{ view }}"
 >
-  <header class="integrated-detail-heading">
-    <a
-      class="detail-back-button"
-      href="{{ detail_return_href }}"
-      data-detail-back
-    >← {{ detail_back_label }}</a>
-    <div>
-      <p class="eyebrow">{{ t("detail.asset_details") }}</p>
-      <h1 id="asset-detail-title" tabindex="-1" data-detail-heading>{{ object.label }}</h1>
-      <span>{{ object.kind }}:{{ object.id }}</span>
-    </div>
-  </header>
+  <div class="bw-hero-card">
+    <header class="integrated-detail-heading">
+      <a
+        class="detail-back-button"
+        href="{{ detail_return_href }}"
+        data-detail-back
+      >← {{ detail_back_label }}</a>
+      <div>
+        <p class="eyebrow">{{ t("detail.asset_details") }}</p>
+        <h1 id="asset-detail-title" tabindex="-1" data-detail-heading>{{ object.label }}</h1>
+        <span>{{ object.kind }}:{{ object.id }}</span>
+      </div>
+    </header>
+  </div>
   {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
   {% if object.visibility == "stub" %}
     <div class="page detail-grid integrated-detail-grid">
@@ -125,8 +127,9 @@
     </div>
   {% else %}
   <div class="page detail-grid integrated-detail-grid">
-      <section class="stack">
-        <section class="panel">
+      <section class="stack bw-content-shell" data-bw-detail-stack>
+        <div data-bw-tabs-anchor></div>
+        <section class="panel" data-bw-tab-section="overview">
           <div class="panel-head">
             <h2 class="section-title">{{ t("detail.overview") }}</h2>
             {% if can_write %}
@@ -257,7 +260,7 @@
         {% if is_credential_reference %}
           {% if object.data.get("provider") == "safe" %}
           <script src="/static/credential-safe.js" defer></script>
-          <section class="panel">
+          <section class="panel bw-one-time-panel" data-bw-tab-section="overview">
             <h2>{{ t("safe.title") }}</h2>
             <p>{{ t("safe.help") }}</p>
             <form method="post" action="/objects/{{ object.id }}/safe" autocomplete="off">
@@ -286,7 +289,7 @@
           </section>
           {% endif %}
           {% if object.data.get("provider") != "safe" %}
-          <section class="panel" aria-labelledby="reference-content-title">
+          <section class="panel" aria-labelledby="reference-content-title" data-bw-tab-section="overview">
             <div class="panel-head">
               <h2 class="section-title" id="reference-content-title">{{ t("reference_content.title") }}</h2>
               {% if can_write_reference_content %}
@@ -827,7 +830,7 @@
         {% endif %}
 
         {% if supports_installed_software %}
-          <section class="panel" aria-labelledby="installed-software-title">
+          <section class="panel" aria-labelledby="installed-software-title" data-bw-tab-section="architecture">
             <div class="panel-head">
               <h2 class="section-title" id="installed-software-title">{{ t("software.title") }}</h2>
               {% if can_write %}
@@ -964,7 +967,7 @@
         {% endif %}
 
         {% if supports_monitoring %}
-          <section class="panel monitoring-panel" aria-labelledby="monitoring-title">
+          <section class="panel monitoring-panel" aria-labelledby="monitoring-title" data-bw-tab-section="monitoring">
             <div class="panel-head">
               <div>
                 <h2 class="section-title" id="monitoring-title">{{ t("monitoring.title") }}</h2>
@@ -1040,7 +1043,7 @@
         {% endif %}
 
         {% if supports_release_monitoring %}
-          <section class="panel" aria-labelledby="release-monitoring-title">
+          <section class="panel" aria-labelledby="release-monitoring-title" data-bw-tab-section="monitoring">
             <div class="panel-head">
               <div>
                 <h2 class="section-title" id="release-monitoring-title">{{ t("release_monitoring.title") }}</h2>
@@ -1098,7 +1101,7 @@
         {% endif %}
 
         {% if supports_service_components %}
-          <section class="panel service-components-panel" aria-labelledby="service-components-title">
+          <section class="panel service-components-panel" aria-labelledby="service-components-title" data-bw-tab-section="architecture">
             <div class="panel-head">
               <div>
                 <h2 class="section-title" id="service-components-title">{{ t("components.title") }}</h2>
@@ -1253,7 +1256,7 @@
         {% endif %}
 
         {% if show_device_chain %}
-          <section class="panel device-chain-panel" aria-labelledby="device-chain-detail-title">
+          <section class="panel device-chain-panel" aria-labelledby="device-chain-detail-title" data-bw-tab-section="architecture">
             <div class="panel-head">
               <div>
                 <h2 class="section-title" id="device-chain-detail-title">{{ t("device.chain_title") }}</h2>
@@ -1485,7 +1488,7 @@
         </section>
 
         {% if network_topology %}
-          <section class="panel network-detail-panel">
+          <section class="panel network-detail-panel" data-bw-tab-section="architecture">
             <div class="panel-head">
               <h2 class="section-title">{{ t("network_topology.detail_title") }}</h2>
               <span class="badge network-status-{{ network_topology.status }}">{{ t("network_topology.status_" ~ network_topology.status) }}</span>
@@ -1621,7 +1624,7 @@
           </section>
 
         {% if can_manage_access %}
-          <section class="panel" aria-labelledby="object-permissions-title">
+          <section class="panel" aria-labelledby="object-permissions-title" data-bw-tab-section="permissions">
             <div class="panel-head">
               <div>
                 <h2 class="section-title" id="object-permissions-title">{{ t("grant.panel") }}</h2>
@@ -1885,7 +1888,7 @@
           </section>
         {% endif %}
 
-        <section class="panel">
+        <section class="panel" data-bw-tab-section="architecture">
           <div class="panel-head">
             <h2 class="section-title">{{ t("panel.relationships") }}</h2>
             {% if can_write %}
@@ -2028,7 +2031,7 @@
           {% endif %}
         </section>
 
-        <section class="panel">
+        <section class="panel" data-bw-tab-section="activity">
           <div class="panel-head">
             <h2 class="section-title">{{ t("comment.title") }}</h2>
             <a class="button button-small button-muted" href="{{ comments_all_url }}">{{ t("comment.all") }}</a>
@@ -2063,7 +2066,7 @@
           {% endif %}
         </section>
 
-        <section class="panel">
+        <section class="panel" data-bw-tab-section="activity">
           <h2 class="section-title">{{ t("audit.title") }}</h2>
           {% if audit_events %}
             <ul class="audit-log">

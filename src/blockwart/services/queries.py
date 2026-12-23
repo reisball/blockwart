@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, NotRequired, TypedDict
@@ -197,6 +197,11 @@ class ExplorerAssetDetailReadModel(TypedDict):
     runbook_risk: NotRequired[str]
     service_components: NotRequired[dict[str, list[dict[str, Any]]]]
     monitoring: NotRequired[dict[str, Any]]
+    release_monitoring: NotRequired[dict[str, Any]]
+    monitoring_provider: NotRequired[str]
+    health_checked_at: NotRequired[str]
+    health_last_success_at: NotRequired[str]
+    relationship_count: NotRequired[int]
 
 
 class ExplorerAssetStubReadModel(TypedDict):
@@ -363,6 +368,31 @@ def get_catalog_object(
     return _project_catalog_object(catalog_object, access)
 
 
+def sidebar_counts(items: Iterable[tuple[str, ObjectVisibility]]) -> dict[str, int]:
+    """Count discoverable catalog entries and only projects readable in the workspace."""
+    by_kind: Counter[str] = Counter()
+    readable_projects = 0
+    for kind, visibility in items:
+        if visibility == ObjectVisibility.NONE:
+            continue
+        by_kind[kind] += 1
+        if kind == "project" and visibility == ObjectVisibility.DETAIL:
+            readable_projects += 1
+    return {
+        "catalog": sum(by_kind[kind] for kind in UI_VISIBLE_KINDS),
+        "runbooks": by_kind["runbook"],
+        "decisions": by_kind["decision"],
+        "projects": readable_projects,
+        "credentials": by_kind["credential_reference"],
+    }
+
+
+def query_sidebar_counts(session: Session, access: ReadAccess) -> dict[str, int]:
+    """Avoid projecting the catalog graph, service data or observations for navigation."""
+    rows = session.execute(select(CatalogObject.id, CatalogObject.kind))
+    return sidebar_counts((kind, access.policy.visibility_for(key)) for key, kind in rows)
+
+
 def query_catalog_browse(
     session: Session,
     access: ReadAccess,
@@ -391,13 +421,15 @@ def query_catalog_browse(
         for catalog_object in all_objects
     }
     monitoring_index = build_monitoring_index(session, all_objects)
+    release_monitoring_index = build_release_monitoring_index(session, all_objects)
     object_counts = Counter(catalog_object.kind for catalog_object in public_objects)
-    # The rail counts and the state column must agree, so both read the same
+    # Count the current result set, not unrelated objects outside the filter.
+    # The health chips and the state column must agree, so both read the same
     # effective health: monitoring for enabled services, the manual value
     # otherwise, and manual maintenance ahead of either.
     health_counts = Counter(
         _effective_health_value(catalog_object, monitoring_index)
-        for catalog_object in public_objects
+        for catalog_object in objects
         if catalog_object.visibility == ObjectVisibility.DETAIL
         and is_asset_kind(catalog_object.kind)
     )
@@ -426,6 +458,7 @@ def query_catalog_browse(
             public_objects,
             relationships,
             monitoring_index=monitoring_index,
+            release_monitoring_index=release_monitoring_index,
             included_refs=included_refs,
             include_network_topology=include_network_topology,
             include_inherited_services=include_inherited_services,
@@ -489,8 +522,12 @@ def build_release_monitoring_index(
     readable = [
         item
         for item in objects
-        if item.visibility == ObjectVisibility.DETAIL and item.kind == "service"
+        if item.visibility == ObjectVisibility.DETAIL
+        and item.kind == "service"
+        and "release_monitoring" in (data_by_id or {}).get(item.id, item.data)
     ]
+    if not readable:
+        return {}
     ids = [item.id for item in readable]
     rows = {
         row.id: row
@@ -1082,6 +1119,7 @@ def build_explorer_read_model(
     relationships: list[RelationshipReadModel],
     *,
     monitoring_index: Mapping[str, dict[str, Any]] | None = None,
+    release_monitoring_index: Mapping[str, dict[str, Any]] | None = None,
     included_refs: set[str] | None = None,
     include_network_topology: bool = False,
     include_inherited_services: bool = False,
@@ -1091,9 +1129,22 @@ def build_explorer_read_model(
     object_map = {
         f"{catalog_object.kind}:{catalog_object.id}": catalog_object for catalog_object in objects
     }
+    relationship_counts: Counter[str] = Counter()
+    for rel in relationships:
+        from_ref = rel.get("from_ref")
+        to_ref = rel.get("to_ref")
+        if isinstance(from_ref, str) and from_ref in object_map:
+            relationship_counts[from_ref] += 1
+        if isinstance(to_ref, str) and to_ref in object_map and to_ref != from_ref:
+            relationship_counts[to_ref] += 1
     graph = PlacementGraph(object_map.values(), relationships)
     assets = {
-        ref: _explorer_asset(catalog_object, monitoring_index or {})
+        ref: _explorer_asset(
+            catalog_object,
+            monitoring_index or {},
+            release_monitoring_index=release_monitoring_index or {},
+            relationship_count=relationship_counts.get(ref, 0),
+        )
         for ref, catalog_object in object_map.items()
     }
 
@@ -1533,6 +1584,14 @@ def _matching_object_ids(
     return matches
 
 
+def list_authorized_relationships(
+    session: Session,
+    access: ReadAccess,
+) -> list[RelationshipReadModel]:
+    """Return all relationships the principal is authorized to observe."""
+    return _list_relationships(session, access)
+
+
 def _list_relationships(
     session: Session,
     access: ReadAccess,
@@ -1863,6 +1922,9 @@ def _explorer_platform(data: Mapping[str, Any]) -> str:
 def _explorer_asset(
     catalog_object: CatalogObjectReadOut,
     monitoring_index: Mapping[str, dict[str, Any]],
+    *,
+    release_monitoring_index: Mapping[str, dict[str, Any]] | None = None,
+    relationship_count: int = 0,
 ) -> ExplorerAssetReadModel:
     if catalog_object.visibility == ObjectVisibility.STUB:
         return {
@@ -1908,6 +1970,7 @@ def _explorer_asset(
         "updated_at": catalog_object.last_changed or catalog_object.updated_at or "",
         "visibility": ObjectVisibility.DETAIL,
         "capabilities": catalog_object.capabilities,
+        "relationship_count": relationship_count,
     }
     category_source = (
         network if catalog_object.kind == "network" else catalog_object.data.get("device")
@@ -1925,7 +1988,21 @@ def _explorer_asset(
         monitoring = monitoring_index.get(catalog_object.id)
         if monitoring is not None:
             asset["monitoring"] = monitoring
-            asset["health"] = str(monitoring["effective_health"] or "unknown")
+            effective = str(monitoring["effective_health"] or "unknown")
+            asset["health"] = effective
+            if monitoring.get("enabled") and monitoring.get("provider"):
+                asset["monitoring_provider"] = str(monitoring["provider"])
+            last_checked = monitoring.get("last_checked_at")
+            if isinstance(last_checked, str) and last_checked:
+                asset["health_checked_at"] = last_checked
+            if effective in ("degraded", "down"):
+                # A gap between observations does not establish when the outage started.
+                last_success = monitoring.get("last_success_at")
+                if isinstance(last_success, str) and last_success:
+                    asset["health_last_success_at"] = last_success
+        release_mon = (release_monitoring_index or {}).get(catalog_object.id)
+        if release_mon is not None:
+            asset["release_monitoring"] = release_mon
     if catalog_object.kind == "project":
         for source_key, asset_key in (
             ("category", "project_category"),

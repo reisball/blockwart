@@ -9,32 +9,37 @@
       if (localStorage.getItem("blockwart-theme") === "light") {
         document.documentElement.dataset.theme = "light";
       }
+      if (localStorage.getItem("blockwart-sidebar-pinned") === "false") {
+        document.documentElement.dataset.sidebarPinned = "false";
+      }
     </script>
     <link rel="stylesheet" href="/static/app.css?v=062" />
+    <link rel="stylesheet" href="/static/shell.css?v=007" />
     <script src="/static/theme.js?v=054" defer></script>
+    <script src="/static/shell.js?v=007" defer></script>
   </head>
-  <body>
-    <header class="topbar">
-      <div class="topbar-inner">
+  <body class="bw-has-shell">
+    <div class="bw-shell">
+      {% with nav_active="settings" %}{% include "_app_shell.html" %}{% endwith %}
+      <div class="bw-main-col">
+    <header class="bw-sub-topbar">
+      <div class="bw-sub-topbar-left">
+        {% include "_shell_topbar_toggle.html" %}
         <a class="breadcrumb" href="/settings">{{ t("settings.back") }}</a>
-        <div class="title-row">
-          <div>
-            <h1>{{ t("schema.title") }}</h1>
-            <div class="subtle">{{ t("schema.subtitle") }}</div>
-          </div>
-        </div>
-        <form class="toolbar" method="get" action="/settings/schema">
-          <label>
-            {{ t("schema.kind") }}
-            <select name="kind" aria-label="{{ t('schema.kind') }}" onchange="this.form.submit()">
-              {% for object_kind in object_kinds %}
-                <option value="{{ object_kind }}" {% if object_kind == selected_kind %}selected{% endif %}>{{ t("kind." ~ object_kind) }}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <button type="submit">{{ t("schema.show") }}</button>
-        </form>
+        <span class="muted">/</span>
+        <span class="bw-sub-topbar-title">{{ t("schema.title") }}</span>
       </div>
+      <form class="toolbar" method="get" action="/settings/schema">
+        <label>
+          {{ t("schema.kind") }}
+          <select name="kind" aria-label="{{ t('schema.kind') }}" onchange="this.form.submit()">
+            {% for object_kind in object_kinds %}
+              <option value="{{ object_kind }}" {% if object_kind == selected_kind %}selected{% endif %}>{{ t("kind." ~ object_kind) }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit">{{ t("schema.show") }}</button>
+      </form>
     </header>
 
     <main class="page detail-grid">
@@ -180,5 +185,7 @@
         </section>
       </aside>
     </main>
+      </div>
+    </div>
   </body>
 </html>

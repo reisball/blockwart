@@ -112,6 +112,7 @@ def test_application_queries_build_catalog_relationship_audit_and_topology_model
         "runbook": 1,
     }
     assert browse.health_counts == {"unknown": 3}
+    assert filtered.health_counts == {"unknown": 1}
     assert browse.total_objects == 4
     assert [catalog_object.id for catalog_object in filtered.objects] == [
         "query-service"
@@ -236,3 +237,24 @@ def test_application_query_module_has_no_fastapi_or_template_dependency() -> Non
 
     assert "fastapi" not in source
     assert "TemplateResponse" not in source
+
+
+def test_last_success_is_not_an_outage_start(
+    alembic_session_factory, unrestricted_read_access
+) -> None:
+    with alembic_session_factory() as session:
+        _seed_query_graph(session)
+        service = get_catalog_object(session, "query-service", unrestricted_read_access(session))
+        assert service is not None
+        check = {
+            "effective_health": "down",
+            "last_checked_at": "2026-12-14T12:00:00Z",
+            "last_success_at": "2026-12-13T12:00:00Z",
+        }
+        asset = query_module._explorer_asset(service, {service.id: check})
+        assert asset["health_checked_at"] == check["last_checked_at"]
+        assert "health_since" not in asset
+        assert asset["health_last_success_at"] == check["last_success_at"]
+        del check["last_success_at"]
+        first_check = query_module._explorer_asset(service, {service.id: check})
+        assert "health_last_success_at" not in first_check

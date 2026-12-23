@@ -188,6 +188,8 @@ def test_standalone_project_workspace_and_seven_kind_flow(
     overview = root_client.get("/projects")
     workspace = root_client.get("/projects/standalone-work")
     assert overview.status_code == 200 and "Standalone Work" in overview.text
+    assert overview.context["sidebar_counts"]["projects"] == 1
+    assert overview.context["sidebar_counts"] == root_client.get("/").context["sidebar_counts"]
     assert workspace.status_code == 200
     assert "Intent → Implementation → Result" in workspace.text
     assert "Professional chronology" in workspace.text
@@ -376,6 +378,8 @@ def test_project_overview_authorization_filter_and_activity_do_not_leak(
     assert stub.status_code == 200
     assert "CONCEALED-PROJECT" not in stub.text
     assert "CONCEALED-PROJECT" not in filtered_ui.text
+    assert filtered_ui.context["sidebar_counts"]["projects"] == 0
+    assert root_client.get("/").context["sidebar_counts"]["projects"] == 0
 
 
 def test_chronology_idempotency_secret_rejection_and_audit_minimization(
