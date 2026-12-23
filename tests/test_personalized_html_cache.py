@@ -1,7 +1,7 @@
 """Targeted personalized HTML cache policy, with real authenticated sessions."""
 
 import pytest
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
+from catalog_root_support import root_client, root_state  # noqa: F401
 from test_project_workspace import _create_project
 
 from blockwart.main import _is_principal_scoped_path

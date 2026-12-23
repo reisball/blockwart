@@ -7,8 +7,8 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from catalog_root_support import root_client, root_state  # noqa: F401
 from sqlalchemy import select
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 from test_project_records import _browser, _save
 from test_project_workspace import _auth, _create_project
 

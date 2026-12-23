@@ -7,14 +7,13 @@ reserved documentation domains, and documentation address ranges only.
 from __future__ import annotations
 
 import json
-from collections.abc import Generator
 
 import pytest
+from api_client_support import client as client
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
 from blockwart.domain.auth import Permission, PrincipalContext, PrincipalType
 from blockwart.domain.provenance import CatalogProvenanceOut
@@ -29,7 +28,6 @@ from blockwart.domain.search import (
     search_snippet,
 )
 from blockwart.domain.validation_errors import SEARCH_LIMIT_DETAIL_FIELDS
-from blockwart.main import create_app
 from blockwart.mcp.server import ToolInputError, call_tool
 from blockwart.models import CatalogObject
 from blockwart.schemas.agent import AgentCatalogObjectSummary
@@ -214,23 +212,6 @@ def session_factory(alembic_session_factory):
             for catalog_object in catalog_objects():
                 session.add(catalog_object)
     return alembic_session_factory
-
-
-@pytest.fixture
-def client(
-    session_factory,
-    install_unrestricted_read_access,
-) -> Generator[TestClient, None, None]:
-    app = create_app()
-    install_unrestricted_read_access(app)
-
-    def override_get_session() -> Generator[Session, None, None]:
-        with session_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_session] = override_get_session
-    with TestClient(app) as test_client:
-        yield test_client
 
 
 def _reader(permissions: dict[str, frozenset[Permission]]) -> ReadAccess:

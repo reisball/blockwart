@@ -29,7 +29,9 @@ from blockwart.services.project_management import apply_action  # noqa: E402
 from blockwart.services.project_workspace import save_record  # noqa: E402
 
 
-def test_pg_unrelated_comment_waits_for_project_sync_network_phase(migrated_pg_engine, monkeypatch):
+def test_pg_unrelated_comment_finishes_during_project_sync_network_phase(
+    migrated_pg_engine, monkeypatch,
+):
     factory = sessionmaker(bind=migrated_pg_engine, autoflush=False)
     with factory() as s, transaction(s):
         actor_id, owner_id = seed(s)

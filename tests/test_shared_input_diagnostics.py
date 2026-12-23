@@ -8,10 +8,10 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from catalog_root_support import root_state  # noqa: F401
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
-from test_catalog_root_creation import root_state  # noqa: F401
 from test_field_validation_errors import owner_headers, write_client  # noqa: F401
 
 from blockwart.api.errors import install_api_error_contract, install_request_context

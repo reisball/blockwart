@@ -7,8 +7,8 @@ import json
 from datetime import datetime
 
 import pytest
+from catalog_root_support import root_client, root_state  # noqa: F401
 from sqlalchemy import event, select
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 from test_project_records import _browser, _save
 from test_project_workspace import _auth, _create_project
 

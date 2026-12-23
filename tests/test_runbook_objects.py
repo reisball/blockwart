@@ -7,12 +7,12 @@ from html import unescape
 from pathlib import Path
 
 import pytest
+from catalog_root_support import root_client, root_state  # noqa: F401
 from fastapi import Request
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 
 from blockwart.api.deps import get_session
 from blockwart.db.session import transaction

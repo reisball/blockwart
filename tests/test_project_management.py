@@ -5,8 +5,8 @@ import json
 from uuid import uuid4
 
 import pytest
+from catalog_root_support import _asset, root_client, root_state  # noqa: F401
 from sqlalchemy import text
-from test_catalog_root_creation import _asset, root_client, root_state  # noqa: F401
 from test_project_records import (  # noqa: F401  # noqa: F401
     _auth,
     _create_project,

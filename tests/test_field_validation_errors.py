@@ -19,9 +19,9 @@ from io import BytesIO
 from urllib.error import HTTPError
 
 import pytest
+from catalog_root_support import root_state  # noqa: F401
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
-from test_catalog_root_creation import root_state  # noqa: F401
 
 from blockwart.api.deps import get_session
 from blockwart.domain.object_schema import (

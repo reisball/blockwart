@@ -5,7 +5,7 @@ import json
 import re
 
 import pytest
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
+from catalog_root_support import root_client, root_state  # noqa: F401
 
 from blockwart.db.session import transaction
 from blockwart.domain.auth import GrantScope, Role

@@ -1,16 +1,13 @@
 import json
-from collections.abc import Generator
 from datetime import datetime
 
 import pytest
+from api_client_support import client as client
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
-from blockwart.main import create_app
 from blockwart.models import AuditEvent, CatalogObject, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import delete_object, upsert_object
@@ -19,23 +16,6 @@ from blockwart.services.catalog import delete_object, upsert_object
 @pytest.fixture
 def session_factory(alembic_session_factory):
     return alembic_session_factory
-
-
-@pytest.fixture
-def client(
-    session_factory,
-    install_unrestricted_read_access,
-) -> Generator[TestClient, None, None]:
-    app = create_app()
-    install_unrestricted_read_access(app)
-
-    def override_get_session() -> Generator[Session, None, None]:
-        with session_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_session] = override_get_session
-    with TestClient(app) as test_client:
-        yield test_client
 
 
 def test_get_and_list_catalog_objects_are_read_only(client: TestClient, session_factory) -> None:

@@ -8,8 +8,8 @@ from urllib.error import HTTPError
 from urllib.response import addinfourl
 
 import pytest
+from catalog_root_support import _asset, root_client, root_state  # noqa: F401
 from mcp.shared.memory import create_connected_server_and_client_session
-from test_catalog_root_creation import _asset, root_client, root_state  # noqa: F401
 from test_project_management import make, requirement
 from test_project_workspace import _create_project
 from test_runbook_objects import _active_runbook, _runbook

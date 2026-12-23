@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import pytest
+from api_client_support import client as client
 from fastapi import Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import event
@@ -173,23 +174,6 @@ def _restricted_access(session: Session, state: _RestrictedState) -> ReadAccess:
             _grants={},
         ),
     )
-
-
-@pytest.fixture
-def client(
-    session_factory,
-    install_unrestricted_read_access,
-) -> Generator[TestClient, None, None]:
-    app = create_app()
-    install_unrestricted_read_access(app)
-
-    def override_get_session() -> Generator[Session, None, None]:
-        with session_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_session] = override_get_session
-    with TestClient(app) as test_client:
-        yield test_client
 
 
 @pytest.fixture
@@ -501,7 +485,23 @@ def test_rest_mcp_and_openapi_parity_and_old_call_compatibility(
     assert set(op["paths"]["/api/v1/object-contexts"]) == {"post"}
 
 
-def test_mcp_batch_rejects_empty_duplicate_malformed_and_over_limit() -> None:
+def test_mcp_batch_deduplicates_by_first_occurrence(client: TestClient) -> None:
+    def request(method, path, body, headers):
+        assert (method, path) == ("POST", "/api/v1/object-contexts")
+        response = client.post(path, json=body)
+        assert response.status_code == 200
+        return response.json()
+
+    result = call_tool(
+        "blockwart.get_object_contexts",
+        {"object_ids": ["beta", "alpha", "beta", "gamma", "alpha"]},
+        requester=request,
+    )
+    payload = json.loads(result["content"][0]["text"])
+    assert [item["id"] for item in payload["objects"]] == ["beta", "alpha", "gamma"]
+
+
+def test_mcp_batch_rejects_empty_malformed_and_over_limit() -> None:
     def fake_fetch(path, params):
         raise AssertionError("fetcher should not be called")
 

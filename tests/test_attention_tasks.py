@@ -8,10 +8,10 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from catalog_root_support import root_client, root_state  # noqa: F401
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from test_attention_view import NOW, _access, _knowledge
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 from test_project_records import _auth, _save
 from test_project_workspace import _create_project
 

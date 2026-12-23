@@ -42,7 +42,9 @@ def _seed(s):
     return actor_id, bystander.id
 
 
-def test_pg_unrelated_comment_waits_for_manual_release_provider(migrated_pg_engine, monkeypatch):
+def test_pg_unrelated_comment_finishes_before_manual_release_provider_returns(
+    migrated_pg_engine, monkeypatch,
+):
     factory = sessionmaker(bind=migrated_pg_engine, autoflush=False)
     with factory() as s, transaction(s):
         actor_id, bystander_id = _seed(s)
@@ -116,7 +118,7 @@ def test_pg_unrelated_comment_waits_for_manual_release_provider(migrated_pg_engi
     )
 
 
-def test_sqlite_unrelated_comment_fails_while_manual_release_provider_runs(
+def test_sqlite_unrelated_comment_succeeds_while_manual_release_provider_runs(
     alembic_database, monkeypatch
 ):
     with alembic_database.sessions() as s, transaction(s):
