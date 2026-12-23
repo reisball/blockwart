@@ -4,6 +4,9 @@ Blockwart validates catalog input through one fixed in-code schema registry in
 `blockwart.domain.object_schema`. It does not load executable field definitions
 from the database, UI settings, seed files, or Markdown.
 
+Timestamp fields in object data and provenance must remain in years 0001–9999
+after UTC conversion. Out-of-range offsets cause a field validation error.
+
 ## Boundary
 
 `CatalogObjectIn` is the canonical validation entry point used by catalog service

@@ -537,7 +537,7 @@ def _normalize_datetime_field(value: Any, path: list[str]) -> None:
         return
     if is_array and isinstance(child, list):
         value[key] = [
-            parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            parsed.isoformat().replace("+00:00", "Z")
             if (parsed := _parse_rfc3339(item)) is not None
             else item
             for item in child
@@ -545,7 +545,7 @@ def _normalize_datetime_field(value: Any, path: list[str]) -> None:
     else:
         parsed = _parse_rfc3339(child)
         if parsed is not None:
-            value[key] = parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            value[key] = parsed.isoformat().replace("+00:00", "Z")
 
 
 def validate_fields(
@@ -769,9 +769,9 @@ def _parse_rfc3339(value: Any) -> datetime | None:
     normalized = f"{value[:-1]}+00:00" if value.endswith(("Z", "z")) else value
     try:
         parsed = datetime.fromisoformat(normalized)
-    except ValueError:
+        return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+    except (ValueError, OverflowError):
         return None
-    return parsed if parsed.tzinfo is not None else None
 
 
 def is_absolute_http_url(value: Any) -> bool:
