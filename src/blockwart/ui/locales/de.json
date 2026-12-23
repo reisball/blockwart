@@ -1446,6 +1446,7 @@
   "project.pm.stale_relations_help": "Vergleiche die verknüpfte Version mit dem aktuellen Ziel. Prüfe den verweisenden Eintrag, bevor du die verknüpfte Zielversion im Editor aktualisierst.",
   "project.pm.external": "Aktualität der GitHub-Beobachtung",
   "project.pm.fresh": "Aktuelle externe Beobachtung",
+  "project.pm.github_freshness": "Nach 15 Minuten ist der Status einer GitHub-geführten Aufgabe unbekannt. Eine darauf gestützte Abnahme zählt erst wieder, wenn ein Abgleich den bisherigen Status bestätigt und die übrigen Grundlagen noch stimmen. Ein Abgleich erteilt keine Abnahme und löscht keine Nachweise.",
   "project.pm.stale_external": "Externer Zustand unbekannt oder veraltet; keine Erledigung ableiten",
   "project.pm.local_status": "Lokal gespeicherter Status",
   "project.pm.effective_status": "Maßgeblicher Arbeitsstatus",

@@ -1446,6 +1446,7 @@
   "project.pm.stale_relations_help": "Compare the linked version with the current target. Review the referencing record before updating its linked target version in the editor.",
   "project.pm.external": "GitHub observation freshness",
   "project.pm.fresh": "Fresh external observation",
+  "project.pm.github_freshness": "After 15 minutes, GitHub-led task status becomes unknown. An assessment based on the previous status stops counting until a sync restores that status and the rest of the assessment still matches. Sync never grants acceptance or deletes evidence.",
   "project.pm.stale_external": "External state unavailable or stale; do not infer completion",
   "project.pm.local_status": "Local stored status",
   "project.pm.effective_status": "Effective work status",

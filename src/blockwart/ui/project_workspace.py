@@ -133,6 +133,9 @@ def _context(request, session, access, project, snapshot):
         "object": project,
         "choices": CHOICES,
         "items": items,
+        "github_led": {
+            key for key, data in snapshot.graph.items() if data.get("status_authority") == "github"
+        },
         "repositories": repositories,
         "targets": items + pages,
         "references": [
@@ -489,6 +492,10 @@ def project_record_detail_ui(
     ctx.update(
         {
             "record": record,
+            "show_github_freshness": record.id in ctx["github_led"]
+            or not ctx["github_led"].isdisjoint(
+                (record.context.get("assessment") or {}).get("basis", {})
+            ),
             "events": events,
             "event_kind": event_kind or "",
             "history": history,

@@ -375,11 +375,13 @@ def _assessment(session, project, row, action):
             {"id": evidence_row.id, "version": evidence_row.version, "evidence": evidence}
         )
     missing = sorted(required - covered)
+    # Check mandatory work and capture its review basis at the same instant.
+    now = datetime.now(UTC)
     open_work = sorted(
         key
         for key in descendants - {row.id}
         if graph[key].get("mandatory", True)
-        and _work_status(by_id[key], rows, events) != "done"
+        and effective_record_status(by_id[key], rows, events, now=now) != "done"
         and graph[key].get("item_type") in {"task", "question", "blocker", "decision"}
     )
     events = _all_events(session, project)
@@ -392,7 +394,7 @@ def _assessment(session, project, row, action):
         and (
             not (latest := _last_assessment(events, r.id, r.requirement_revision))
             or latest["result"] not in {"accepted", "exception"}
-            or not _review_current(latest, r, rows, events)
+            or not _review_current(latest, r, rows, events, now=now)
         )
     )
     if action.result == "accepted":
@@ -424,7 +426,7 @@ def _assessment(session, project, row, action):
         "missing_criteria": missing,
         "open_work": open_work,
         "unaccepted_requirements": unaccepted,
-        "basis": _review_basis(row, rows, events),
+        "basis": _review_basis(row, rows, events, now=now),
     }
 
 
@@ -630,7 +632,7 @@ def project_overview(session, access, *, object_id, snapshot=None):
         record = record_out(session, access, row, snapshot)
         fulfillment = record.context["fulfillment"]
         assessment = _last_assessment(snapshot.by_record[row.id], row.id, row.requirement_revision)
-        if assessment and not _review_current(assessment, row, rows, events):
+        if assessment and not _review_current(assessment, row, rows, events, now=snapshot.now):
             assessment = {**assessment, "stale": True}
         requirements.append(
             {
@@ -648,7 +650,9 @@ def project_overview(session, access, *, object_id, snapshot=None):
                         for key in _scope(graph, row.id)
                         for edge in graph[key].get("relations", [])
                         if edge["relation"] in {"blocked_by", "depends_on"}
-                        and _work_status(by_id[edge["target_id"]], rows, events) != "done"
+                        and effective_record_status(
+                            by_id[edge["target_id"]], rows, events, now=snapshot.now
+                        ) != "done"
                     }
                 ),
             }
@@ -890,7 +894,7 @@ def _scope(graph, identity):
         scope |= found
 
 
-def _review_basis(row, rows, events):
+def _review_basis(row, rows, events, *, now):
     graph = {r.id: json.loads(r.data_json) for r in rows}
     by_id = {r.id: r for r in rows}
     scope = _scope(graph, row.id)
@@ -907,7 +911,7 @@ def _review_basis(row, rows, events):
             "decision",
         }:
             basis[key] = {k: value.get(k) for k in ("status", "mandatory", "archived", "item_type")}
-            basis[key]["status"] = _work_status(by_id[key], rows, events)
+            basis[key]["status"] = effective_record_status(by_id[key], rows, events, now=now)
             if typ in {"requirement", "use_case"}:
                 basis[key]["requirement_revision"] = by_id[key].requirement_revision
                 if key != row.id:
@@ -928,9 +932,9 @@ def _review_basis(row, rows, events):
     return basis
 
 
-def _review_current(assessment, row, rows, events, seen=None):
+def _review_current(assessment, row, rows, events, *, now, seen=None):
     seen = set() if seen is None else seen
-    if row.id in seen or assessment.get("basis") != _review_basis(row, rows, events):
+    if row.id in seen or assessment.get("basis") != _review_basis(row, rows, events, now=now):
         return False
     seen = seen | {row.id}
     by_id = {r.id: r for r in rows}
@@ -958,7 +962,7 @@ def _review_current(assessment, row, rows, events, seen=None):
         if (
             not latest
             or latest["result"] not in {"accepted", "exception"}
-            or not _review_current(latest, child, rows, events, seen)
+            or not _review_current(latest, child, rows, events, now=now, seen=seen)
         ):
             return False
     return True
@@ -987,10 +991,6 @@ def effective_record_status(row, rows, events, *, now=None):
     return _external_for(row, rows, events, now=now)["effective_status"]
 
 
-def _work_status(row, rows, events):
-    return effective_record_status(row, rows, events)
-
-
 def record_context(session, row, snapshot=None):
     """Derived context contains only same-project records, never secret metadata."""
     snapshot = snapshot or ProjectSnapshot(session, row.project_instance_id)
@@ -1000,7 +1000,10 @@ def record_context(session, row, snapshot=None):
     own_events = snapshot.by_record[row.id]
     assessment = _last_assessment(own_events, row.id, row.requirement_revision)
     if assessment:
-        assessment = {**assessment, "stale": not _review_current(assessment, row, rows, events)}
+        assessment = {
+            **assessment,
+            "stale": not _review_current(assessment, row, rows, events, now=snapshot.now),
+        }
     blockers = []
     stale_links = []
     for edge in data.get("relations", []):
