@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import stat
 import subprocess
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import Any
 
 import pytest
@@ -222,6 +226,23 @@ def test_plan_resolves_and_binds_an_existing_image(tmp_path: Path) -> None:
     assert report["manifest_digest"] is None
 
 
+@pytest.mark.parametrize("host_port", [1, 8000, 18080, 65535])
+def test_publish_allows_different_loopback_host_ports(tmp_path: Path, host_port: int) -> None:
+    publish = f"127.0.0.1:{host_port}:8000"
+    document = spec_document(build_installation(tmp_path), service={"publish": publish})
+    validate(document, json_schema("spec"))
+    assert parse_spec(document).service.publish == publish
+
+
+@pytest.mark.parametrize("publish", ["127.0.0.1:8080:8080", "0.0.0.0:8080:8000"])
+def test_publish_requires_loopback_and_application_listener(tmp_path: Path, publish: str) -> None:
+    document = spec_document(build_installation(tmp_path), service={"publish": publish})
+    with pytest.raises(ReleaseError, match="invalid_spec_document"):
+        parse_spec(document)
+    with pytest.raises(ValidationError):
+        validate(document, json_schema("spec"))
+
+
 def test_existing_image_schema_and_parser_both_require_digest(tmp_path: Path) -> None:
     document = Installation(tmp_path).spec.model_dump(mode="json")
     document["image"]["mode"] = "existing"
@@ -424,6 +445,53 @@ def test_apply_completes_candidate_and_cutover(tmp_path: Path) -> None:
     assert current.image_digest == NEW_IMAGE
     assert previous is not None and previous.release_id == PREVIOUS_RELEASE_ID
     assert current.generation > previous.generation
+
+
+@pytest.mark.parametrize("wrong_build", [False, True])
+def test_published_readiness_checks_cutover_and_rollback_on_host_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong_build: bool
+) -> None:
+    requests: list[tuple[str, str]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            image = installation.host.containers["blockwart"].image
+            requests.append((self.path, image))
+            build = COMMIT if image == NEW_IMAGE and not wrong_build else "c" * 40
+            body = {"ok": True, "revision": SCHEMA_REVISION, "build_revision": build}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        publish = f"127.0.0.1:{server.server_port}:8000"
+        installation = Installation(
+            tmp_path, spec={"service": {"publish": publish}, "timeouts": {"readiness_seconds": 2}}
+        )
+        installation.seed_running_release()
+        fake_run = installation.host.run
+
+        def run(argv, **kwargs):
+            if argv[0] == sys.executable:
+                return SubprocessCommandRunner().run(argv, **kwargs)
+            return fake_run(argv, **kwargs)
+
+        monkeypatch.setattr(installation.host, "run", run)
+        thread = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        try:
+            outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+        finally:
+            server.shutdown()
+            thread.join()
+
+    expected_images = [NEW_IMAGE, OLD_IMAGE] if wrong_build else [NEW_IMAGE]
+    assert requests == [("/api/health/ready", image) for image in expected_images]
+    if wrong_build:
+        assert outcome.outcome == OUTCOME_ROLLED_BACK
+        assert outcome.report["error"] == "cutover_build_revision_mismatch"
+    else:
+        assert outcome.outcome == OUTCOME_SUCCEEDED
 
 
 def test_release_bundle_is_immutable_and_binds_release_evidence(tmp_path: Path) -> None:

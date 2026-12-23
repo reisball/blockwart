@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import tarfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -175,6 +176,12 @@ class FakeHost:
             return self._git(command)
         if command[0] in {"docker", "podman"}:
             return self._container(command)
+        if command[:4] == (sys.executable, "-I", "-c", READINESS_PROBE):
+            for container in self.containers.values():
+                binding = ("8000/tcp", "127.0.0.1", command[4])
+                if binding in container.published_ports:
+                    return self._readiness(command, self.images[container.image], candidate=False)
+            return _result(command, 1, "", "port not published")
         return self._hook(command, context)
 
     # -- git ---------------------------------------------------------------
@@ -434,6 +441,14 @@ class FakeHost:
             network_mode=network,
         )
 
+    def _readiness(
+        self, command: tuple[str, ...], image: FakeImage, *, candidate: bool
+    ) -> CommandResult:
+        payload = image.readiness_payload(candidate=candidate)
+        if payload == "never":
+            return _result(command, 1, "", "probe failed")
+        return _ok(command, json.dumps(payload, sort_keys=True))
+
     def _exec(self, command: tuple[str, ...], arguments: list[str]) -> CommandResult:
         name = arguments[1]
         container = self.containers.get(name)
@@ -442,11 +457,8 @@ class FakeHost:
         image = self.images[container.image]
         candidate = "-candidate-" in name
         trailing = list(arguments[2:])
-        if trailing[:2] == ["python", "-c"] and trailing[2] == READINESS_PROBE:
-            payload = image.readiness_payload(candidate=candidate)
-            if payload == "never":
-                return _result(command, 1, "", "probe failed")
-            return _ok(command, json.dumps(payload, sort_keys=True))
+        if trailing == ["python", "-c", READINESS_PROBE, "8000"]:
+            return self._readiness(command, image, candidate=candidate)
         if trailing[:2] == ["blockwart-db", "check"]:
             return _result(command, 0 if image.service_check_ok else 1, "", "")
         if trailing[:2] == ["blockwart-db", "integrity"]:

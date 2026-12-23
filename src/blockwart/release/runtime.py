@@ -18,13 +18,22 @@ BASE_ENVIRONMENT: Mapping[str, str] = {
     "LANG": "C.UTF-8",
 }
 
-READINESS_PROBE = (
-    "import json,urllib.request;"
-    "r=urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready',timeout=5);"
-    "b=json.load(r);"
-    "print(json.dumps({'ok':bool(b.get('ok')),'revision':b.get('revision'),"
-    "'build_revision':b.get('build_revision'),'error_code':b.get('error_code')},sort_keys=True))"
-)
+# Direct HTTP only: a redirect or proxy must not satisfy a loopback probe.
+READINESS_PROBE = """
+import http.client, json, sys
+
+connection = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=5)
+connection.request("GET", "/api/health/ready")
+response = connection.getresponse()
+if response.status != 200:
+    sys.exit(1)
+body = response.read(65537)
+if len(body) > 65536:
+    sys.exit(1)
+payload = json.loads(body)
+keys = ("ok", "revision", "build_revision", "error_code")
+print(json.dumps({key: payload.get(key) for key in keys}, sort_keys=True))
+"""
 
 PACKAGED_SCHEMA_PROBE = (
     "import json;"
