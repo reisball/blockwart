@@ -15,10 +15,13 @@ if [[ "${RUN_EXPORT:-}" == false ]]; then
   exclude+=(--ignore=tests/test_gitea_migration_export.py)
 fi
 
-python -m pytest -q -ra --basetemp="$proof/selected" -o "cache_dir=$proof/cache-selected" \
+# As in independent collection, never inherit a subset or a no-execution mode.
+unset PYTEST_ADDOPTS
+pytest_cmd=(python -m pytest -q -ra -o addopts=)
+"${pytest_cmd[@]}" --basetemp="$proof/selected" -o "cache_dir=$proof/cache-selected" \
   --junitxml="$proof/selected.xml" "${selected[@]}" &
 selected_pid=$!
-python -m pytest -q -ra --basetemp="$proof/rest" -o "cache_dir=$proof/cache-rest" \
+"${pytest_cmd[@]}" --basetemp="$proof/rest" -o "cache_dir=$proof/cache-rest" \
   --junitxml="$proof/rest.xml" "${exclude[@]}" tests &
 rest_pid=$!
 

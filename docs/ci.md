@@ -387,7 +387,9 @@ supports optional prerequisites; retain skip reasons and do not claim a full
 proof for that run.
 
 The full job runs two pytest processes on the same runner, each with a
-private temporary directory, cache and report. One runs the whole files in
+private temporary directory, cache and report. Both workers and the independent
+collection ignore `PYTEST_ADDOPTS` and configured `addopts` so that, for example,
+`--setup-plan` cannot replace test execution. One runs the whole files in
 `scripts/ci/parallel-tests.txt`, selected using the module timings from #376
 and subsequent profiling. The other discovers all remaining tests, including
 new files, and runs the PostgreSQL and native backend groups. Keep shared

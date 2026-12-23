@@ -62,3 +62,28 @@ def test_launcher_requires_both_workers(tmp_path, export, failure, codes):
     else:
         prefix = "" if export == "false" else "test_gitea_migration_export,"
         assert (tmp_path / "observed").read_text() == prefix + "test_one,test_two"
+
+
+@pytest.mark.parametrize("source", ["environment", "config"])
+def test_workers_execute_bodies_despite_setup_plan(tmp_path, source):
+    scripts = tmp_path / "scripts/ci"
+    scripts.mkdir(parents=True)
+    (scripts / "parallel-tests.txt").write_text("tests/test_one.py\n")
+    (scripts / "check_evidence.py").write_text("raise SystemExit(0)\n")
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for name in ("one", "two"):
+        (tests / f"test_{name}.py").write_text(f"def test_{name}():\n    assert False\n")
+    env = dict(
+        os.environ,
+        PATH=f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+        PYTEST_ADDOPTS="--setup-plan" if source == "environment" else "",
+    )
+    if source == "config":
+        (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --setup-plan\n")
+    run = subprocess.run(
+        ["bash", str(SCRIPT)], cwd=tmp_path, env=env, text=True, capture_output=True, timeout=60
+    )
+    assert "selected=1 rest=1" in run.stdout, run.stdout + run.stderr
+    assert run.returncode == 1
