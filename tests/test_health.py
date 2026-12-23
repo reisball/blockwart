@@ -8,7 +8,9 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
+import pytest
 from alembic import command
 from fastapi import Depends
 from fastapi.testclient import TestClient
@@ -18,7 +20,12 @@ from sqlalchemy.orm import Session
 from blockwart import __version__
 from blockwart.api.deps import get_session
 from blockwart.config import Settings
-from blockwart.db.migrations import BASELINE_REVISION, build_alembic_config, upgrade_database
+from blockwart.db.migrations import (
+    BASELINE_REVISION,
+    build_alembic_config,
+    check_database_revision,
+    upgrade_database,
+)
 from blockwart.db.session import build_engine, transaction
 from blockwart.domain.auth import CatalogRole, GrantScope, Role
 from blockwart.main import create_app
@@ -190,6 +197,48 @@ def test_readiness_checks_database_revision_and_sqlite_runtime(tmp_path: Path) -
     }
     assert after == before
     assert integrity == "ok"
+
+
+def test_readiness_uses_the_same_local_sqlite_file_as_inspection(tmp_path: Path) -> None:
+    path = tmp_path / "ready #%.sqlite3"
+    database_url = _database_url(path)
+    revision = upgrade_database(database_url)
+    _add_complete_owner_coverage(database_url)
+    encoded = quote(str(path), safe="/")
+    for url in (
+        database_url,
+        f"sqlite:///file:{encoded}?uri=true",
+        f"sqlite:///file://localhost{encoded}?mode=rw&uri=true",
+    ):
+        assert check_database_revision(url, read_only=True) == revision
+        response = _readiness(url)
+        assert response.status_code == 200
+        assert response.json()["revision"] == revision
+
+
+@pytest.mark.parametrize(
+    ("filename", "code"),
+    [
+        ("file:absent%20database?uri=true", "database_missing"),
+        ("file::memory:disk?uri=true", "database_missing"),
+        ("file::memory:?uri=false", "database_missing"),
+        ("file:absent#fragment?mode=memory&uri=true", "database_missing"),
+        ("file://remote.invalid/path?uri=true", "database_unavailable"),
+        (":memory:", "schema_revision_mismatch"),
+        ("file::memory:?uri=true", "schema_revision_mismatch"),
+        ("file:named?mode=memory&uri=true", "schema_revision_mismatch"),
+    ],
+)
+def test_readiness_never_creates_a_sqlite_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str, code: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    response = _readiness(f"sqlite:///{filename}")
+
+    assert response.status_code == 503
+    assert response.json()["error_code"] == code
+    assert "remote.invalid" not in response.text
+    assert not list(tmp_path.iterdir())
 
 
 def test_readiness_rejects_missing_database_without_creating_it(tmp_path: Path) -> None:
@@ -485,6 +534,9 @@ def _readiness_response_for_read_only_database(database_url: str) -> tuple[int, 
 import json
 import sys
 from typing import Annotated
+from urllib.parse import quote
+
+import pytest
 
 from fastapi import Depends
 from fastapi.testclient import TestClient

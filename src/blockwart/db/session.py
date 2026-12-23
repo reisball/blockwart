@@ -4,10 +4,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from sqlalchemy import create_engine, event, make_url
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import URL, Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, SessionTransaction
 
@@ -51,13 +51,12 @@ def build_engine(
         pool_pre_ping=True,
     )
     if is_sqlite:
-        persistent = _is_persistent_sqlite(parsed_url.database)
         _configure_sqlite_connections(
             configured_engine,
             busy_timeout_ms=busy_timeout_ms,
             journal_mode=(
                 ("wal" if wal_enabled else "delete")
-                if persistent and sqlite_configure_journal_mode
+                if sqlite_configure_journal_mode
                 else None
             ),
         )
@@ -70,11 +69,8 @@ def build_read_only_engine(database_url: str | None = None) -> Engine:
     url = database_url or settings.database_url
     parsed_url = make_url(url)
     snapshot_directory: TemporaryDirectory[str] | None = None
-    if (
-        parsed_url.get_backend_name() == "sqlite"
-        and _is_persistent_sqlite(parsed_url.database)
-    ):
-        source_path = _sqlite_database_path(str(parsed_url.database))
+    source_path = sqlite_database_path(parsed_url)
+    if source_path is not None:
         snapshot_directory = TemporaryDirectory(prefix="blockwart-read-only-")
         snapshot_path = Path(snapshot_directory.name) / "snapshot.sqlite3"
         try:
@@ -114,13 +110,28 @@ def build_read_only_engine(database_url: str | None = None) -> Engine:
     return read_only_engine
 
 
-def _sqlite_database_path(database: str) -> Path:
-    if not database.lower().startswith("file:"):
-        return Path(database)
-    parsed_uri = urlsplit(database)
+def sqlite_database_path(url: URL) -> Path | None:
+    """Resolve the SQLite file used by the driver, or None for non-file databases."""
+    if url.get_backend_name() != "sqlite":
+        return None
+
+    # SQLAlchemy makes ordinary filenames absolute, but passes SQLite URIs
+    # through only when URI handling was explicitly enabled in the URL.
+    dialect = url.get_dialect()()
+    args, options = dialect.create_connect_args(url)
+    filename = args[0]
+    if not filename or filename == ":memory:":
+        return None
+    if not options.get("uri") or not filename.startswith("file:"):
+        return Path(filename)
+
+    parsed_uri = urlsplit(filename)
     if parsed_uri.netloc and parsed_uri.netloc.lower() != "localhost":
         raise ValueError("SQLite file URI authority must be empty or localhost")
-    return Path(unquote(parsed_uri.path))
+    path = unquote(parsed_uri.path, errors="strict")
+    if path == ":memory:" or parse_qs(parsed_uri.query).get("mode") == ["memory"]:
+        return None
+    return Path(path)
 
 
 def _copy_stable_sqlite_snapshot(source_path: Path, snapshot_path: Path) -> None:
@@ -225,13 +236,15 @@ def _configure_sqlite_connections(
     busy_timeout_ms: int,
     journal_mode: str | None,
 ) -> None:
+    url = configured_engine.url
+
     @event.listens_for(configured_engine, "connect")
     def set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
-            if journal_mode is not None:
+            if journal_mode is not None and sqlite_database_path(url) is not None:
                 effective_mode = cursor.execute(
                     f"PRAGMA journal_mode={journal_mode.upper()}"
                 ).fetchone()[0]
@@ -239,13 +252,6 @@ def _configure_sqlite_connections(
                     raise RuntimeError("SQLite journal mode could not be configured")
         finally:
             cursor.close()
-
-
-def _is_persistent_sqlite(database: str | None) -> bool:
-    if not database:
-        return False
-    normalized = database.lower()
-    return normalized != ":memory:" and not normalized.startswith("file::memory:")
 
 
 def ensure_sqlite_write_transaction(connection: Connection) -> None:
