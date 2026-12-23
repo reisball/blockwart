@@ -823,6 +823,7 @@ class ReleaseWorkflow:
                     backup_path=state.backup_path(self.paths),
                     database_path=self.paths.database_path,
                     evidence_path=state.failed_database_path(self.paths),
+                    expected_sha256=state.backup.backup_sha256,
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
                     monotonic=self.clock.monotonic,
