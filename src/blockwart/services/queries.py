@@ -36,7 +36,7 @@ from blockwart.schemas.catalog import (
     CatalogObjectStubOut,
 )
 from blockwart.schemas.comments import CommentOut
-from blockwart.services.audit import render_audit_summary_english
+from blockwart.services.audit import path_endpoint_instances, render_audit_summary_english
 from blockwart.services.catalog import (
     list_audit_events_for_object,
     list_objects,
@@ -529,13 +529,18 @@ def _effective_health_value(
 
 
 def _path_history_visible(
-    details: object, objects: Mapping[str, CatalogObjectReadOut]
+    details: object, objects: Mapping[str, CatalogObjectReadOut], instances: Mapping[str, str]
 ) -> bool:
     if not isinstance(details, Mapping) or details.get("relation_type") not in PATH_RELATION_TYPES:
         return True
+    recorded = details.get("path_instances")
+    if not isinstance(recorded, Mapping):
+        return False
     for key in ("from_ref", "to_ref"):
         ref = details.get(key)
         if not isinstance(ref, str) or ref not in objects:
+            return False
+        if ref not in instances or recorded.get(ref) != instances[ref]:
             return False
         if objects[ref].visibility != ObjectVisibility.DETAIL:
             return False
@@ -578,10 +583,22 @@ def query_catalog_detail(
     )
     # Relationship history includes both endpoints, old metadata and revision
     # maps. Apply the same visibility as the edge before UI or API pagination.
+    path_refs = {
+        ref
+        for event in audit_events
+        if isinstance(details := event["details"], dict)
+        and details.get("relation_type") in PATH_RELATION_TYPES
+        for key in ("from_ref", "to_ref")
+        if isinstance(ref := details.get(key), str) and ref in object_map
+    }
+    instances = path_endpoint_instances(session, path_refs)
     audit_events = [
         event for event in audit_events
-        if _path_history_visible(event["details"], object_map)
+        if _path_history_visible(event["details"], object_map, instances)
     ]
+    for event in audit_events:
+        if isinstance(event["details"], dict):
+            event["details"].pop("path_instances", None)
     if not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id):
         was_reference = any(
             reference_audit_requires_projection(catalog_object.kind, event["details"])

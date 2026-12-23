@@ -12,7 +12,12 @@ route section, select a target, and enter the corresponding JSON list. To edit
 an existing target, replace its complete list, keeping the entries you still
 need. The REST and MCP relationship commands use the same lists in metadata;
 use the current source ETag. Each directed triplet holds one list of 1–128
-distinct entries. Delete by triplet, without resending the list.
+distinct entries. Delete by triplet, without resending the list. In the UI,
+remove the entire direct link to withdraw its last entry.
+
+Create, replace and delete links on the source, with write access there and
+read access to the target. Detail history requires read access to both original
+object instances. Reusing an ID does not carry over that link history.
 
 For example, create separate network objects of category `segment` for two
 LANs and an overlay. Record the VM's three `member_of` relationships:

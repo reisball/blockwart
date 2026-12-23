@@ -12,6 +12,7 @@ from blockwart.domain.auth import (
     Permission,
     Role,
 )
+from blockwart.domain.network_routes import PATH_RELATION_TYPES
 from blockwart.domain.relationships import (
     RelationshipIntegrityError,
     canonical_relationship_metadata_json,
@@ -66,6 +67,7 @@ def create_object_relationship(
         session,
         context,
         object_id=object_id,
+        relation_type=relation_type,
         from_ref=from_ref,
         to_ref=to_ref,
         expected_revision=expected_revision,
@@ -86,6 +88,7 @@ def create_object_relationship(
             session,
             context,
             object_id=object_id,
+            relation_type=relation_type,
             from_ref=from_ref,
             to_ref=to_ref,
             expected_revision=expected_revision,
@@ -301,6 +304,7 @@ def delete_object_relationship(
         session,
         context,
         object_id=object_id,
+        relation_type=relation_type,
         from_ref=from_ref,
         to_ref=to_ref,
         expected_revision=expected_revision,
@@ -333,6 +337,7 @@ def delete_object_relationship(
             session,
             context,
             object_id=object_id,
+            relation_type=relation_type,
             from_ref=from_ref,
             to_ref=to_ref,
             expected_revision=expected_revision,
@@ -471,6 +476,7 @@ def _relationship_command_objects(
     object_id: str,
     from_ref: str,
     to_ref: str,
+    relation_type: str,
     expected_revision: int | str | None,
 ) -> tuple[CatalogObject, CatalogObject, int]:
     target = _require_permission(
@@ -483,6 +489,9 @@ def _relationship_command_objects(
     target_ref = f"{target.kind}:{target.id}"
     if target_ref not in {from_ref, to_ref}:
         raise CommandConflict("relationship does not involve the target object")
+    path_link = relation_type in PATH_RELATION_TYPES
+    if path_link and target_ref != from_ref:
+        raise CommandConflict("network links must be edited on the source object")
     peer_ref = to_ref if from_ref == target_ref else from_ref
     if ":" not in peer_ref:
         raise CommandConflict("relationship reference is invalid")
@@ -491,7 +500,7 @@ def _relationship_command_objects(
     if (
         peer is None
         or peer.kind != peer_kind
-        or not context.policy.can(Permission.DISCOVER, peer_id)
+        or not context.policy.can(Permission.READ if path_link else Permission.DISCOVER, peer_id)
     ):
         raise CommandNotFound("relationship target not found")
     if target.revision != expected_revision:

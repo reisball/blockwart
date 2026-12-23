@@ -242,3 +242,45 @@ def test_path_history_respects_endpoint_visibility(session, inventory):
     assert "service:router" in str(query_catalog_detail(session, "client", access).audit_events)
     activity = query_activity_page(session, viewer, object_id="client")
     assert "service:router" not in str(activity.items)
+
+
+@pytest.mark.parametrize("reused", ["old-client", "old-service"])
+def test_network_history_is_bound_to_both_original_instances(session, reused):
+    from blockwart.services.audit import add_audit_event
+    from blockwart.services.catalog import delete_object
+    from blockwart.services.queries import query_catalog_detail
+
+    items = {
+        key: CatalogObjectIn(id=key, kind=kind, label=key, data={"schema_version": 1})
+        for key, kind in [("old-client", "host"), ("old-service", "service")]
+    }
+    for item in items.values():
+        upsert_object(session, item)
+    reader = _access(*items)
+    for action in ("relationship_create", "relationship_metadata_replace", "relationship_delete"):
+        add_audit_event(
+            session,
+            object_id="old-client",
+            actor="example",
+            action=action,
+            details={
+                "relation_type": "routes_via",
+                "from_ref": "host:old-client",
+                "to_ref": "service:old-service",
+                "metadata": {"routes": [{"destination": "192.0.2.42/32"}]},
+            },
+        )
+    session.flush()
+
+    def visible_events():
+        return [
+            event
+            for event in query_catalog_detail(session, "old-client", reader).audit_events
+            if "192.0.2.42" in str(event)
+        ]
+
+    assert len(visible_events()) == 3
+    assert delete_object(session, reused)
+    upsert_object(session, items[reused])
+    session.flush()
+    assert visible_events() == []

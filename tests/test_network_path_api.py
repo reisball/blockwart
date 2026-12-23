@@ -166,3 +166,56 @@ def test_network_path_rejects_bad_destinations_without_echo(client):
                 {"object_id": SOURCE, "destination": value},
                 fetcher=lambda *_: pytest.fail("invalid argument forwarded"),
             )
+
+
+@pytest.mark.parametrize(
+    "relation,peer,metadata",
+    [
+        (
+            "member_of",
+            "network:net-segment-parent",
+            {"memberships": [{"kind": "segment", "interface": "lan0"}]},
+        ),
+        (
+            "routes_via",
+            "service:service-device-parent",
+            {"routes": [{"destination": "192.0.2.42/32"}]},
+        ),
+    ],
+)
+@pytest.mark.parametrize("operation", ["create", "replace", "delete"])
+@pytest.mark.parametrize("anchor", ["source", "peer"])
+def test_path_write_requires_source_anchor_and_readable_peer(
+    client, alembic_session_factory, relation, peer, metadata, operation, anchor
+):
+    from sqlalchemy import select
+
+    from blockwart.domain.auth import Role
+    from blockwart.models import ObjectGrant
+
+    edge = {"from_ref": f"host:{SOURCE}", "relation_type": relation, "to_ref": peer}
+    peer_id = peer.split(":")[1]
+    with alembic_session_factory() as session, transaction(session):
+        if operation != "create":
+            create_relationship(session, **edge, metadata=metadata)
+        limited = peer_id if anchor == "source" else SOURCE
+        session.scalar(select(ObjectGrant).where(ObjectGrant.object_id == limited)).role = (
+            Role.DISCOVERER.value if anchor == "source" else Role.VIEWER.value
+        )
+    path = "/api/v1/objects/" + (SOURCE if anchor == "source" else peer_id)
+    etag = client.get(path).headers["etag"]
+    if operation != "delete":
+        edge["metadata"] = (
+            {"routes": [{"destination": "192.0.2.0/24"}]}
+            if relation == "routes_via"
+            else {"memberships": [{"kind": "segment", "interface": "lan1"}]}
+        )
+    response = client.request(
+        "DELETE" if operation == "delete" else "POST",
+        path + "/relationships",
+        headers={"If-Match": etag},
+        json=edge,
+    )
+    assert response.status_code == (404 if anchor == "source" else 409)
+    assert "lan0" not in response.text and "192.0.2.42" not in response.text
+    assert client.get(path).headers["etag"] == etag
