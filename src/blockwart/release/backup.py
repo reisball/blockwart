@@ -7,6 +7,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -290,68 +291,91 @@ def restore_candidate_copy(
     return file_digest(target_path)
 
 
+def _rollback_files(database_path: Path, evidence_path: Path, *, gate: str) -> dict[Path, Path]:
+    """Check the entire stopped SQLite file set before creating any evidence."""
+    files = {}
+    for suffix in ("", *_SIDECAR_SUFFIXES):
+        source = database_path.with_name(database_path.name + suffix)
+        saved = evidence_path.with_name(evidence_path.name + suffix)
+        if saved.exists() or saved.is_symlink():
+            raise ReleaseError("rollback_evidence_exists", gate=gate)
+        try:
+            info = source.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise ReleaseError("unsafe_live_database", gate=gate)
+        files[source] = saved
+    return files
+
+
+def _preserve_rollback_files(files: dict[Path, Path], *, gate: str) -> None:
+    """Copy rather than rename: evidence may be on a different filesystem."""
+    with ExitStack() as incomplete:
+        for source, saved in files.items():
+            try:
+                descriptor = os.open(saved, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o400)
+            except FileExistsError as exc:
+                raise ReleaseError("rollback_evidence_exists", gate=gate) from exc
+            incomplete.callback(saved.unlink, missing_ok=True)
+            with os.fdopen(descriptor, "wb") as target, source.open("rb") as handle:
+                shutil.copyfileobj(handle, target)
+                target.flush()
+                os.fsync(target.fileno())
+        incomplete.pop_all()
+
+
 def restore_live_database(
     *,
     backup_path: Path,
     database_path: Path,
     evidence_path: Path,
     gate: str,
+    expected_sha256: str | None = None,
     timeout_seconds: int = 300,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> tuple[str, bool]:
-    """Replace the live database with the verified backup, preserving the failed copy.
-
-    The failed database is moved aside first, so a rollback never destroys the
-    evidence needed to diagnose the release that failed.
-    """
-    evidence_path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
-    candidate: Path | None = None
+    """Stage a verified backup and atomically replace the stopped database."""
     try:
-        if database_path.exists():
-            database_info = database_path.lstat()
-            if not stat.S_ISREG(database_info.st_mode):
-                raise ReleaseError("unsafe_live_database", gate=gate)
-            if evidence_path.exists():
-                raise ReleaseError("rollback_evidence_exists", gate=gate)
-            shutil.move(str(database_path), str(evidence_path))
-            os.chmod(evidence_path, 0o400)
-        for suffix in _SIDECAR_SUFFIXES:
-            sidecar = database_path.with_name(f"{database_path.name}{suffix}")
-            if sidecar.exists():
-                if not stat.S_ISREG(sidecar.lstat().st_mode):
-                    raise ReleaseError("unsafe_live_database", gate=gate)
-                sidecar_evidence = evidence_path.with_name(f"{evidence_path.name}{suffix}")
-                if sidecar_evidence.exists():
-                    raise ReleaseError("rollback_evidence_exists", gate=gate)
-                shutil.move(str(sidecar), str(sidecar_evidence))
-                os.chmod(sidecar_evidence, 0o400)
-        fsync_directory(evidence_path.parent)
-        descriptor, candidate_raw = tempfile.mkstemp(
+        files = _rollback_files(database_path, evidence_path, gate=gate)
+        if expected_sha256 is None:
+            expected_sha256 = file_digest(backup_path)
+        with tempfile.TemporaryDirectory(
             prefix=f".{database_path.name}.restore.", dir=database_path.parent
-        )
-        os.close(descriptor)
-        candidate = Path(candidate_raw)
-        os.chmod(candidate, 0o600)
-        shutil.copyfile(backup_path, candidate)
-        require_sqlite_integrity(
-            candidate,
-            gate=gate,
-            timeout_seconds=timeout_seconds,
-            monotonic=monotonic,
-        )
-        with candidate.open("rb") as handle:
-            os.fsync(handle.fileno())
-        os.replace(candidate, database_path)
+        ) as directory:
+            staging = Path(directory)
+            candidate = staging / "replacement.sqlite3"
+            candidate.touch(mode=0o600, exist_ok=False)
+            shutil.copyfile(backup_path, candidate)
+            require_sqlite_integrity(
+                candidate,
+                gate=gate,
+                timeout_seconds=timeout_seconds,
+                monotonic=monotonic,
+            )
+            if file_digest(candidate) != expected_sha256:
+                raise ReleaseError("rollback_database_digest_mismatch", gate=gate)
+            with candidate.open("rb") as handle:
+                os.fsync(handle.fileno())
+
+            evidence_path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+            _preserve_rollback_files(files, gate=gate)
+            fsync_directory(evidence_path.parent)
+
+            # Keep the original database at its path right up to the atomic switch.
+            # Park sidecars locally so undo never needs a cross-device copy.
+            with ExitStack() as undo:
+                for source in files:
+                    if source != database_path:
+                        parked = staging / source.name
+                        os.replace(source, parked)
+                        undo.callback(os.replace, parked, source)
+                os.replace(candidate, database_path)
+                undo.pop_all()
         fsync_directory(database_path.parent)
-    except ReleaseError:
-        if candidate is not None:
-            candidate.unlink(missing_ok=True)
-        raise
+        return file_digest(database_path), database_path in files
     except (OSError, sqlite3.Error) as exc:
-        if candidate is not None:
-            candidate.unlink(missing_ok=True)
         raise ReleaseError("rollback_database_restore_failed", gate=gate) from exc
-    return file_digest(database_path), evidence_path.is_file()
 
 
 def require_sqlite_integrity(
