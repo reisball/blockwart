@@ -6,7 +6,7 @@ import os
 import shutil
 import stat
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -236,24 +236,21 @@ class ReleaseStore:
             digest = self.verify_bundle(release_id)
             return BundleRecord(release_id, digest, created=False)
         staging = self.releases_dir / f".{release_id}.staging"
-        if staging.exists():
-            raise ReleaseError("bundle_staging_exists", gate="bundle_written")
-        staging.mkdir(mode=0o750, parents=True)
-        artifacts_dir = staging / "artifacts"
-        artifacts_dir.mkdir(mode=0o750)
-        for name, payload in sorted(artifacts.items()):
-            create_exclusive_json(artifacts_dir / f"{name}.json", payload, mode=0o440)
-        digest = create_exclusive_json(staging / "manifest.json", manifest, mode=0o440)
-        create_exclusive_bytes(
-            staging / "manifest.sha256", f"{digest}\n".encode("ascii"), mode=0o440
-        )
-        fsync_directory(artifacts_dir)
-        fsync_directory(staging)
-        try:
-            os.rename(staging, directory)
-        except OSError as exc:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise ReleaseError("bundle_write_failed", gate="bundle_written") from exc
+        with _bundle_staging(staging):
+            artifacts_dir = staging / "artifacts"
+            artifacts_dir.mkdir(mode=0o750)
+            for name, payload in sorted(artifacts.items()):
+                create_exclusive_json(artifacts_dir / f"{name}.json", payload, mode=0o440)
+            digest = create_exclusive_json(staging / "manifest.json", manifest, mode=0o440)
+            create_exclusive_bytes(
+                staging / "manifest.sha256", f"{digest}\n".encode("ascii"), mode=0o440
+            )
+            fsync_directory(artifacts_dir)
+            fsync_directory(staging)
+            try:
+                os.rename(staging, directory)
+            except OSError as exc:
+                raise ReleaseError("bundle_write_failed", gate="bundle_written") from exc
         fsync_directory(self.releases_dir)
         self.verify_bundle(release_id)
         return BundleRecord(release_id, digest, created=True)
@@ -475,6 +472,28 @@ def release_lock(store: ReleaseStore, *, exclusive: bool) -> Iterator[bool]:
             yield True
         finally:
             fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def _bundle_staging(staging: Path) -> Iterator[None]:
+    """Own staging exclusively until publication under the release lock."""
+    try:
+        staging.mkdir(mode=0o750, parents=True)
+    except FileExistsError as exc:
+        raise ReleaseError("bundle_staging_exists", gate="bundle_written") from exc
+
+    # Pin the inode so a replacement at this name cannot inherit our identity.
+    descriptor = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield
+    except BaseException:
+        # Cleanup is best effort; never mask the original write failure.
+        with suppress(OSError):
+            if os.path.samestat(os.fstat(descriptor), staging.lstat()):
+                shutil.rmtree(staging)
+        raise
     finally:
         os.close(descriptor)
 

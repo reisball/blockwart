@@ -455,6 +455,64 @@ def test_release_bundle_is_immutable_and_binds_release_evidence(tmp_path: Path) 
         manifest_file.write_text("tampered", encoding="utf-8")
 
 
+def test_failed_bundle_write_cleans_own_staging_and_allows_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installation = Installation(tmp_path)
+    previous = installation.seed_running_release()
+    workflow = installation.workflow
+    store = workflow.store
+
+    def fail_sidecar(path: Path, payload: bytes, *, mode: int) -> None:
+        path.write_bytes(payload[:4])
+        raise OSError("write failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("blockwart.release.state.create_exclusive_bytes", fail_sidecar)
+        failed = workflow.apply(expect_current=previous.release_id)
+
+    assert gate(failed.report, "bundle_written")["status"] == "failed"
+    assert list(store.releases_dir.iterdir()) == [store.bundle_dir(previous.release_id)]
+    assert store.verify_bundle(previous.release_id) == previous.manifest_digest
+    assert workflow.apply(expect_current=previous.release_id).outcome == OUTCOME_SUCCEEDED
+
+
+@pytest.mark.parametrize("existing", [True, False], ids=["preexisting", "replaced"])
+def test_failed_bundle_preserves_foreign_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool
+) -> None:
+    installation = Installation(tmp_path)
+    workflow = installation.workflow
+    store = workflow.store
+    store.prepare()
+    staging = store.releases_dir / f".{workflow.release_id}.staging"
+    evidence = staging / "evidence"
+
+    def occupy_staging() -> None:
+        staging.mkdir()
+        evidence.write_bytes(b"other attempt")
+
+    def fail_rename(source: Path, target: Path) -> None:
+        if source == staging:
+            original_rename(staging, staging.with_suffix(".parked"))
+            occupy_staging()
+            raise OSError("rename failed")
+        original_rename(source, target)
+
+    original_rename = os.rename
+    if existing:
+        occupy_staging()
+    else:
+        monkeypatch.setattr(os, "rename", fail_rename)
+    outcome = workflow.apply(expect_current="none")
+
+    assert outcome.report["error"] == (
+        "bundle_staging_exists" if existing else "bundle_write_failed"
+    )
+    assert evidence.read_bytes() == b"other attempt"
+    assert not store.bundle_dir(workflow.release_id).exists()
+
+
 def test_manifest_and_report_are_schema_valid_and_host_configuration_free(
     tmp_path: Path,
 ) -> None:

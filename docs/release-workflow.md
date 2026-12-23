@@ -130,7 +130,12 @@ Missing evidence, a stopped/missing managed
 service, or drift fails before backup or cutover.
 
 Bundles are staged in the release store, fsynced, renamed atomically, and
-replayed only when all immutable bytes match. Their canonical JSON uses sorted
+replayed only when all immutable bytes match. On failure before publication,
+the controller attempts to remove only its own incomplete staging directory
+so the release can be retried. Pre-existing staging blocks publication with
+`bundle_staging_exists` and is preserved for inspection.
+
+Canonical JSON uses sorted
 keys, compact separators, UTF-8, and no non-finite numbers. A manifest binds
 the exact source commit/tree, immutable image digest and build revision,
 container build metadata, expected and packaged Alembic head, host-neutral
