@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from ipaddress import ip_address
 from typing import Any
 
+from blockwart.domain.interfaces import normalize_endpoint
 from blockwart.domain.object_schema import (
     is_safe_external_http_url,
 )
@@ -18,6 +19,7 @@ from blockwart.ui.object_fields import (
     DECISION_TIMESTAMP_FIELDS,
     ENDPOINT_TYPES,
     _display_access_methods,
+    _list_of_mappings,
     _normalize_endpoint_type,
     _padded_mappings,
     _split_form_lines,
@@ -176,12 +178,13 @@ def _validated_port_rows(
     return validated
 
 
-def _validated_endpoint_rows(
-    existing: Any,
+def _apply_endpoint_rows(
+    data: dict[str, Any],
     rows: list[Mapping[str, Any]],
     translator: Any,
-) -> list[dict[str, Any]]:
-    originals = _padded_mappings(existing, len(rows))
+) -> None:
+    originals = _padded_mappings(data.get("endpoints"), len(rows))
+    changed_urls: dict[str, str] = {}
     validated: list[dict[str, Any]] = []
     for row_number, (original, row) in enumerate(
         zip(originals, rows, strict=True),
@@ -215,7 +218,16 @@ def _validated_endpoint_rows(
             else ""
         )
         validated.append(_endpoint_payload(original, endpoint_type, url, port))
-    return validated
+        endpoint_id = original.get("id")
+        if isinstance(endpoint_id, str) and original.get("url") != url:
+            changed_urls[endpoint_id] = url
+    data["endpoints"] = validated
+    # Keep existing compatibility aliases in sync, without converting
+    # standalone legacy access URLs into bindings.
+    for method in _list_of_mappings(data.get("access_methods")):
+        endpoint_id = method.get("endpoint_id")
+        if isinstance(endpoint_id, str) and endpoint_id in changed_urls and "endpoint" in method:
+            method["endpoint"] = changed_urls[endpoint_id]
 
 
 def _validated_port(
@@ -526,16 +538,32 @@ def _endpoint_payload(
     port_value: object,
 ) -> dict[str, Any]:
     payload = dict(endpoint)
-    payload.pop("name", None)
-    payload.pop("label", None)
     normalized_type = _normalize_endpoint_type(endpoint_type)
     if not normalized_type:
         allowed = ", ".join(ENDPOINT_TYPES)
         raise ValueError(f"endpoint type must be one of: {allowed}")
     payload["type"] = normalized_type
     payload["url"] = str(url).strip()
-    if str(port_value).strip():
-        payload["port"] = int(port_value)
+    port = int(port_value) if str(port_value).strip() else None
+    old_url = endpoint.get("url")
+    if old_url and old_url != payload["url"] and port is not None and port == endpoint.get("port"):
+        # The form also submits an unchanged port derived from the previous
+        # URL. Retain a separate override, but recompute an inherited port.
+        if port == normalize_endpoint({"url": old_url, "type": normalized_type}).get("port"):
+            port = None
+    address = normalize_endpoint({"type": normalized_type, "url": payload["url"], "port": port})
+    # Keep sparse UI rows sparse, but refresh all parts on normalized rows.
+    structured = "host" in endpoint or "path" in endpoint
+    if structured or "protocol" in endpoint:
+        payload["protocol"] = address["protocol"]
+    if structured:
+        for field in ("host", "path"):
+            if field in address:
+                payload[field] = address[field]
+            else:
+                payload.pop(field, None)
+    if (structured or str(port_value).strip()) and address.get("port") is not None:
+        payload["port"] = address["port"]
     else:
         payload.pop("port", None)
     return payload

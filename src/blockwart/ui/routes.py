@@ -158,6 +158,7 @@ from blockwart.ui.object_forms import (
     _access_form_rows,
     _apply_decision_form_data,
     _apply_device_fields,
+    _apply_endpoint_rows,
     _apply_hardware_fields,
     _apply_service_information_fields,
     _decision_submitted_docs,
@@ -171,7 +172,6 @@ from blockwart.ui.object_forms import (
     _submitted_form_rows,
     _submitted_gatus_document,
     _validated_address_rows,
-    _validated_endpoint_rows,
     _validated_port_rows,
 )
 from blockwart.ui.paths import TEMPLATE_DIR
@@ -3248,11 +3248,7 @@ def update_network(
                 translator,
             )
         if existing_object.kind in NETWORK_ENDPOINT_EDIT_KINDS:
-            data["endpoints"] = _validated_endpoint_rows(
-                data.get("endpoints"),
-                submitted_rows["network_endpoints"],
-                translator,
-            )
+            _apply_endpoint_rows(data, submitted_rows["network_endpoints"], translator)
         _reject_secret_shaped_form_data(data)
         payload = CatalogObjectIn(
             id=existing_object.id,

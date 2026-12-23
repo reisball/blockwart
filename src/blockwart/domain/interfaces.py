@@ -375,7 +375,9 @@ def normalize_endpoint(
         host = _require_nonempty_string(host, f"{location}.host").strip()
 
     parsed = _parse_url(endpoint_url)
-    if host is None and parsed is not None and parsed.hostname:
+    if parsed is not None:
+        # Absolute URLs own their origin and path. Stored parts may be
+        # projections of an earlier URL, not independent overrides.
         host = parsed.hostname
     if host is None and endpoint_url and parsed is None and "/" not in endpoint_url:
         host = endpoint_url
@@ -408,23 +410,24 @@ def normalize_endpoint(
         raise InterfaceContractError(f"{location}.protocol is invalid")
 
     port = endpoint.get("port")
-    if port is None and parsed is not None:
+    if port is not None:
+        port = _require_port(port, f"{location}.port")
+    if parsed is not None:
         try:
-            port = parsed.port
+            if parsed.port is not None:
+                port = _require_port(parsed.port, f"{location}.port")
         except ValueError as exc:
             raise InterfaceContractError(f"{location}.url contains an invalid port") from exc
     if port is None:
         port = _DEFAULT_PORTS.get(protocol)
-    if port is not None:
-        port = _require_port(port, f"{location}.port")
 
     path = endpoint.get("path")
-    if path is None and parsed is not None and parsed.path not in {"", "/"}:
-        path = parsed.path
     if path == "":
         path = None
     elif path is not None:
         path = _require_nonempty_string(path, f"{location}.path")
+    if parsed is not None:
+        path = parsed.path if parsed.path not in {"", "/"} else None
 
     exposure = endpoint.get("exposure", "unknown")
     if exposure not in CANONICAL_EXPOSURES:
@@ -461,6 +464,8 @@ def normalize_endpoint(
     normalized["exposure"] = exposure
     if host is not None:
         normalized["host"] = host
+    else:
+        normalized.pop("host", None)
     if port is not None:
         normalized["port"] = port
     if path is not None:
