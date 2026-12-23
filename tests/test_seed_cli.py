@@ -1,11 +1,12 @@
 from pathlib import Path
 
+import pytest
 from ownership_support import prepare_cli_owner
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from blockwart.cli.seed import main
-from blockwart.models import AuditEvent, CatalogObject, Relationship
+from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
 
 SEED_PATH = Path("seeds/pilot_objects.yaml")
 
@@ -80,3 +81,43 @@ def test_seed_cli_rejects_missing_seed_file(tmp_path, capsys):
     assert exit_code == 2
     error = capsys.readouterr().err
     assert "seed_error=missing_file" in error
+
+
+@pytest.mark.parametrize(
+    ("document", "code"),
+    [
+        (b"schema_version: 1\nobjects: [example\n", "invalid_yaml"),
+        (b"\xff", "unreadable_file"),
+        (b"- example\n", "invalid_payload"),
+        (b"schema_version: 2\nobjects: []\n", "invalid_payload"),
+        (
+            b"schema_version: 1\nobjects:\n"
+            b"  - {id: demo, kind: host, label: Demo, data: {platform: linux}}\n"
+            b"  - {id: invalid, kind: unknown-example, label: Example}\n",
+            "invalid_payload",
+        ),
+    ],
+)
+def test_seed_cli_rejects_invalid_input_without_partial_import(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], document: bytes, code: str
+) -> None:
+    database_url = f"sqlite:///{tmp_path / 'blockwart.sqlite3'}"
+    owner_login = prepare_cli_owner(database_url)
+    seed = tmp_path / "input.yaml"
+    seed.write_bytes(document)
+
+    result = main(
+        ["--database-url", database_url, "--seed", str(seed), "--owner-login", owner_login]
+    )
+
+    assert result == 2
+    output = capsys.readouterr()
+    assert output.err == f"seed_error={code}\n"
+    assert not output.out
+    engine = create_engine(database_url)
+    try:
+        with sessionmaker(bind=engine)() as session:
+            for model in (CatalogObject, Relationship, ObjectGrant, AuditEvent):
+                assert session.query(model).count() == 0
+    finally:
+        engine.dispose()

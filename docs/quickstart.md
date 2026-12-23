@@ -185,6 +185,10 @@ project**, not globally. Search is bounded and deterministic, not semantic RAG.
 - **`owner_catalog_empty` / `catalog_owner_missing`:** verify all commands used the
   same database/Compose volume, that bootstrap included `--catalog-owner`, and
   that the seed import succeeded. Never weaken the readiness gate.
+- **Seed input errors:** exit code 2 with `seed_error=unreadable_file`,
+  `seed_error=invalid_yaml` or `seed_error=invalid_payload` means to check file
+  access and UTF-8 encoding, YAML syntax, or the seed schema and references,
+  respectively. The failed import commits no catalog changes.
 - **No objects for another account:** authentication does not grant catalog
   visibility. Ask the operator to check scoped grants; do not broaden access just
   to make a demo query succeed.
