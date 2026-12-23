@@ -28,6 +28,7 @@ from blockwart.domain.ui_schema import (
 from blockwart.main import create_app
 from blockwart.models import AuditEvent, CatalogObject, Relationship
 from blockwart.schemas.catalog import PUBLIC_OBJECT_KINDS, CatalogObjectIn
+from blockwart.services.audit import add_audit_event
 from blockwart.services.catalog import get_object
 from blockwart.services.catalog import upsert_object as flush_object
 from blockwart.services.commands import revision_etag
@@ -1330,6 +1331,40 @@ def test_object_data_updates_write_object_audit_for_public_kinds(
         "object_ref": f"{kind}:{object_id}",
         "version": 1,
     }
+
+
+def test_detail_localizes_runbook_normalization_and_preserves_unknown_events(
+    client: TestClient, session_factory,
+) -> None:
+    with session_factory() as session, transaction(session):
+        flush_object(
+            session,
+            CatalogObjectIn(
+                id="audit-guide",
+                kind="runbook",
+                label="Guide",
+                data={"schema_version": 1, "runbook_status": "draft", "approval_required": False},
+            ),
+        )
+        for action in ("runbook_normalize", "future_event"):
+            add_audit_event(
+                session,
+                object_id="audit-guide",
+                action=action,
+                actor="runbook-migration",
+                details={"object_ref": "runbook:audit-guide"},
+            )
+
+    for lang, message in (
+        ("en", "Normalized Runbook contract for runbook:audit-guide"),
+        ("de", "Runbook-Vertrag für runbook:audit-guide normalisiert"),
+    ):
+        response = client.get(f"/objects/audit-guide?lang={lang}")
+        assert response.status_code == 200
+        summaries = re.findall(r'<ul class="audit-summary-lines">(.*?)</ul>', response.text, re.S)
+        assert any(message in summary for summary in summaries)
+        assert any("future_event" in summary for summary in summaries)
+        assert not any("runbook_normalize" in summary for summary in summaries)
 
 
 def test_object_detail_renders_multi_change_audit_summary_as_lines(

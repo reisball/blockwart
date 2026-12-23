@@ -43,6 +43,9 @@ Notable product changes are recorded here. Versions follow the
 
 ### Fixed
 
+- Runbook normalization now has a German and English audit summary on object
+  detail pages. Technical event identifiers are unchanged (#413).
+
 - The catalog role form rejects unsupported roles with a localized validation
   message instead of an internal error (#412).
 

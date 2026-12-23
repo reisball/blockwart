@@ -220,6 +220,7 @@ def _localized_audit_lines(
         "interface_normalize": "audit.interface_normalize",
         "decision_normalize": "audit.decision_normalize",
         "project_normalize": "audit.project_normalize",
+        "runbook_normalize": "audit.runbook_normalize",
         "placement_state_normalize": "audit.placement_state_normalize",
     }.get(action)
     if template_key is None:

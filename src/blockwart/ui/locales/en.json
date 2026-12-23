@@ -272,6 +272,7 @@
   "audit.decision_normalize": "Normalized Decision contract for {object_ref}",
   "audit.placement_assign": "Assigned placement parent for {child_ref}",
   "audit.placement_state_normalize": "Normalized placement state for {object_ref}",
+  "audit.runbook_normalize": "Normalized Runbook contract for {object_ref}",
   "audit.project_normalize": "Normalized Project contract for {object_ref}",
   "audit.object_renamed": "Renamed {object_ref} from {old_label} to {new_label}",
   "audit.relationship_create": "Created relationship {from_ref} {relation_type} {to_ref}",
