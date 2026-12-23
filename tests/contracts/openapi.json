@@ -4937,6 +4937,211 @@
         "title": "ProjectActionIn",
         "type": "object"
       },
+      "ProjectAssessmentBasisOut": {
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "assessment_evidence_versions": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Assessment Evidence Versions",
+            "type": "object"
+          },
+          "assessment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Id"
+          },
+          "item_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "task",
+                  "question",
+                  "blocker",
+                  "use_case",
+                  "requirement_group",
+                  "requirement",
+                  "decision",
+                  "evidence"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Type"
+          },
+          "mandatory": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mandatory"
+          },
+          "requirement_revision": {
+            "title": "Requirement Revision",
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "in_progress",
+                  "blocked",
+                  "done",
+                  "deferred"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "status",
+          "mandatory",
+          "archived",
+          "item_type"
+        ],
+        "title": "ProjectAssessmentBasisOut",
+        "type": "object"
+      },
+      "ProjectAssessmentEvidenceOut": {
+        "properties": {
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "evidence"
+        ],
+        "title": "ProjectAssessmentEvidenceOut",
+        "type": "object"
+      },
+      "ProjectAssessmentOut": {
+        "properties": {
+          "basis": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ProjectAssessmentBasisOut"
+            },
+            "title": "Basis",
+            "type": "object"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectAssessmentEvidenceOut"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "missing_criteria": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Criteria",
+            "type": "array"
+          },
+          "open_work": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Work",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "record_version": {
+            "title": "Record Version",
+            "type": "integer"
+          },
+          "requirement_revision": {
+            "title": "Requirement Revision",
+            "type": "integer"
+          },
+          "result": {
+            "enum": [
+              "accepted",
+              "exception",
+              "rejected",
+              "reopened"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "stale": {
+            "const": true,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "unaccepted_requirements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unaccepted Requirements",
+            "type": "array"
+          }
+        },
+        "required": [
+          "result",
+          "reason",
+          "requirement_revision",
+          "record_version",
+          "evidence",
+          "missing_criteria",
+          "open_work",
+          "unaccepted_requirements",
+          "basis"
+        ],
+        "title": "ProjectAssessmentOut",
+        "type": "object"
+      },
       "ProjectChronologyCommandOut": {
         "properties": {
           "entry": {
@@ -5150,6 +5355,29 @@
         "title": "ProjectChronologyPageOut",
         "type": "object"
       },
+      "ProjectCoverageOut": {
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "denominator": {
+            "title": "Denominator",
+            "type": "integer"
+          },
+          "exceptions": {
+            "title": "Exceptions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "denominator",
+          "accepted",
+          "exceptions"
+        ],
+        "title": "ProjectCoverageOut",
+        "type": "object"
+      },
       "ProjectCreatorMutationIn": {
         "properties": {
           "current_admin_password": {
@@ -5174,6 +5402,40 @@
           "project_creator"
         ],
         "title": "ProjectCreatorMutationIn",
+        "type": "object"
+      },
+      "ProjectCriterionOutcomeOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "pass",
+              "fail",
+              "inconclusive",
+              "mixed",
+              "unverified"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "description",
+          "outcome"
+        ],
+        "title": "ProjectCriterionOutcomeOut",
         "type": "object"
       },
       "ProjectEventOut": {
@@ -5255,6 +5517,58 @@
           "total"
         ],
         "title": "ProjectEventPageOut",
+        "type": "object"
+      },
+      "ProjectFulfillmentOut": {
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectCriterionOutcomeOut"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "denominator": {
+            "title": "Denominator",
+            "type": "integer"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "integer"
+          },
+          "requirement_revision": {
+            "title": "Requirement Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "verified",
+              "partial",
+              "unverified",
+              "superseded",
+              "deferred",
+              "waived"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "criteria",
+          "denominator",
+          "passed",
+          "evidence_ids",
+          "requirement_revision"
+        ],
+        "title": "ProjectFulfillmentOut",
         "type": "object"
       },
       "ProjectHistoryPageOut": {
@@ -5505,6 +5819,61 @@
           "kind"
         ],
         "title": "ProjectItemIn",
+        "type": "object"
+      },
+      "ProjectLegacyEntryOut": {
+        "properties": {
+          "authority": {
+            "enum": [
+              "legacy",
+              "record",
+              "reconciliation_required"
+            ],
+            "title": "Authority",
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "open_questions",
+              "blockers",
+              "next_actions"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "reconciliation_required": {
+            "title": "Reconciliation Required",
+            "type": "boolean"
+          },
+          "record_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Id"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "index",
+          "text",
+          "record_id",
+          "authority",
+          "reconciliation_required"
+        ],
+        "title": "ProjectLegacyEntryOut",
         "type": "object"
       },
       "ProjectOverviewItemOut": {
@@ -6032,6 +6401,72 @@
         "title": "ProjectRepositoryIn",
         "type": "object"
       },
+      "ProjectRequirementOverviewOut": {
+        "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectAssessmentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blocked_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked By",
+            "type": "array"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "fulfillment": {
+            "$ref": "#/components/schemas/ProjectFulfillmentOut"
+          },
+          "implementations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Implementations",
+            "type": "array"
+          },
+          "mandatory": {
+            "title": "Mandatory",
+            "type": "boolean"
+          },
+          "record": {
+            "$ref": "#/components/schemas/ProjectRecordOut"
+          },
+          "without_implementation": {
+            "title": "Without Implementation",
+            "type": "boolean"
+          },
+          "without_verification": {
+            "title": "Without Verification",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "record",
+          "implementations",
+          "evidence",
+          "assessment",
+          "fulfillment",
+          "without_implementation",
+          "without_verification",
+          "mandatory",
+          "blocked_by"
+        ],
+        "title": "ProjectRequirementOverviewOut",
+        "type": "object"
+      },
       "ProjectSearchHitOut": {
         "properties": {
           "id": {
@@ -6090,6 +6525,63 @@
           "total"
         ],
         "title": "ProjectSearchPageOut",
+        "type": "object"
+      },
+      "ProjectWorkspaceOverviewOut": {
+        "properties": {
+          "agent_instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Instructions"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/ProjectCoverageOut"
+          },
+          "legacy": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectLegacyEntryOut"
+            },
+            "title": "Legacy",
+            "type": "array"
+          },
+          "project_revision": {
+            "title": "Project Revision",
+            "type": "integer"
+          },
+          "requirements": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRequirementOverviewOut"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
+          "summary_authority": {
+            "const": "curated",
+            "title": "Summary Authority",
+            "type": "string"
+          },
+          "work_authority": {
+            "const": "structured_records",
+            "title": "Work Authority",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_instructions",
+          "requirements",
+          "legacy",
+          "coverage",
+          "summary_authority",
+          "work_authority",
+          "project_revision"
+        ],
+        "title": "ProjectWorkspaceOverviewOut",
         "type": "object"
       },
       "ReadProjectionOut": {
@@ -23070,9 +23562,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "title": "Payload",
-                "type": "object"
+                "$ref": "#/components/schemas/LegacyOriginIn"
               }
             }
           },
@@ -23219,7 +23709,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectWorkspaceOverviewOut"
+                }
               }
             },
             "description": "Successful Response"

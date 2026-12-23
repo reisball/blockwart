@@ -195,6 +195,11 @@ All REST paths below start `/api/v1/projects/{id}/workspace`.
 | `POST /actions/{record_id}` | `act_on_project_record` |
 | `POST /import-legacy` | `import_project_legacy` |
 
+OpenAPI describes the overview response as `ProjectWorkspaceOverviewOut` (including
+coverage, requirements and legacy authority) and the import body as `LegacyOriginIn`.
+An overview assessment includes `stale` only when true; the record context always
+reports the flag for an existing assessment.
+
 Action payloads use `action=patch|comment|assess|reuse_evidence|sync_github`, validated by
 `ProjectActionIn`. Patch uses `changes`; comment uses `body`; assessment uses `result`, `reason`,
 `evidence_ids`; reuse uses reason and evidence IDs. The shared record schema is published in

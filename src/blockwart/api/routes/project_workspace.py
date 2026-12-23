@@ -3,6 +3,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from pydantic import ValidationError, WrapValidator
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
@@ -11,6 +12,7 @@ from blockwart.api.write_commands import api_write_context, execute_api_command
 from blockwart.schemas.project_workspace import (
     ItemStatus,
     ItemType,
+    LegacyOriginIn,
     ProjectActionIn,
     ProjectEventPageOut,
     ProjectHistoryPageOut,
@@ -19,6 +21,7 @@ from blockwart.schemas.project_workspace import (
     ProjectRecordOut,
     ProjectRecordPageOut,
     ProjectSearchPageOut,
+    ProjectWorkspaceOverviewOut,
     RecordKind,
 )
 from blockwart.services.commands import CommandNotFound, CommandValidationFailed
@@ -89,7 +92,7 @@ def get_project_record_history(
     )
 
 
-@router.get("/overview")
+@router.get("/overview", response_model=ProjectWorkspaceOverviewOut)
 def get_project_overview(object_id: str, session: Db, access: Access):
     return _read(lambda: project_overview(session, access, object_id=object_id))
 
@@ -159,10 +162,21 @@ def run_project_action(
     return result
 
 
+def _legacy_origin(value, handler):
+    # Keep the original route-specific 422 for invalid objects. Malformed
+    # bodies still use the standard request validation envelope.
+    try:
+        return handler(value)
+    except ValidationError as exc:
+        if not isinstance(value, dict):
+            raise
+        raise HTTPException(422, "Invalid legacy reference") from exc
+
+
 @router.post("/import-legacy", response_model=ProjectRecordCommandOut)
 def import_project_legacy(
     object_id: str,
-    payload: dict,
+    origin: Annotated[LegacyOriginIn, WrapValidator(_legacy_origin)],
     request: Request,
     response: Response,
     session: Db,
@@ -170,14 +184,6 @@ def import_project_legacy(
     if_match: Annotated[str | None, Header()] = None,
     idempotency_key: Annotated[str | None, Header()] = None,
 ):
-    from pydantic import ValidationError
-
-    from blockwart.schemas.project_workspace import LegacyOriginIn
-
-    try:
-        origin = LegacyOriginIn.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(422, "Invalid legacy reference") from exc
     if not idempotency_key:
         raise HTTPException(400, "Idempotency-Key is required")
     context = api_write_context(request, access)
