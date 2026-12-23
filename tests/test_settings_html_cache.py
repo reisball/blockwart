@@ -3,9 +3,9 @@
 import asyncio
 
 import pytest
+from catalog_root_support import root_client, root_state  # noqa: F401
 from starlette.requests import Request
 from starlette.responses import Response
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 
 from blockwart.main import _is_principal_scoped_path, principal_scoped_cache_control
 from blockwart.ui.security import AUTH_SESSION_COOKIE_NAME

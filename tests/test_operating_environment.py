@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from test_catalog_root_creation import (
+from catalog_root_support import (
     _authorization,
     _grants_for,
     _login,

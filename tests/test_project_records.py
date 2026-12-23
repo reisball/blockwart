@@ -10,8 +10,8 @@ from uuid import uuid4
 
 import pytest
 from alembic import command
+from catalog_root_support import root_client, root_state  # noqa: F401
 from sqlalchemy import select, text
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 from test_postgresql_compat_regressions import migrated_pg_engine, pg_database_name  # noqa: F401
 from test_project_workspace import _auth, _create_project
 

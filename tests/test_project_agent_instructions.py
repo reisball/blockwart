@@ -7,8 +7,8 @@ import re
 from html import unescape
 
 import pytest
+from catalog_root_support import root_client, root_state  # noqa: F401
 from pydantic import ValidationError
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 from test_project_objects import _browser_session, _project
 from test_project_workspace import _auth
 

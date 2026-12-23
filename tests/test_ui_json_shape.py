@@ -3,9 +3,9 @@
 import json
 
 import pytest
+from catalog_root_support import root_client, root_state  # noqa: F401
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 
 from blockwart.models import AuditEvent, CatalogObject, IdempotencyRecord
 from blockwart.ui.security import AUTH_CSRF_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME

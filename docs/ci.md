@@ -101,7 +101,8 @@ compatibility tests to skip; a green exit with that skip reason is **not** full
 PostgreSQL proof. Inspect the `-ra` summary for
 `PostgreSQL test database unreachable` and retain the actual passed/skipped
 results. CI provisions the equivalent service on port 5432 and explicitly sets
-the URL. Remove only your example server after testing with
+the URL. The full job rejects any skipped case and requires a real PostgreSQL
+migration result and the full set of selected tests in the pytest JUnit reports. Remove only your example server after testing with
 `docker stop blockwart-dev-postgres`.
 
 ## Conservative Documentation Path
@@ -131,6 +132,18 @@ contracts, or any unknown path runs full verification**. Mixed changes do too.
 Only regular, non-executable allowlisted files qualify. Prose additions and
 deletions are eligible; renames examine both old and new paths, so renaming
 between prose and any unlisted path runs full verification.
+
+### Historical exporter proof
+
+Within the full job only, the standalone Gitea cutover exporter tests may be
+omitted on a PR whose complete changes are confined to the audited UI assets
+and prose in `EXPORT_UNRELATED` (see `scripts/ci/classify_changes.py`). This
+does not bypass any product test, workflow parity or artifact proof. The
+classifier checks both sides of renames and the actual merge result. Only an
+explicit `run_export=false` selects this exception. Unknown paths or outputs,
+changes to Python, tests, dependencies or CI, and all full pushes to main
+retain the exporter. Reproduce independently with
+`python -m pytest -q tests/test_gitea_migration_export.py`.
 
 ### Reliable changed-file detection
 
@@ -176,7 +189,7 @@ missing required job, or a missing/unknown mode, is never accepted. Expected
 heavy-job skipping on the docs path is distinguished from missing required
 proof. Whole-workflow cancellation likewise cannot supply a successful required
 check. No branch-protection change is needed; `verify` keeps its existing name.
-The existing full proof and its **60-minute** job timeout are retained.
+The full job retains its **60-minute** timeout.
 
 Focused local routing/workflow checks (using the locked development environment)
 are:
@@ -198,7 +211,7 @@ and command proof, not a claim that a hosted GitHub/Gitea run has completed.
 The Gitea and GitHub workflows in `.gitea/workflows/ci.yml` and
 `.github/workflows/ci.yml` are intentionally byte-identical. Each host runs the
 same proof. The local equivalent below assumes the locked development install,
-`actionlint`, a working Docker daemon and the PostgreSQL prerequisite above.
+`actionlint`, Node.js, a working Docker daemon and the PostgreSQL prerequisite above.
 Command-scoped `PYTHONPATH=src` makes local OpenAPI checks inspect the working
 tree after edits to a non-editable install; do not export it globally into the
 installed-package smoke.
@@ -209,9 +222,16 @@ cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
 actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
 ruff check --no-cache .
 python -m compileall -q src tests scripts
-pytest -q -ra
 PYTHONPATH=src python scripts/update_openapi_contract.py --check
-PYTHONPATH=src python scripts/ci/credential_safe_smoke.py
+node tests/test_create_field_order.js
+(
+  set -e
+  proof=$(mktemp -d)
+  trap 'rm -rf "$proof"' EXIT
+  PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
+  export BLOCKWART_TEST_BAO_BINARY="$proof/bao"
+  RUN_EXPORT=true bash scripts/ci/run-tests.sh
+)
 ./scripts/ci/package-smoke.sh
 REVISION="$(git rev-parse HEAD)"
 docker build \
@@ -320,7 +340,7 @@ pytest -q tests/test_credential_safe.py tests/test_credential_safe_ui.py tests/t
 ```
 
 The PostgreSQL module uses `BLOCKWART_TEST_PG_URL` above and creates/drops its own
-random databases. Without that variable its six tests explicitly skip; a SQLite
+random databases. Without that variable its tests explicitly skip; a SQLite
 pass does not prove the PostgreSQL lock behavior. The real optional-backend smoke
 also checks operator recovery-share persistence and the runtime-only credential
 directory, without printing initialization material.
@@ -345,3 +365,43 @@ Construct fixtures and the synthetic policy before measuring. Authentication,
 global permission materialization and template rendering are separate costs.
 The resolver still computes the policy fingerprint for a page. Report elapsed
 time only as a local diagnostic. Never use wall-clock timing as a CI threshold.
+
+
+### Required execution evidence and test isolation
+
+The full job runs the field-order JavaScript assertions directly and requires
+the Node-backed event test. It reuses the executable already verified during
+the pinned optional backend image build. The native tests start disposable
+loopback instances with fresh data, not a deployed service. Five audit cases
+cover session expiry, audit failures, lost responses and pre-send outcomes;
+five maintenance cases exercise restart and interrupted initialization.
+These are required on **every full run**, in addition to the container smoke.
+The disposable server processes use a private home; the development server
+does not store a CLI token. The evidence checker independently collects the
+suite without subset options and compares exact class and parameterized case
+names against JUnit results. Mandatory backend and Node cases remain required
+even if a module disappears. Only an explicit `RUN_EXPORT=false` excludes the
+historical exporter. Missing, duplicate, unexpected, failed and skipped cases
+fail the proof. Reports are temporary and not published. For a local subset, plain pytest still
+supports optional prerequisites; retain skip reasons and do not claim a full
+proof for that run.
+
+The full job runs two pytest processes on the same runner, each with a
+private temporary directory, cache and report. Both workers and the independent
+collection ignore `PYTEST_ADDOPTS` and configured `addopts` so that, for example,
+`--setup-plan` cannot replace test execution. One runs the whole files in
+`scripts/ci/parallel-tests.txt`, selected using the module timings from #376
+and subsequent profiling. The other discovers all remaining tests, including
+new files, and runs the PostgreSQL and native backend groups. Keep shared
+external resources in that second group. Both exit codes must be successful
+before the two reports are checked against the independent collection.
+For serial diagnosis use `python -m pytest -q -ra` with the same prerequisites.
+
+The standard SQLite fixture may copy an empty schema migrated once per pytest
+process via SQLite backup. Only explicitly listed modules in
+`tests/sqlite_template.py` opt in. Each case opens its own file and engine;
+data and connections are never shared. Explicit factory calls, unlisted
+modules and the listed exceptions still migrate from scratch. Keep new
+migration, file lifecycle and concurrency tests on that fresh path. Shared
+API client and catalog-root fixtures live in test support modules, outside
+the collected tests that use them.

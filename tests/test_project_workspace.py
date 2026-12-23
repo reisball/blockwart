@@ -7,10 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
+from catalog_root_support import root_client, root_state  # noqa: F401
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 
 from blockwart.api.deps import get_session
 from blockwart.db.session import transaction

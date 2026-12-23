@@ -4,8 +4,8 @@ import asyncio
 import json
 
 import pytest
+from catalog_root_support import root_state  # noqa: F401
 from pydantic import ValidationError
-from test_catalog_root_creation import root_state  # noqa: F401
 from test_field_validation_errors import owner_headers, write_client  # noqa: F401
 
 from blockwart.domain.interfaces import (

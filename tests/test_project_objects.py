@@ -7,9 +7,9 @@ from urllib.parse import urlencode
 
 import pytest
 import yaml
+from catalog_root_support import root_client, root_state  # noqa: F401
 from pydantic import ValidationError
 from sqlalchemy import func, select
-from test_catalog_root_creation import root_client, root_state  # noqa: F401
 
 from blockwart.cli import database as database_cli
 from blockwart.db.session import transaction

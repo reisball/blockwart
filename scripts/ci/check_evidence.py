@@ -1,0 +1,83 @@
+"""Reconcile full-job JUnit reports against an independent pytest collection."""
+
+import os
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+Case = tuple[str, str]
+EXPORTER = "tests.test_gitea_migration_export"
+REQUIRED = {
+    ("tests.test_postgresql_compat_regressions",
+     "test_postgresql_fresh_migrations_match_model_schema"),
+    ("tests.test_safe_postgresql", "test_pg_conditional_dispatch_has_one_winner"),
+    ("tests.test_responsibility_ui_320",
+     "test_owner_scope_change_events_preserve_old_grants_and_do_not_leak_csrf"),
+    ("tests.test_safe_native_audit", "test_native_expiry_relogin_and_revocation"),
+    ("tests.test_safe_native_audit", "test_native_audit_fault_leaves_catalog_and_login_usable"),
+    ("tests.test_safe_native_audit", "test_native_lost_response_is_joinable_and_reconciled"),
+    *(("tests.test_safe_native_audit",
+       f"test_native_presend_failures_retain_retryable_intent[{variant}]")
+      for variant in ("login", "source")),
+    ("tests.test_safe_maintenance",
+     "test_real_fresh_maintenance_survives_root_revocation_restart_and_expiry"),
+    *(("tests.test_safe_maintenance",
+       f"test_real_interrupted_maintenance_bootstrap_resumes_same_credentials[{variant}]")
+      for variant in ("planned", "custom-secret-response", "verified", "root-revoked")),
+}
+
+
+class Inventory:
+    def __init__(self) -> None:
+        self.cases: set[Case] = set()
+
+    def pytest_collection_finish(self, session: pytest.Session) -> None:
+        for item in session.items:
+            # Convert only the path and class names. Parameters may contain "::".
+            address, bracket, params = item.nodeid.partition("[")
+            path, *classes, name = address.split("::")
+            module = path.removesuffix(".py").replace("/", ".")
+            case = (".".join([module, *classes]), name + bracket + params)
+            if case in self.cases:
+                raise SystemExit(f"Duplicate collection: {case}")
+            self.cases.add(case)
+
+
+def check(reports: list[str], collected: set[Case], *, run_export: bool) -> None:
+    expected = collected | REQUIRED
+    exporter = {case for case in collected if case[0] == EXPORTER}
+    if run_export and not exporter:
+        raise SystemExit("Missing execution: Gitea exporter not collected")
+    if not run_export:
+        expected -= exporter
+
+    passed: set[Case] = set()
+    for report in reports:
+        for case in ET.parse(Path(report)).iter("testcase"):
+            identity = (case.attrib["classname"], case.attrib["name"])
+            for outcome in ("skipped", "failure", "error"):
+                if case.find(outcome) is not None:
+                    raise SystemExit(f"Full proof {outcome}: {identity}")
+            if identity in passed:
+                raise SystemExit(f"Duplicate execution: {identity}")
+            passed.add(identity)
+    if missing := expected - passed:
+        raise SystemExit(f"Missing execution: {len(missing)} cases, e.g. {min(missing)}")
+    if extra := passed - expected:
+        raise SystemExit(f"Unexpected execution: {min(extra)}")
+    print(f"Full proof: {len(passed)} distinct tests including PostgreSQL, Node and OpenBao")
+
+
+def main(reports: list[str]) -> None:
+    # Do not inherit a subset selection from the test process.
+    os.environ.pop("PYTEST_ADDOPTS", None)
+    inventory = Inventory()
+    if pytest.main(["--collect-only", "-qq", "-o", "addopts=", "tests"], plugins=[inventory]):
+        raise SystemExit("Incomplete test collection")
+    check(reports, inventory.cases, run_export=os.environ.get("RUN_EXPORT") != "false")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

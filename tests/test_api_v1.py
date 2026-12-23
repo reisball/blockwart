@@ -1,12 +1,9 @@
-from collections.abc import Generator
 
 import pytest
+from api_client_support import client as client
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
 
-from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
-from blockwart.main import create_app
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import create_relationship, upsert_object
@@ -141,23 +138,6 @@ def session_factory(alembic_session_factory):
                 ),
             )
     return alembic_session_factory
-
-
-@pytest.fixture
-def client(
-    session_factory,
-    install_unrestricted_read_access,
-) -> Generator[TestClient, None, None]:
-    app = create_app()
-    install_unrestricted_read_access(app)
-
-    def override_get_session() -> Generator[Session, None, None]:
-        with session_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_session] = override_get_session
-    with TestClient(app) as test_client:
-        yield test_client
 
 
 def test_v1_object_list_enumerates_stable_keyset_pages(client: TestClient) -> None:
