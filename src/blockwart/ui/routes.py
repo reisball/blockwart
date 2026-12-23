@@ -2158,6 +2158,66 @@ def save_relationship(
 
 
 @router.post(
+    "/objects/{object_id}/relationships/remove-path",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def remove_path_relationship(
+    request: Request,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    from_ref: Annotated[str, Form()],
+    relation_type: Annotated[str, Form()],
+    to_ref: Annotated[str, Form()],
+    if_match: Annotated[str, Form()] = "",
+):
+    access = read_access_from_request(request)
+    context = ui_write_context(request, access)
+    execute_ui_command(
+        session,
+        context,
+        lambda: authorize_object_command(
+            session, context, object_id=object_id, permission=Permission.WRITE
+        ),
+    )
+    source = get_object(session, object_id)
+    if source is None:
+        raise HTTPException(404, "Resource not found")
+    if relation_type not in PATH_RELATIONS or from_ref != f"{source.kind}:{source.id}":
+        raise HTTPException(422, "Unsupported path relationship")
+    if not access.policy.can(Permission.READ, object_id_from_ref(to_ref)):
+        raise HTTPException(404, "Resource not found")
+    try:
+        execute_ui_command(
+            session,
+            context,
+            lambda: delete_object_relationship(
+                session,
+                context,
+                object_id=object_id,
+                from_ref=from_ref,
+                relation_type=relation_type,
+                to_ref=to_ref,
+                expected_revision=if_match or None,
+            ),
+        )
+    except HTTPException as exc:
+        return _render_object_detail(
+            request,
+            session,
+            object_id,
+            error=form_error(request, exc),
+            edit_section="relationships",
+            can_write_enabled=True,
+            status_code=exc.status_code,
+        )
+    return RedirectResponse(
+        url=f"{_detail_redirect_url(request, object_id)}&notice=path-removed",
+        status_code=303,
+    )
+
+
+@router.post(
     "/objects/{object_id}/relationships/detach",
     response_class=HTMLResponse,
     dependencies=[Depends(require_browser_write_csrf)],
@@ -3826,6 +3886,7 @@ def _relationship_notice(request: Request) -> str | None:
         "relationship-detached": "device.notice.detached",
         "relationship-noop": "device.notice.noop",
         "relationship-saved": "relationship.notice.saved",
+        "path-removed": "network_path.removed",
     }.get(notice)
     if key is None:
         return None

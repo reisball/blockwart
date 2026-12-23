@@ -1051,6 +1051,8 @@
   "network_path.direct": "Direct",
   "network_path.inherited": "Inherited from",
   "network_path.add": "Add a new target",
+  "network_path.remove": "Remove relationship and all entries",
+  "network_path.removed": "The network relationship was removed.",
   "network_path.replace": "Replace entire list",
   "network_path.select": "Select a target",
   "network_path.entries": "Complete JSON list (1–128 entries)",

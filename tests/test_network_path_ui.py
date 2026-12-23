@@ -1,6 +1,7 @@
 """Synthetic browser coverage for documented path lookup and logical relationship edits."""
 
 import json
+import re
 from html import unescape
 
 import pytest
@@ -87,12 +88,12 @@ def browsers(alembic_session_factory):
         yield owner, viewer
 
 
-def _save(client, target, entries, *, relation="routes_via", etag=None):
+def _save(client, target, entries, *, relation="routes_via", etag=None, source=SOURCE):
     return client.post(
-        f"{SOURCE}/relationships",
+        f"{source}/relationships",
         data={
             "csrf_token": client.cookies[AUTH_CSRF_COOKIE_NAME],
-            "if_match": etag or client.get(SOURCE).headers["etag"],
+            "if_match": etag or client.get(source).headers["etag"],
             "direction": "outbound",
             "relation_type": relation,
             "target_ref": target,
@@ -180,3 +181,107 @@ def test_logical_relationship_forms_validate_and_replace_complete_lists(browsers
     assert f'name="if_match" value="{etag}"' in retry.split("</form>", 1)[0]
     assert _save(owner, "service:path-vpn", updated).status_code == 303
     assert "2001:db8::/64" in _panel(owner)
+
+
+def _removal_form(client, source, relation, target):
+    page = client.get(source + "?edit=relationship-add&lang=en")
+    for form in page.text.split("<form ")[1:]:
+        form = form.split("</form>", 1)[0]
+        if f'action="{source}/relationships/remove-path?' not in form:
+            continue
+        fields = re.findall(r'name="([^"]+)" value="([^"]*)"', form)
+        data = {key: unescape(value) for key, value in fields}
+        if data["relation_type"] == relation and data["to_ref"] == target:
+            assert data["csrf_token"] == client.cookies[AUTH_CSRF_COOKIE_NAME]
+            assert data["if_match"] == page.headers["etag"]
+            return unescape(form.split('action="', 1)[1].split('"', 1)[0]), data
+    pytest.fail(f"No removal form for {relation} {target}")
+
+
+def test_removing_last_direct_membership_restores_inheritance(browsers):
+    owner, viewer = browsers
+    child = "/objects/path-child"
+    target = "network:path-lan"
+    for source, interface in ((SOURCE, "parent0"), (child, "child0")):
+        entries = [{"interface": interface, "kind": "segment"}]
+        assert _save(owner, target, entries, relation="member_of", source=source).status_code == 303
+    before = _panel(viewer, source=child)
+    assert "child0" in before and "parent0" not in before
+    action, data = _removal_form(owner, child, "member_of", target)
+    assert data["from_ref"] == "service:path-child"
+    response = owner.post(action, data=data, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"].startswith(child + "?")
+    assert "The network relationship was removed." in owner.get(response.headers["location"]).text
+    after = _panel(viewer, source=child)
+    assert "Inherited from: host:path-client" in after and "parent0" in after
+    assert "child0" not in after
+    assert "/relationships/remove-path" not in owner.get(child + "?edit=relationship-add").text
+
+
+def test_removing_routes_checks_triplet_csrf_permissions_and_revision(browsers):
+    owner, viewer = browsers
+    target = "service:path-vpn"
+    old = owner.get(SOURCE).headers["etag"]
+    assert _save(owner, target, [HOST_ROUTE]).status_code == 303
+    action, data = _removal_form(owner, SOURCE, "routes_via", target)
+    assert data["from_ref"] == "host:path-client"
+    assert "/relationships/remove-path" not in viewer.get(SOURCE + "?edit=relationship-add").text
+    peer = "/objects/path-vpn"
+    assert "/relationships/remove-path" not in owner.get(peer + "?edit=relationship-add").text
+    for changes, status in (
+        ({"csrf_token": "invalid"}, 403),
+        ({"if_match": old}, 412),
+        ({"if_match": ""}, 428),
+        ({"relation_type": "hosts", "to_ref": "service:path-child"}, 422),
+        ({"to_ref": "network:path-router"}, 404),
+    ):
+        assert owner.post(action, data=data | changes).status_code == status
+    denied = data | {"csrf_token": viewer.cookies[AUTH_CSRF_COOKIE_NAME]}
+    assert viewer.post(action, data=denied).status_code == 403
+    inbound = data | {"if_match": owner.get(peer).headers["etag"]}
+    assert owner.post(action.replace(SOURCE, peer), data=inbound).status_code == 422
+    assert owner.get(SOURCE).headers["etag"] == data["if_match"]
+    assert "192.0.2.42/32" in _panel(viewer)
+    result = owner.post(action, data=data, follow_redirects=False)
+    assert result.status_code == 303
+    assert owner.get(SOURCE).headers["etag"] != data["if_match"]
+    assert "No routes documented." in _panel(viewer)
+
+
+def test_path_removal_requires_read_not_just_discovery_of_target(browsers, alembic_session_factory):
+    owner, _ = browsers
+    target = "service:concealed-hop"
+    assert _save(owner, target, [HOST_ROUTE]).status_code == 303
+    assert _save(owner, "service:path-vpn", [{"destination": "2001:db8::/64"}]).status_code == 303
+    action, data = _removal_form(owner, SOURCE, "routes_via", target)
+    with alembic_session_factory() as session, transaction(session):
+        editor = create_human_principal(
+            session,
+            login="path.editor",
+            display_name="Path editor",
+            password="synthetic-ui-example-password",
+        )
+        for object_id, role in (
+            ("path-client", Role.EDITOR),
+            ("concealed-hop", Role.DISCOVERER),
+            ("path-vpn", Role.VIEWER),
+        ):
+            create_object_grant(
+                session,
+                principal_id=editor.id,
+                object_id=object_id,
+                role=role,
+                scope=GrantScope.SELF,
+            )
+        browser = issue_browser_session(session, principal_id=editor.id, ttl_seconds=3600)
+    cookies = {AUTH_SESSION_COOKIE_NAME: browser.value, AUTH_CSRF_COOKIE_NAME: browser.csrf_token}
+    with TestClient(owner.app, cookies=cookies) as client:
+        edit = client.get(SOURCE + "?edit=relationship-add")
+        assert edit.text.count("/relationships/remove-path") == 1
+        fields = data | {"if_match": edit.headers["etag"], "csrf_token": browser.csrf_token}
+        assert client.post(action, data=fields).status_code == 404
+        visible, form = _removal_form(client, SOURCE, "routes_via", "service:path-vpn")
+        assert client.post(visible, data=form, follow_redirects=False).status_code == 303
+    after = _panel(owner)
+    assert "192.0.2.42/32" in after and "2001:db8::/64" not in after

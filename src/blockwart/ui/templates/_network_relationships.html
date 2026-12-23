@@ -25,6 +25,16 @@
       </label>
       <button type="submit">{{ t("network_path.replace") if target_ref else t("relationship.save") }}</button>
     </form>
+    {% if target_ref %}
+      <form method="post" action="/objects/{{ object.id }}/relationships/remove-path?{{ detail_query_string }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <input type="hidden" name="if_match" value="{{ relationship_form.if_match if retry else object_etag }}" />
+        <input type="hidden" name="from_ref" value="{{ object.kind }}:{{ object.id }}" />
+        <input type="hidden" name="relation_type" value="{{ editor.relation }}" />
+        <input type="hidden" name="to_ref" value="{{ target_ref }}" />
+        <button class="button button-small button-muted" type="submit">{{ t("network_path.remove") }} · {{ target_ref }}</button>
+      </form>
+    {% endif %}
   </details>
 {% endmacro %}
 {% for editor in path_editors %}
