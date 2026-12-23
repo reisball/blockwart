@@ -289,9 +289,12 @@ def test_malformed_nested_links(preview_client, preview_state, target):  # noqa:
     etag = read.headers["etag"]
     proposal = _object(object_id, kind="decision").model_dump(mode="json")
     allowed = target == "preview-read-only"
+    headers = {**_auth(state), "If-Match": etag}
+    if allowed:
+        headers["If-Links-Match"] = read.json()["links_tag"]
     for response in (
-        _preview(client, state, object_id, proposal, if_match=etag),
-        client.put(path, headers={**_auth(state), "If-Match": etag}, json=proposal),
+        client.post(path + "/update-preview", headers=headers, json=proposal),
+        client.put(path, headers=headers, json=proposal),
     ):
         assert response.status_code == (200 if allowed else 404)
     with state["session_factory"]() as session:
@@ -336,3 +339,49 @@ def test_workspace_round_trips_repeated_visible_links():
     form = ProjectForm(related_assets=f"{value}\n{value}")
     apply_project_workspace_form_data(data, form, submitted_controls=frozenset({"related_assets"}))
     assert data["related_assets"] == [value, value]
+
+
+@pytest.mark.parametrize(("kind", "field", "shape"), [
+    ("project", "related_assets", "list"),
+    ("decision", "applies_to", "list"),
+    ("runbook", "applies_to", "list"),
+    ("decision", "applies_to", "scalar"),
+    ("runbook", "superseded_by", "mapping"),
+])
+def test_legacy_link_visibility_change_requires_fresh_confirmation(
+    preview_client, preview_state, kind, field, shape,  # noqa: F811
+):
+    from blockwart.domain.auth import GrantScope, Role
+    from blockwart.services.access import create_object_grant
+
+    client, state = preview_client, preview_state
+    object_id = f"preview-{kind}"
+    path = f"/api/v1/objects/{object_id}"
+    target = "service:preview-concealed"
+    item = {"old": [target]}
+    stored = {**KIND_DATA[kind], field: {"list": [item], "scalar": target, "mapping": item}[shape]}
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, object_id).data_json = json.dumps(stored)
+    read = client.get(path, headers=_auth(state)).json()
+    assert target not in json.dumps(read)
+    proposal = _object(object_id, kind=kind).model_dump(mode="json")
+    with state["session_factory"]() as session, transaction(session):
+        create_object_grant(
+            session, principal_id=state["principal_id"], object_id="preview-concealed",
+            role=Role.DISCOVERER, scope=GrantScope.SELF,
+        )
+    fresh = client.get(path, headers=_auth(state)).json()
+    assert fresh["etag"] == read["etag"]
+    assert fresh["links_tag"] != read["links_tag"]
+    headers = {**_auth(state), "If-Match": read["etag"]}
+    for condition in ({}, {"If-Links-Match": read["links_tag"]}):
+        for method, suffix in (("POST", "/update-preview"), ("PUT", "")):
+            response = client.request(
+                method, path + suffix, headers={**headers, **condition}, json=proposal
+            )
+            assert response.status_code == 412, response.text
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, object_id)
+        assert json.loads(saved.data_json) == stored and saved.revision == read["revision"]
+    headers["If-Links-Match"] = fresh["links_tag"]
+    assert client.put(path, headers=headers, json=proposal).status_code == 200

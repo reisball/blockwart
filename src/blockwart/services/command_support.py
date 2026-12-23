@@ -26,6 +26,7 @@ from blockwart.domain.decisions import (
     iter_decision_references,
     project_authorized_decision_data,
 )
+from blockwart.domain.knowledge_links import knowledge_references
 from blockwart.domain.projects import (
     iter_project_references,
     project_authorized_data,
@@ -743,22 +744,14 @@ def visible_knowledge_data(kind: str, data: dict, policy: PolicySnapshot) -> dic
 
 
 def _knowledge_links(kind: str, data: Mapping) -> list[tuple[str, str]]:
-    """Collect only well-formed declared links, including multiplicity."""
-    links = []
+    """Count every declared typed link, including nested legacy values."""
     if kind not in _KNOWLEDGE_LINKS:
-        return links
-    for path in _KNOWLEDGE_LINKS[kind][0]():
-        raw = data.get(path.removesuffix("[]"))
-        if path.endswith("[]") and not isinstance(raw, list):
-            continue
-        for value in raw if path.endswith("[]") else [raw]:
-            if isinstance(value, str):
-                try:
-                    TypedReference.parse(value)
-                except ValueError:
-                    continue
-                links.append((path, value))
-    return links
+        return []
+    return [
+        (path, str(ref))
+        for path in _KNOWLEDGE_LINKS[kind][0]()
+        for ref in knowledge_references(data.get(path.removesuffix("[]")))
+    ]
 
 
 def visible_links_tag(kind: str, data: Mapping) -> str | None:
@@ -798,11 +791,7 @@ def _preserve_knowledge_links(
         if (is_list and not isinstance(raw, list)) or any(
             not isinstance(value, str) for value in values
         ):
-            for value in iter_typed_reference_strings(raw):
-                try:
-                    ref = TypedReference.parse(value)
-                except ValueError:
-                    continue
+            for ref in knowledge_references(raw):
                 if not context.policy.can(Permission.DISCOVER, ref.object_id):
                     raise CommandNotFound(message)
         if raw == visible.get(key):
