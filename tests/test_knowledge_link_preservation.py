@@ -385,3 +385,86 @@ def test_legacy_link_visibility_change_requires_fresh_confirmation(
         assert json.loads(saved.data_json) == stored and saved.revision == read["revision"]
     headers["If-Links-Match"] = fresh["links_tag"]
     assert client.put(path, headers=headers, json=proposal).status_code == 200
+
+
+@pytest.mark.parametrize("workspace", [True, False])
+@pytest.mark.parametrize("shape", ["nested", "scalar", "canonical"])
+def test_rendered_confirmation_only_covers_editable_links(
+    preview_client, preview_state, workspace, shape,  # noqa: F811
+):
+    import re
+    from html import unescape
+
+    client, state = preview_client, preview_state
+    target = "service:preview-read-only"
+    stored = {
+        **KIND_DATA["project"],
+        "related_assets": {
+            "nested": [{"legacy": [target]}], "scalar": target, "canonical": [target],
+        }[shape],
+        "related_decisions": ["decision:hidden-decision"],
+    }
+    with state["session_factory"]() as session, transaction(session):
+        upsert_object(session, _object("hidden-decision", kind="decision"))
+        row = session.get(CatalogObject, "preview-project")
+        row.data_json = json.dumps(stored)
+    with state["session_factory"]() as session:
+        revision = session.get(CatalogObject, "preview-project").revision
+        principal = session.get(Principal, state["principal_id"])
+        access = ReadAccess(
+            principal=principal_context(principal),
+            policy=policy_for_principal(session, principal.id),
+        )
+
+    def browser_access(request: Request):
+        request.state.read_access = access
+        return access
+
+    client.app.dependency_overrides[require_browser_read_access] = browser_access
+    client.app.dependency_overrides[require_browser_write_csrf] = lambda: None
+    path = "/projects/preview-project" if workspace else "/objects/preview-project"
+    page = client.get(path + ("?edit=true" if workspace else "?edit=project"))
+    assert page.status_code == 200 and "hidden-decision" not in page.text
+    controls = {
+        key: unescape(value)
+        for key, value in re.findall(r'name="(if_match|if_links_match)" value="([^"]*)"', page.text)
+    }
+    assert "if_match" in controls
+    rendered = re.search(r'<textarea[^>]*name="related_assets"[^>]*>(.*?)</textarea>', page.text)
+    assert rendered and (target in rendered[1]) == (shape == "canonical")
+    response = client.post(
+        path + ("/work" if workspace else ""),
+        data={
+            **{key: str(value).lower() for key, value in KIND_DATA["project"].items()},
+            **controls, "related_assets": "",
+            "current_summary" if workspace else "summary": "Updated",
+        },
+        follow_redirects=False,
+    )
+    allowed = shape == "canonical"
+    assert response.status_code == (303 if allowed else 400)
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, "preview-project")
+        assert saved.revision == revision + int(allowed)
+        after = json.loads(saved.data_json)
+        assert after["related_decisions"] == stored["related_decisions"]
+        if allowed:
+            assert not after.get("related_assets")
+        else:
+            assert after == stored
+
+
+def test_free_form_project_scope_remains_repairable(preview_client, preview_state):  # noqa: F811
+    client, state = preview_client, preview_state
+    path = "/api/v1/objects/preview-project"
+    stored = {**KIND_DATA["project"], "related_assets": "entire fleet"}
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, "preview-project").data_json = json.dumps(stored)
+    read = client.get(path, headers=_auth(state)).json()
+    assert read["data"] == stored
+    corrected = {**stored, "related_assets": ["service:preview-read-only"]}
+    body = _object("preview-project", kind="project", data=corrected).model_dump(mode="json")
+    headers = {**_auth(state), "If-Match": read["etag"], "If-Links-Match": read["links_tag"]}
+    assert client.post(path + "/update-preview", headers=headers, json=body).status_code == 200
+    assert client.put(path, headers=headers, json=body).status_code == 200
+    assert client.get(path, headers=_auth(state)).json()["data"] == corrected

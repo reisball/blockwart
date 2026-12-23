@@ -762,6 +762,22 @@ def visible_links_tag(kind: str, data: Mapping) -> str | None:
     return hashlib.sha256(document.encode("ascii")).hexdigest()
 
 
+def form_links_tag(kind: str, data: Mapping) -> str | None:
+    """Only confirm links the structured editor can represent losslessly."""
+    if kind not in _KNOWLEDGE_LINKS:
+        return None
+    for path in _KNOWLEDGE_LINKS[kind][0]():
+        value = data.get(path.removesuffix("[]"))
+        if value is None:
+            continue
+        if path.endswith("[]") and not isinstance(value, list):
+            return None
+        for item in value if path.endswith("[]") else [value]:
+            if not isinstance(item, str) or item != item.strip() or len(item.splitlines()) != 1:
+                return None
+    return visible_links_tag(kind, data)
+
+
 def _preserve_knowledge_links(
     session: Session,
     context: WriteContext,

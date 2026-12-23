@@ -72,7 +72,7 @@ from blockwart.services.attention import (
     query_attention_page,
 )
 from blockwart.services.catalog import get_object
-from blockwart.services.command_support import visible_knowledge_data, visible_links_tag
+from blockwart.services.command_support import form_links_tag, visible_knowledge_data
 from blockwart.services.commands import (
     CommandAuthorizationDenied,
     authorize_object_command,
@@ -859,6 +859,11 @@ def normalize_project_filter_submission(
     return RedirectResponse(target, status_code=303)
 
 
+def _require_editable_links(kind: str, data: dict) -> None:
+    if kind in (PROJECT_KIND, DECISION_KIND, RUNBOOK_KIND) and not form_links_tag(kind, data):
+        raise HTTPException(400, "Repair legacy references before using the structured editor.")
+
+
 def _project_workspace_response(
     request: Request,
     session: Session,
@@ -941,7 +946,7 @@ def _project_workspace_response(
                 "note",
             ),
             "object_etag": revision_etag(project.revision),
-            "links_tag": None if error else visible_links_tag(project.kind, project.data),
+            "links_tag": None if error else form_links_tag(project.kind, project.data),
             "chronology_idempotency_key": f"ui-project-chronology-{uuid4().hex}",
             "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
             **i18n,
@@ -1003,6 +1008,7 @@ def update_project_workspace(
         if existing is None or existing.kind != PROJECT_KIND:
             raise HTTPException(status_code=404, detail="Catalog object not found")
         data = visible_knowledge_data(existing.kind, existing.data, access.policy)
+        _require_editable_links(existing.kind, data)
         apply_project_workspace_form_data(
             data,
             project_form,
@@ -2469,6 +2475,8 @@ def update_object(
             if data_json is None
             else _parse_object_form_data(data_json)
         )
+        if data_json is None:
+            _require_editable_links(existing_object.kind, data)
         if existing_object.kind == "credential_reference" and data_json is None:
             # Metadata forms that do not carry a JSON document must not echo
             # unreadable protected content into the shared command gate.

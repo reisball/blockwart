@@ -38,6 +38,11 @@ def project_links(
         raw = projected.get(key)
         if path.endswith("[]") and isinstance(raw, list):
             projected[key] = [item for item in raw if visible(item)]
+        elif path.endswith("[]"):
+            # A legacy scalar in a list field can be free text. Keep it
+            # readable for canonical repair, filtering actual links as usual.
+            if not all(can_discover(ref.object_id) for ref in knowledge_references(raw)):
+                projected.pop(key, None)
         elif not visible(raw):
             projected.pop(key, None)
     return projected
