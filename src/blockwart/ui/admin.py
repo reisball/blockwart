@@ -294,6 +294,16 @@ def set_principal_catalog_role_from_ui(
 ) -> HTMLResponse:
     access = read_access_from_request(request)
     try:
+        role = CatalogRole(catalog_role) if catalog_role else None
+    except ValueError:
+        return _render_principal_detail(
+            request,
+            session,
+            principal_id,
+            error=translation_context(request)["t"]("admin.catalog_role.invalid"),
+            status_code=422,
+        )
+    try:
         _execute_admin_ui(
             session,
             lambda: set_managed_catalog_role(
@@ -301,7 +311,7 @@ def set_principal_catalog_role_from_ui(
                 access,
                 principal_id=principal_id,
                 expected_revision=if_match,
-                catalog_role=CatalogRole(catalog_role) if catalog_role else None,
+                catalog_role=role,
                 actor_password=current_admin_password,
                 channel="ui",
                 request_id=request_correlation_id(request),

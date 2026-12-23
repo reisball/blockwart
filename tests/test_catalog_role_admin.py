@@ -1198,6 +1198,40 @@ def _login(client: TestClient, issued) -> None:
     client.cookies.set(AUTH_CSRF_COOKIE_NAME, issued.csrf_token)
 
 
+@pytest.mark.parametrize(
+    ("lang", "message"),
+    [("en", "Unsupported catalog role."), ("de", "Nicht unterstützte Katalogrolle.")],
+)
+def test_ui_rejects_unsupported_catalog_role_without_changes(
+    catalog_role_ui_client: TestClient,
+    catalog_role_ui_state,
+    lang: str,
+    message: str,
+) -> None:
+    issued = catalog_role_ui_state["issued"]
+    target_id = catalog_role_ui_state["target_id"]
+    _login(catalog_role_ui_client, issued)
+    response = catalog_role_ui_client.post(
+        f"/admin/principals/{target_id}/catalog-role?lang={lang}",
+        data={
+            "csrf_token": issued.csrf_token,
+            "if_match": '"rev-1"',
+            "catalog_role": "invalid-role-marker",
+            "current_admin_password": PASSWORD,
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 422
+    assert 'role="alert"' in response.text
+    assert message in response.text
+    assert "invalid-role-marker" not in response.text
+    with catalog_role_ui_state["session_factory"]() as session:
+        stored = session.get(Principal, target_id)
+        assert stored is not None
+        assert stored.catalog_role is None
+        assert stored.revision == 1
+
+
 def test_ui_catalog_role_control_assigns_role_and_shows_in_views(
     catalog_role_ui_client: TestClient,
     catalog_role_ui_state,

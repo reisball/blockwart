@@ -43,6 +43,9 @@ Notable product changes are recorded here. Versions follow the
 
 ### Fixed
 
+- The catalog role form rejects unsupported roles with a localized validation
+  message instead of an internal error (#412).
+
 - Credential-safe traffic ignores environment proxies and redirects; backend login
   failures fail closed. Safe operations release catalog locks during backend I/O
   and reauthorize before returning results. Operator recovery shares remain in
