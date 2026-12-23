@@ -484,18 +484,27 @@ def _bundle_staging(staging: Path) -> Iterator[None]:
     except FileExistsError as exc:
         raise ReleaseError("bundle_staging_exists", gate="bundle_written") from exc
 
-    # Pin the inode so a replacement at this name cannot inherit our identity.
-    descriptor = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # Record ownership before opening, then pin that inode throughout the write.
+    created = staging.lstat()
+    descriptor = None
     try:
+        descriptor = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        if not os.path.samestat(created, os.fstat(descriptor)):
+            raise ReleaseError("bundle_staging_exists", gate="bundle_written")
         yield
     except BaseException:
-        # Cleanup is best effort; never mask the original write failure.
+        # Cleanup is best effort; never mask the original failure.
         with suppress(OSError):
-            if os.path.samestat(os.fstat(descriptor), staging.lstat()):
-                shutil.rmtree(staging)
+            if os.path.samestat(created, staging.lstat()):
+                if descriptor is None:
+                    # No writes yet. Even with exhausted descriptors, rmdir needs none.
+                    staging.rmdir()
+                else:
+                    shutil.rmtree(staging)
         raise
     finally:
-        os.close(descriptor)
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def _remove_immutable_tree(directory: Path) -> None:

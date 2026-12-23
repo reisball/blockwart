@@ -545,6 +545,48 @@ def test_failed_bundle_write_cleans_own_staging_and_allows_retry(
     assert workflow.apply(expect_current=previous.release_id).outcome == OUTCOME_SUCCEEDED
 
 
+@pytest.mark.parametrize(
+    ("replace", "fail"),
+    [(False, True), (True, True), (True, False)],
+    ids=["open_failure", "replaced_failure", "replaced_success"],
+)
+def test_staging_acquisition_removes_only_own_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace: bool, fail: bool
+) -> None:
+    installation = Installation(tmp_path)
+    previous = installation.seed_running_release()
+    workflow = installation.workflow
+    store = workflow.store
+    staging = store.releases_dir / f".{workflow.release_id}.staging"
+    original_open = os.open
+    injected = False
+
+    def open_staging(path: Any, *args: Any, **kwargs: Any) -> int:
+        nonlocal injected
+        if path == staging and not injected:
+            injected = True
+            if replace:
+                staging.rename(staging.with_suffix(".parked"))
+                staging.mkdir()  # Even empty staging may belong to another writer.
+            if fail:
+                raise OSError("staging open failed")
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", open_staging)
+        failed = workflow.apply(expect_current=previous.release_id)
+
+    assert injected
+    assert gate(failed.report, "bundle_written")["status"] == "failed"
+    assert store.verify_bundle(previous.release_id) == previous.manifest_digest
+    if replace:
+        assert staging.is_dir()
+        assert not list(staging.iterdir())
+    else:
+        assert not staging.exists()
+        assert workflow.apply(expect_current=previous.release_id).outcome == OUTCOME_SUCCEEDED
+
+
 @pytest.mark.parametrize("existing", [True, False], ids=["preexisting", "replaced"])
 def test_failed_bundle_preserves_foreign_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool
