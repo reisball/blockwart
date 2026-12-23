@@ -162,3 +162,9 @@ ETag on both preview and update. This additional condition covers the visible
 declared links, not hidden targets. It is required to remove or replace visible
 links; older clients can still preserve or add them. On HTTP 412 reload and
 reconcile the edit rather than retrying the old payload with fresh conditions.
+
+To repair a legacy reference list containing invalid text, include the
+canonical list explicitly in the API or MCP replacement, even if it matches
+the visible list (including `[]`). Sending both current conditions with this
+list confirms removal of invalid text. A concealed typed target prevents
+this repair. Structured forms cannot confirm removal of undisplayed text.

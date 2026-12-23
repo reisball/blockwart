@@ -503,3 +503,82 @@ def test_legacy_list_text_repair(
         saved = session.get(CatalogObject, object_id)
         assert json.loads(saved.data_json) == (stored if concealed else corrected)
         assert saved.revision == read["revision"] + int(not concealed)
+
+
+@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_confirmed_legacy_text_only_removal(
+    preview_client, preview_state, kind, mixed,  # noqa: F811
+):
+    client, state = preview_client, preview_state
+    object_id = f"preview-{kind}"
+    field = "related_assets" if kind == "project" else "applies_to"
+    path = f"/api/v1/objects/{object_id}"
+    visible = ["service:preview-read-only"] if mixed else []
+    stored = {**KIND_DATA[kind], field: ["entire fleet", *visible]}
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, object_id).data_json = json.dumps(stored)
+    read = client.get(path, headers=_auth(state)).json()
+    assert read["data"][field] == visible
+    body = _object(object_id, kind=kind, data=read["data"]).model_dump(mode="json")
+    headers = {**_auth(state), "If-Match": read["etag"]}
+    for method, suffix in (("POST", "/update-preview"), ("PUT", "")):
+        unconfirmed = client.request(method, path + suffix, headers=headers, json=body)
+        assert unconfirmed.status_code == 412
+        stale = client.request(
+            method, path + suffix, headers={**headers, "If-Links-Match": "0" * 64}, json=body
+        )
+        assert stale.status_code == 412
+    headers["If-Links-Match"] = read["links_tag"]
+    result = client.post(path + "/update-preview", headers=headers, json=body)
+    assert result.status_code == 200, result.text
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, object_id)
+        assert json.loads(saved.data_json) == stored and saved.revision == read["revision"]
+    result = client.put(path, headers=headers, json=body)
+    assert result.status_code == 200, result.text
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, object_id)
+        assert json.loads(saved.data_json) == read["data"]
+        assert saved.revision == read["revision"] + 1
+
+
+def test_legacy_repair_requires_explicit_api_list(preview_client, preview_state):  # noqa: F811
+    client, state = preview_client, preview_state
+    stored = {**KIND_DATA["project"], "related_assets": ["entire fleet"]}
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, "preview-project").data_json = json.dumps(stored)
+    path = "/api/v1/objects/preview-project"
+    read = client.get(path, headers=_auth(state)).json()
+    headers = {**_auth(state), "If-Match": read["etag"], "If-Links-Match": read["links_tag"]}
+    body = _object("preview-project", kind="project").model_dump(mode="json")
+    assert "related_assets" not in body["data"]
+    assert client.put(path, headers=headers, json=body).status_code == 404
+
+    with state["session_factory"]() as session:
+        principal = session.get(Principal, state["principal_id"])
+        access = ReadAccess(
+            principal=principal_context(principal),
+            policy=policy_for_principal(session, principal.id),
+        )
+
+    def browser_access(request: Request):
+        request.state.read_access = access
+        return access
+
+    client.app.dependency_overrides[require_browser_read_access] = browser_access
+    client.app.dependency_overrides[require_browser_write_csrf] = lambda: None
+    response = client.post(
+        "/projects/preview-project/work",
+        data={
+            **{key: str(value).lower() for key, value in KIND_DATA["project"].items()},
+            "if_match": read["etag"], "if_links_match": read["links_tag"],
+            "related_assets": "service:preview-read-only", "current_summary": "Updated",
+        },
+        follow_redirects=False,
+    )
+    # The workspace renders a rejected edit as a form error, unlike the API above.
+    assert response.status_code == 400
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, "preview-project")
+        assert json.loads(saved.data_json) == stored and saved.revision == read["revision"]

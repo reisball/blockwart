@@ -819,17 +819,21 @@ def _preserve_knowledge_links(
         submitted = payload.data.get(key, [] if is_list else None)
         if payload.kind != row.kind:
             raise CommandNotFound(message)
-        if submitted != visible.get(key):
-            # Reads also omit invalid legacy strings. Permit an explicit
-            # canonical repair only when no typed target is concealed.
-            if not is_list or any(
-                not context.policy.can(Permission.DISCOVER, ref.object_id)
-                for ref in knowledge_references(raw)
-            ):
+        # Reads omit invalid legacy strings as well as concealed links. A
+        # confirmed API list may repair just that text, even when the submitted
+        # list matches the projection. UI confirmations are automatic and do
+        # not express an intent to drop data the form could not display.
+        if is_list and not any(
+            not context.policy.can(Permission.DISCOVER, ref.object_id)
+            for ref in knowledge_references(raw)
+        ):
+            if key not in payload.data or context.channel == "ui":
                 raise CommandNotFound(message)
             if if_links_match is None:
                 raise CommandPreconditionFailed("reload the object and confirm visible links")
             continue
+        if submitted != visible.get(key):
+            raise CommandNotFound(message)
         for value in raw if is_list else [raw]:
             try:
                 ref = TypedReference.parse(value)
