@@ -484,12 +484,25 @@ def _bundle_staging(staging: Path) -> Iterator[None]:
     except FileExistsError as exc:
         raise ReleaseError("bundle_staging_exists", gate="bundle_written") from exc
 
-    # Record ownership before opening, then pin that inode throughout the write.
-    created = staging.lstat()
+    # Capture the identity under the exclusive lock. Retry a transient
+    # metadata failure once; never remove a directory without an identity.
+    try:
+        created = os.stat(staging, follow_symlinks=False)
+    except FileNotFoundError:
+        raise
+    except OSError:
+        created = os.stat(staging, follow_symlinks=False)
+
     descriptor = None
     try:
         descriptor = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        if not os.path.samestat(created, os.fstat(descriptor)):
+        try:
+            current = staging.lstat()
+        except OSError as exc:
+            raise ReleaseError("bundle_write_failed", gate="bundle_written") from exc
+        if not os.path.samestat(created, os.fstat(descriptor)) or not os.path.samestat(
+            created, current
+        ):
             raise ReleaseError("bundle_staging_exists", gate="bundle_written")
         yield
     except BaseException:

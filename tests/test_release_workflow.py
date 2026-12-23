@@ -1305,3 +1305,75 @@ def test_report_failure_restores_complete_pointer_pair_with_existing_bundles(
     assert restored_previous == older
     assert restored_current is not None and store.bundle_dir(restored_current.release_id).is_dir()
     assert restored_previous is not None and store.bundle_dir(restored_previous.release_id).is_dir()
+
+
+def test_staging_identity_failure_allows_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installation = Installation(tmp_path)
+    workflow = installation.workflow
+    store = workflow.store
+    staging = store.releases_dir / f".{workflow.release_id}.staging"
+    original = Path.lstat
+    injected = False
+
+    def fail_identity(path: Path) -> os.stat_result:
+        nonlocal injected
+        if path == staging and not injected:
+            injected = True
+            raise OSError("transient staging identity failure")
+        return original(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", fail_identity)
+        outcome = workflow.apply(expect_current="none")
+    assert injected
+    assert outcome.report["error"] == "bundle_write_failed"
+    assert not staging.exists()
+    assert workflow.apply(expect_current="none").outcome == OUTCOME_SUCCEEDED
+
+
+def test_staging_identity_failure_preserves_empty_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = Installation(tmp_path).workflow
+    staging = workflow.store.releases_dir / f".{workflow.release_id}.staging"
+    original = Path.lstat
+    replacement = None
+
+    def swap(path: Path) -> os.stat_result:
+        nonlocal replacement
+        if path == staging and replacement is None:
+            staging.rename(staging.with_suffix(".original"))
+            staging.mkdir()
+            replacement = original(staging)
+            raise OSError("transient staging identity failure")
+        return original(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", swap)
+        outcome = workflow.apply(expect_current="none")
+    assert replacement is not None
+    assert gate(outcome.report, "bundle_written")["status"] == "failed"
+    assert os.path.samestat(replacement, staging.lstat())
+
+
+def test_staging_retries_transient_initial_stat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = Installation(tmp_path).workflow
+    staging = workflow.store.releases_dir / f".{workflow.release_id}.staging"
+    original = os.stat
+    injected = False
+
+    def fail_once(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        nonlocal injected
+        if path == staging and not injected and kwargs.get("follow_symlinks") is False:
+            injected = True
+            raise OSError("transient staging identity failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", fail_once)
+    assert workflow.apply(expect_current="none").outcome == OUTCOME_SUCCEEDED
+    assert injected
+    assert not staging.exists()
