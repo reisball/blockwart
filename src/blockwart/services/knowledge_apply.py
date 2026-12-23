@@ -35,6 +35,7 @@ from blockwart.services.knowledge_planning import (
     TargetSnapshot,
     _candidate_for_group,
     _group_targets,
+    _relation_key,
     build_knowledge_plan,
     canonical_json_bytes,
     domain_digest,
@@ -547,11 +548,11 @@ def _materialize_contract(
             )
         )
         for relation_plan in planned["relations"]:
-            key = (
+            key = _relation_key(
                 relation_plan["from_ref"],
                 relation_plan["relation_type"],
                 relation_plan["to_ref"],
-                canonical_json_bytes(relation_plan["metadata"]).decode("utf-8"),
+                relation_plan["metadata"],
             )
             relations[key] = ApplyRelation(
                 from_ref=relation_plan["from_ref"],

@@ -450,6 +450,39 @@ def test_incomplete_provenance_and_unpermitted_asset_fields_fail_before_backup(
         assert not Path(args["backup_path"]).exists()
 
 
+def test_shared_relationship_is_counted_once_alongside_distinct_edge(tmp_path: Path) -> None:
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    shared = runbook["relations"][0]
+    asset["relations"] = [shared, shared, {**shared, "relation_type": "uses"}]
+    manifest_path = tmp_path / "manifest.json"
+    _write_json(manifest_path, manifest)
+    snapshot = json.loads(TARGET_PATH.read_text())
+    snapshot["relationships"].append({**snapshot["relationships"][0], "relation_type": "uses"})
+    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+    target_path = tmp_path / "target.json"
+    _write_json(target_path, snapshot)
+    args = _custom_args(tmp_path, manifest_path=manifest_path, target_path=target_path)
+
+    applied = apply_knowledge(**args)
+    assert applied["summary"]["relationships_changed"] == 2
+    assert len(set(applied["evidence"]["relationships"]["changed_keys"])) == 2
+    assert apply_knowledge(**args)["replayed"] is True
+
+
+def test_conflicting_shared_relationship_metadata_fails_before_backup(tmp_path: Path) -> None:
+    args = _prepare_args(tmp_path)
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    # Knowledge relationship types currently only permit empty metadata.
+    asset["relations"] = [{**runbook["relations"][0], "metadata": {"note": "different"}}]
+    args["manifest_path"] = tmp_path / "manifest.json"
+    _write_json(args["manifest_path"], manifest)
+    with pytest.raises(KnowledgeApplyError, match="invalid_manifest"):
+        apply_knowledge(**args)
+    assert not Path(args["backup_path"]).exists()
+
+
 def test_missing_relationship_evidence_requires_apply_ready_before_backup(tmp_path: Path) -> None:
     payload = json.loads(TARGET_PATH.read_text())
     payload["relationships"] = []

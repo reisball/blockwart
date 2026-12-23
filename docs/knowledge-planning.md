@@ -48,7 +48,10 @@ relevant object IDs, kinds, positive revisions, sanitized canonical object
 state, and presence evidence for every proposed relation. Its embedded digest
 is recomputed with domain separation; a controller can additionally provide an
 independently retained digest with `--expected-target-digest`. Missing, extra,
-stale, or kind-mismatched evidence prevents a plan digest.
+stale, or kind-mismatched evidence prevents a plan digest. Both endpoints may
+declare the same directed relation. The plan shows it under each target, but
+counts and applies it once by source, type, destination and canonical metadata.
+The allowed knowledge relations reject nonempty metadata before backup.
 
 ## Digests and output
 
