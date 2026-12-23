@@ -1,0 +1,42 @@
+{% macro path_form(editor, target_ref=none, entries=none) %}
+  {% set retry = relationship_form.relation_type == editor.relation and
+      (relationship_form.target_ref == target_ref if target_ref else relationship_form.target_ref in editor.targets) %}
+  <details {% if retry %}open{% endif %}>
+    <summary>{{ t("network_path.replace") ~ " · " ~ target_ref if target_ref else t("network_path.add") }}</summary>
+    <form class="form-grid" method="post" action="{{ detail_post_urls.relationships }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="if_match" value="{{ relationship_form.if_match if retry else object_etag }}" />
+      <input type="hidden" name="direction" value="outbound" />
+      <input type="hidden" name="relation_type" value="{{ editor.relation }}" />
+      {% if target_ref %}
+        <input type="hidden" name="target_ref" value="{{ target_ref }}" />
+      {% else %}
+        <label>{{ t("relationship.target") }}
+          <select name="target_ref" required>
+            <option value="">{{ t("network_path.select") }}</option>
+            {% for ref, label in editor.targets.items() %}
+              <option value="{{ ref }}" {% if retry and relationship_form.target_ref == ref %}selected{% endif %}>{{ label }} · {{ ref }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      {% endif %}
+      <label>{{ t("network_path.entries") }}
+        <textarea name="entries_json" rows="5" spellcheck="false" required>{{ relationship_form.entries_json if retry else (entries|tojson(indent=2) if entries else '') }}</textarea>
+      </label>
+      <button type="submit">{{ t("network_path.replace") if target_ref else t("relationship.save") }}</button>
+    </form>
+  </details>
+{% endmacro %}
+{% for editor in path_editors %}
+  <h3>{{ t("relationship_type." ~ editor.relation) }}</h3>
+  <p class="meta">{{ t("network_path.help_" ~ editor.relation) }}</p>
+  <code>{% if editor.relation == "member_of" %}[{"interface":"eth0","kind":"segment"}]{% else %}[{"destination":"192.0.2.42/32","ingress_interface":"vpn0","egress_interface":"eth0","snat":true}]{% endif %}</code>
+  {% if editor.targets %}
+    {{ path_form(editor) }}
+  {% elif not editor.existing %}
+    <p class="meta">{{ t("network_path.no_targets") }}</p>
+  {% endif %}
+  {% for ref, entries in editor.existing.items() %}
+    {{ path_form(editor, ref, entries) }}
+  {% endfor %}
+{% endfor %}

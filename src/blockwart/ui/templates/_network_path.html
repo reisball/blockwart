@@ -1,0 +1,54 @@
+<section id="network-path" class="panel network-detail-panel">
+  <div class="panel-head">
+    <h2 class="section-title">{{ t("network_path.title") }}</h2>
+    <code>{{ object.kind }}:{{ object.id }}</code>
+  </div>
+  <p class="meta">{{ t("network_path.help") }}</p>
+  <form class="form-grid" method="get" action="/objects/{{ object.id }}#network-path">
+    {% for name, value in detail_params %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}" />
+    {% endfor %}
+    <label>{{ t("network_path.destination") }}
+      <input name="destination" value="{{ invalid_destination or network_path.destination or '' }}" maxlength="45" placeholder="192.0.2.42" autocomplete="off" required />
+    </label>
+    <div class="button-row">
+      <button type="submit">{{ t("network_path.lookup") }}</button>
+      <a class="button button-muted" href="{{ detail_href }}#network-path">{{ t("network_path.inventory") }}</a>
+    </div>
+  </form>
+  {% if invalid_destination %}
+    <p class="error" role="alert">{{ t("network_path.invalid") }}</p>
+  {% else %}
+    <h3>{{ t("network_path.status_" ~ network_path.status) }}</h3>
+    {% if network_path.routes %}
+      <ul class="rel">
+        {% for route in network_path.routes %}
+          <li>
+            <strong>{{ route.destination }}</strong>
+            <span>{{ t("network_path.dependency") }}:
+              <a href="/objects/{{ route.via_ref.split(':', 1)[1] }}?{{ detail_query_string }}">{{ route.via_ref }}</a>
+            </span>
+            {% if route.ingress_interface %}<span class="badge">{{ t("network_path.ingress") }}: {{ route.ingress_interface }}</span>{% endif %}
+            {% if route.egress_interface %}<span class="badge">{{ t("network_path.egress") }}: {{ route.egress_interface }}</span>{% endif %}
+            {% if route.snat is defined and route.snat is not none %}<span class="badge">SNAT: {{ t("value.yes" if route.snat else "value.no") }}</span>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% elif network_path.status == "inventory" %}
+      <p class="meta">{{ t("network_path.empty_routes") }}</p>
+    {% endif %}
+    <h3>{{ t("network_path.memberships") }}</h3>
+    <ul class="rel">
+      {% for membership in network_path.memberships %}
+        <li>
+          <a href="/objects/{{ membership.network_ref.split(':', 1)[1] }}?{{ detail_query_string }}">{{ membership.network_ref }}</a>
+          <code>{{ membership.interface }}</code>
+          <span class="badge">{{ t("network_path.kind_" ~ membership.kind) }}</span>
+          <span class="meta">{{ t("network_path.inherited" if membership.inherited else "network_path.direct") }}: {{ membership.source_ref }}</span>
+        </li>
+      {% else %}
+        <li class="meta">{{ t("network_path.empty_memberships") }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</section>

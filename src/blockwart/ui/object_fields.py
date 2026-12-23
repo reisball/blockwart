@@ -58,6 +58,7 @@ PROJECT_FORM_KEYS = tuple(project_form_values({}))
 RUNBOOK_FORM_KEYS = tuple(runbook_form_values({}))
 OBJECT_STATUSES_UI = OBJECT_STATUSES
 RELATION_TYPES = RELATIONSHIP_TYPES
+PATH_RELATIONS = {"member_of": "memberships", "routes_via": "routes"}
 PLATFORM_TYPES = ("LXC", "VM", "WSL")
 SAFE_DATA_JSON_FALLBACK = '{\n  "schema_version": 1\n}'
 HARDWARE_OBJECT_KINDS = {"host", "system"}

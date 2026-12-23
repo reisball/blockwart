@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
 from blockwart.api.errors import API_ERROR_RESPONSES
+from blockwart.api.routes.network_path import router as network_path_router
 from blockwart.api.security import require_api_read_access
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle
 from blockwart.domain.decisions import (
@@ -45,6 +46,8 @@ router = APIRouter(
     tags=["agent-readonly"],
     responses=API_ERROR_RESPONSES,
 )
+
+router.include_router(network_path_router)
 
 
 @router.get("/search", response_model=AgentSearchOut)

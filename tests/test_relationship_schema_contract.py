@@ -181,6 +181,10 @@ def _accepts_direction(from_kind: str, relation_type: str, to_kind: str) -> bool
             from_ref=f"{from_kind}:source",
             relation_type=relation_type,
             to_ref=f"{to_kind}:target",
+            metadata={
+                "member_of": {"memberships": [{"kind": "segment", "interface": "eth0"}]},
+                "routes_via": {"routes": [{"destination": "192.0.2.42/32"}]},
+            }.get(relation_type),
         )
     except RelationshipIntegrityError as exc:
         assert exc.code == "invalid_relationship_direction"
@@ -211,7 +215,8 @@ def test_metadata_contract_is_type_dependent() -> None:
         assert entry["metadata"]["supported"] is bool(rule.metadata_fields)
         assert entry["metadata"]["unknown_fields"] == "forbidden"
         assert entry["metadata"]["requirement"] == (
-            "optional" if rule.metadata_fields else "forbidden"
+            "required" if relation_type in {"member_of", "routes_via"}
+            else "optional" if rule.metadata_fields else "forbidden"
         )
         for spec in rule.metadata_fields:
             field = published[spec.name]
@@ -502,7 +507,6 @@ def test_describe_schema_kind_filter_keeps_the_complete_vocabulary() -> None:
 
 def test_relationship_tool_schemas_are_generated_from_the_registry() -> None:
     metadata = RELATIONSHIP_PROPERTIES["metadata"]
-    conditions = relationship_metadata_conditions()
 
     assert metadata["additionalProperties"] is False
     assert set(metadata["properties"]) == set(metadata_union_json_schema()["properties"])
@@ -521,7 +525,9 @@ def test_relationship_tool_schemas_are_generated_from_the_registry() -> None:
         assert required == set(schema["required"])
         assert all(schema["properties"][field]["type"] == "string" for field in required)
         assert "allOf" not in schema
-        assert TOOL_INPUT_VALIDATORS[tool].schema["allOf"] == conditions
+        assert TOOL_INPUT_VALIDATORS[tool].schema["allOf"] == relationship_metadata_conditions(
+            deleting=tool == "blockwart.delete_relationship"
+        )
         assert tool in FIELD_ACCURATE_TOOLS
 
 

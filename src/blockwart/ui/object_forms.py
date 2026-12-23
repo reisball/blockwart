@@ -24,6 +24,7 @@ from blockwart.ui.object_fields import (
     DECISION_TEXT_LIST_FIELDS,
     DECISION_TIMESTAMP_FIELDS,
     ENDPOINT_TYPES,
+    PATH_RELATIONS,
     _display_access_methods,
     _endpoint_form_type,
     _list_of_mappings,
@@ -542,7 +543,10 @@ def _relationship_metadata_from_form(
     mode: str,
     primary: str | None,
     note: str,
+    entries_json: str = "",
 ) -> dict[str, object]:
+    if relation_type in PATH_RELATIONS:
+        return {PATH_RELATIONS[relation_type]: json.loads(entries_json)}
     if relation_type not in {ATTACHMENT_RELATION_TYPE, "uplinks_to"}:
         return {}
     if primary is not None and primary not in {"1", "on", "true"}:

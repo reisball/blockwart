@@ -7,6 +7,10 @@ Notable product changes are recorded here. Versions follow the
 
 ### Added
 
+- [Documented network paths](docs/network-paths.md): per-interface logical
+  membership and source-specific IPv4/IPv6 routes in the UI, API and MCP.
+  Migration 20261223_0034 preserves existing attachment data (#419).
+
 - Optional [Streamable HTTP endpoint](docs/mcp.md#streamable-http) for MCP
   clients with per-request bearer authentication. Disabled by default; local
   stdio remains available (#371).

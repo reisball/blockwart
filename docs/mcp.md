@@ -198,6 +198,7 @@ It wraps the object-authorized v1 API:
 - blockwart.create_attached_device -> POST /api/v1/objects/{parent_id}/attached-devices
 - blockwart.create_service_credential_reference -> POST /api/v1/objects/{service_id}/credential-references
 - blockwart.get_device_graph -> GET /api/v1/objects/{object_id}/device-graph
+- blockwart.get_network_path -> GET /api/v1/objects/{object_id}/network-path
 - blockwart.get_network_topology -> GET /api/v1/objects/{object_id}/network-topology
 - blockwart.get_object_access -> GET /api/v1/objects/{object_id}/access
 - blockwart.search_principals -> GET /api/v1/objects/{object_id}/access/principals
@@ -460,6 +461,7 @@ means it deliberately bundles lower-level API concerns behind one agent call.
 | `create_attached_device` | Create and attach one device | `intent tool`, `response improved` | Resolves the parent internally and proves the attachment, metadata, ownership, revision, and idempotency. |
 | `create_service_credential_reference` | Record where one service access method's credential is kept | `intent tool`, `response improved` | Bundles metadata creation, the single access-method link, and the caller's Owner/self assignment into one atomic, idempotent, ETag-bound call that needs only the service-scoped `create_credential_reference` capability, never `catalog_owner` or `write` on the service. |
 | `get_device_graph` | Inspect device attachments | `directly sufficient` | Returns the authorized `attached_to` graph with link metadata. |
+| `get_network_path` | Explain a documented destination | `directly sufficient` | Visible memberships, longest prefix and routing dependencies; no probes. |
 | `get_network_topology` | Inspect network paths | `directly sufficient` | Returns bounded direct or inherited paths with metadata and truncation state. |
 | `get_object_access` | Inspect access | `directly sufficient` | Separates direct grants from effective permissions. |
 | `search_principals` | Select a grant principal | `directly sufficient` | Keeps principal choice explicit before a security write. |
@@ -513,6 +515,8 @@ Resolved context comes from the same service implementation used by REST.
 `blockwart.get_network_topology` returns the same policy-projected direct or
 inherited paths, completion states, relationship metadata, and truncation signal
 as API v1; it does not reconstruct topology in the MCP wrapper.
+`blockwart.get_network_path` accepts `object_id` and an optional destination IP
+(`destination`); see [documented network paths](network-paths.md) for examples.
 All tools require a service-account token and receive exactly that
 principal's authorized detail/stub projection.
 

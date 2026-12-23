@@ -161,6 +161,14 @@ def get_network_topology(name: str, args: JSON, fetch: Fetcher, request: Request
     )
 
 
+def get_network_path(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
+    object_id = _required_string(args, "object_id")
+    return fetch(
+        f"/api/v1/objects/{quote(object_id, safe='')}/network-path",
+        {"destination": args["destination"]} if "destination" in args else {},
+    )
+
+
 HANDLERS: dict[str, Handler] = {
     "blockwart.search": search,
     "blockwart.get_object_context": get_object_context,
@@ -174,4 +182,5 @@ HANDLERS: dict[str, Handler] = {
     "blockwart.get_source_coverage": get_source_coverage,
     "blockwart.get_device_graph": get_device_graph,
     "blockwart.get_network_topology": get_network_topology,
+    "blockwart.get_network_path": get_network_path,
 }

@@ -3981,6 +3981,31 @@
         "title": "McpContractMetadataOut",
         "type": "object"
       },
+      "Membership": {
+        "additionalProperties": false,
+        "properties": {
+          "interface": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Interface",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "segment",
+              "overlay"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interface",
+          "kind"
+        ],
+        "title": "Membership",
+        "type": "object"
+      },
       "OwnDirectGrantListOut": {
         "properties": {
           "items": {
@@ -6791,6 +6816,59 @@
         "title": "Role",
         "type": "string"
       },
+      "Route": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "description": "IPv4 or IPv6 network in CIDR notation, with no host bits.",
+            "maxLength": 49,
+            "title": "Destination",
+            "type": "string"
+          },
+          "egress_interface": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Egress Interface"
+          },
+          "ingress_interface": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingress Interface"
+          },
+          "snat": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snat"
+          }
+        },
+        "required": [
+          "destination"
+        ],
+        "title": "Route",
+        "type": "object"
+      },
       "SafeAction": {
         "additionalProperties": false,
         "properties": {
@@ -8520,6 +8598,161 @@
         "title": "V1GrantUpdateIn",
         "type": "object"
       },
+      "V1NetworkMembershipOut": {
+        "additionalProperties": false,
+        "properties": {
+          "inherited": {
+            "title": "Inherited",
+            "type": "boolean"
+          },
+          "interface": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Interface",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "segment",
+              "overlay"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "network_ref": {
+            "title": "Network Ref",
+            "type": "string"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interface",
+          "kind",
+          "source_ref",
+          "network_ref",
+          "inherited"
+        ],
+        "title": "V1NetworkMembershipOut",
+        "type": "object"
+      },
+      "V1NetworkPathOut": {
+        "properties": {
+          "destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/V1NetworkMembershipOut"
+            },
+            "title": "Memberships",
+            "type": "array"
+          },
+          "object_ref": {
+            "title": "Object Ref",
+            "type": "string"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/V1NetworkRouteOut"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "inventory",
+              "matched",
+              "ambiguous",
+              "no_match"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_ref",
+          "destination",
+          "status",
+          "memberships",
+          "routes"
+        ],
+        "title": "V1NetworkPathOut",
+        "type": "object"
+      },
+      "V1NetworkRouteOut": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "description": "IPv4 or IPv6 network in CIDR notation, with no host bits.",
+            "maxLength": 49,
+            "title": "Destination",
+            "type": "string"
+          },
+          "egress_interface": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Egress Interface"
+          },
+          "ingress_interface": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingress Interface"
+          },
+          "snat": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snat"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "type": "string"
+          },
+          "via_ref": {
+            "title": "Via Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "destination",
+          "source_ref",
+          "via_ref"
+        ],
+        "title": "V1NetworkRouteOut",
+        "type": "object"
+      },
       "V1NetworkTopologyDetailNodeOut": {
         "properties": {
           "capabilities": {
@@ -10011,6 +10244,152 @@
             "if": {
               "properties": {
                 "relation_type": {
+                  "const": "member_of"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "memberships": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interface": {
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "title": "Interface",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "segment",
+                              "overlay"
+                            ],
+                            "title": "Kind",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "interface",
+                          "kind"
+                        ],
+                        "title": "Membership",
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "memberships"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "metadata"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "routes_via"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "routes": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "destination": {
+                            "description": "IPv4 or IPv6 network in CIDR notation, with no host bits.",
+                            "maxLength": 49,
+                            "title": "Destination",
+                            "type": "string"
+                          },
+                          "egress_interface": {
+                            "anyOf": [
+                              {
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Egress Interface"
+                          },
+                          "ingress_interface": {
+                            "anyOf": [
+                              {
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Ingress Interface"
+                          },
+                          "snat": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Snat"
+                          }
+                        },
+                        "required": [
+                          "destination"
+                        ],
+                        "title": "Route",
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "routes"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "metadata"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
                   "const": "uplinks_to"
                 }
               },
@@ -10102,6 +10481,37 @@
                 ],
                 "type": "string"
               },
+              "memberships": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "interface": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "title": "Interface",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "segment",
+                        "overlay"
+                      ],
+                      "title": "Kind",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "interface",
+                    "kind"
+                  ],
+                  "title": "Membership",
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
               "mode": {
                 "enum": [
                   "access",
@@ -10120,6 +10530,65 @@
               },
               "primary": {
                 "type": "boolean"
+              },
+              "routes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "destination": {
+                      "description": "IPv4 or IPv6 network in CIDR notation, with no host bits.",
+                      "maxLength": 49,
+                      "title": "Destination",
+                      "type": "string"
+                    },
+                    "egress_interface": {
+                      "anyOf": [
+                        {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Egress Interface"
+                    },
+                    "ingress_interface": {
+                      "anyOf": [
+                        {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Ingress Interface"
+                    },
+                    "snat": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Snat"
+                    }
+                  },
+                  "required": [
+                    "destination"
+                  ],
+                  "title": "Route",
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
               },
               "source_interface": {
                 "maxLength": 128,
@@ -10147,6 +10616,8 @@
               "uses",
               "related_to",
               "attached_to",
+              "member_of",
+              "routes_via",
               "uplinks_to"
             ],
             "title": "Relation Type",
@@ -10212,6 +10683,639 @@
           "changed"
         ],
         "title": "V1RelationshipCommandOut",
+        "type": "object"
+      },
+      "V1RelationshipDeleteIn": {
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "hosts"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "operations_runbook_for"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "depends_on"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "supports"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "feeds"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "exposes"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "documents"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "uses"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "related_to"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "attached_to"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "link_kind": {
+                      "enum": [
+                        "bluetooth",
+                        "ethernet",
+                        "gpio",
+                        "mesh",
+                        "other",
+                        "power",
+                        "serial",
+                        "usb",
+                        "virtual",
+                        "wifi",
+                        "zigbee"
+                      ],
+                      "type": "string"
+                    },
+                    "note": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    },
+                    "source_interface": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "target_interface_or_port": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "member_of"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "memberships": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interface": {
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "title": "Interface",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "segment",
+                              "overlay"
+                            ],
+                            "title": "Kind",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "interface",
+                          "kind"
+                        ],
+                        "title": "Membership",
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "routes_via"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "routes": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "destination": {
+                            "description": "IPv4 or IPv6 network in CIDR notation, with no host bits.",
+                            "maxLength": 49,
+                            "title": "Destination",
+                            "type": "string"
+                          },
+                          "egress_interface": {
+                            "anyOf": [
+                              {
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Egress Interface"
+                          },
+                          "ingress_interface": {
+                            "anyOf": [
+                              {
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Ingress Interface"
+                          },
+                          "snat": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Snat"
+                          }
+                        },
+                        "required": [
+                          "destination"
+                        ],
+                        "title": "Route",
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "uplinks_to"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "link_kind": {
+                      "enum": [
+                        "bluetooth",
+                        "ethernet",
+                        "gpio",
+                        "mesh",
+                        "other",
+                        "power",
+                        "serial",
+                        "usb",
+                        "virtual",
+                        "wifi",
+                        "zigbee"
+                      ],
+                      "type": "string"
+                    },
+                    "mode": {
+                      "enum": [
+                        "access",
+                        "bridged",
+                        "mesh",
+                        "other",
+                        "routed",
+                        "trunk"
+                      ],
+                      "type": "string"
+                    },
+                    "note": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    },
+                    "source_interface": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "target_interface_or_port": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          }
+        ],
+        "description": "Delete matches only the triplet. Validate optional metadata if supplied.",
+        "properties": {
+          "from_ref": {
+            "maxLength": 192,
+            "minLength": 3,
+            "title": "From Ref",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": false,
+            "properties": {
+              "link_kind": {
+                "enum": [
+                  "bluetooth",
+                  "ethernet",
+                  "gpio",
+                  "mesh",
+                  "other",
+                  "power",
+                  "serial",
+                  "usb",
+                  "virtual",
+                  "wifi",
+                  "zigbee"
+                ],
+                "type": "string"
+              },
+              "memberships": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "interface": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "title": "Interface",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "segment",
+                        "overlay"
+                      ],
+                      "title": "Kind",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "interface",
+                    "kind"
+                  ],
+                  "title": "Membership",
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "mode": {
+                "enum": [
+                  "access",
+                  "bridged",
+                  "mesh",
+                  "other",
+                  "routed",
+                  "trunk"
+                ],
+                "type": "string"
+              },
+              "note": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "primary": {
+                "type": "boolean"
+              },
+              "routes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "destination": {
+                      "description": "IPv4 or IPv6 network in CIDR notation, with no host bits.",
+                      "maxLength": 49,
+                      "title": "Destination",
+                      "type": "string"
+                    },
+                    "egress_interface": {
+                      "anyOf": [
+                        {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Egress Interface"
+                    },
+                    "ingress_interface": {
+                      "anyOf": [
+                        {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Ingress Interface"
+                    },
+                    "snat": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Snat"
+                    }
+                  },
+                  "required": [
+                    "destination"
+                  ],
+                  "title": "Route",
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "source_interface": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "target_interface_or_port": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "title": "Metadata",
+            "type": "object"
+          },
+          "relation_type": {
+            "enum": [
+              "hosts",
+              "operations_runbook_for",
+              "depends_on",
+              "supports",
+              "feeds",
+              "exposes",
+              "documents",
+              "uses",
+              "related_to",
+              "attached_to",
+              "member_of",
+              "routes_via",
+              "uplinks_to"
+            ],
+            "title": "Relation Type",
+            "type": "string"
+          },
+          "to_ref": {
+            "maxLength": 192,
+            "minLength": 3,
+            "title": "To Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_ref",
+          "relation_type",
+          "to_ref"
+        ],
+        "title": "V1RelationshipDeleteIn",
         "type": "object"
       },
       "V1RelationshipMetadata": {
@@ -11881,6 +12985,164 @@
           }
         ],
         "summary": "Agent Object Context",
+        "tags": [
+          "agent-readonly"
+        ]
+      }
+    },
+    "/api/agent/objects/{object_id}/network-path": {
+      "get": {
+        "description": "Return visible memberships and the source's documented longest-prefix routes.\n\nEqual matches are ambiguous. This is not a live reachability check.",
+        "operationId": "get_network_path_api_agent_objects__object_id__network_path_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "object_id",
+            "required": true,
+            "schema": {
+              "title": "Object Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unscoped IPv4 or IPv6 address. Omit for a direct route inventory.",
+            "in": "query",
+            "name": "destination",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 45,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unscoped IPv4 or IPv6 address. Omit for a direct route inventory.",
+              "title": "Destination"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1NetworkPathOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Network Path",
         "tags": [
           "agent-readonly"
         ]
@@ -20284,6 +21546,164 @@
         ]
       }
     },
+    "/api/v1/objects/{object_id}/network-path": {
+      "get": {
+        "description": "Return visible memberships and the source's documented longest-prefix routes.\n\nEqual matches are ambiguous. This is not a live reachability check.",
+        "operationId": "get_network_path_api_v1_objects__object_id__network_path_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "object_id",
+            "required": true,
+            "schema": {
+              "title": "Object Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unscoped IPv4 or IPv6 address. Omit for a direct route inventory.",
+            "in": "query",
+            "name": "destination",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 45,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unscoped IPv4 or IPv6 address. Omit for a direct route inventory.",
+              "title": "Destination"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1NetworkPathOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Network Path",
+        "tags": [
+          "api-v1-readonly"
+        ]
+      }
+    },
     "/api/v1/objects/{object_id}/network-topology": {
       "get": {
         "operationId": "get_v1_network_topology_api_v1_objects__object_id__network_topology_get",
@@ -20455,7 +21875,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/V1RelationshipCommandIn"
+                "$ref": "#/components/schemas/V1RelationshipDeleteIn"
               }
             }
           },

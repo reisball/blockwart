@@ -1506,6 +1506,10 @@
             {% endif %}
         </section>
 
+        {% if network_path or invalid_destination %}
+          {% include "_network_path.html" %}
+        {% endif %}
+
         {% if network_topology %}
           <section class="panel network-detail-panel">
             <div class="panel-head">
@@ -1959,6 +1963,7 @@
             {% if error %}
               <div class="error" role="alert">{{ error }}</div>
             {% endif %}
+            {% include "_network_relationships.html" %}
             <form class="form-grid relation-form" method="post" action="{{ detail_post_urls.relationships }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <input type="hidden" name="if_match" value="{{ object_etag }}" />

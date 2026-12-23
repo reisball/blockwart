@@ -39,6 +39,7 @@ from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE, Placem
 from blockwart.domain.projects import ProjectCategory, ProjectStatus
 from blockwart.domain.provenance import CatalogProvenance
 from blockwart.domain.relationships import (
+    RELATIONSHIP_RULES,
     RelationshipIntegrityError,
 )
 from blockwart.domain.release_monitoring import (
@@ -114,6 +115,7 @@ from blockwart.services.queries import (
     query_catalog_browse,
     query_catalog_detail,
     query_device_graph,
+    query_network_path,
     query_network_topology,
 )
 from blockwart.services.read_access import ReadAccess
@@ -150,6 +152,7 @@ from blockwart.ui.object_fields import (
     NETWORK_PORT_EDIT_KINDS,
     OBJECT_KINDS,
     OBJECT_STATUSES_UI,
+    PATH_RELATIONS,
     PLATFORM_TYPES,
     PROJECT_FORM_KEYS,
     PROJECT_KIND,
@@ -1342,6 +1345,15 @@ def _render_object_detail(
         else _draft_etag(knowledge_if_match)
     )
     context.update(navigation)
+    obj = detail_read_model.catalog_object
+    if obj.visibility == "detail" and obj.kind in RELATIONSHIP_RULES["routes_via"].from_kinds:
+        destination = request.query_params.get("destination", "").strip()
+        try:
+            context["network_path"] = query_network_path(
+                session, object_id, access, destination=destination or None
+            )
+        except ValueError:
+            context["invalid_destination"] = destination
     context["detail_mode"] = True
     response = templates.TemplateResponse(
         request,
@@ -2037,6 +2049,7 @@ def save_relationship(
     mode: Annotated[str, Form(max_length=32)] = "",
     primary: Annotated[str | None, Form()] = None,
     note: Annotated[str, Form(max_length=512)] = "",
+    entries_json: Annotated[str, Form()] = "",
 ):
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
@@ -2063,8 +2076,14 @@ def save_relationship(
             from_ref, to_ref = target_ref, object_ref
         else:
             from_ref, to_ref = object_ref, target_ref
+        if relation_type in PATH_RELATIONS:
+            if direction != "outbound":
+                raise ValueError("Unsupported relationship direction")
+            if not access.policy.can(Permission.READ, object_id_from_ref(target_ref)):
+                raise HTTPException(404, "Resource not found")
         metadata = _relationship_metadata_from_form(
             relation_type,
+            entries_json=entries_json,
             source_interface=source_interface,
             target_interface_or_port=target_interface_or_port,
             link_kind=link_kind,
@@ -2105,6 +2124,9 @@ def save_relationship(
             edit_section="relationship-add",
             can_write_enabled=True,
             relationship_form={
+                "relation_type": relation_type,
+                "entries_json": entries_json,
+                "if_match": _draft_etag(if_match),
                 "target_ref": target_ref,
                 "source_interface": source_interface,
                 "target_interface_or_port": target_interface_or_port,

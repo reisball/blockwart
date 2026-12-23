@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle, is_asset_kind
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.decisions import project_authorized_decision_data
+from blockwart.domain.network_routes import PATH_RELATION_TYPES, select_routes
 from blockwart.domain.placement import PlacementGraph
 from blockwart.domain.projects import project_authorized_data
 from blockwart.domain.relationships import (
@@ -527,6 +528,20 @@ def _effective_health_value(
     return str(getattr(catalog_object, "health", None) or "unknown")
 
 
+def _path_history_visible(
+    details: object, objects: Mapping[str, CatalogObjectReadOut]
+) -> bool:
+    if not isinstance(details, Mapping) or details.get("relation_type") not in PATH_RELATION_TYPES:
+        return True
+    for key in ("from_ref", "to_ref"):
+        ref = details.get(key)
+        if not isinstance(ref, str) or ref not in objects:
+            return False
+        if objects[ref].visibility != ObjectVisibility.DETAIL:
+            return False
+    return True
+
+
 def query_catalog_detail(
     session: Session,
     object_id: str,
@@ -561,6 +576,12 @@ def query_catalog_detail(
         if catalog_object.visibility == ObjectVisibility.DETAIL
         else []
     )
+    # Relationship history includes both endpoints, old metadata and revision
+    # maps. Apply the same visibility as the edge before UI or API pagination.
+    audit_events = [
+        event for event in audit_events
+        if _path_history_visible(event["details"], object_map)
+    ]
     if not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id):
         was_reference = any(
             reference_audit_requires_projection(catalog_object.kind, event["details"])
@@ -729,6 +750,77 @@ def query_device_graph(
         "edges": list(edge_set.values()),
         "upstream_path": upstream_path,
         "downstream_refs": downstream_refs,
+    }
+
+
+def query_network_path(
+    session: Session,
+    object_id: str,
+    access: ReadAccess,
+    *,
+    destination: str | None = None,
+) -> dict[str, Any] | None:
+    """Explain documented routes only; physical adjacency never implies transit.
+
+    Resolve after projection so a concealed route cannot affect the longest
+    prefix, tie count or membership source. Never walk through discovery stubs.
+    """
+    if not access.policy.can(Permission.READ, object_id):
+        return None
+    source = session.get(CatalogObject, object_id)
+    if source is None:
+        return None
+    current = f"{source.kind}:{source.id}"
+    memberships = []
+    routes = []
+    ref = current
+    seen = set()
+    while ref not in seen:
+        seen.add(ref)
+        # One bounded placement chain, not an all-catalog topology scan.
+        rows = session.scalars(
+            select(Relationship)
+            .where(
+                (Relationship.from_ref == ref)
+                & (Relationship.relation_type.in_(PATH_RELATION_TYPES))
+                | (Relationship.to_ref == ref) & (Relationship.relation_type == "hosts")
+            )
+            .order_by(Relationship.to_ref)
+        )
+        parent = None
+        for row in rows:
+            if row.relation_type == "hosts":
+                parent = row.from_ref
+                continue
+            if not access.policy.can(Permission.READ, object_id_from_ref(row.to_ref)):
+                continue
+            if row.relation_type == "member_of":
+                memberships.extend(
+                    {
+                        "source_ref": ref,
+                        "network_ref": row.to_ref,
+                        "inherited": ref != current,
+                        **item,
+                    }
+                    for item in relationship_metadata(row)["memberships"]
+                )
+            elif ref == current:
+                routes.extend(
+                    {"source_ref": ref, "via_ref": row.to_ref, **item}
+                    for item in relationship_metadata(row)["routes"]
+                )
+        if memberships or not parent or not access.policy.can(
+            Permission.READ, object_id_from_ref(parent)
+        ):
+            break
+        ref = parent
+    status, address, selected = select_routes(routes, destination)
+    return {
+        "object_ref": current,
+        "destination": address,
+        "status": status,
+        "memberships": memberships,
+        "routes": selected,
     }
 
 

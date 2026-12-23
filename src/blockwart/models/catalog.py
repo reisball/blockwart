@@ -104,7 +104,7 @@ class Relationship(Base):
         CheckConstraint(
             "relation_type IN "
             "('hosts','depends_on','supports','feeds','exposes','documents','uses','related_to',"
-            "'attached_to','uplinks_to','operations_runbook_for')",
+            "'attached_to','uplinks_to','operations_runbook_for','member_of','routes_via')",
             name="ck_relationships_known_type",
         ),
         Index(

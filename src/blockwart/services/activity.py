@@ -42,6 +42,7 @@ from blockwart.domain.activity import (
     classify_activity_event_type,
 )
 from blockwart.domain.auth import Permission
+from blockwart.domain.network_routes import PATH_RELATION_TYPES
 from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE
 from blockwart.domain.search import SEARCH_LIMIT_MAX, SEARCH_LIMIT_MIN
 from blockwart.domain.timestamps import format_rfc3339_utc
@@ -476,6 +477,10 @@ def _project_event(
         details,
         legacy_summary=row.summary,
     )
+    if details.get("relation_type") in PATH_RELATION_TYPES:
+        # Feed authorization covers the anchor, not its historical peer. Keep
+        # pagination stable and leave endpoint detail to the filtered audit.
+        summary = "Network documentation changed"
     return ActivityItem(
         key=(occurred_at, f"{row.id:020d}"),
         event_id=f"audit:{row.id:020d}",

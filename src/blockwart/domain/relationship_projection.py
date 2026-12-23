@@ -17,8 +17,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from blockwart.domain.network_routes import MAX_LINK_ENTRIES
 from blockwart.domain.object_schema import (
     VIOLATION_FORBIDDEN_KEY,
+    VIOLATION_INVALID_FORMAT,
     VIOLATION_REQUIRED_FIELD_MISSING,
     VIOLATION_TYPE_MISMATCH,
     VIOLATION_VALUE_NOT_ALLOWED,
@@ -137,7 +139,11 @@ def endpoint_predicate_projection(name: str) -> dict[str, Any]:
         "description": ENDPOINT_PREDICATE_CONTRACTS[name],
         "decidable_from_request": not category_sensitive,
     }
-    if category_sensitive:
+    if name in {"logical_segment", "routing_gateway"}:
+        projected["target_network_categories"] = (
+            ["segment"] if name == "logical_segment" else ["gateway", "router"]
+        )
+    elif category_sensitive:
         projected["network_device_categories"] = sorted(NETWORK_DEVICE_CATEGORIES)
     return projected
 
@@ -163,7 +169,10 @@ def metadata_projection(relation_type: str) -> dict[str, Any]:
     rule = RELATIONSHIP_RULES[relation_type]
     return {
         "supported": bool(rule.metadata_fields),
-        "requirement": OPTIONAL if rule.metadata_fields else FORBIDDEN,
+        "requirement": (
+            REQUIRED if any(spec.required for spec in rule.metadata_fields)
+            else OPTIONAL if rule.metadata_fields else FORBIDDEN
+        ),
         "unknown_fields": FORBIDDEN,
         "fields": [metadata_field_projection(spec) for spec in rule.metadata_fields],
         "json_schema": metadata_json_schema(relation_type),
@@ -199,6 +208,8 @@ def metadata_field_violations(spec: RelationshipMetadataFieldSpec) -> set[str]:
         violations.add(VIOLATION_VALUE_TOO_LONG)
     if spec.enum_values:
         violations.add(VIOLATION_VALUE_NOT_ALLOWED)
+    if spec.item_model is not None:
+        violations.update({VIOLATION_INVALID_FORMAT, VIOLATION_VALUE_NOT_ALLOWED})
     if spec.reject_secrets:
         violations.add(VIOLATION_FORBIDDEN_KEY)
     return violations
@@ -279,26 +290,35 @@ def metadata_union_json_schema() -> dict[str, Any]:
     for rule in RELATIONSHIP_RULES.values():
         for spec in rule.metadata_fields:
             specs.setdefault(spec.name, spec)
-    return _metadata_object_schema(tuple(specs.values()))
+    schema = _metadata_object_schema(tuple(specs.values()))
+    schema.pop("required", None)  # Only the selected relationship can require fields.
+    return schema
 
 
-def relationship_metadata_conditions() -> list[dict[str, Any]]:
+def relationship_metadata_conditions(*, deleting: bool = False) -> list[dict[str, Any]]:
     """Return one JSON Schema condition per relationship type.
 
     Each condition binds the accepted metadata document to the exact
     relationship type, so a published contract states the type-dependent
     metadata rules instead of the union of every type's fields.
     """
-    return [
-        {
+    conditions = []
+    for relation_type in RELATIONSHIP_TYPES:
+        metadata = metadata_json_schema(relation_type)
+        then: dict[str, Any] = {"properties": {"metadata": metadata}}
+        if metadata.get("required"):
+            if deleting:
+                metadata.pop("required")  # DELETE only needs the triplet.
+            else:
+                then["required"] = ["metadata"]
+        conditions.append({
             "if": {
                 "properties": {"relation_type": {"const": relation_type}},
                 "required": ["relation_type"],
             },
-            "then": {"properties": {"metadata": metadata_json_schema(relation_type)}},
-        }
-        for relation_type in RELATIONSHIP_TYPES
-    ]
+            "then": then,
+        })
+    return conditions
 
 
 def _metadata_object_schema(
@@ -316,6 +336,19 @@ def _metadata_object_schema(
 
 
 def _metadata_field_json_schema(spec: RelationshipMetadataFieldSpec) -> dict[str, Any]:
+    if spec.item_model is not None:
+        items = spec.item_model.model_json_schema()
+        # OpenAPI omits null defaults. Optional fields remain absent on the wire.
+        for value in items["properties"].values():
+            if value.get("default") is None:
+                value.pop("default", None)
+        return {
+            "type": "array",
+            "items": items,
+            "minItems": 1,
+            "maxItems": MAX_LINK_ENTRIES,
+            "uniqueItems": True,
+        }
     if spec.json_type == "boolean":
         return {"type": "boolean"}
     if spec.enum_values:

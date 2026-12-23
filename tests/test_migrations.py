@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from pathlib import Path
 from shutil import copy2, copytree
 from types import SimpleNamespace
@@ -51,7 +51,9 @@ PROJECT_CREATOR_REVISION = "20260909_0023"
 ADDITIVE_PROJECT_CREATOR_REVISION = "20260925_0024"
 CREDENTIAL_REFERENCE_CREATOR_REVISION = "20260926_0025"
 ACTIVITY_INDEX_REVISION = "20260926_0026"
-HEAD_REVISION = "20261111_0033"
+SAFE_OPERATIONS_REVISION = "20261111_0033"
+NETWORK_ROUTES_REVISION = "20261223_0034"
+HEAD_REVISION = NETWORK_ROUTES_REVISION
 _GUARD_TRIGGER_NAMES = (
     "ck_principals_last_active_admin_update",
     "ck_principals_last_active_admin_delete",
@@ -1808,6 +1810,63 @@ def test_asset_state_migration_rejects_invalid_rows_before_schema_changes(
     assert {"lifecycle", "health"}.isdisjoint(columns)
     assert stored == (kind, status, data_json)
     assert _revision(database_url) == RELATIONSHIP_REVISION
+
+
+def test_network_routes_preserve_relationships_and_guard_downgrade(tmp_path: Path) -> None:
+    path = tmp_path / "network-routes.sqlite3"
+    url = _database_url(path)
+    config = build_alembic_config(url)
+    command.upgrade(config, SAFE_OPERATIONS_REVISION)
+    insert = (
+        "INSERT INTO relationships (id, from_ref, relation_type, to_ref, metadata_json) "
+        "VALUES (?, ?, ?, ?, ?)"
+    )
+    legacy = [
+        (11, "system:vm", "attached_to", "network:router", '{"link_kind": "virtual"}'),
+        (17, "runbook:ops", "operations_runbook_for", "system:vm", "{}"),
+        (23, "host:node", "hosts", "system:vm", "{}"),
+    ]
+    network = [
+        (
+            37, "system:vm", "member_of", "network:lan",
+            '{"memberships":[{"interface":"eth0","kind":"segment"}]}',
+        ),
+        (
+            41, "system:vm", "routes_via", "service:router",
+            '{"routes":[{"destination":"192.0.2.42/32","snat":true}]}',
+        ),
+    ]
+    rows = (
+        "SELECT id, from_ref, relation_type, to_ref, metadata_json "
+        "FROM relationships ORDER BY id"
+    )
+    indexes = (
+        "SELECT name, sql FROM sqlite_master WHERE type='index' "
+        "AND tbl_name='relationships' AND sql IS NOT NULL ORDER BY name"
+    )
+
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        db.executemany(insert, legacy)
+        original_indexes = db.execute(indexes).fetchall()
+        command.upgrade(config, NETWORK_ROUTES_REVISION)
+        assert db.execute(rows).fetchall() == legacy
+        assert db.execute(indexes).fetchall() == original_indexes
+
+        for link in network:
+            db.execute(insert, link)
+            with pytest.raises(RuntimeError, match="member_of and routes_via"):
+                command.downgrade(config, SAFE_OPERATIONS_REVISION)
+            assert _revision(url) == NETWORK_ROUTES_REVISION
+            assert db.execute(rows).fetchall() == [*legacy, link]
+            db.execute("DELETE FROM relationships WHERE id = ?", (link[0],))
+
+        command.downgrade(config, SAFE_OPERATIONS_REVISION)
+        assert _revision(url) == SAFE_OPERATIONS_REVISION
+        assert db.execute(rows).fetchall() == legacy
+        assert db.execute(indexes).fetchall() == original_indexes
+        for link in network:
+            with pytest.raises(sqlite3.IntegrityError, match="ck_relationships_known_type"):
+                db.execute(insert, link)
 
 
 def test_relationship_database_constraints_reject_bypass_writes(

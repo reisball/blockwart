@@ -18,6 +18,7 @@ from blockwart.domain.attention import (
     ATTENTION_SIGNAL_STATE_VALUES,
 )
 from blockwart.domain.auth import GrantScope, Permission, Role
+from blockwart.domain.network_routes import MAX_LINK_ENTRIES, Membership, Route
 from blockwart.domain.read_projection import (
     FIELDS_DESCRIPTION,
     PROJECTION_DESCRIPTION,
@@ -449,10 +450,20 @@ class V1RelationshipMetadata(BaseModel):
     primary: bool | None = None
     note: str | None = Field(default=None, min_length=1, max_length=512)
     mode: UplinkMode | None = None
+    memberships: list[Membership] | None = Field(
+        default=None, min_length=1, max_length=MAX_LINK_ENTRIES
+    )
+    routes: list[Route] | None = Field(default=None, min_length=1, max_length=MAX_LINK_ENTRIES)
 
     @model_serializer(mode="wrap")
     def _serialize_without_nulls(self, handler) -> dict[str, Any]:
-        return {key: value for key, value in handler(self).items() if value is not None}
+        metadata = {key: value for key, value in handler(self).items() if value is not None}
+        if "routes" in metadata:
+            metadata["routes"] = [
+                {key: value for key, value in route.items() if value is not None}
+                for route in metadata["routes"]
+            ]
+        return metadata
 
 
 class V1RelationshipOut(BaseModel):
@@ -728,8 +739,17 @@ class V1RelationshipCommandIn(BaseModel):
             relation_type=self.relation_type,
             to_ref=self.to_ref,
             metadata=self.metadata,
+            deleting=isinstance(self, V1RelationshipDeleteIn),
         )
         return self
+
+
+class V1RelationshipDeleteIn(V1RelationshipCommandIn):
+    """Delete matches only the triplet. Validate optional metadata if supplied."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"allOf": relationship_metadata_conditions(deleting=True)},
+    )
 
 
 class V1AttachedDeviceCreateIn(BaseModel):
@@ -858,6 +878,25 @@ class V1NetworkTopologyOut(BaseModel):
     placement_path: list[str] = Field(default_factory=list)
     status: Literal["complete", "incomplete", "unconnected"]
     truncated: bool = False
+
+
+class V1NetworkMembershipOut(Membership):
+    source_ref: str
+    network_ref: str
+    inherited: bool
+
+
+class V1NetworkRouteOut(Route):
+    source_ref: str
+    via_ref: str
+
+
+class V1NetworkPathOut(BaseModel):
+    object_ref: str
+    destination: str | None
+    status: Literal["inventory", "matched", "ambiguous", "no_match"]
+    memberships: list[V1NetworkMembershipOut]
+    routes: list[V1NetworkRouteOut]
 
 
 class V1RelationshipPageOut(BaseModel):
