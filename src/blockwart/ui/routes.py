@@ -416,7 +416,6 @@ def _index_template_context(
         "create_parent_summary": create_parent_summary,
         "relation_types": RELATION_TYPES,
         "show_create_form": show_create_form,
-        "index_relationships": read_model.index_relationships,
         "explorer": explorer,
         "selected_asset_ref": selected_asset_ref,
         "detail_mode": detail_mode,
