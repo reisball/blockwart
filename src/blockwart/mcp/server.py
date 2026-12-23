@@ -181,6 +181,18 @@ DELETE_ANNOTATIONS: JSON = {
     "idempotentHint": False,
     "openWorldHint": True,
 }
+IDEMPOTENCY_KEY_SCHEMA: JSON = {
+    "type": "string",
+    "minLength": 16,
+    "maxLength": 128,
+    "pattern": "^[!-~]+$",
+}
+# Python's $ also matches before a final LF. Exclude it explicitly in the
+# workspace tools without changing the six existing manifest entries.
+PROJECT_IDEMPOTENCY_KEY_SCHEMA: JSON = {
+    **IDEMPOTENCY_KEY_SCHEMA,
+    "not": {"pattern": r"\n"},
+}
 ETAG_SCHEMA: JSON = {
     "type": "string",
     "pattern": '^"rev-[1-9][0-9]*"$',
@@ -752,12 +764,7 @@ TOOLS: list[JSON] = [
             "properties": {
                 "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
                 "body": {"type": "string", "minLength": 1, "maxLength": 4000},
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
             },
             "required": ["object_id", "body", "idempotency_key"],
             "additionalProperties": False,
@@ -778,12 +785,7 @@ TOOLS: list[JSON] = [
                 "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
                 "kind": {"type": "string", "enum": list(PROJECT_CHRONOLOGY_KINDS)},
                 "body": {"type": "string", "minLength": 1, "maxLength": 4000},
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
             },
             "required": ["object_id", "kind", "body", "idempotency_key"],
             "additionalProperties": False,
@@ -1027,12 +1029,7 @@ TOOLS: list[JSON] = [
             "type": "object",
             "properties": {
                 "parent_id": {"type": "string", "minLength": 1, "maxLength": 128},
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
                 "object": OBJECT_WRITE_SCHEMA,
             },
             "required": ["parent_id", "idempotency_key", "object"],
@@ -1057,12 +1054,7 @@ TOOLS: list[JSON] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
                 "object": OBJECT_WRITE_SCHEMA,
             },
             "required": ["idempotency_key", "object"],
@@ -1220,12 +1212,7 @@ TOOLS: list[JSON] = [
             "type": "object",
             "properties": {
                 "parent_id": {"type": "string", "minLength": 1, "maxLength": 128},
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
                 "device": DEVICE_WRITE_SCHEMA,
                 "metadata": ATTACHED_DEVICE_METADATA_SCHEMA,
             },
@@ -1264,12 +1251,7 @@ TOOLS: list[JSON] = [
                     ),
                 },
                 "if_match": ETAG_SCHEMA,
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 128,
-                    "pattern": "^[!-~]+$",
-                },
+                "idempotency_key": IDEMPOTENCY_KEY_SCHEMA,
                 "credential_reference": CREDENTIAL_REFERENCE_WRITE_SCHEMA,
             },
             "required": [
@@ -1583,7 +1565,7 @@ TOOLS.extend(
                     "record_id": {"type": "string", "minLength": 1, "maxLength": 36},
                     "record": RECORD_ADAPTER.json_schema(),
                     "if_match": {"type": "string", "pattern": '^"rev-[1-9][0-9]*"$'},
-                    "idempotency_key": {"type": "string", "minLength": 16, "maxLength": 128},
+                    "idempotency_key": PROJECT_IDEMPOTENCY_KEY_SCHEMA,
                 },
                 "required": ["object_id", "record", "if_match", "idempotency_key"],
                 "additionalProperties": False,
@@ -1705,7 +1687,7 @@ for _name, _description, _properties, _required in [
             "record_id": {"type": "string", "minLength": 1},
             "action": ProjectActionIn.model_json_schema(),
             "if_match": {"type": "string", "minLength": 1},
-            "idempotency_key": {"type": "string", "minLength": 16, "maxLength": 128},
+            "idempotency_key": PROJECT_IDEMPOTENCY_KEY_SCHEMA,
         },
         ["record_id", "action", "if_match", "idempotency_key"],
     ),
@@ -1721,7 +1703,7 @@ for _name, _description, _properties, _required in [
             "index": {"type": "integer", "minimum": 0},
             "text": {"type": "string", "minLength": 1, "maxLength": 4000},
             "if_match": {"type": "string", "pattern": '^"rev-[1-9][0-9]*"$'},
-            "idempotency_key": {"type": "string", "minLength": 16, "maxLength": 128},
+            "idempotency_key": PROJECT_IDEMPOTENCY_KEY_SCHEMA,
         },
         ["field", "index", "text", "if_match", "idempotency_key"],
     ),

@@ -21,7 +21,7 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
     assert metadata == {
         "build_revision": "issue-188-236-245-248-249-250-251",
         "contract_version": "1",
-        "manifest_digest": "68b236d93fedf46cba178501c894ad171dedca2017017d7b9dea21aea3836329",
+        "manifest_digest": "7f5c618f29a5b61f3d57e6f487ec279e25df01a0f3789a5d0dc77ce42d73f94b",
         "tool_count": 49,
     }
 
@@ -29,6 +29,15 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
 def _reviewed_tools(*, undo_links: bool = False, undo_annotation: bool = False) -> list[JSON]:
     # Copy each tool separately because registration reuses scope and projection schemas.
     previous = [copy.deepcopy(tool) for tool in TOOLS]
+    for tool in previous:
+        if tool["name"] in {
+            "blockwart.save_project_record",
+            "blockwart.act_on_project_record",
+            "blockwart.import_project_legacy",
+        }:
+            key = tool["inputSchema"]["properties"]["idempotency_key"]
+            assert key.pop("pattern") == "^[!-~]+$"
+            assert key.pop("not") == {"pattern": r"\n"}
     if undo_links:
         for tool in previous:
             if tool["name"] in ("blockwart.update_object", "blockwart.preview_object_update"):
@@ -38,6 +47,12 @@ def _reviewed_tools(*, undo_links: bool = False, undo_annotation: bool = False) 
         assert safe["annotations"]["destructiveHint"] is True
         safe["annotations"]["destructiveHint"] = False
     return previous
+
+
+def test_project_key_constraints_are_the_only_manifest_change() -> None:
+    assert contract_metadata(_reviewed_tools(), build_revision="base")["manifest_digest"] == (
+        "68b236d93fedf46cba178501c894ad171dedca2017017d7b9dea21aea3836329"
+    )
 
 
 def test_only_link_condition_added() -> None:

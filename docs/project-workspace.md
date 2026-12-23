@@ -112,7 +112,9 @@ MCP registers `blockwart.list_project_records`, `blockwart.save_project_record`,
 `blockwart.list_project_record_history` and `blockwart.search_project_workspace`. `save` selects
 creation versus replacement by optional `record_id`; `record` is the same discriminated payload
 as REST. It forwards ETag, idempotency and MCP origin through the same API. The published input
-schema is generated from the shared payload models. The current additional
+schema is generated from the shared payload models. The save, action and legacy import tools
+validate `idempotency_key` locally before sending it: 16–128 visible ASCII characters
+(`!` through `~`), without whitespace or trimming. The current additional
 detail/overview/event/action/import tools are listed in
 [Project management](project-management.md#restmcp-addition-map) and the complete
 [MCP map](mcp.md). After a wrapper/API upgrade, verify the manifest and refresh
