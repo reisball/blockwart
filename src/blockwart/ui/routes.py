@@ -63,10 +63,7 @@ from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import (
     OBJECT_KINDS as ATTENTION_OBJECT_KINDS,
 )
-from blockwart.schemas.catalog import (
-    CatalogObjectIn,
-    CatalogObjectOut,
-)
+from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.activity import (
     ActivityQueryError,
     query_activity_page,
@@ -3359,22 +3356,56 @@ def update_access(
     if_match = str(form.get("if_match") or "")
     submitted_rows, original_endpoints = _access_form_rows(form, read_model)
     translator = translation_context(request)["t"]
-    allowed_sources = {f"{read_model.catalog_object.kind}:{read_model.catalog_object.id}"}
-    changed_objects: dict[str, CatalogObjectOut] = {}
-    changed_data: dict[str, dict[str, Any]] = {}
-    seen_rows: set[tuple[str, int]] = set()
+    target = get_object(session, object_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Catalog object not found")
+    own_ref = f"{target.kind}:{target.id}"
+    data = _editable_data_copy(target.data)
+    methods = data.get("access_methods") or []
+    saved_count = len(methods)
+    next_index = saved_count
+    requested = [str(value) for value in form.getlist("method_remove") if value != ""]
+    # Never redisplay stale removal choices against a newly indexed list.
+    # The update command still enforces the revision atomically on write.
+    if requested and if_match and if_match.strip() != revision_etag(target.revision):
+        raise HTTPException(status_code=412, detail="object revision changed")
+    removed: set[int] = set()
+    seen_rows: set[int] = set()
     try:
         for row_number, row in enumerate(submitted_rows, start=1):
             ref = str(row["source_ref"])
-            method_type = str(row["type"]).strip()
-            endpoint = str(row["endpoint"]).strip()
-            auth_mode = str(row["auth_mode"]).strip()
-            if not method_type and not endpoint and not auth_mode:
-                continue
-            if ref not in allowed_sources or ":" not in ref:
+            if ref != own_ref:
                 raise LocalizedFormError(
                     translator("validation.access_source_invalid", row=row_number)
                 )
+            try:
+                index = int(str(row["index"]))
+            except ValueError as exc:
+                raise LocalizedFormError(
+                    translator("validation.access_row_invalid", row=row_number)
+                ) from exc
+            if index < 0 or index in seen_rows or index > next_index:
+                raise LocalizedFormError(
+                    translator("validation.access_row_invalid", row=row_number)
+                )
+            seen_rows.add(index)
+            saved = index < saved_count
+            if str(index) in requested:
+                if not saved:
+                    raise LocalizedFormError(
+                        translator("validation.access_row_invalid", row=row_number)
+                    )
+                if methods[index].get("credential_references"):
+                    raise LocalizedFormError(translator("validation.access_linked", row=row_number))
+                removed.add(index)
+                continue
+            method_type = str(row["type"]).strip()
+            endpoint = str(row["endpoint"]).strip()
+            auth_mode = str(row["auth_mode"]).strip()
+            if not saved:
+                next_index += 1
+                if not method_type and not endpoint and not auth_mode:
+                    continue
             if not method_type:
                 raise LocalizedFormError(
                     translator("validation.access_type_required", row=row_number)
@@ -3383,65 +3414,38 @@ def update_access(
                 raise LocalizedFormError(
                     translator("validation.access_endpoint_required", row=row_number)
                 )
-            try:
-                index = int(str(row["index"]))
-            except ValueError as exc:
-                raise LocalizedFormError(
-                    translator("validation.access_row_invalid", row=row_number)
-                ) from exc
-            if index < 0 or (ref, index) in seen_rows:
-                raise LocalizedFormError(
-                    translator("validation.access_row_invalid", row=row_number)
-                )
-            seen_rows.add((ref, index))
-            kind, target_id = ref.split(":", 1)
-            target = changed_objects.get(ref) or get_object(session, target_id)
-            if target is None or target.kind != kind:
-                raise LocalizedFormError(
-                    translator("validation.access_source_invalid", row=row_number)
-                )
-            changed_objects[ref] = target
-            data = changed_data.setdefault(ref, _editable_data_copy(target.data))
-            methods = data.get("access_methods")
-            if not isinstance(methods, list):
-                methods = []
-                data["access_methods"] = methods
-            if index > len(methods):
-                raise LocalizedFormError(
-                    translator("validation.access_row_invalid", row=row_number)
-                )
-            if index == len(methods):
-                methods.append({})
-            if not isinstance(methods[index], dict):
-                methods[index] = {}
-            method_payload = dict(methods[index])
-            # Do not materialize the displayed default on an existing sparse row.
-            if not method_payload or method_type != method_payload.get("type", DEFAULT_ACCESS_TYPE):
+            method_payload = methods[index] if saved else {}
+            # Do not materialize displayed defaults on existing sparse rows.
+            if not saved or method_type != method_payload.get("type", DEFAULT_ACCESS_TYPE):
                 method_payload["type"] = method_type
             if endpoint != original_endpoints.get((ref, index)):
                 # A changed URL selects a different destination, not a change
                 # to the shared listener. Let normal URL resolution bind it.
                 method_payload.pop("endpoint_id", None)
                 method_payload["endpoint"] = endpoint
-            if auth_mode:
-                method_payload["auth_mode"] = auth_mode
-            else:
+            if not auth_mode:
                 method_payload.pop("auth_mode", None)
-            methods[index] = method_payload
-        payloads: list[CatalogObjectIn] = []
-        for ref, data in changed_data.items():
-            _reject_secret_shaped_form_data(data)
-            target = changed_objects[ref]
-            payloads.append(
-                CatalogObjectIn(
-                    id=target.id,
-                    kind=target.kind,
-                    label=target.label,
-                    status=target.status,
-                    summary=target.summary,
-                    data=data,
-                )
-            )
+            elif not saved or auth_mode != method_payload.get("auth_mode", "unknown"):
+                method_payload["auth_mode"] = auth_mode
+            if not saved:
+                methods.append(method_payload)
+        if len(removed) != len(requested):
+            raise LocalizedFormError(translator("validation.access_remove_invalid"))
+        # All submitted indexes refer to the original revision, even when a
+        # preceding method was marked for removal or a blank new row skipped.
+        if removed or methods:
+            data["access_methods"] = [
+                method for index, method in enumerate(methods) if index not in removed
+            ]
+        _reject_secret_shaped_form_data(data)
+        payload = CatalogObjectIn(
+            id=target.id,
+            kind=target.kind,
+            label=target.label,
+            status=target.status,
+            summary=target.summary,
+            data=data,
+        )
     except (ValidationError, ValueError) as exc:
         return _detail_form_error_response(
             request,
@@ -3451,12 +3455,7 @@ def update_access(
             edit_section="access",
             form_rows={"access_methods": submitted_rows},
         )
-    if len(payloads) > 1:
-        raise HTTPException(
-            status_code=409,
-            detail="One object may be changed per command",
-        )
-    if payloads:
+    if removed or methods:
         execute_ui_command(
             session,
             context,
@@ -3464,7 +3463,7 @@ def update_access(
                 session,
                 context,
                 object_id=object_id,
-                payload=payloads[0],
+                payload=payload,
                 expected_revision=_ui_expected_revision(
                     request,
                     if_match,

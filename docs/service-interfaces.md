@@ -100,6 +100,12 @@ Editing only the authentication mode keeps the original binding without
 adding an optional alias. An omitted method type displays as `other` and
 remains omitted unless the operator changes the type.
 
+Select **Remove on save** on a saved access method, then save the form.
+Clearing a saved row is not a removal; blank new rows are ignored.
+Methods with credential references cannot be removed here. Review and
+unlink those references in a full-object update first. Removing a method
+does not delete a declared endpoint or change other methods' bindings.
+
 ## Controlled data normalization
 
 The default command is a read-only dry run:

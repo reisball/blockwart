@@ -1593,6 +1593,12 @@
                             <span class="badge">{{ method.source_kind }}</span> {{ method.source_label }}
                             <input type="hidden" name="method_ref" value="{{ method.source_ref }}" />
                             <input type="hidden" name="method_index" value="{{ method.index }}" />
+                            {% if 0 <= method.index|int(-1) < access_add_row.index %}
+                              <select name="method_remove" aria-label="{{ t('access.action', row=loop.index) }}">
+                                <option value="">{{ t("access.keep") }}</option>
+                                <option value="{{ method.index }}">{{ t("access.remove") }}</option>
+                              </select>
+                            {% endif %}
                           </td>
                           <td><input name="method_type" value="{{ method.type or '' }}" autocomplete="off" data-required-when-row-filled /></td>
                           <td><input name="method_endpoint" value="{{ method.endpoint or '' }}" autocomplete="off" data-required-when-row-filled /></td>

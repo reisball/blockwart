@@ -9,7 +9,8 @@
     });
 
   const updateRequiredFields = (row) => {
-    const required = rowHasValue(row);
+    const remove = row.querySelector("[name='method_remove']");
+    const required = remove ? remove.value === "" : rowHasValue(row);
     row.querySelectorAll("[data-required-when-row-filled]").forEach((field) => {
       field.required = required;
     });
