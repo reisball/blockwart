@@ -21,7 +21,7 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
     assert metadata == {
         "build_revision": "issue-188-236-245-248-249-250-251",
         "contract_version": "1",
-        "manifest_digest": "43df482ed967498207a62217aad1d05dab505ad6ae6a489df89ccf39a998ddaa",
+        "manifest_digest": "cd5841c2339e416e73159e93a416da0a74594a47f9b650fe5d512d8fc70648a7",
         "tool_count": 49,
     }
 
@@ -38,11 +38,42 @@ def _tools_before_link_condition() -> list[JSON]:
 def test_only_link_condition_added() -> None:
     assert contract_metadata(_tools_before_link_condition(), build_revision="base")[
         "manifest_digest"
+    ] == "85b2592e73cc407741d3c67295e2fc8731b6d5a5de1f182201167129e77f085f"
+
+
+def _tools_before_agent_guidance() -> list[JSON]:
+    return _restore_agent_guidance(_tools_before_link_condition())
+
+
+def test_reverting_guidance_restores_the_reviewed_branch_manifest() -> None:
+    previous = _restore_agent_guidance([copy.deepcopy(tool) for tool in TOOLS])
+    assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
+        "43df482ed967498207a62217aad1d05dab505ad6ae6a489df89ccf39a998ddaa"
+    )
+
+
+def _restore_agent_guidance(previous: list[JSON]) -> list[JSON]:
+    original = json.loads(
+        (Path(__file__).parent / "contracts" / "mcp_descriptions_before_378.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    for tool in previous:
+        if tool["name"] in original:
+            assert tool["description"] != original[tool["name"]]
+            tool["description"] = original.pop(tool["name"])
+    assert not original
+    return previous
+
+
+def test_agent_guidance_only_changes_reviewed_descriptions() -> None:
+    assert contract_metadata(_tools_before_agent_guidance(), build_revision="base")[
+        "manifest_digest"
     ] == "45edd4d24d681faf6dba79bc278c712cf7312825190a4c29230611b8becd2820"
 
 
 def _tools_before_grant_scope_guidance() -> list[JSON]:
-    previous = _tools_before_link_condition()
+    previous = _tools_before_agent_guidance()
     tools_by_name = {tool["name"]: tool for tool in previous}
     old_scope_description = (
         "responsibility requires owner on host/system/service; includes Operations "

@@ -73,8 +73,8 @@ from blockwart.ui.object_fields import (
     SERVICE_INFORMATION_OBJECT_KINDS,
     _decision_form_values,
     _display_access_methods,
+    _endpoint_form_type,
     _list_of_mappings,
-    _normalize_endpoint_type,
     _padded_mappings,
     _split_form_lines,
     _split_multivalue,
@@ -1334,9 +1334,7 @@ def _gatus_form_values(document: Any) -> dict[str, str]:
 def _endpoint_edit_rows(endpoints: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
     rows = _padded_mappings(endpoints, max(1, len(endpoints)))
     for row in rows:
-        row["type"] = _normalize_endpoint_type(
-            row.get("type") or row.get("name") or row.get("label")
-        )
+        row["type"] = _endpoint_form_type(row)
     return rows
 
 
