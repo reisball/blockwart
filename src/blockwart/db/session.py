@@ -79,7 +79,7 @@ def build_read_only_engine(database_url: str | None = None) -> Engine:
             snapshot_directory.cleanup()
             raise
         read_only_url = parsed_url.set(
-            database=f"file:{snapshot_path}",
+            database=snapshot_path.absolute().as_uri(),
             query={
                 **{
                     key: value

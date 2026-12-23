@@ -566,3 +566,27 @@ def test_inspection_follows_database_symlink_to_live_wal(tmp_path: Path) -> None
         finally:
             engine.dispose()
         assert (path.read_bytes(), wal.read_bytes()) == before
+
+
+def test_snapshot_uri_escapes_literal_percent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    from blockwart.db.session import build_read_only_engine
+
+    directory = tmp_path / "temporary%20directory"
+    directory.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(directory))
+    path = tmp_path / "source.sqlite3"
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE example (value INTEGER)")
+        writer.execute("INSERT INTO example VALUES (42)")
+        writer.commit()
+    engine = build_read_only_engine(f"sqlite:///{path}")
+    try:
+        with engine.connect() as reader:
+            assert reader.scalar(text("SELECT value FROM example")) == 42
+    finally:
+        engine.dispose()
+    assert not list(directory.iterdir())

@@ -1308,7 +1308,8 @@ def _persistent_sqlite_path(database_url: str) -> Path:
     path = sqlite_database_path(url)
     if path is None or not path.exists() or not path.is_file():
         raise KnowledgeApplyError("persistent_sqlite_required")
-    return path
+    # Replace the active file, never its alias, and check its real sidecars.
+    return path.resolve(strict=True)
 
 
 def _verify_protected_file(path: Path) -> None:
@@ -1449,6 +1450,7 @@ def _validated_apply_audit(details: Mapping[str, Any]) -> dict[str, Any]:
         or len(relationship_keys) > _MAX_RELATIONSHIPS
         or not all(_valid_relationship_audit_key(value) for value in relationship_keys)
         or not isinstance(summary, Mapping)
+        or any(type(count) is not int for count in summary.values())
         or isinstance(source_count, bool)
         or not isinstance(source_count, int)
         or source_count < 1

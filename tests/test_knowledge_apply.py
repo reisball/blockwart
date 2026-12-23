@@ -981,3 +981,57 @@ def test_replay_rejects_inconsistent_summary(tmp_path: Path) -> None:
 
     with pytest.raises(KnowledgeApplyError, match="idempotent_replay_drift"):
         apply_knowledge(**args)
+
+
+@pytest.mark.parametrize("wal_present", [True, False])
+def test_alias_rollback_checks_and_restores_real_database(
+    tmp_path: Path, wal_present: bool
+) -> None:
+    args = _prepare_args(tmp_path)
+    real = tmp_path / "catalog.sqlite3"
+    alias = tmp_path / "alias.sqlite3"
+    alias.symlink_to(real.name)
+    args["database_url"] = f"sqlite:///{alias}"
+    applied = apply_knowledge(**args)
+    if wal_present:
+        live_bytes = real.read_bytes()
+        wal = Path(f"{real}-wal")
+        wal.write_bytes(b"synthetic uncheckpointed WAL")
+        with pytest.raises(KnowledgeApplyError, match="rollback_active_sidecars_present"):
+            rollback_knowledge(**_rollback_args(args, applied))
+        assert real.read_bytes() == live_bytes
+        assert wal.read_bytes() == b"synthetic uncheckpointed WAL"
+    else:
+        assert rollback_knowledge(**_rollback_args(args, applied))["changed"]
+        engine = build_engine(f"sqlite:///{real}")
+        try:
+            with Session(engine) as session:
+                assert session.get(CatalogObject, "demo-diagnosis") is None
+                assert session.scalars(select(AuditEvent.action)).all() == ["knowledge_rollback"]
+        finally:
+            engine.dispose()
+    assert alias.is_symlink() and alias.samefile(real)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("comments_changed", False), ("audits_written", True), ("comments_changed", 0.0)],
+)
+def test_replay_rejects_noninteger_summary(tmp_path: Path, key: str, value: object) -> None:
+    args = _prepare_args(tmp_path)
+    apply_knowledge(**args)
+    engine = build_engine(str(args["database_url"]))
+    try:
+        with Session(engine) as session:
+            audit = session.scalars(
+                select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+            ).one()
+            details = load_audit_details(audit)
+            assert details["summary"][key] == value
+            details["summary"][key] = value
+            audit.details_json = json.dumps(details)
+            session.commit()
+    finally:
+        engine.dispose()
+    with pytest.raises(KnowledgeApplyError, match="invalid_apply_audit"):
+        apply_knowledge(**args)
