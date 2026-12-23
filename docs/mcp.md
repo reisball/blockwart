@@ -827,3 +827,10 @@ provided fetch and request callables for upstream work. The server owns
 correlation IDs, transport, error mapping and the local schema handler.
 Shared argument and payload adapters live in `tool_support.py`. The registry
 checks for missing, extra or duplicate registrations on import.
+
+### Credential safe action metadata
+
+The credential safe tool advertises the most consequential action it supports,
+including deletion. Its destructive hint applies to the combined tool, not to
+every individual action. Client hints never grant authority or replace the
+server's action-specific permission and version checks.

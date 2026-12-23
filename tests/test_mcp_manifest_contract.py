@@ -21,14 +21,28 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
     assert metadata == {
         "build_revision": "issue-188-236-245-248-249-250-251",
         "contract_version": "1",
-        "manifest_digest": "45edd4d24d681faf6dba79bc278c712cf7312825190a4c29230611b8becd2820",
+        "manifest_digest": "ebcb01b444041559dcf631fc9d4bf57ab1229489810bdae9fc592ae227d269f3",
         "tool_count": 49,
     }
 
 
-def _tools_before_grant_scope_guidance() -> list[JSON]:
-    # Copy each tool separately because registration reuses scope and projection schemas.
+def _tools_before_safe_annotation() -> list[JSON]:
     previous = [copy.deepcopy(tool) for tool in TOOLS]
+    safe = next(tool for tool in previous if tool["name"] == "blockwart.credential_safe")
+    assert safe["annotations"]["destructiveHint"] is True
+    safe["annotations"]["destructiveHint"] = False
+    return previous
+
+
+def test_safe_annotation_is_the_only_manifest_change() -> None:
+    previous = _tools_before_safe_annotation()
+    assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
+        "45edd4d24d681faf6dba79bc278c712cf7312825190a4c29230611b8becd2820"
+    )
+
+
+def _tools_before_grant_scope_guidance() -> list[JSON]:
+    previous = _tools_before_safe_annotation()
     tools_by_name = {tool["name"]: tool for tool in previous}
     old_scope_description = (
         "responsibility requires owner on host/system/service; includes Operations "

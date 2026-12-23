@@ -1748,7 +1748,7 @@ TOOLS.append({
                        "additionalProperties": {"type": "string", "maxLength": 65536}},
         },
     },
-    "annotations": {"readOnlyHint": False, "destructiveHint": False,
+    "annotations": {"readOnlyHint": False, "destructiveHint": True,
                     "idempotentHint": False, "openWorldHint": False},
 })
 
