@@ -1,8 +1,10 @@
 """Retry identity binds backend content without persisting value fingerprints."""
 # ruff: noqa: F401, F811
 import json
+import sqlite3
 
 import pytest
+from sqlalchemy.exc import OperationalError
 from test_credential_safe import VALUE, invoke, safe_client
 from test_reference_content_boundary import boundary_state
 
@@ -61,8 +63,8 @@ def test_future_cas_rejection_does_not_poison_legacy_retry(safe_client,
     assert len(versions) == 3
 
 
-def test_concurrent_admission_is_pending_not_database_outage(safe_client, monkeypatch,
-                                                             alembic_session_factory):
+def test_sqlite_serializes_concurrent_admission(safe_client, monkeypatch,
+                                                alembic_session_factory):
     client, actors, versions = safe_client
     original = SafeOperation.__init__
     admitted = []
@@ -72,8 +74,53 @@ def test_concurrent_admission_is_pending_not_database_outage(safe_client, monkey
             admitted.append(True)
             with alembic_session_factory() as session:
                 session.add(SafeOperation(**{**kwargs, "state": "dispatched"}))
-                session.commit()
+                conn = session.connection()
+                timeout = conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+                try:
+                    conn.exec_driver_sql("PRAGMA busy_timeout = 0")
+                    with pytest.raises(OperationalError) as error:
+                        session.commit()
+                    assert error.value.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                finally:
+                    session.rollback()
+                    session.connection().exec_driver_sql(f"PRAGMA busy_timeout = {timeout}")
     monkeypatch.setattr(SafeOperation, "__init__", race)
+    command = dict(action="write", cas=0, fields={"token": VALUE})
+    assert invoke(client, actors, "writer", **command).json() == {"version": 1}
+    assert admitted
+    assert invoke(client, actors, "writer", **command).json() == {"version": 1}
+    assert len(versions) == 1
+    with alembic_session_factory() as session:
+        row = session.query(SafeOperation).one()
+        assert (row.state, row.result_version) == ("succeeded", 1)
+
+
+def test_concurrent_admission_is_pending_not_database_outage(safe_client, monkeypatch,
+                                                             alembic_session_factory):
+    client, actors, versions = safe_client
+
+    if alembic_session_factory.kw["bind"].dialect.name == "postgresql":
+        # Preserve the competing first admission on independent connections.
+        original = SafeOperation.__init__
+        admitted = []
+        def race(self, **kwargs):
+            original(self, **kwargs)
+            if not admitted:
+                admitted.append(True)
+                with alembic_session_factory() as session:
+                    session.add(SafeOperation(**{**kwargs, "state": "dispatched"}))
+                    session.commit()
+        monkeypatch.setattr(SafeOperation, "__init__", race)
+    else:
+        def peer_dispatches(self, settings):
+            # The first intent has committed, so a peer can now claim it.
+            with alembic_session_factory() as session:
+                row = session.query(SafeOperation).one()
+                assert row.state == "intent"
+                row.state = "dispatched"
+                session.commit()
+
+        monkeypatch.setattr(safe.Bao, "__init__", peer_dispatches)
     assert invoke(client, actors, "writer", action="write", cas=0,
                   fields={"token": VALUE}).status_code == 409
     assert not versions
