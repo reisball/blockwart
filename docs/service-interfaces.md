@@ -64,6 +64,10 @@ Current human UI payloads remain accepted and stored unchanged until the
 separate UI redesign; backend validation still runs the same contract before
 each write. The compatibility `access_methods[].endpoint` value may remain
 beside the canonical `endpoint_id` so existing UI reads do not break.
+A bound method resolves by ID first. Its optional alias must match the
+referenced URL (or the generated `protocol://host:port` for a host/port
+endpoint). A conflicting alias or missing ID target is rejected, not rebound.
+Only an unbound legacy URL can be promoted to a new endpoint.
 
 ## Controlled data normalization
 

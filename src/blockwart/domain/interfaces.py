@@ -208,6 +208,22 @@ def normalize_interface_data(
                     "removed an empty legacy access endpoint",
                 )
             )
+        if endpoint_id is not None:
+            endpoint_id = _require_identifier(endpoint_id, f"{location}.endpoint_id")
+            if endpoint_id not in endpoint_ids:
+                raise InterfaceContractError(
+                    f"{location}.endpoint_id references a missing endpoint"
+                )
+            # The compatibility URL is not a second listener. It may be
+            # synthesized from host/port, or shared by multiple capabilities.
+            bound = next(item for item in endpoints if item["id"] == endpoint_id)
+            if endpoint_url is not None:
+                alias = _require_nonempty_string(endpoint_url, f"{location}.endpoint")
+                if _url_fingerprint(alias) != _url_fingerprint(_endpoint_url(bound)):
+                    raise InterfaceContractError(
+                        f"{location}.endpoint_id does not match data.endpoints"
+                    )
+            endpoint_url = _endpoint_url(bound)
         elif endpoint_url is not None:
             endpoint_url = _require_nonempty_string(
                 endpoint_url,
@@ -236,10 +252,6 @@ def normalize_interface_data(
                         f"promoted access endpoint to {endpoint['id']}",
                     )
                 )
-            elif endpoint_id not in {None, endpoint["id"]}:
-                raise InterfaceContractError(
-                    f"{location}.endpoint_id does not match data.endpoints"
-                )
             else:
                 diagnostics.append(
                     InterfaceDiagnostic(
@@ -249,12 +261,7 @@ def normalize_interface_data(
                     )
                 )
             endpoint_id = endpoint["id"]
-        elif endpoint_id is not None:
-            endpoint_id = _require_identifier(endpoint_id, f"{location}.endpoint_id")
-            if endpoint_id not in endpoint_ids:
-                raise InterfaceContractError(
-                    f"{location}.endpoint_id references a missing endpoint"
-                )
+            endpoint_url = _endpoint_url(endpoint)
 
         access_type = _normalize_access_type(
             access_method.get("type"), location, path=f"data.access_methods[{index}].type"
@@ -286,9 +293,7 @@ def normalize_interface_data(
         if endpoint_id is not None:
             normalized_access["endpoint_id"] = endpoint_id
             # Compatibility alias for the existing UI. endpoint_id is canonical.
-            normalized_access["endpoint"] = endpoint_url or _endpoint_url(
-                next(item for item in endpoints if item["id"] == endpoint_id)
-            )
+            normalized_access["endpoint"] = endpoint_url
         _validate_credential_references(normalized_access, location)
         access_ids.add(access_id)
         access_methods.append(normalized_access)
