@@ -55,6 +55,7 @@ ENDPOINT_TYPES = set(ENDPOINT_TYPE_OPTIONS)
 
 class CatalogObjectIn(BaseModel):
     reject_acl_data: ClassVar[bool] = True
+    allow_stale_access_aliases: ClassVar[bool] = False
     allow_legacy_network_without_category: ClassVar[bool] = False
     allow_legacy_decision_without_status: ClassVar[bool] = False
     allow_legacy_decision_data: ClassVar[bool] = False
@@ -120,11 +121,22 @@ class CatalogObjectIn(BaseModel):
             ),
             allow_legacy_runbook_data=self.allow_legacy_runbook_data,
         )
-        normalize_interface_data(
+        interfaces = normalize_interface_data(
             self.data,
             kind=self.kind,
             object_id=self.id,
+            allow_stale_access_aliases=self.allow_stale_access_aliases,
         )
+        if self.allow_stale_access_aliases and any(
+            item.code == "stale_access_endpoint" for item in interfaces.diagnostics
+        ):
+            # Stored reads must not expand sparse rows or promote unbound URLs.
+            # The normalizer preserves the access-method order and cardinality.
+            for method, canonical in zip(
+                self.data["access_methods"], interfaces.data["access_methods"], strict=True
+            ):
+                if method.get("endpoint_id") and method.get("endpoint"):
+                    method["endpoint"] = canonical["endpoint"]
         validate_placement_metadata(self.data, kind=self.kind)
         return self
 

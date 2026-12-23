@@ -2,10 +2,16 @@
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from ipaddress import ip_address
 from typing import Any
 
+from blockwart.domain.interfaces import (
+    InterfaceContractError,
+    endpoint_alias,
+    endpoint_url_fingerprint,
+    normalize_endpoint,
+)
 from blockwart.domain.object_schema import (
     is_safe_external_http_url,
 )
@@ -18,6 +24,8 @@ from blockwart.ui.object_fields import (
     DECISION_TIMESTAMP_FIELDS,
     ENDPOINT_TYPES,
     _display_access_methods,
+    _endpoint_form_type,
+    _list_of_mappings,
     _normalize_endpoint_type,
     _padded_mappings,
     _split_form_lines,
@@ -55,7 +63,9 @@ def _network_form_rows(form: Any) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def _access_form_rows(form: Any, read_model: Any) -> list[dict[str, Any]]:
+def _access_form_rows(
+    form: Any, read_model: Any
+) -> tuple[list[dict[str, Any]], dict[tuple[str, int], str]]:
     rows = _submitted_form_rows(
         form,
         {
@@ -67,16 +77,18 @@ def _access_form_rows(form: Any, read_model: Any) -> list[dict[str, Any]]:
         },
     )
     catalog_object = read_model.catalog_object
+    displayed = _display_access_methods(
+        catalog_object, read_model.relationship_groups, read_model.object_map
+    )
+    original_endpoints = {
+        (method["source_ref"], method["index"]): method["endpoint"] for method in displayed
+    }
     source_details = {
         str(method["source_ref"]): (
             str(method["source_kind"]),
             str(method["source_label"]),
         )
-        for method in _display_access_methods(
-            catalog_object,
-            read_model.relationship_groups,
-            read_model.object_map,
-        )
+        for method in displayed
     }
     source_details[f"{catalog_object.kind}:{catalog_object.id}"] = (
         catalog_object.kind,
@@ -89,7 +101,7 @@ def _access_form_rows(form: Any, read_model: Any) -> list[dict[str, Any]]:
         )
         row["source_kind"] = source_kind
         row["source_label"] = source_label
-    return rows
+    return rows, original_endpoints
 
 
 def _submitted_form_rows(
@@ -176,12 +188,12 @@ def _validated_port_rows(
     return validated
 
 
-def _validated_endpoint_rows(
-    existing: Any,
+def _apply_endpoint_rows(
+    data: dict[str, Any],
     rows: list[Mapping[str, Any]],
     translator: Any,
-) -> list[dict[str, Any]]:
-    originals = _padded_mappings(existing, len(rows))
+) -> None:
+    originals = _padded_mappings(data.get("endpoints"), len(rows))
     validated: list[dict[str, Any]] = []
     for row_number, (original, row) in enumerate(
         zip(originals, rows, strict=True),
@@ -191,6 +203,7 @@ def _validated_endpoint_rows(
         url = str(row.get("url") or "").strip()
         port_text = str(row.get("port") or "").strip()
         if not endpoint_type and not url and not port_text:
+            validated.append({})  # Keep row positions until bindings have been reconciled.
             continue
         if not endpoint_type:
             raise ValueError(translator("validation.endpoint_type_required", row=row_number))
@@ -215,7 +228,75 @@ def _validated_endpoint_rows(
             else ""
         )
         validated.append(_endpoint_payload(original, endpoint_type, url, port))
-    return validated
+    _preserve_endpoint_bindings(originals, validated, _list_of_mappings(data.get("access_methods")))
+    data["endpoints"] = [endpoint for endpoint in validated if endpoint]
+
+
+def _declared_endpoint_rows(
+    rows: list[dict[str, Any]],
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    # As in normalize_interface_data, only the first declaration of a URL
+    # consumes an ID. Keep the form index even across duplicates and blanks.
+    seen_urls: set[str] = set()
+    for index, row in enumerate(rows):
+        if not row:
+            continue
+        url = endpoint_url_fingerprint(row)
+        if url:
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+        yield index, row
+
+
+def _preserve_endpoint_bindings(
+    originals: list[dict[str, Any]],
+    edited: list[dict[str, Any]],
+    methods: list[Mapping[str, Any]],
+) -> None:
+    bound_ids = {m["endpoint_id"] for m in methods if m.get("endpoint_id")}
+    if not bound_ids:
+        return
+
+    # Resolve generated IDs in the original order, before a type/address
+    # change or a cleared row can shift another endpoint's collision suffix.
+    used_ids: set[str] = set()
+    bindings: dict[int, str] = {}
+    for index, original in _declared_endpoint_rows(originals):
+        endpoint_id = normalize_endpoint(original, used_ids=used_ids)["id"]
+        used_ids.add(endpoint_id)
+        if endpoint_id in bound_ids:
+            bindings[index] = endpoint_id
+
+    reserved = bound_ids | {row["id"] for row in edited if row.get("id")}
+    used_ids.clear()
+    changed_urls: dict[str, str] = {}
+    for index, payload in _declared_endpoint_rows(edited):
+        endpoint = normalize_endpoint(payload, used_ids=used_ids)
+        endpoint_id = bindings.get(index)
+        if endpoint_id:
+            if payload != originals[index]:
+                changed_urls[endpoint_id] = endpoint_alias(endpoint)
+            # Materialize only IDs that would otherwise change.
+            if endpoint["id"] != endpoint_id:
+                payload["id"] = endpoint_id
+        elif not payload.get("id") and endpoint["id"] in reserved:
+            # An earlier row must not claim a later (or removed) binding.
+            payload["id"] = normalize_endpoint(payload, used_ids=used_ids | reserved)["id"]
+        effective_id = payload.get("id") or endpoint["id"]
+        # URL deduplication can expose a previously hidden explicit ID.
+        # It must not inherit another row's binding, even if that row disappeared.
+        if effective_id in bound_ids and effective_id != endpoint_id:
+            raise InterfaceContractError(
+                f"Endpoint row {index + 1}: This ID is bound to another endpoint."
+            )
+        used_ids.add(effective_id)
+
+    # Never promote standalone access URLs or add absent compatibility aliases.
+    for method in methods:
+        endpoint_id = method.get("endpoint_id")
+        if endpoint_id in changed_urls and "endpoint" in method:
+            method["endpoint"] = changed_urls[endpoint_id]
 
 
 def _validated_port(
@@ -526,16 +607,64 @@ def _endpoint_payload(
     port_value: object,
 ) -> dict[str, Any]:
     payload = dict(endpoint)
-    payload.pop("name", None)
-    payload.pop("label", None)
     normalized_type = _normalize_endpoint_type(endpoint_type)
     if not normalized_type:
         allowed = ", ".join(ENDPOINT_TYPES)
         raise ValueError(f"endpoint type must be one of: {allowed}")
+    port = int(port_value) if str(port_value).strip() else None
+    old_url = endpoint.get("url")
+    submitted_url = str(url).strip()
+    previous_address = str(old_url or endpoint.get("host") or "").strip()
+    type_changed = _endpoint_form_type(endpoint) != normalized_type
+    # Keep independent protocol and path on type/port edits or bare host
+    # renames. A new address with a new type needs fresh protocol defaults.
+    if (
+        previous_address
+        and "://" not in previous_address
+        and (submitted_url == previous_address or (not type_changed and "/" not in submitted_url))
+    ):
+        if type_changed:
+            payload["type"] = normalized_type
+        if submitted_url != previous_address:
+            if old_url:
+                payload["url"] = submitted_url
+            if "host" in payload:
+                payload["host"] = submitted_url
+        if port is None:
+            payload.pop("port", None)
+        else:
+            payload["port"] = port
+        normalize_endpoint(payload)
+        return payload
     payload["type"] = normalized_type
-    payload["url"] = str(url).strip()
-    if str(port_value).strip():
-        payload["port"] = int(port_value)
+    payload["url"] = submitted_url
+    if (
+        previous_address
+        and previous_address != submitted_url
+        and port is not None
+        and port == endpoint.get("port")
+    ):
+        # The form also submits an unchanged port derived from the previous
+        # URL or host. Retain a separate override, but recompute an inherited port.
+        old_address = normalize_endpoint(
+            {key: value for key, value in endpoint.items() if key != "port"}
+        )
+        if port == old_address.get("port"):
+            port = None
+    address = normalize_endpoint({"type": normalized_type, "url": payload["url"], "port": port})
+    # Keep sparse UI rows sparse, but refresh all parts on normalized rows.
+    structured = "host" in endpoint or "path" in endpoint
+    if structured or "protocol" in endpoint:
+        payload["protocol"] = address["protocol"]
+    if structured:
+        if "host" in address:
+            payload["host"] = address["host"]
+        if "path" in address:
+            payload["path"] = address["path"]
+        else:
+            payload.pop("path", None)
+    if (structured or str(port_value).strip()) and address.get("port") is not None:
+        payload["port"] = address["port"]
     else:
         payload.pop("port", None)
     return payload

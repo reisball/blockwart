@@ -477,7 +477,7 @@ def endpoint_descriptor_map(
             raw_data = _record_value(obj, "data_json")
             try:
                 raw_data = json.loads(str(raw_data))
-            except (TypeError, json.JSONDecodeError) as exc:
+            except (TypeError, ValueError, RecursionError) as exc:
                 raise RelationshipIntegrityError(
                     "invalid_endpoint_data",
                     f"catalog object {object_id} has invalid data_json",
@@ -1127,7 +1127,7 @@ def diagnose_relationship_integrity(
         raw_data = _record_value(row, "data_json")
         try:
             data = json.loads(str(raw_data))
-        except (TypeError, json.JSONDecodeError):
+        except (TypeError, ValueError, RecursionError):
             diagnostics.append(
                 RelationshipDiagnostic(
                     "invalid_object_json",

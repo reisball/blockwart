@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import (
@@ -847,9 +847,21 @@ def consume_login_challenge(
     )
     if not valid or row is None:
         return False
-    row.used_at = timestamp
-    session.flush()
-    return True
+    # Only the transaction that changes the unused row may proceed.
+    result = session.execute(
+        update(LoginChallenge)
+        .where(
+            LoginChallenge.id == row.id,
+            LoginChallenge.token_hash == row.token_hash,
+            LoginChallenge.used_at.is_(None),
+            LoginChallenge.expires_at > timestamp,
+        )
+        .values(used_at=timestamp)
+        .execution_options(synchronize_session=False)
+    )
+    session.expire(row)
+    return result.rowcount == 1
+
 
 
 def deactivate_principal(

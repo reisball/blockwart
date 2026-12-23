@@ -35,9 +35,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from blockwart.db.session import ensure_sqlite_write_transaction
 from blockwart.domain.auth import Role
 from blockwart.domain.security import looks_like_secret
 from blockwart.models import CatalogObject, ObjectGrant, Principal
@@ -231,7 +232,7 @@ def apply_legacy_owner_adoption(
             ADOPTION_PLAN_DIGEST_REQUIRED,
             "apply requires the plan digest printed by the preview",
         )
-    _begin_write_transaction(session)
+    ensure_sqlite_write_transaction(session.connection())
     principal = _eligible_target(principal_by_login(session, request.owner_login))
     # Principals, then active Owner grants, then canonical placements: the one
     # global order every Owner-coverage writer shares. The target is re-read
@@ -404,12 +405,3 @@ def _inactive_direct_owner_counts(session: Session, plan: AdoptionPlan) -> dict[
         .group_by(ObjectGrant.object_id)
     ).all()
     return {str(object_id): int(count) for object_id, count in rows if object_id in planned}
-
-
-def _begin_write_transaction(session: Session) -> None:
-    """Take SQLite's single writer lock before the first read of the snapshot.
-
-    PostgreSQL relies on the row locks of the shared coverage protocol instead.
-    """
-    if session.get_bind().dialect.name == "sqlite":
-        session.execute(text("BEGIN IMMEDIATE"))

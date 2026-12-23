@@ -30,6 +30,7 @@ from blockwart.domain.decisions import (
     DECISION_STATUS_VALUES,
     DecisionIntegrityError,
 )
+from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE
 from blockwart.domain.object_schema import (
     DEVICE_CATEGORIES,
     INSTALLED_SOFTWARE_KINDS,
@@ -163,6 +164,7 @@ from blockwart.ui.object_forms import (
     _access_form_rows,
     _apply_decision_form_data,
     _apply_device_fields,
+    _apply_endpoint_rows,
     _apply_hardware_fields,
     _apply_service_information_fields,
     _decision_submitted_docs,
@@ -176,7 +178,6 @@ from blockwart.ui.object_forms import (
     _submitted_form_rows,
     _submitted_gatus_document,
     _validated_address_rows,
-    _validated_endpoint_rows,
     _validated_port_rows,
 )
 from blockwart.ui.paths import TEMPLATE_DIR
@@ -3268,11 +3269,7 @@ def update_network(
                 translator,
             )
         if existing_object.kind in NETWORK_ENDPOINT_EDIT_KINDS:
-            data["endpoints"] = _validated_endpoint_rows(
-                data.get("endpoints"),
-                submitted_rows["network_endpoints"],
-                translator,
-            )
+            _apply_endpoint_rows(data, submitted_rows["network_endpoints"], translator)
         _reject_secret_shaped_form_data(data)
         payload = CatalogObjectIn(
             id=existing_object.id,
@@ -3343,7 +3340,7 @@ def update_access(
     if read_model is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
     if_match = str(form.get("if_match") or "")
-    submitted_rows = _access_form_rows(form, read_model)
+    submitted_rows, original_endpoints = _access_form_rows(form, read_model)
     translator = translation_context(request)["t"]
     allowed_sources = {f"{read_model.catalog_object.kind}:{read_model.catalog_object.id}"}
     changed_objects: dict[str, CatalogObjectOut] = {}
@@ -3388,11 +3385,15 @@ def update_access(
                 methods.append({})
             if not isinstance(methods[index], dict):
                 methods[index] = {}
-            method_payload = {
-                **methods[index],
-                "type": method_type,
-                "endpoint": endpoint,
-            }
+            method_payload = dict(methods[index])
+            # Do not materialize the displayed default on an existing sparse row.
+            if not method_payload or method_type != method_payload.get("type", DEFAULT_ACCESS_TYPE):
+                method_payload["type"] = method_type
+            if endpoint != original_endpoints.get((ref, index)):
+                # A changed URL selects a different destination, not a change
+                # to the shared listener. Let normal URL resolution bind it.
+                method_payload.pop("endpoint_id", None)
+                method_payload["endpoint"] = endpoint
             if auth_mode:
                 method_payload["auth_mode"] = auth_mode
             else:

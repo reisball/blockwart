@@ -15,6 +15,9 @@ This page is the detailed reference: [configuration](#configuration),
 [tool selection](#agent-intent-guide), and
 [wrapper/API compatibility](#wrapperapi-contract-evidence-and-controlled-refresh).
 
+See the [tool-by-tool assessment and workflow checks](mcp-tool-assessment.md)
+for selection trade-offs and synthetic verification scenarios.
+
 ## Streamable HTTP
 
 For a compatible remote client, use **`https://blockwart.example.org/mcp`**.

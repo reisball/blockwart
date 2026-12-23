@@ -21,6 +21,7 @@ CANONICAL_ENDPOINT_TYPES = (
     "TCP",
     "UDP",
 )
+DEFAULT_ACCESS_TYPE = "other"
 CANONICAL_ACCESS_TYPES = (
     "ssh",
     "admin_web",
@@ -29,7 +30,7 @@ CANONICAL_ACCESS_TYPES = (
     "smb",
     "sudo",
     "token",
-    "other",
+    DEFAULT_ACCESS_TYPE,
 )
 CANONICAL_EXPOSURES = frozenset({"loopback", "lan", "vpn", "internal", "public", "unknown"})
 CANONICAL_TRANSPORTS = frozenset({"tcp", "udp"})
@@ -110,7 +111,7 @@ def interface_type_contract(field_path: str) -> dict[str, Any] | None:
             "canonical_values": list(CANONICAL_ACCESS_TYPES),
             "aliases": dict(_ACCESS_TYPE_ALIASES),
             "normalization": ["strip_whitespace", "lowercase", "alias_lookup"],
-            "default": "other",
+            "default": DEFAULT_ACCESS_TYPE,
             "rule": "interface_access_type",
         }
     return None
@@ -156,6 +157,7 @@ def normalize_interface_data(
     kind: str,
     object_id: str = "<new>",
     allow_legacy: bool = False,
+    allow_stale_access_aliases: bool = False,
 ) -> InterfaceNormalization:
     normalized = deepcopy(data)
     diagnostics: list[InterfaceDiagnostic] = []
@@ -188,6 +190,8 @@ def normalize_interface_data(
         if fingerprint:
             endpoint_by_url[fingerprint] = endpoint
 
+    # Promotion may allocate new IDs, but cannot supply a missing explicit target.
+    declared_endpoints = {endpoint["id"]: endpoint for endpoint in endpoints}
     raw_access_methods = _optional_list(normalized, "access_methods")
     access_methods: list[dict[str, Any]] = []
     access_ids: set[str] = set()
@@ -208,6 +212,30 @@ def normalize_interface_data(
                     "removed an empty legacy access endpoint",
                 )
             )
+        if endpoint_id is not None:
+            endpoint_id = _require_identifier(endpoint_id, f"{location}.endpoint_id")
+            bound = declared_endpoints.get(endpoint_id)
+            if bound is None:
+                raise InterfaceContractError(
+                    f"{location}.endpoint_id references a missing endpoint"
+                )
+            # The compatibility URL is not a second listener. It may be
+            # synthesized from host/port, or shared by multiple capabilities.
+            if endpoint_url is not None:
+                alias = _require_nonempty_string(endpoint_url, f"{location}.endpoint")
+                if _url_fingerprint(alias) != _url_fingerprint(endpoint_alias(bound)):
+                    if not (allow_legacy or allow_stale_access_aliases):
+                        raise InterfaceContractError(
+                            f"{location}.endpoint_id does not match data.endpoints"
+                        )
+                    diagnostics.append(
+                        InterfaceDiagnostic(
+                            "stale_access_endpoint",
+                            f"{location}.endpoint",
+                            "reconciled a stale access URL with its bound endpoint",
+                        )
+                    )
+            endpoint_url = endpoint_alias(bound)
         elif endpoint_url is not None:
             endpoint_url = _require_nonempty_string(
                 endpoint_url,
@@ -236,10 +264,6 @@ def normalize_interface_data(
                         f"promoted access endpoint to {endpoint['id']}",
                     )
                 )
-            elif endpoint_id not in {None, endpoint["id"]}:
-                raise InterfaceContractError(
-                    f"{location}.endpoint_id does not match data.endpoints"
-                )
             else:
                 diagnostics.append(
                     InterfaceDiagnostic(
@@ -249,12 +273,7 @@ def normalize_interface_data(
                     )
                 )
             endpoint_id = endpoint["id"]
-        elif endpoint_id is not None:
-            endpoint_id = _require_identifier(endpoint_id, f"{location}.endpoint_id")
-            if endpoint_id not in endpoint_ids:
-                raise InterfaceContractError(
-                    f"{location}.endpoint_id references a missing endpoint"
-                )
+            endpoint_url = endpoint_alias(endpoint)
 
         access_type = _normalize_access_type(
             access_method.get("type"), location, path=f"data.access_methods[{index}].type"
@@ -286,9 +305,7 @@ def normalize_interface_data(
         if endpoint_id is not None:
             normalized_access["endpoint_id"] = endpoint_id
             # Compatibility alias for the existing UI. endpoint_id is canonical.
-            normalized_access["endpoint"] = endpoint_url or _endpoint_url(
-                next(item for item in endpoints if item["id"] == endpoint_id)
-            )
+            normalized_access["endpoint"] = endpoint_url
         _validate_credential_references(normalized_access, location)
         access_ids.add(access_id)
         access_methods.append(normalized_access)
@@ -370,7 +387,8 @@ def normalize_endpoint(
         host = _require_nonempty_string(host, f"{location}.host").strip()
 
     parsed = _parse_url(endpoint_url)
-    if host is None and parsed is not None and parsed.hostname:
+    if parsed is not None and parsed.hostname is not None:
+        # Only a URL with a hostname can supersede an explicit host.
         host = parsed.hostname
     if host is None and endpoint_url and parsed is None and "/" not in endpoint_url:
         host = endpoint_url
@@ -403,23 +421,24 @@ def normalize_endpoint(
         raise InterfaceContractError(f"{location}.protocol is invalid")
 
     port = endpoint.get("port")
-    if port is None and parsed is not None:
+    if port is not None:
+        port = _require_port(port, f"{location}.port")
+    if parsed is not None:
         try:
-            port = parsed.port
+            if parsed.port is not None:
+                port = _require_port(parsed.port, f"{location}.port")
         except ValueError as exc:
             raise InterfaceContractError(f"{location}.url contains an invalid port") from exc
     if port is None:
         port = _DEFAULT_PORTS.get(protocol)
-    if port is not None:
-        port = _require_port(port, f"{location}.port")
 
     path = endpoint.get("path")
-    if path is None and parsed is not None and parsed.path not in {"", "/"}:
-        path = parsed.path
     if path == "":
         path = None
     elif path is not None:
         path = _require_nonempty_string(path, f"{location}.path")
+    if parsed is not None:
+        path = parsed.path if parsed.path not in {"", "/"} else None
 
     exposure = endpoint.get("exposure", "unknown")
     if exposure not in CANONICAL_EXPOSURES:
@@ -456,6 +475,8 @@ def normalize_endpoint(
     normalized["exposure"] = exposure
     if host is not None:
         normalized["host"] = host
+    else:
+        normalized.pop("host", None)
     if port is not None:
         normalized["port"] = port
     if path is not None:
@@ -523,7 +544,7 @@ def _normalize_endpoint_type(
 
 def _normalize_access_type(value: Any, location: str, *, path: str | None = None) -> str:
     if value is None:
-        return "other"
+        return DEFAULT_ACCESS_TYPE
     if not isinstance(value, str) or not value.strip():
         raise InterfaceContractError(
             f"{location}.type must be a non-empty string", path=path,
@@ -543,7 +564,8 @@ def _normalize_access_type(value: Any, location: str, *, path: str | None = None
 
 
 def _endpoint_type_for_access(value: Any) -> str:
-    access_type = _ACCESS_TYPE_ALIASES.get(str(value or "other").lower(), str(value or "other"))
+    raw_type = str(value or DEFAULT_ACCESS_TYPE)
+    access_type = _ACCESS_TYPE_ALIASES.get(raw_type.lower(), raw_type)
     return {
         "ssh": "SSH",
         "admin_web": "Web",
@@ -680,7 +702,8 @@ def _url_fingerprint(value: str) -> str:
     return value.strip()
 
 
-def _endpoint_url(endpoint: dict[str, Any]) -> str:
+def endpoint_alias(endpoint: dict[str, Any]) -> str:
+    """Return the compatibility URL of a normalized endpoint."""
     url = endpoint.get("url")
     if isinstance(url, str):
         return url
