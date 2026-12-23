@@ -23,6 +23,7 @@ The MCP wrapper has separate [client settings](mcp.md#configuration).
 | --- | --- | --- | --- |
 | `BLOCKWART_ENV` | `"dev"` | — | Environment label. |
 | `BLOCKWART_BUILD_REVISION` | `"unknown"` | min_length=1, max_length=128 | Build or Git revision exposed by health endpoints. |
+| `BLOCKWART_MCP_HTTP_HOST` | `""` | max_length=259 | Exact Host header (hostname and optional port, no scheme or path) for [Streamable HTTP](mcp.md#streamable-http). Empty disables `/mcp`. |
 | `BLOCKWART_DATABASE_URL` | `"sqlite:///./blockwart.sqlite3"` | — | SQLAlchemy database URL; explicitly set this for an instance. |
 | `BLOCKWART_SQLITE_BUSY_TIMEOUT_MS` | `5000` | ge=100, le=60000 | Maximum SQLite lock wait in milliseconds. |
 | `BLOCKWART_SQLITE_WAL_ENABLED` | `true` | — | Enable WAL journal mode for persistent SQLite databases. |

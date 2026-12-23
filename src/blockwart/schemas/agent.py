@@ -2,7 +2,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from blockwart.domain.asset_state import AssetHealth, AssetLifecycle
+from blockwart.domain.asset_state import AssetHealth, AssetLifecycle, OperatingEnvironment
 from blockwart.domain.auth import Permission
 from blockwart.domain.decisions import DecisionStatus
 from blockwart.domain.monitoring import (
@@ -175,6 +175,7 @@ class AgentCatalogObjectSummary(BaseModel):
     ips: list[str] = Field(default_factory=list)
     hostnames: list[str] = Field(default_factory=list)
     primary_endpoint: AgentEndpoint | None = None
+    environment: OperatingEnvironment | None = Field(default=None, exclude_if=lambda v: v is None)
     lifecycle: AssetLifecycle | None = None
     health: AssetHealth | None = None
     decision_status: DecisionStatus | None = None
@@ -312,6 +313,9 @@ class AgentProjectedObject(_ProjectedRead):
     # present under exactly the visibility decision that gives the full
     # contract its nested `parent` node.
     parent_ref: str | None = Field(default=None, exclude_if=_omit_empty_projected_value)
+    environment: OperatingEnvironment | None = Field(
+        default=None, exclude_if=_omit_empty_projected_value
+    )
     lifecycle: AssetLifecycle | None = Field(default=None, exclude_if=_omit_empty_projected_value)
     health: AssetHealth | None = Field(default=None, exclude_if=_omit_empty_projected_value)
     placement_state: PlacementState | None = Field(

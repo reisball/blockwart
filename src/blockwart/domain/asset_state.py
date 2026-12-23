@@ -1,5 +1,12 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal, cast, get_args
+
+OperatingEnvironment = Literal["unclassified", "production", "test"]
+ENVIRONMENT_VALUES: tuple[OperatingEnvironment, ...] = get_args(OperatingEnvironment)
+ENVIRONMENT_KINDS = frozenset({"host", "system", "service"})
+ENVIRONMENT_DATA_KEY = "blockwart_operating_environment"
+DEFAULT_ENVIRONMENT: OperatingEnvironment = "unclassified"
 
 AssetLifecycle = Literal["planned", "active", "retired"]
 AssetHealth = Literal["unknown", "healthy", "degraded", "down", "maintenance"]
@@ -21,6 +28,16 @@ class AssetState:
     lifecycle: AssetLifecycle
     health: AssetHealth
     status: LegacyObjectStatus
+
+
+def operating_environment(kind: str, data: Mapping[str, object]) -> OperatingEnvironment | None:
+    """Resolve only this record's classification; never infer or inherit it."""
+    if kind not in ENVIRONMENT_KINDS:
+        return None
+    value = data.get(ENVIRONMENT_DATA_KEY)
+    if value in ENVIRONMENT_VALUES:
+        return cast(OperatingEnvironment, value)
+    return DEFAULT_ENVIRONMENT
 
 
 def is_asset_kind(kind: str) -> bool:

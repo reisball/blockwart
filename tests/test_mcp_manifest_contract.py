@@ -21,35 +21,64 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
     assert metadata == {
         "build_revision": "issue-188-236-245-248-249-250-251",
         "contract_version": "1",
-        "manifest_digest": "cd5841c2339e416e73159e93a416da0a74594a47f9b650fe5d512d8fc70648a7",
+        "manifest_digest": "68b236d93fedf46cba178501c894ad171dedca2017017d7b9dea21aea3836329",
         "tool_count": 49,
     }
 
 
-def _tools_before_link_condition() -> list[JSON]:
+def _reviewed_tools(*, undo_links: bool = False, undo_annotation: bool = False) -> list[JSON]:
     # Copy each tool separately because registration reuses scope and projection schemas.
     previous = [copy.deepcopy(tool) for tool in TOOLS]
-    for tool in previous:
-        if tool["name"] in ("blockwart.update_object", "blockwart.preview_object_update"):
-            del tool["inputSchema"]["properties"]["if_links_match"]
+    if undo_links:
+        for tool in previous:
+            if tool["name"] in ("blockwart.update_object", "blockwart.preview_object_update"):
+                del tool["inputSchema"]["properties"]["if_links_match"]
+    if undo_annotation:
+        safe = next(tool for tool in previous if tool["name"] == "blockwart.credential_safe")
+        assert safe["annotations"]["destructiveHint"] is True
+        safe["annotations"]["destructiveHint"] = False
     return previous
 
 
 def test_only_link_condition_added() -> None:
-    assert contract_metadata(_tools_before_link_condition(), build_revision="base")[
-        "manifest_digest"
-    ] == "85b2592e73cc407741d3c67295e2fc8731b6d5a5de1f182201167129e77f085f"
+    previous = _reviewed_tools(undo_links=True)
+    assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
+        "633d96f6bc69c5f93a8f6a3096b4ddd60a3861197ea2e391ed46883e45e6afd4"
+    )
+
+
+def test_safe_annotation_is_the_only_manifest_change() -> None:
+    previous = _reviewed_tools(undo_annotation=True)
+    assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
+        "cd5841c2339e416e73159e93a416da0a74594a47f9b650fe5d512d8fc70648a7"
+    )
+
+
+def test_reverting_both_changes_restores_agent_guidance() -> None:
+    previous = _reviewed_tools(undo_links=True, undo_annotation=True)
+    assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
+        "85b2592e73cc407741d3c67295e2fc8731b6d5a5de1f182201167129e77f085f"
+    )
 
 
 def _tools_before_agent_guidance() -> list[JSON]:
-    return _restore_agent_guidance(_tools_before_link_condition())
+    return _restore_agent_guidance(_reviewed_tools(undo_links=True, undo_annotation=True))
 
 
 def test_reverting_guidance_restores_the_reviewed_branch_manifest() -> None:
-    previous = _restore_agent_guidance([copy.deepcopy(tool) for tool in TOOLS])
-    assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
-        "43df482ed967498207a62217aad1d05dab505ad6ae6a489df89ccf39a998ddaa"
-    )
+    for tools, expected in (
+        (_reviewed_tools(), "f6b28559598a6c9c9442ad49411d97d6ad118d824c9e61d9868471aecbd062c7"),
+        (
+            _reviewed_tools(undo_links=True),
+            "ebcb01b444041559dcf631fc9d4bf57ab1229489810bdae9fc592ae227d269f3",
+        ),
+        (
+            _reviewed_tools(undo_annotation=True),
+            "43df482ed967498207a62217aad1d05dab505ad6ae6a489df89ccf39a998ddaa",
+        ),
+    ):
+        previous = _restore_agent_guidance(tools)
+        assert contract_metadata(previous, build_revision="base")["manifest_digest"] == expected
 
 
 def _restore_agent_guidance(previous: list[JSON]) -> list[JSON]:

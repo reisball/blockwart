@@ -19,6 +19,9 @@ from blockwart.domain.asset_state import (
     ASSET_HEALTH_VALUES,
     ASSET_KINDS,
     ASSET_LIFECYCLES,
+    DEFAULT_ENVIRONMENT,
+    ENVIRONMENT_DATA_KEY,
+    ENVIRONMENT_KINDS,
     LegacyObjectStatus,
     is_asset_kind,
 )
@@ -54,6 +57,7 @@ from blockwart.domain.runbooks import runbook_contract_projection
 from blockwart.domain.security import FORBIDDEN_ACL_DATA_KEYS, FORBIDDEN_SECRET_KEYS
 from blockwart.domain.service_components import service_component_contract_projection
 
+# Version 11 publishes per-target operating environments and their read default.
 # Version 10 publishes the runtime interface-type vocabularies and safe rule ids.
 # Version 9 additively publishes the service-bound credential-reference write
 # intent and, for every write intent, its creation path and the permission or
@@ -62,7 +66,7 @@ from blockwart.domain.service_components import service_component_contract_proje
 # observation vocabulary, and integer value bounds. Version 6 additively
 # published bounded service-local components and their directed dependency
 # graph.
-SCHEMA_PROJECTION_VERSION = 10
+SCHEMA_PROJECTION_VERSION = 11
 SCHEMA_DATA_VERSION = 1
 OBJECT_STATUS_VALUES: tuple[str, ...] = get_args(LegacyObjectStatus)
 DEFAULT_OBJECT_STATUS = "active"
@@ -261,6 +265,11 @@ def field_projection(field: FieldSpec) -> dict[str, Any]:
             "write_validation": False,
             "violations": [],
         }
+    if field.path == ENVIRONMENT_DATA_KEY and field.forbidden_message is None:
+        projected["default"] = DEFAULT_ENVIRONMENT
+        projected["description"] = (
+            "Operating environment of this object only. Not inherited; grants no permissions."
+        )
     type_contract = interface_type_contract(field.path)
     if type_contract is not None:
         projected["type_contract"] = type_contract
@@ -333,8 +342,10 @@ def field_violations(field: FieldSpec) -> set[str]:
 
 
 def minimal_object_data(kind: str) -> dict[str, Any]:
-    """Build the smallest `data` document the domain accepts for one kind."""
+    """Build a minimal document showing safe defaults for this kind."""
     data: dict[str, Any] = {"schema_version": SCHEMA_DATA_VERSION}
+    if kind in ENVIRONMENT_KINDS:
+        data[ENVIRONMENT_DATA_KEY] = DEFAULT_ENVIRONMENT
     for field in BUILTIN_SCHEMAS[kind].fields:
         if field.required:
             _assign_example_path(data, field.path.split("."), field)

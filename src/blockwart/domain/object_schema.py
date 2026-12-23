@@ -9,6 +9,11 @@ from types import MappingProxyType
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlsplit
 
+from blockwart.domain.asset_state import (
+    ENVIRONMENT_DATA_KEY,
+    ENVIRONMENT_KINDS,
+    ENVIRONMENT_VALUES,
+)
 from blockwart.domain.input_validation import INPUT_RULES
 from blockwart.domain.interfaces import (
     CANONICAL_EXPOSURES,
@@ -2679,9 +2684,18 @@ def _schema(
     *fields: FieldSpec,
     rules: tuple[SchemaRule, ...] = (),
 ) -> TypeSchema:
+    environment = (
+        _field(ENVIRONMENT_DATA_KEY, "enum", enum_values=frozenset(ENVIRONMENT_VALUES))
+        if kind in ENVIRONMENT_KINDS
+        else _field(
+            ENVIRONMENT_DATA_KEY,
+            "string",
+            forbidden_message="is only valid for hosts, systems and services",
+        )
+    )
     return TypeSchema(
         kind=kind,
-        fields=(*COMMON_FIELDS, *fields),
+        fields=(*COMMON_FIELDS, environment, *fields),
         rules=rules,
     )
 
