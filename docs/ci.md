@@ -230,8 +230,7 @@ node tests/test_create_field_order.js
   trap 'rm -rf "$proof"' EXIT
   PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
   export BLOCKWART_TEST_BAO_BINARY="$proof/bao"
-  python -m pytest -q -ra --junitxml="$proof/tests.xml"
-  python scripts/ci/check_evidence.py "$proof/tests.xml"
+  RUN_EXPORT=true bash scripts/ci/run-tests.sh
 )
 ./scripts/ci/package-smoke.sh
 REVISION="$(git rev-parse HEAD)"
@@ -386,6 +385,15 @@ historical exporter. Missing, duplicate, unexpected, failed and skipped cases
 fail the proof. Reports are temporary and not published. For a local subset, plain pytest still
 supports optional prerequisites; retain skip reasons and do not claim a full
 proof for that run.
+
+The full job runs two pytest processes on the same runner, each with a
+private temporary directory, cache and report. One runs the whole files in
+`scripts/ci/parallel-tests.txt`, selected using the module timings from #376
+and subsequent profiling. The other discovers all remaining tests, including
+new files, and runs the PostgreSQL and native backend groups. Keep shared
+external resources in that second group. Both exit codes must be successful
+before the two reports are checked against the independent collection.
+For serial diagnosis use `python -m pytest -q -ra` with the same prerequisites.
 
 The standard SQLite fixture may copy an empty schema migrated once per pytest
 process via SQLite backup. Only explicitly listed modules in

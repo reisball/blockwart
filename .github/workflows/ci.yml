@@ -128,13 +128,7 @@ jobs:
           PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
           export BLOCKWART_TEST_BAO_BINARY="$proof/bao"
           export BLOCKWART_TEST_PG_URL="postgresql+psycopg2://blockwart:blockwart@localhost:5432/blockwart"
-          set --
-          if [ "$RUN_EXPORT" = false ]; then
-            echo "Historical Gitea exporter: unrelated PR, intentionally excluded"
-            set -- --ignore=tests/test_gitea_migration_export.py
-          fi
-          python -m pytest -q -ra --junitxml="$proof/tests.xml" "$@"
-          python scripts/ci/check_evidence.py "$proof/tests.xml"
+          bash scripts/ci/run-tests.sh
 
       - name: Smoke installed wheel outside repository
         run: ./scripts/ci/package-smoke.sh

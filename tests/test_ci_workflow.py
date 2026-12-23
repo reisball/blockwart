@@ -48,16 +48,18 @@ def test_workflow_parity_and_proof_wiring() -> None:
     for heavyweight in ("pip install", "pytest", "docker", "package-smoke", "container-smoke"):
         assert heavyweight not in commands
     steps = jobs["full"]["steps"]
-    proof = next(step for step in steps if "python -m pytest" in step.get("run", ""))
+    proof = next(step for step in steps if "bash scripts/ci/run-tests.sh" in step.get("run", ""))
     assert proof["env"]["RUN_EXPORT"] == "${{ needs.classify.outputs.run_export }}"
     full = "\n".join(step.get("run", "") for step in steps)
-    assert full.index("update_openapi_contract.py --check") < full.index("python -m pytest")
-    assert full.index("node tests/test_create_field_order.js") < full.index("python -m pytest")
+    launch = full.index("bash scripts/ci/run-tests.sh")
+    assert full.index("update_openapi_contract.py --check") < launch
+    assert full.index("node tests/test_create_field_order.js") < launch
     assert "BLOCKWART_TEST_PG_URL" in proof["run"]
     assert '--export-bao "$proof/bao"' in proof["run"]
     assert 'BLOCKWART_TEST_BAO_BINARY="$proof/bao"' in proof["run"]
-    assert "check_evidence.py" in proof["run"]
-    assert 'if [ "$RUN_EXPORT" = false ]; then' in proof["run"]
+    runner = (ROOT / "scripts/ci/run-tests.sh").read_text()
+    assert "check_evidence.py" in runner
+    assert 'if [[ "${RUN_EXPORT:-}" == false ]]; then' in runner
     gate = jobs["verify"]
     assert gate["if"] == "always()"
     assert set(gate["needs"]) == {"classify", "docs", "full"}
