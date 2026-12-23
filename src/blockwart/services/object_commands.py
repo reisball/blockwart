@@ -88,6 +88,7 @@ from blockwart.services.command_support import (
     visible_knowledge_data,
 )
 from blockwart.services.policy import policy_for_principal
+from blockwart.services.record_integrity import read_catalog_record_data
 from blockwart.services.reference_content import authorized_reference_data
 
 
@@ -133,6 +134,7 @@ def plan_object_update(
     expected_revision: int | str | None,
     refresh_policy: bool = False,
     if_links_match: str | None = None,
+    allow_corrupt_repair: bool = False,
 ) -> ObjectUpdatePlan:
     """Resolve one full-object update completely, without mutating anything.
 
@@ -172,7 +174,27 @@ def plan_object_update(
     if row.revision != resolved_revision:
         raise CommandPreconditionFailed("object revision changed")
     replaces_reference = "reference" in payload.data
-    stored = load_catalog_data(row.id, row.data_json)
+    # Section forms must use the same integrity check as their read projection.
+    # A full replacement still needs any decodable data for locator preservation.
+    stored = (
+        load_catalog_data(row.id, row.data_json)
+        if allow_corrupt_repair
+        else read_catalog_record_data(row)
+    )
+    if stored.record_state == "corrupt" and not allow_corrupt_repair:
+        raise CommandConflict("unreadable data requires a full object replacement")
+    if row.kind == CREDENTIAL_REFERENCE_KIND and stored.record_state == "corrupt":
+        # Neither metadata preservation nor locator preservation is provable.
+        if content_only:
+            raise CommandAuthorizationDenied(object_id=object_id, permission=Permission.WRITE)
+        if not current_context.policy.can(Permission.WRITE_REFERENCE_CONTENT, object_id):
+            raise CommandAuthorizationDenied(
+                object_id=object_id, permission=Permission.WRITE_REFERENCE_CONTENT,
+            )
+        if not replaces_reference:
+            raise CommandConflict(
+                "unreadable credential data requires explicit reference replacement",
+            )
     stored_data = stored.data if stored.record_state == "valid" else None
     if CREDENTIAL_REFERENCE_KIND in {row.kind, payload.kind}:
         if row.kind != payload.kind:
@@ -186,13 +208,13 @@ def plan_object_update(
                     code="reference_content_requires_reference_kind",
                 )
         if payload.kind == CREDENTIAL_REFERENCE_KIND:
-            payload = _reference_update_payload(row, payload, current_context)
+            payload = _reference_update_payload(row, payload, current_context, stored.data)
     _require_knowledge_reference_access(
         session,
         current_context,
         payload,
         all_typed_references=True,
-        preserved_data=stored_data,
+        preserved_data=stored.data,
         revalidate_reference_content=(
             replaces_reference
             and CREDENTIAL_REFERENCE_KIND in {row.kind, payload.kind}
@@ -207,6 +229,7 @@ def plan_object_update(
             session,
             payload,
             expected_revision=resolved_revision,
+            allow_corrupt_repair=allow_corrupt_repair,
         )
     except RevisionConflict as exc:
         raise CommandPreconditionFailed("object revision changed") from exc
@@ -243,6 +266,7 @@ def _reference_update_payload(
     row: CatalogObject,
     payload: CatalogObjectIn,
     context: WriteContext,
+    stored_data: dict,
 ) -> CatalogObjectIn:
     """Keep omitted content and gate every explicit replacement independently.
 
@@ -251,8 +275,6 @@ def _reference_update_payload(
     locator. Readers may echo unchanged content, but a caller unable to read it
     cannot use equality/no-op behavior as a locator-guessing oracle.
     """
-    stored = _json_document(row.data_json)
-    stored_data = stored if isinstance(stored, dict) else {}
     data = deepcopy(payload.data)
     if data.get("provider") != stored_data.get("provider") and "safe" in {
         data.get("provider"), stored_data.get("provider")
@@ -284,6 +306,7 @@ def update_catalog_object(
     expected_revision: int | str | None,
     refresh_policy: bool = False,
     if_links_match: str | None = None,
+    allow_corrupt_repair: bool = False,
 ) -> ObjectCommandResult:
     """Plan and apply one authorized full-object update in this transaction.
 
@@ -301,6 +324,7 @@ def update_catalog_object(
         expected_revision=expected_revision,
         refresh_policy=refresh_policy,
         if_links_match=if_links_match,
+        allow_corrupt_repair=allow_corrupt_repair,
     )
     row = plan.row
     context = plan.context
@@ -336,6 +360,14 @@ def update_catalog_object(
     if changed:
         after = _object_snapshot(row)
         _project_snapshot_links(after, context)
+        extra = {}
+        if plan.blind_reference_replacement:
+            extra["reference_content_replaced"] = True
+        if plan.upsert.audit_details.get("repaired_corrupt_data"):
+            extra["repaired_corrupt_data"] = True
+            if row.kind == CREDENTIAL_REFERENCE_KIND:
+                extra["reference_content_replaced"] = True
+                after["data"].pop("reference", None)
         _write_command_audit(
             session,
             context,
@@ -346,9 +378,7 @@ def update_catalog_object(
             before=before,
             after=after,
             changes=_structured_changes(before, after),
-            extra=(
-                {"reference_content_replaced": True} if plan.blind_reference_replacement else None
-            ),
+            extra=extra,
         )
     return ObjectCommandResult(
         catalog_object=result,
@@ -372,6 +402,7 @@ def preview_catalog_object_update(
     expected_revision: int | str | None,
     refresh_policy: bool = False,
     if_links_match: str | None = None,
+    allow_corrupt_repair: bool = False,
 ) -> ObjectUpdatePreviewResult:
     """Resolve the same update read-only and publish its safe bounded preview.
 
@@ -390,6 +421,7 @@ def preview_catalog_object_update(
         expected_revision=expected_revision,
         refresh_policy=refresh_policy,
         if_links_match=if_links_match,
+        allow_corrupt_repair=allow_corrupt_repair,
     )
     before = _current_snapshot(plan.row)
     after = _proposed_snapshot(plan.upsert)

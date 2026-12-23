@@ -21,6 +21,7 @@ from blockwart.domain.auth import (
     Permission,
     PrincipalContext,
 )
+from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.decisions import (
     decision_reference_paths,
     iter_decision_references,
@@ -596,10 +597,8 @@ def _object_snapshot(
 
 def _raw_object_snapshot(row: CatalogObject) -> dict[str, object]:
     """Load one stored object snapshot without applying rendering policy."""
-    try:
-        data = json.loads(row.data_json)
-    except (TypeError, json.JSONDecodeError):
-        data = {"record_state": "corrupt"}
+    record = load_catalog_data(row.id, row.data_json)
+    data = record.data if record.record_state == "valid" else {"record_state": "corrupt"}
     return {
         "id": row.id,
         "kind": row.kind,
