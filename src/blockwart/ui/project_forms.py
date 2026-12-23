@@ -472,11 +472,10 @@ def safe_project_form_rows(form: ProjectForm, table: str) -> list[dict[str, str]
     for row in form.tables[table]:
         safe_row: dict[str, str] = {}
         for column, value in row.items():
-            text = str(value or "")
-            if column == "url":
-                safe_row[column] = text if is_safe_external_http_url(text) else ""
-            else:
-                safe_row[column] = str(redact_secret_values(text))
+            text = str(redact_secret_values(value or ""))
+            safe_row[column] = (
+                "" if column == "url" and not is_safe_external_http_url(text) else text
+            )
         safe_rows.append(safe_row)
     return safe_rows
 

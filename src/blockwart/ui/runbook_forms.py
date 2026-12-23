@@ -273,13 +273,9 @@ def safe_runbook_form_rows(form: RunbookForm, table: str) -> list[dict[str, str]
     for row in form.tables[table]:
         safe: dict[str, str] = {}
         for column, raw in row.items():
-            value = str(raw or "")
+            value = str(redact_secret_values(raw or ""))
             safe[column] = (
-                value
-                if column == "url" and is_safe_external_http_url(value)
-                else ""
-                if column == "url"
-                else str(redact_secret_values(value))
+                "" if column == "url" and not is_safe_external_http_url(value) else value
             )
         rows.append(safe)
     return rows

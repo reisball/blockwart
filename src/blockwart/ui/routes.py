@@ -45,7 +45,7 @@ from blockwart.domain.release_monitoring import (
     RELEASE_STATUS_VALUES,
 )
 from blockwart.domain.schema_projection import minimal_object_data
-from blockwart.domain.security import find_secret_violations
+from blockwart.domain.security import find_secret_violations, redact_secret_values
 from blockwart.domain.service_components import (
     put_service_component,
     put_service_component_dependency,
@@ -77,6 +77,7 @@ from blockwart.services.catalog import get_object
 from blockwart.services.command_support import form_links_tag, visible_knowledge_data
 from blockwart.services.commands import (
     CommandAuthorizationDenied,
+    CommandPreconditionFailed,
     authorize_object_command,
     create_attached_device,
     create_catalog_root,
@@ -84,6 +85,7 @@ from blockwart.services.commands import (
     create_object_relationship,
     delete_catalog_object,
     delete_object_relationship,
+    parse_if_match,
     revision_etag,
     update_catalog_object,
 )
@@ -867,6 +869,14 @@ def _require_editable_links(kind: str, data: dict) -> None:
         raise HTTPException(400, "Repair legacy references before using the structured editor.")
 
 
+def _draft_etag(if_match: str) -> str:
+    """Keep the original precondition without reflecting arbitrary submitted text."""
+    try:
+        return revision_etag(parse_if_match(if_match))
+    except (CommandPreconditionFailed, ValueError):
+        return ""
+
+
 def _project_workspace_response(
     request: Request,
     session: Session,
@@ -875,6 +885,7 @@ def _project_workspace_response(
     error: str | None = None,
     edit: bool = False,
     submitted_form: ProjectForm | None = None,
+    submitted_etag: str = "",
     status_code: int = 200,
 ) -> HTMLResponse:
     access = read_access_from_request(request)
@@ -948,7 +959,11 @@ def _project_workspace_response(
                 "blocker",
                 "note",
             ),
-            "object_etag": revision_etag(project.revision),
+            "object_etag": (
+                revision_etag(project.revision)
+                if submitted_form is None
+                else _draft_etag(submitted_etag)
+            ),
             "links_tag": None if error else form_links_tag(project.kind, project.data),
             "chronology_idempotency_key": f"ui-project-chronology-{uuid4().hex}",
             "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
@@ -1055,6 +1070,7 @@ def update_project_workspace(
             ),
             edit=True,
             submitted_form=project_form,
+            submitted_etag=if_match,
             status_code=400,
         )
     return RedirectResponse(f"/projects/{object_id}", status_code=303)
@@ -1182,6 +1198,7 @@ def _render_object_detail(
     can_write_enabled: bool,
     relationship_form: Mapping[str, Any] | None = None,
     data_json_override: str | None = None,
+    knowledge_if_match: str | None = None,
     form_rows: Mapping[str, list[Mapping[str, Any]]] | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
@@ -1317,6 +1334,13 @@ def _render_object_detail(
         context["external_access"] = project_access_previews(
             session, access, [session.get(CatalogObject, object_id)],
         ).get(object_id)
+    # Only the retained draft belongs to the submitted revision. Other forms
+    # and the response ETag still describe the current read model.
+    context["knowledge_etag"] = (
+        context.get("object_etag")
+        if knowledge_if_match is None
+        else _draft_etag(knowledge_if_match)
+    )
     context.update(navigation)
     context["detail_mode"] = True
     response = templates.TemplateResponse(
@@ -2682,6 +2706,7 @@ def update_object(
             ),
             can_write_enabled=True,
             data_json_override=SAFE_DATA_JSON_FALLBACK,
+            knowledge_if_match=if_match,
             form_rows=(
                 {
                     "decision_form": [_safe_decision_form_values(decision_values)],
@@ -3354,21 +3379,26 @@ def update_access(
     if read_model is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
     if_match = str(form.get("if_match") or "")
-    submitted_rows, original_endpoints = _access_form_rows(form, read_model)
-    translator = translation_context(request)["t"]
     target = get_object(session, object_id)
     if target is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
+    # Every row index (including new rows) belongs to one saved list. Check
+    # before validation; the update command still checks atomically on write.
+    if not if_match:
+        raise HTTPException(status_code=428, detail="If-Match is required")
+    if (
+        if_match.strip() != revision_etag(target.revision)
+        or read_model.catalog_object.revision != target.revision
+    ):
+        raise HTTPException(status_code=412, detail="object revision changed")
+    submitted_rows, original_endpoints = _access_form_rows(form, read_model)
+    translator = translation_context(request)["t"]
     own_ref = f"{target.kind}:{target.id}"
     data = _editable_data_copy(target.data)
     methods = data.get("access_methods") or []
     saved_count = len(methods)
     next_index = saved_count
     requested = [str(value) for value in form.getlist("method_remove") if value != ""]
-    # Never redisplay stale removal choices against a newly indexed list.
-    # The update command still enforces the revision atomically on write.
-    if requested and if_match and if_match.strip() != revision_etag(target.revision):
-        raise HTTPException(status_code=412, detail="object revision changed")
     removed: set[int] = set()
     seen_rows: set[int] = set()
     try:
@@ -3447,13 +3477,17 @@ def update_access(
             data=data,
         )
     except (ValidationError, ValueError) as exc:
-        return _detail_form_error_response(
+        # Do not re-query the saved list and bind these rows to newer indexes.
+        return _render_object_detail(
             request,
             session,
             object_id,
+            read_model=read_model,
             error=form_error(request, exc),
             edit_section="access",
-            form_rows={"access_methods": submitted_rows},
+            can_write_enabled=True,
+            form_rows={"access_methods": redact_secret_values(submitted_rows, replacement="")},
+            status_code=422,
         )
     if removed or methods:
         execute_ui_command(

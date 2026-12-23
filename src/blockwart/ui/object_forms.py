@@ -370,7 +370,7 @@ def _safe_decision_form_docs(
 ) -> list[dict[str, str]]:
     safe_rows: list[dict[str, str]] = []
     for row in rows:
-        url = str(row.get("url") or "")
+        url = str(redact_secret_values(row.get("url") or ""))
         safe_rows.append(
             {
                 "source_type": str(redact_secret_values(row.get("source_type") or "")),
