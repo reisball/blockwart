@@ -31,7 +31,10 @@ def test_workflow_parity_and_proof_wiring() -> None:
     jobs = config["jobs"]
     assert set(jobs) == {"classify", "docs", "full", "verify"}
     assert jobs["classify"]["steps"][0]["with"]["fetch-depth"] == 0
-    assert jobs["classify"]["outputs"] == {"mode": "${{ steps.changes.outputs.mode }}"}
+    assert jobs["classify"]["outputs"] == {
+        "mode": "${{ steps.changes.outputs.mode }}",
+        "run_export": "${{ steps.changes.outputs.run_export }}",
+    }
     for name in ("docs", "full"):
         assert jobs[name]["needs"] == "classify"
         assert jobs[name]["if"] == f"needs.classify.outputs.mode == '{name}'"
@@ -44,6 +47,17 @@ def test_workflow_parity_and_proof_wiring() -> None:
     assert "cmp .gitea/workflows/ci.yml .github/workflows/ci.yml" in commands
     for heavyweight in ("pip install", "pytest", "docker", "package-smoke", "container-smoke"):
         assert heavyweight not in commands
+    steps = jobs["full"]["steps"]
+    proof = next(step for step in steps if "python -m pytest" in step.get("run", ""))
+    assert proof["env"]["RUN_EXPORT"] == "${{ needs.classify.outputs.run_export }}"
+    full = "\n".join(step.get("run", "") for step in steps)
+    assert full.index("update_openapi_contract.py --check") < full.index("python -m pytest")
+    assert full.index("node tests/test_create_field_order.js") < full.index("python -m pytest")
+    assert "BLOCKWART_TEST_PG_URL" in proof["run"]
+    assert '--export-bao "$proof/bao"' in proof["run"]
+    assert 'BLOCKWART_TEST_BAO_BINARY="$proof/bao"' in proof["run"]
+    assert "check_evidence.py" in proof["run"]
+    assert 'if [ "$RUN_EXPORT" = false ]; then' in proof["run"]
     gate = jobs["verify"]
     assert gate["if"] == "always()"
     assert set(gate["needs"]) == {"classify", "docs", "full"}
@@ -136,7 +150,7 @@ def test_real_prose_only_push_runs_the_actual_lightweight_commands(tmp_path: Pat
         },
     )
     assert classifier.returncode == 0, classifier.stderr
-    assert output.read_text() == "mode=docs\n"
+    assert output.read_text() == "mode=docs\nrun_export=true\n"
     docs_command = workflow()["jobs"]["docs"]["steps"][-1]["run"]
     # Make the workflow's `python` resolve to this test's known Python 3.12.
     bin_directory = tmp_path / "bin"

@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.changes.outputs.mode }}
+      run_export: ${{ steps.changes.outputs.run_export }}
     steps:
       - name: Check out complete event history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -112,16 +113,28 @@ jobs:
           ruff check --no-cache .
           python -m compileall -q src tests scripts
 
-      - name: Run test suite
-        run: |
-          export BLOCKWART_TEST_PG_URL="postgresql+psycopg2://blockwart:blockwart@localhost:5432/blockwart"
-          pytest -q
-
       - name: Verify reviewed OpenAPI contract
         run: python scripts/update_openapi_contract.py --check
 
-      - name: Smoke optional internal credential safe
-        run: PYTHONPATH=src python scripts/ci/credential_safe_smoke.py
+      - name: Check browser field ordering
+        run: node tests/test_create_field_order.js
+
+      - name: Smoke optional internal credential safe and run full test proof
+        env:
+          RUN_EXPORT: ${{ needs.classify.outputs.run_export }}
+        run: |
+          proof=$(mktemp -d)
+          trap 'rm -rf "$proof"' EXIT
+          PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
+          export BLOCKWART_TEST_BAO_BINARY="$proof/bao"
+          export BLOCKWART_TEST_PG_URL="postgresql+psycopg2://blockwart:blockwart@localhost:5432/blockwart"
+          set --
+          if [ "$RUN_EXPORT" = false ]; then
+            echo "Historical Gitea exporter: unrelated PR, intentionally excluded"
+            set -- --ignore=tests/test_gitea_migration_export.py
+          fi
+          python -m pytest -q -ra --junitxml="$proof/tests.xml" "$@"
+          python scripts/ci/check_evidence.py "$proof/tests.xml"
 
       - name: Smoke installed wheel outside repository
         run: ./scripts/ci/package-smoke.sh

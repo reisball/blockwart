@@ -12,6 +12,47 @@ from pathlib import Path
 # Audited non-packaged prose, not a Markdown glob. README, docs/, examples and
 # CHANGELOG (release evidence) deliberately remain on the full path.
 PROSE_FILES = frozenset({"CONTRIBUTING.md", "SECURITY.md"})
+
+# The historical exporter and its standalone tests consume none of these UI
+# assets or guides. This list never selects docs mode; new paths, Python,
+# shared fixtures, dependency and CI changes still require exporter proof.
+EXPORT_UNRELATED = PROSE_FILES | {
+    "docs/activity-feed.md",
+    "docs/attention.md",
+    "docs/internationalization.md",
+    "docs/project-workspace.md",
+    "docs/projects.md",
+    "docs/quickstart.md",
+    "docs/runbooks.md",
+    "src/blockwart/ui/locales/de.json",
+    "src/blockwart/ui/locales/en.json",
+    "src/blockwart/ui/static/app.css",
+    "src/blockwart/ui/static/create_field_order.js",
+    "src/blockwart/ui/static/credential-safe.js",
+    "src/blockwart/ui/static/detail.js",
+    "src/blockwart/ui/static/explorer.css",
+    "src/blockwart/ui/static/index.js",
+    "src/blockwart/ui/static/theme.js",
+    "src/blockwart/ui/templates/_language_switcher.html",
+    "src/blockwart/ui/templates/_object_detail_content.html",
+    "src/blockwart/ui/templates/_project_access_preview.html",
+    "src/blockwart/ui/templates/activity.html",
+    "src/blockwart/ui/templates/attention.html",
+    "src/blockwart/ui/templates/auth.html",
+    "src/blockwart/ui/templates/index.html",
+    "src/blockwart/ui/templates/object_comments.html",
+    "src/blockwart/ui/templates/principal_detail.html",
+    "src/blockwart/ui/templates/principals.html",
+    "src/blockwart/ui/templates/project_record_detail.html",
+    "src/blockwart/ui/templates/project_records.html",
+    "src/blockwart/ui/templates/project_workspace.html",
+    "src/blockwart/ui/templates/projects.html",
+    "src/blockwart/ui/templates/release_updates.html",
+    "src/blockwart/ui/templates/schema_settings.html",
+    "src/blockwart/ui/templates/settings.html",
+    "src/blockwart/ui/templates/workspace_chronology_entry.html",
+    "src/blockwart/ui/templates/workspace_search.html",
+}
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 
 
@@ -19,6 +60,7 @@ SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 class Classification:
     mode: str
     reason: str
+    run_export: bool = True
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -75,16 +117,28 @@ def classify(repo: Path, event_name: str, event: object) -> Classification:
         else:
             raise ValueError("unsupported event")
 
-        paths = set().union(*(changed_paths(repo, start, end) for start, end in ranges))
+        diffs = [changed_paths(repo, start, end) for start, end in ranges]
+        paths = set().union(*diffs)
         if not paths:
             return Classification("full", "empty diff")
-        if not paths <= PROSE_FILES:
+        prose_only = paths <= PROSE_FILES
+        skip_export = (
+            event_name == "pull_request"
+            and all(diffs)
+            and paths <= EXPORT_UNRELATED
+            and git(repo, "rev-parse", "--is-shallow-repository").strip() == b"false"
+        )
+        if not prose_only and not skip_export:
             return Classification("full", "changes outside audited prose allowlist")
         for start, end in ranges:
             for path in paths:
                 if not all(regular_or_absent(repo, revision, path) for revision in (start, end)):
-                    return Classification("full", "non-regular prose file")
-        return Classification("docs", "only audited, non-packaged prose changed")
+                    return Classification("full", "non-regular allowlisted file")
+        if prose_only:
+            return Classification(
+                "docs", "only audited, non-packaged prose changed", run_export=not skip_export
+            )
+        return Classification("full", "only exporter-unrelated PR changes", run_export=False)
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError):
         # Missing history (including shallow/new/force pushes), malformed events,
         # unexpected checkout shape or unavailable Git proof must never skip CI.
@@ -100,6 +154,7 @@ def main() -> None:
     print(f"CI path: {result.mode} ({result.reason})")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"mode={result.mode}\n")
+        output.write(f"run_export={str(result.run_export).lower()}\n")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Real, disposable OpenBao proof; only synthetic values, never a live endpoint."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -22,6 +23,10 @@ def docker(*args):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--export-bao", type=Path,
+                        help="copy the image's checksum-verified executable for native tests")
+    args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     image = "blockwart-safe-smoke:" + uuid4().hex
     name = "blockwart-safe-smoke-" + uuid4().hex
@@ -45,6 +50,8 @@ def main():
                    "-v", f"{root / 'secrets'}:/openbao/secrets:ro",
                    "-v", f"{repo / 'docs/credential-safe.hcl'}:/etc/openbao/config.hcl:ro", image)
             created = True
+            if args.export_bao:
+                docker("cp", f"{name}:/bin/bao", str(args.export_bao))
             ports = json.loads(docker("inspect", name))[0]["NetworkSettings"]["Ports"]
             url = "http://127.0.0.1:" + ports["8200/tcp"][0]["HostPort"]
             auth = root / "control/runtime/broker.json"
