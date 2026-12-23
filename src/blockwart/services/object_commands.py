@@ -129,6 +129,7 @@ def plan_object_update(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    allow_corrupt_repair: bool = False,
 ) -> ObjectUpdatePlan:
     """Resolve one full-object update completely, without mutating anything.
 
@@ -169,6 +170,10 @@ def plan_object_update(
         raise CommandPreconditionFailed("object revision changed")
     replaces_reference = "reference" in payload.data
     stored = load_catalog_data(row.id, row.data_json)
+    # Section forms merge edits into an empty projection for unreadable rows.
+    # Only an explicit full replacement can safely discard the original data.
+    if stored.record_state == "corrupt" and not allow_corrupt_repair:
+        raise CommandConflict("unreadable data requires a full object replacement")
     if row.kind == CREDENTIAL_REFERENCE_KIND and stored.record_state == "corrupt":
         # Neither metadata preservation nor locator preservation is provable.
         if content_only:
@@ -211,7 +216,7 @@ def plan_object_update(
             session,
             payload,
             expected_revision=resolved_revision,
-            allow_corrupt_repair=stored.record_state == "corrupt",
+            allow_corrupt_repair=allow_corrupt_repair,
         )
     except RevisionConflict as exc:
         raise CommandPreconditionFailed("object revision changed") from exc
@@ -286,6 +291,7 @@ def update_catalog_object(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    allow_corrupt_repair: bool = False,
 ) -> ObjectCommandResult:
     """Plan and apply one authorized full-object update in this transaction.
 
@@ -302,6 +308,7 @@ def update_catalog_object(
         payload=payload,
         expected_revision=expected_revision,
         refresh_policy=refresh_policy,
+        allow_corrupt_repair=allow_corrupt_repair,
     )
     row = plan.row
     context = plan.context
@@ -364,6 +371,7 @@ def preview_catalog_object_update(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    allow_corrupt_repair: bool = False,
 ) -> ObjectUpdatePreviewResult:
     """Resolve the same update read-only and publish its safe bounded preview.
 
@@ -381,6 +389,7 @@ def preview_catalog_object_update(
         payload=payload,
         expected_revision=expected_revision,
         refresh_policy=refresh_policy,
+        allow_corrupt_repair=allow_corrupt_repair,
     )
     before = _current_snapshot(plan.row)
     after = _proposed_snapshot(plan.upsert)

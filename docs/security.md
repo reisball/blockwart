@@ -161,7 +161,9 @@ unreadable rows.
 
 Use the authorized needs-attention view (`record_corrupt`) to locate affected
 catalog objects, or involve an operator with access to the affected records.
-For an unreadable catalog object:
+UI section edits cannot repair unreadable catalog objects. Saving a section
+returns HTTP 409 instead of replacing the missing data with the edited fields.
+For a full replacement:
 
 1. Read `GET /api/v1/objects/{object_id}` for the current strong ETag. Obtain
    the complete replacement from a trusted source; the empty read projection
