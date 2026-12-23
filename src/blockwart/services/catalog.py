@@ -818,7 +818,15 @@ def ensure_projected_relationship_endpoints_valid(
         for endpoint_row in endpoint_rows
     ]
     endpoints = _write_endpoint_descriptors(projected_rows)
-    validate_relationship_collection(relationship_rows, endpoints)
+    try:
+        validate_relationship_collection(relationship_rows, endpoints)
+    except RelationshipIntegrityError as exc:
+        if exc.code != "invalid_relationship_endpoint":
+            raise
+        # The stored edge can include a peer the object editor cannot discover.
+        raise RelationshipIntegrityError(
+            exc.code, "object update conflicts with an existing relationship endpoint rule",
+        ) from None
 
 
 def _object_matches_target(
