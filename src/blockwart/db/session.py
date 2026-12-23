@@ -135,6 +135,8 @@ def sqlite_database_path(url: URL) -> Path | None:
 
 
 def _copy_stable_sqlite_snapshot(source_path: Path, snapshot_path: Path) -> None:
+    # SQLite places sidecars next to the resolved database, not its symlink.
+    source_path = source_path.resolve()
     source_wal_path = source_path.with_name(f"{source_path.name}-wal")
     source_journal_path = source_path.with_name(f"{source_path.name}-journal")
     snapshot_wal_path = snapshot_path.with_name(f"{snapshot_path.name}-wal")

@@ -47,7 +47,10 @@ werden nie aufgenommen.
 
 Ein identischer zweiter Apply prüft den dauerhaften Batch-Nachweis und den
 aktuellen Post-State-Digest und liefert ohne Backup, Transaktion oder Audit
-`changed=false` und `replayed=true`. Die Wiederverwendung derselben stabilen
+`changed=false` und `replayed=true`. Klassifizierung, Zielstand, Quellpaket,
+Quellenzahl und Änderungsbilanz müssen mit dem geprüften Plan übereinstimmen.
+Unabhängige Aktivitäten wie eine Anmeldung verhindern die Wiederholung nicht.
+Die Wiederverwendung derselben stabilen
 `source_id/entry_id` unter einem anderen Plan wird abgewiesen.
 
 Rollback ist ein eigener Unterbefehl. Er verlangt Receipt-Digest, Plan-Digest,

@@ -543,3 +543,26 @@ def test_startup_aborts_before_exec_on_owner_invariant_failure(
 
     assert start_cli.main() == 1
     assert capsys.readouterr().err.strip() == f"startup_error={error_code}"
+
+
+def test_inspection_follows_database_symlink_to_live_wal(tmp_path: Path) -> None:
+    from blockwart.db.session import build_read_only_engine
+
+    path = tmp_path / "source.sqlite3"
+    alias = tmp_path / "alias.sqlite3"
+    alias.symlink_to(path)
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE example (value INTEGER)")
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("INSERT INTO example VALUES (42)")
+        writer.commit()
+        wal = tmp_path / "source.sqlite3-wal"
+        before = (path.read_bytes(), wal.read_bytes())
+        engine = build_read_only_engine(f"sqlite:///{alias}")
+        try:
+            with engine.connect() as reader:
+                assert reader.scalar(text("SELECT value FROM example")) == 42
+        finally:
+            engine.dispose()
+        assert (path.read_bytes(), wal.read_bytes()) == before
