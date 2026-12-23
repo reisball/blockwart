@@ -19,6 +19,7 @@ from blockwart.ui.object_fields import (
     DECISION_TIMESTAMP_FIELDS,
     ENDPOINT_TYPES,
     _display_access_methods,
+    _endpoint_form_type,
     _list_of_mappings,
     _normalize_endpoint_type,
     _padded_mappings,
@@ -558,7 +559,7 @@ def _endpoint_payload(
         previous_address
         and "://" not in previous_address
         and (submitted_url == previous_address or "/" not in submitted_url)
-        and _normalize_endpoint_type(endpoint.get("type")) == normalized_type
+        and _endpoint_form_type(endpoint) == normalized_type
     ):
         if submitted_url != previous_address:
             if old_url:

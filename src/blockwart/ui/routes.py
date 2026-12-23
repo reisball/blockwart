@@ -25,6 +25,7 @@ from blockwart.domain.decisions import (
     DECISION_STATUS_VALUES,
     DecisionIntegrityError,
 )
+from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE
 from blockwart.domain.object_schema import (
     DEVICE_CATEGORIES,
     INSTALLED_SOFTWARE_KINDS,
@@ -3364,7 +3365,10 @@ def update_access(
                 methods.append({})
             if not isinstance(methods[index], dict):
                 methods[index] = {}
-            method_payload = {**methods[index], "type": method_type}
+            method_payload = dict(methods[index])
+            # Do not materialize the displayed default on an existing sparse row.
+            if not method_payload or method_type != method_payload.get("type", DEFAULT_ACCESS_TYPE):
+                method_payload["type"] = method_type
             if endpoint != original_endpoints.get((ref, index)):
                 # A changed URL selects a different destination, not a change
                 # to the shared listener. Let normal URL resolution bind it.

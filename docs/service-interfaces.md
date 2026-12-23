@@ -50,7 +50,8 @@ host-only endpoint retains its separate fields. The network form displays
 its host in the URL field. Submitting that row unchanged preserves the
 protocol, port, path and bound access aliases without adding a URL.
 For a host or scheme-less URL, editing just the port preserves the explicit
-protocol and path. Existing host-based access aliases follow the new port.
+protocol and path, even when the form displays a type derived from the
+name or label. Existing host-based access aliases follow the new port.
 
 Editing a normalized URL in the network form refreshes the stored parts
 and the aliases of access methods bound to that ID. A submitted port that
@@ -96,7 +97,8 @@ without editing the listener. The unbound URL resolves to an existing
 matching endpoint or is promoted to a new one during normalization.
 The form displays the resolved endpoint even for an ID-only method.
 Editing only the authentication mode keeps the original binding without
-adding an optional alias.
+adding an optional alias. An omitted method type displays as `other` and
+remains omitted unless the operator changes the type.
 
 ## Controlled data normalization
 

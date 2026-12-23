@@ -21,6 +21,7 @@ CANONICAL_ENDPOINT_TYPES = (
     "TCP",
     "UDP",
 )
+DEFAULT_ACCESS_TYPE = "other"
 CANONICAL_ACCESS_TYPES = (
     "ssh",
     "admin_web",
@@ -29,7 +30,7 @@ CANONICAL_ACCESS_TYPES = (
     "smb",
     "sudo",
     "token",
-    "other",
+    DEFAULT_ACCESS_TYPE,
 )
 CANONICAL_EXPOSURES = frozenset({"loopback", "lan", "vpn", "internal", "public", "unknown"})
 CANONICAL_TRANSPORTS = frozenset({"tcp", "udp"})
@@ -110,7 +111,7 @@ def interface_type_contract(field_path: str) -> dict[str, Any] | None:
             "canonical_values": list(CANONICAL_ACCESS_TYPES),
             "aliases": dict(_ACCESS_TYPE_ALIASES),
             "normalization": ["strip_whitespace", "lowercase", "alias_lookup"],
-            "default": "other",
+            "default": DEFAULT_ACCESS_TYPE,
             "rule": "interface_access_type",
         }
     return None
@@ -543,7 +544,7 @@ def _normalize_endpoint_type(
 
 def _normalize_access_type(value: Any, location: str, *, path: str | None = None) -> str:
     if value is None:
-        return "other"
+        return DEFAULT_ACCESS_TYPE
     if not isinstance(value, str) or not value.strip():
         raise InterfaceContractError(
             f"{location}.type must be a non-empty string", path=path,
@@ -563,7 +564,8 @@ def _normalize_access_type(value: Any, location: str, *, path: str | None = None
 
 
 def _endpoint_type_for_access(value: Any) -> str:
-    access_type = _ACCESS_TYPE_ALIASES.get(str(value or "other").lower(), str(value or "other"))
+    raw_type = str(value or DEFAULT_ACCESS_TYPE)
+    access_type = _ACCESS_TYPE_ALIASES.get(raw_type.lower(), raw_type)
     return {
         "ssh": "SSH",
         "admin_web": "Web",
