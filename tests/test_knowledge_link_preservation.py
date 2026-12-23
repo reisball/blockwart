@@ -648,3 +648,41 @@ def test_explicit_legacy_successor_repair(preview_client, preview_state, kind): 
     assert preview.status_code == 200 and "legacy text" not in preview.text
     assert client.put(path, headers=confirmed, json=body).status_code == 200
     assert client.get(path, headers=_auth(state)).json()["data"] == body["data"]
+
+
+@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("raw", ["{", "null"])
+def test_confirmed_same_kind_repair(preview_client, preview_state, kind, raw):  # noqa: F811
+    client, state = preview_client, preview_state
+    object_id = f"preview-{kind}"
+    path = f"/api/v1/objects/{object_id}"
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, object_id).data_json = raw
+    read = client.get(path, headers=_auth(state)).json()
+    body = _object(object_id, kind=kind, data=KIND_DATA[kind]).model_dump(mode="json")
+    headers = {**_auth(state), "If-Match": read["etag"], "If-Links-Match": read["links_tag"]}
+    stale = {**headers, "If-Links-Match": "stale"}
+    assert client.put(path, headers=stale, json=body).status_code == 412
+    missing = {**_auth(state), "If-Match": read["etag"]}
+    assert client.put(path, headers=missing, json=body).status_code == 404
+    preview = client.post(path + "/update-preview", headers=headers, json=body)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["changed"]
+    with state["session_factory"]() as session:
+        assert session.get(CatalogObject, object_id).data_json == raw
+    applied = client.put(path, headers=headers, json=body)
+    assert applied.status_code == 200, applied.text
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, object_id)
+        assert saved.revision == read["revision"] + 1
+        assert json.loads(saved.data_json) == body["data"]
+        from sqlalchemy import select
+
+        from blockwart.models import AuditEvent
+
+        event = session.scalars(
+            select(AuditEvent).filter_by(object_id=object_id, action="update")
+        ).one()
+        details = json.loads(event.details_json)
+        assert details["repaired_corrupt_data"] is True
+        assert details["before"]["data"] == {"record_state": "corrupt"}

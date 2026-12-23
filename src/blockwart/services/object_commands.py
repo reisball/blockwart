@@ -195,7 +195,14 @@ def plan_object_update(
             raise CommandConflict(
                 "unreadable credential data requires explicit reference replacement",
             )
-    stored_data = stored.data if stored.record_state == "valid" else None
+    # An unreadable root has no links to project. Only a confirmed, same-kind
+    # full repair can use its empty read projection. Decodable data, even if
+    # invalid against the schema, still goes through link preservation intact.
+    stored_data = stored.data
+    if stored.record_state == "corrupt" and (
+        not allow_corrupt_repair or payload.kind != row.kind or if_links_match is None
+    ):
+        stored_data = None
     if CREDENTIAL_REFERENCE_KIND in {row.kind, payload.kind}:
         if row.kind != payload.kind:
             if not current_context.policy.can(Permission.WRITE_REFERENCE_CONTENT, object_id):

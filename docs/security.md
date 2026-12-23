@@ -199,7 +199,10 @@ For a full replacement:
 2. With object `write` permission, preview the validated same-kind replacement
    via `POST /api/v1/objects/{object_id}/update-preview`, then send the same
    body to `PUT /api/v1/objects/{object_id}`. Use the original ETag as
-   `If-Match` on both requests. Normal schema, target access and relationship
+   `If-Match` on both requests. For an unreadable project, decision or runbook,
+   also send the current read response's `links_tag` as `If-Links-Match` on
+   both requests to explicitly confirm replacing the unreadable document.
+   Normal schema, target access and relationship
    checks still apply. A stale revision requires a fresh read.
 3. Check the new revision and retry the blocked operation. The `update`
    audit records the actor, revisions and `repaired_corrupt_data` marker,
