@@ -2149,6 +2149,48 @@ def test_create_service_form_can_set_host_system(
     assert relationship is not None
 
 
+@pytest.mark.parametrize(
+    ("lang", "invalid_json", "fallback", "missing"),
+    [
+        (
+            "en",
+            "Enter valid JSON.",
+            "Invalid catalog object payload.",
+            "A required field is missing.",
+        ),
+        ("de", "Gültiges JSON eingeben.", "Ungültige Katalogdaten.", "Ein Pflichtfeld fehlt."),
+    ],
+)
+def test_catalog_form_errors_use_safe_translations(
+    client: TestClient,
+    monkeypatch,
+    lang: str,
+    invalid_json: str,
+    fallback: str,
+    missing: str,
+) -> None:
+    url = f"/objects?lang={lang}"
+    fields = {"object_id": "bad-system", "kind": "system", "data_json": "{private-marker"}
+    malformed = client.post(url, data=fields)
+    assert malformed.status_code == 422
+    assert invalid_json in malformed.text
+    assert "private-marker" not in malformed.text
+    assert "Expecting property name" not in malformed.text
+
+    incomplete = client.post(url, data={"kind": "system"})
+    assert incomplete.status_code == 422
+    assert missing in incomplete.text
+
+    def unexpected(value):
+        raise ValueError("private-error-marker")
+
+    monkeypatch.setattr("blockwart.ui.routes._parse_object_form_data", unexpected)
+    unknown = client.post(url, data=fields)
+    assert unknown.status_code == 422
+    assert fallback in unknown.text
+    assert "private-error-marker" not in unknown.text
+
+
 def test_create_object_form_rejects_secret_values(client: TestClient) -> None:
     response = client.post(
         "/objects",
@@ -2346,6 +2388,19 @@ def test_detail_form_can_create_relationship(client: TestClient, session_factory
             to_ref="service:detail-service",
         ).one_or_none()
     assert relationship is not None
+
+
+@pytest.mark.parametrize(
+    ("lang", "message"),
+    [("en", "Invalid object reference."), ("de", "Ungültiger Objektverweis.")],
+)
+def test_detail_relationship_form_localizes_invalid_reference(client, lang, message) -> None:
+    response = client.post(
+        f"/objects/n8n-web-ui/relationships?lang={lang}",
+        data={"direction": "inbound", "relation_type": "hosts", "target_ref": "no-kind"},
+    )
+    assert response.status_code == 422
+    assert message in response.text
 
 
 def test_detail_form_rejects_second_placement_parent(

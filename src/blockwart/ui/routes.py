@@ -123,6 +123,7 @@ from blockwart.services.release_monitoring import (
     query_release_overview,
     release_monitoring_settings,
 )
+from blockwart.ui.form_errors import FormRoute, LocalizedFormError, form_error
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.object_detail import (
@@ -225,6 +226,7 @@ from blockwart.ui.security import (
 from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
 router = APIRouter(
+    route_class=FormRoute,
     tags=["ui"],
     include_in_schema=False,
     dependencies=[Depends(require_browser_read_access)],
@@ -1050,7 +1052,7 @@ def update_project_workspace(
             session,
             object_id,
             error=(
-                str(exc.detail)
+                form_error(request, exc)
                 if isinstance(exc, HTTPException)
                 else _project_form_error(request, exc)
             ),
@@ -1087,7 +1089,7 @@ def append_project_chronology_from_ui(
             request,
             session,
             object_id,
-            error="Invalid Project chronology kind",
+            error=translation_context(request)["t"]("validation.chronology"),
             status_code=400,
         )
     access = read_access_from_request(request)
@@ -1112,7 +1114,7 @@ def append_project_chronology_from_ui(
             request,
             session,
             object_id,
-            error=_safe_error_message(exc),
+            error=form_error(request, exc),
             status_code=400,
         )
     return RedirectResponse(f"/projects/{object_id}#chronology", status_code=303)
@@ -1410,7 +1412,7 @@ def create_object_grant_from_ui(
             request,
             session,
             object_id,
-            error="Unsupported grant role or scope.",
+            error=translation_context(request)["t"]("validation.grant"),
             status_code=422,
         )
     try:
@@ -1432,7 +1434,7 @@ def create_object_grant_from_ui(
             request,
             session,
             object_id,
-            error=_grant_error_message(request, exc),
+            error=form_error(request, exc, fallback="validation.grant"),
             status_code=exc.status_code,
         )
     return RedirectResponse(
@@ -1475,7 +1477,7 @@ def update_object_grant_from_ui(
             request,
             session,
             object_id,
-            error="Unsupported grant role or scope.",
+            error=translation_context(request)["t"]("validation.grant"),
             status_code=422,
         )
     try:
@@ -1497,7 +1499,7 @@ def update_object_grant_from_ui(
             request,
             session,
             object_id,
-            error=_grant_error_message(request, exc),
+            error=form_error(request, exc, fallback="validation.grant"),
             status_code=exc.status_code,
         )
     return RedirectResponse(
@@ -1542,7 +1544,7 @@ def adopt_ownerless_object_from_ui(
             request,
             session,
             object_id,
-            error=_grant_error_message(request, exc),
+            error=form_error(request, exc, fallback="validation.grant"),
             status_code=exc.status_code,
         )
     return RedirectResponse(
@@ -1592,7 +1594,7 @@ def revoke_object_grant_from_ui(
             request,
             session,
             object_id,
-            error=_grant_error_message(request, exc),
+            error=form_error(request, exc, fallback="validation.grant"),
             status_code=exc.status_code,
         )
     return RedirectResponse(
@@ -1768,11 +1770,11 @@ def save_object(
                 view="catalog",
                 form=form,
                 error=(
-                    str(exc.detail)
+                    form_error(request, exc)
                     if isinstance(exc, HTTPException)
                     else _decision_form_error(request, exc)
                     if kind == DECISION_KIND
-                    else _safe_error_message(exc)
+                    else form_error(request, exc)
                 ),
                 show_create_form=True,
                 can_write_enabled=True,
@@ -1972,7 +1974,7 @@ def save_root(
                 view="catalog",
                 form=form,
                 error=(
-                    str(exc.detail)
+                    form_error(request, exc)
                     if isinstance(exc, HTTPException)
                     else _decision_form_error(request, exc)
                     if kind == DECISION_KIND
@@ -1980,7 +1982,7 @@ def save_root(
                     if kind == PROJECT_KIND
                     else _runbook_form_error(request, exc)
                     if kind == RUNBOOK_KIND
-                    else _safe_error_message(exc)
+                    else form_error(request, exc)
                 ),
                 show_create_form=False,
                 show_create_root_form=True,
@@ -2073,7 +2075,7 @@ def save_relationship(
         RelationshipIntegrityError,
         ValueError,
     ) as exc:
-        error = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+        error = form_error(request, exc)
         return _render_object_detail(
             request,
             session,
@@ -2156,7 +2158,7 @@ def detach_relationship(
             request,
             session,
             object_id,
-            error=str(exc.detail),
+            error=form_error(request, exc),
             edit_section="relationships",
             can_write_enabled=True,
             status_code=exc.status_code,
@@ -2199,7 +2201,7 @@ def update_comment(
             request,
             session,
             object_id,
-            error=str(exc.detail),
+            error=form_error(request, exc),
             edit_section="",
             can_write_enabled=True,
             status_code=exc.status_code,
@@ -2648,7 +2650,7 @@ def update_object(
             object_id,
             read_model=read_model,
             error=(
-                str(exc.detail)
+                form_error(request, exc)
                 if isinstance(exc, HTTPException)
                 else _decision_form_error(request, exc)
                 if submitted_decision
@@ -2658,7 +2660,7 @@ def update_object(
                 if submitted_runbook
                 else translation_context(request)["t"]("reference_content.metadata_invalid")
                 if read_model.catalog_object.kind == "credential_reference"
-                else _safe_error_message(exc)
+                else form_error(request, exc)
             ),
             edit_section=(
                 "decision"
@@ -2796,7 +2798,7 @@ def update_installed_software(
             request,
             session,
             object_id,
-            error=_safe_error_message(exc),
+            error=form_error(request, exc),
             edit_section="installed-software",
             form_rows={"installed_software": submitted_rows},
         )
@@ -2911,7 +2913,7 @@ def update_service_monitoring_from_ui(
             request,
             session,
             object_id,
-            error=(str(exc.detail) if isinstance(exc, HTTPException) else _safe_error_message(exc)),
+            error=form_error(request, exc),
             edit_section="monitoring",
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
         )
@@ -3005,7 +3007,7 @@ def update_service_release_monitoring_from_ui(
             request,
             session,
             object_id,
-            error=(str(exc.detail) if isinstance(exc, HTTPException) else _safe_error_message(exc)),
+            error=form_error(request, exc),
             edit_section="release-monitoring",
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
         )
@@ -3215,7 +3217,7 @@ def _execute_service_component_ui_update(
             request,
             session,
             object_id,
-            error=(str(exc.detail) if isinstance(exc, HTTPException) else _safe_error_message(exc)),
+            error=form_error(request, exc),
             edit_section="components",
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
         )
@@ -3293,7 +3295,7 @@ def update_network(
             request,
             session,
             object_id,
-            error=_safe_error_message(exc),
+            error=form_error(request, exc),
             edit_section="network",
             form_rows=submitted_rows,
         )
@@ -3364,24 +3366,34 @@ def update_access(
             if not method_type and not endpoint and not auth_mode:
                 continue
             if ref not in allowed_sources or ":" not in ref:
-                raise ValueError(translator("validation.access_source_invalid", row=row_number))
+                raise LocalizedFormError(
+                    translator("validation.access_source_invalid", row=row_number)
+                )
             if not method_type:
-                raise ValueError(translator("validation.access_type_required", row=row_number))
+                raise LocalizedFormError(
+                    translator("validation.access_type_required", row=row_number)
+                )
             if not endpoint:
-                raise ValueError(translator("validation.access_endpoint_required", row=row_number))
+                raise LocalizedFormError(
+                    translator("validation.access_endpoint_required", row=row_number)
+                )
             try:
                 index = int(str(row["index"]))
             except ValueError as exc:
-                raise ValueError(
+                raise LocalizedFormError(
                     translator("validation.access_row_invalid", row=row_number)
                 ) from exc
             if index < 0 or (ref, index) in seen_rows:
-                raise ValueError(translator("validation.access_row_invalid", row=row_number))
+                raise LocalizedFormError(
+                    translator("validation.access_row_invalid", row=row_number)
+                )
             seen_rows.add((ref, index))
             kind, target_id = ref.split(":", 1)
             target = changed_objects.get(ref) or get_object(session, target_id)
             if target is None or target.kind != kind:
-                raise ValueError(translator("validation.access_source_invalid", row=row_number))
+                raise LocalizedFormError(
+                    translator("validation.access_source_invalid", row=row_number)
+                )
             changed_objects[ref] = target
             data = changed_data.setdefault(ref, _editable_data_copy(target.data))
             methods = data.get("access_methods")
@@ -3389,7 +3401,9 @@ def update_access(
                 methods = []
                 data["access_methods"] = methods
             if index > len(methods):
-                raise ValueError(translator("validation.access_row_invalid", row=row_number))
+                raise LocalizedFormError(
+                    translator("validation.access_row_invalid", row=row_number)
+                )
             if index == len(methods):
                 methods.append({})
             if not isinstance(methods[index], dict):
@@ -3427,7 +3441,7 @@ def update_access(
             request,
             session,
             object_id,
-            error=_safe_error_message(exc),
+            error=form_error(request, exc),
             edit_section="access",
             form_rows={"access_methods": submitted_rows},
         )
@@ -3512,21 +3526,6 @@ def _detail_form_error_response(
         form_rows=form_rows,
         status_code=status_code,
     )
-
-
-def _grant_error_message(request: Request, exc: HTTPException) -> str:
-    """Localize a structured grant-command reason; other errors keep their detail.
-
-    The reason is the same stable ``error_code`` REST and MCP publish, so the
-    browser, API, and agent surfaces stay semantically identical.
-    """
-    code = getattr(exc, "error_code", None)
-    if code is None:
-        return str(exc.detail)
-    translate = translation_context(request)["t"]
-    key = f"grant.error.{code}"
-    message = translate(key)
-    return str(exc.detail) if message == key else message
 
 
 def _grant_form_error_response(
@@ -3723,17 +3722,7 @@ def _require_existing_ref(session: Session, ref: str) -> None:
 def _reject_secret_shaped_form_data(data: object) -> None:
     violations = find_secret_violations(data)
     if violations:
-        raise ValueError("; ".join(violations))
-
-
-def _safe_error_message(exc: Exception) -> str:
-    if isinstance(exc, json.JSONDecodeError):
-        return f"data_json is not valid JSON: {exc.msg}"
-    if isinstance(exc, ValidationError):
-        return "Invalid catalog object payload."
-    if isinstance(exc, ValueError):
-        return str(exc)
-    return "Invalid catalog object payload."
+        raise ValueError("Catalog data contains secret-like content")
 
 
 def _decision_form_error(request: Request, exc: Exception) -> str:

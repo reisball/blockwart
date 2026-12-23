@@ -20,8 +20,8 @@ from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.decisions import validate_decision_integrity
 from blockwart.domain.placement import (
     CANONICAL_PLACEMENT_RELATION_TYPE,
-    PlacementError,
     PlacementGraph,
+    PlacementParentConflict,
     is_explicitly_unassigned,
     placement_state,
 )
@@ -518,9 +518,7 @@ def _validate_placement_relationship(
         )
     )
     if existing_parent is not None:
-        raise PlacementError(
-            f"{child_ref} already has placement parent {existing_parent.from_ref}"
-        )
+        raise PlacementParentConflict(child_ref, existing_parent.from_ref)
 
 
 @dataclass(frozen=True, slots=True)
