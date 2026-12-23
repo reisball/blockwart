@@ -549,7 +549,10 @@ def _endpoint_payload(
     if old_url and old_url != payload["url"] and port is not None and port == endpoint.get("port"):
         # The form also submits an unchanged port derived from the previous
         # URL. Retain a separate override, but recompute an inherited port.
-        if port == normalize_endpoint({"url": old_url, "type": normalized_type}).get("port"):
+        old_address = normalize_endpoint(
+            {"url": old_url, "type": endpoint.get("type"), "protocol": endpoint.get("protocol")}
+        )
+        if port == old_address.get("port"):
             port = None
     address = normalize_endpoint({"type": normalized_type, "url": payload["url"], "port": port})
     # Keep sparse UI rows sparse, but refresh all parts on normalized rows.
@@ -557,11 +560,12 @@ def _endpoint_payload(
     if structured or "protocol" in endpoint:
         payload["protocol"] = address["protocol"]
     if structured:
-        for field in ("host", "path"):
-            if field in address:
-                payload[field] = address[field]
-            else:
-                payload.pop(field, None)
+        if "host" in address:
+            payload["host"] = address["host"]
+        if "path" in address:
+            payload["path"] = address["path"]
+        else:
+            payload.pop("path", None)
     if (structured or str(port_value).strip()) and address.get("port") is not None:
         payload["port"] = address["port"]
     else:

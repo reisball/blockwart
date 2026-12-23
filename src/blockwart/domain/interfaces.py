@@ -156,6 +156,7 @@ def normalize_interface_data(
     kind: str,
     object_id: str = "<new>",
     allow_legacy: bool = False,
+    allow_stale_access_aliases: bool = False,
 ) -> InterfaceNormalization:
     normalized = deepcopy(data)
     diagnostics: list[InterfaceDiagnostic] = []
@@ -220,8 +221,16 @@ def normalize_interface_data(
             if endpoint_url is not None:
                 alias = _require_nonempty_string(endpoint_url, f"{location}.endpoint")
                 if _url_fingerprint(alias) != _url_fingerprint(_endpoint_url(bound)):
-                    raise InterfaceContractError(
-                        f"{location}.endpoint_id does not match data.endpoints"
+                    if not (allow_legacy or allow_stale_access_aliases):
+                        raise InterfaceContractError(
+                            f"{location}.endpoint_id does not match data.endpoints"
+                        )
+                    diagnostics.append(
+                        InterfaceDiagnostic(
+                            "stale_access_endpoint",
+                            f"{location}.endpoint",
+                            "reconciled a stale access URL with its bound endpoint",
+                        )
                     )
             endpoint_url = _endpoint_url(bound)
         elif endpoint_url is not None:
@@ -375,9 +384,8 @@ def normalize_endpoint(
         host = _require_nonempty_string(host, f"{location}.host").strip()
 
     parsed = _parse_url(endpoint_url)
-    if parsed is not None:
-        # Absolute URLs own their origin and path. Stored parts may be
-        # projections of an earlier URL, not independent overrides.
+    if parsed is not None and parsed.hostname is not None:
+        # Only a URL with a hostname can supersede an explicit host.
         host = parsed.hostname
     if host is None and endpoint_url and parsed is None and "/" not in endpoint_url:
         host = endpoint_url

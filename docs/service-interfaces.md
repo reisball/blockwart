@@ -41,7 +41,9 @@ Each normalized endpoint has:
 | `health_url` | Optional health target |
 
 When an absolute URL and separate fields disagree, the normalized view
-uses the URL's scheme, hostname, path and embedded port. An empty or root
+uses the URL's scheme, hostname, path and embedded port. If no hostname
+can be parsed (for example, in a JDBC URL), an explicit host is retained.
+An empty or root
 path clears a previous application path. If the URL omits a port, a
 separate port takes precedence over the protocol default. A
 host-only endpoint retains its separate fields.
@@ -49,7 +51,8 @@ host-only endpoint retains its separate fields.
 Editing a normalized URL in the network form refreshes the stored parts
 and the aliases of access methods bound to that ID. A submitted port that
 still matches the old URL's embedded or default port is treated as inherited
-on URL changes. A different separate port is retained if the new URL omits
+on URL changes. For a scheme-less URL the old type and protocol determine
+the previous default. A different separate port is retained if the new URL omits
 a port. IDs, labels, exposure and explicit health URLs are preserved.
 
 For an opted-in service, exactly one explicit canonical `health_url` takes
@@ -78,8 +81,15 @@ runs the same contract before each write. The compatibility alias
 so existing UI reads do not break.
 A bound method resolves by ID first. Its optional alias must match the
 referenced URL (or the generated `protocol://host:port` for a host/port
-endpoint). A conflicting alias or missing ID target is rejected, not rebound.
-Only an unbound legacy URL can be promoted to a new endpoint.
+endpoint) on new writes. A missing ID target is always rejected. If an
+older network edit left a stale alias in storage, reads use the referenced
+endpoint without changing the row. Interface normalization reports
+`stale_access_endpoint`; applying the interface migration repairs the alias.
+
+Changing a URL in the access form clears that method's previous binding
+without editing the listener. The unbound URL resolves to an existing
+matching endpoint or is promoted to a new one during normalization.
+Editing only the authentication mode keeps the original binding.
 
 ## Controlled data normalization
 

@@ -3369,6 +3369,10 @@ def update_access(
                 "type": method_type,
                 "endpoint": endpoint,
             }
+            if endpoint != str(methods[index].get("endpoint") or "").strip():
+                # A changed URL selects a different destination, not a change
+                # to the shared listener. Let normal URL resolution bind it.
+                method_payload.pop("endpoint_id", None)
             if auth_mode:
                 method_payload["auth_mode"] = auth_mode
             else:
