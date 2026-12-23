@@ -8,7 +8,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -55,7 +54,7 @@ from blockwart.services.principal_management import (
     update_managed_principal_grant,
 )
 from blockwart.ui.i18n import translation_context
-from blockwart.ui.paths import TEMPLATE_DIR
+from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     read_access_from_request,
@@ -64,7 +63,6 @@ from blockwart.ui.security import (
 )
 from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
-templates = Jinja2Templates(directory=TEMPLATE_DIR)
 router = APIRouter(
     prefix="/admin/principals",
     tags=["ui"],

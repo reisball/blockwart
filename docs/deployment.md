@@ -22,6 +22,10 @@ Before a real deployment, decide and document:
 
 Do not bind Blockwart to LAN or public networks until those decisions are made.
 
+All pages use the same `app.css` URL with a content version computed at process
+startup. Restart the application with the new package after an upgrade and
+ensure any proxy cache includes the query string in its cache key.
+
 ## Local Package Run
 
 Obtain the source first with `git clone https://github.com/reisball/blockwart.git`

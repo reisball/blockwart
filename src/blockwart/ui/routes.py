@@ -7,7 +7,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -181,7 +180,6 @@ from blockwart.ui.object_forms import (
     _validated_address_rows,
     _validated_port_rows,
 )
-from blockwart.ui.paths import TEMPLATE_DIR
 from blockwart.ui.project_forms import (
     PROJECT_CATEGORY_OPTIONS,
     PROJECT_EVIDENCE_GRADE_OPTIONS,
@@ -203,6 +201,7 @@ from blockwart.ui.project_forms import (
     safe_project_form_values,
     submitted_project_controls,
 )
+from blockwart.ui.rendering import templates
 from blockwart.ui.runbook_forms import (
     RUNBOOK_CHANGE_FALLBACK_OPTIONS,
     RUNBOOK_REFERENCE_LIST_FIELDS,
@@ -225,7 +224,6 @@ from blockwart.ui.security import (
 )
 from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
-templates = Jinja2Templates(directory=TEMPLATE_DIR)
 router = APIRouter(
     tags=["ui"],
     include_in_schema=False,

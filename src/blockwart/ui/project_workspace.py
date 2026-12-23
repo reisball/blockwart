@@ -5,7 +5,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -27,7 +26,7 @@ from blockwart.services.project_workspace import (
 )
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
-from blockwart.ui.paths import TEMPLATE_DIR
+from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     read_access_from_request,
@@ -37,7 +36,6 @@ from blockwart.ui.security import (
 from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
 router = APIRouter(include_in_schema=False, dependencies=[Depends(require_browser_read_access)])
-templates = Jinja2Templates(directory=TEMPLATE_DIR)
 FIELDS = {
     "item": [
         "description",

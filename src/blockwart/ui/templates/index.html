@@ -276,7 +276,7 @@
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <link rel="stylesheet" href="/static/app.css?v=062" />
+    {% include "_app_stylesheet.html" %}
     <link rel="stylesheet" href="/static/explorer.css?v=011" />
     <script>
       window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
