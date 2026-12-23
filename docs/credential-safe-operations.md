@@ -120,6 +120,12 @@ operations fail closed. Rotation failure emits
 Catalog/login/metadatas do not depend on the sink. Protected audit-volume
 capacity and failure markers must be included in the deployment's monitoring.
 
+Startup failures still end with `safe_backend_unavailable`. A fixed preceding
+code distinguishes a backend still sealed at the readiness deadline
+(`safe_backend_sealed`), a failed process (`safe_backend_start_failed`) or
+a readiness timeout (`safe_backend_start_timeout`). Unknown failures carry
+no exception text.
+
 ## Existing-instance configuration and rollback
 
 Fresh bootstrap configures the fixed header and verifies a durable, narrowly

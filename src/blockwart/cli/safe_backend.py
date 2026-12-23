@@ -112,6 +112,7 @@ def load(name):
 
 
 def wait_ready(process):
+    failure = "safe_backend_start_timeout"
     for _ in range(600):
         if process.poll() is not None:
             raise RuntimeError("safe_backend_start_failed")
@@ -122,10 +123,12 @@ def wait_ready(process):
             if not status["sealed"]:
                 call("GET", "sys/health")  # active, not merely unsealed standby
                 return status
+            failure = "safe_backend_sealed"
             time.sleep(0.1)
         except OSError:
+            failure = "safe_backend_start_timeout"
             time.sleep(0.1)
-    raise RuntimeError("safe_backend_start_timeout")
+    raise RuntimeError(failure)
 
 
 def verify(token):
@@ -388,8 +391,18 @@ def main():
                 time.sleep(1)
             raise SystemExit(process.returncode)
     except Exception as exc:
-        if isinstance(exc, RuntimeError) and str(exc) == "safe_backend_audit_rotation_failed":
-            print("safe_backend_audit_rotation_failed", flush=True)
+        if isinstance(exc, RuntimeError):
+            for code in (
+                "safe_backend_sealed",
+                "safe_backend_start_failed",
+                "safe_backend_start_timeout",
+                "safe_backend_audit_configuration_required",
+                "safe_backend_audit_rotation_failed",
+                "safe_backend_state_missing",
+            ):
+                if exc.args == (code,):
+                    print(code, flush=True)
+                    break
         # Do not print raw urllib errors, tokens, initialization replies or secret data.
         print("safe_backend_unavailable", flush=True)
         raise SystemExit(1) from None
