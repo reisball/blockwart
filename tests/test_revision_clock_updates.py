@@ -1,11 +1,13 @@
 """Review-only reproducer. No repository files are modified."""
 
 import os
+import sqlite3
 import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from blockwart.api.deps import get_session
@@ -80,6 +82,22 @@ def test_seed_interleaving_must_not_reuse_a_published_etag(db, monkeypatch):
         def interleave(session, row, kind):
             assert row.revision == 1
             etag = '"rev-1"'
+            if engine.dialect.name == "sqlite":
+                # A published revision cannot change under the reserved writer.
+                with engine.connect() as writer:
+                    timeout = writer.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+                    try:
+                        writer.exec_driver_sql("PRAGMA busy_timeout = 0")
+                        with pytest.raises(OperationalError) as error:
+                            writer.execute(text(
+                                "UPDATE catalog_objects SET revision=2 WHERE id='reused'"
+                            ))
+                        assert error.value.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                    finally:
+                        writer.exec_driver_sql(f"PRAGMA busy_timeout = {timeout}")
+                saved["old_etag"] = etag
+                original_check(session, row, kind)
+                return
             for revision in (2, 3, 4):
                 # Seed already holds Owner locks. Do not synchronously call an
                 # authorized API writer that is correctly serialized behind it.
@@ -106,6 +124,8 @@ def test_seed_interleaving_must_not_reuse_a_published_etag(db, monkeypatch):
             floor = c.execute(
                 text("SELECT revision FROM object_revision_clocks WHERE object_id='reused'")
             ).scalar_one()
+        if engine.dialect.name == "sqlite":
+            assert revision == floor == 2
         response = client.delete(
             "/api/v1/objects/reused", headers={**auth, "If-Match": f'"rev-{revision}"'}
         )

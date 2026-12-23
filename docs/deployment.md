@@ -548,7 +548,9 @@ On SQLite, the application write context uses `BEGIN IMMEDIATE` before checking
 permissions and references. A competing writer waits up to the configured busy
 timeout before entering its own write phase. Commit or rollback releases the
 reservation; a multi-phase command reacquires it on its next database access.
-Ordinary reads and read-only previews do not request the writer reservation.
+Read-only transaction scopes do not reserve the writer. Authentication can
+still use a write transaction even for a GET request (for example, bearer
+token accounting).
 
 For both monitoring features, `lease_seconds * 1000 >= total_timeout_ms + 1000`
 (the mandatory acquisition safety margin); connect timeout cannot exceed total
