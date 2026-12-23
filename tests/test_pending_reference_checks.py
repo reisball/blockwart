@@ -4,10 +4,10 @@ from datetime import UTC, datetime
 
 import pytest
 from ownership_support import ensure_seed_owner
-from sqlalchemy import event
+from sqlalchemy import event, select
 
 from blockwart.domain.relationships import RelationshipIntegrityError
-from blockwart.models import CatalogObject, ProjectRecord, Relationship
+from blockwart.models import AuditEvent, CatalogObject, ProjectRecord, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import (
     delete_object,
@@ -147,3 +147,40 @@ def test_seed_removes_old_reference_before_kind_change(alembic_session_factory):
         import_seed_payload(session, payload, owner_principal_id=owner)
         assert session.get(CatalogObject, "target").kind == "host"
         assert typed_reference_holders(session, REF) == []
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"notes":"unreadable.example.invalid"',
+        '["private"]',
+        '{"schema_version":1,"notes":"unreadable.example.invalid","access_methods":"invalid"}',
+    ],
+    ids=["malformed", "non-object", "schema"],
+)
+def test_seed_cannot_repair_import_managed_row(alembic_session_factory, raw):
+    with alembic_session_factory() as session:
+        owner = ensure_seed_owner(session)
+        target = {
+            "id": "target", "kind": "service", "label": "Target",
+            "data": {"schema_version": 1},
+        }
+        payload = {"schema_version": 1, "objects": [target]}
+        import_seed_payload(session, payload, owner_principal_id=owner)
+        row = session.get(CatalogObject, "target")
+        row.data_json = raw
+        session.flush()
+        session.refresh(row)
+        before = row.revision, row.provenance_json, row.updated_at
+        audit = select(AuditEvent.id).filter_by(object_id=row.id).order_by(AuditEvent.id)
+        history = session.scalars(audit).all()
+
+        with pytest.raises(RelationshipIntegrityError) as error:
+            import_seed_payload(session, payload, owner_principal_id=owner)
+        assert error.value.code == "corrupt_record"
+        assert "unreadable.example.invalid" not in str(error.value)
+        session.flush()
+        session.refresh(row)
+        assert row.data_json == raw
+        assert (row.revision, row.provenance_json, row.updated_at) == before
+        assert session.scalars(audit).all() == history

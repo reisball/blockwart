@@ -86,6 +86,7 @@ from blockwart.services.command_support import (
     revision_etag,
 )
 from blockwart.services.policy import policy_for_principal
+from blockwart.services.record_integrity import read_catalog_record_data
 from blockwart.services.reference_content import authorized_reference_data
 
 
@@ -169,9 +170,13 @@ def plan_object_update(
     if row.revision != resolved_revision:
         raise CommandPreconditionFailed("object revision changed")
     replaces_reference = "reference" in payload.data
-    stored = load_catalog_data(row.id, row.data_json)
-    # Section forms merge edits into an empty projection for unreadable rows.
-    # Only an explicit full replacement can safely discard the original data.
+    # Section forms must use the same integrity check as their read projection.
+    # A full replacement still needs any decodable data for locator preservation.
+    stored = (
+        load_catalog_data(row.id, row.data_json)
+        if allow_corrupt_repair
+        else read_catalog_record_data(row)
+    )
     if stored.record_state == "corrupt" and not allow_corrupt_repair:
         raise CommandConflict("unreadable data requires a full object replacement")
     if row.kind == CREDENTIAL_REFERENCE_KIND and stored.record_state == "corrupt":

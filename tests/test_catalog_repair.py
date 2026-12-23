@@ -288,3 +288,34 @@ def test_workspace_requires_a_complete_scan(alembic_session_factory):
         assert typed_reference_holders(session, "service:free") == ["project_record:entry"]
         with pytest.raises(RelationshipIntegrityError, match=r"1 typed reference"):
             delete_object(session, "free")
+
+
+def test_credential_binding_at_decoder_limit(client, catalog, alembic_session_factory):
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("integer conversion limit disabled")
+    raw = '{"n":' + "9" * (limit + 1) + "}"
+    with alembic_session_factory() as session, transaction(session):
+        row = session.get(CatalogObject, HIDDEN)
+        row.data_json = raw
+        session.flush()
+        session.refresh(row)
+        revision = row.revision
+
+    url = f"/api/v1/objects/{HIDDEN}"
+    auth = catalog[Role.OWNER][1]
+    etag = client.get(url, headers=auth).headers["etag"]
+    response = client.post(
+        url + "/credential-references",
+        headers={**auth, "If-Match": etag, "Idempotency-Key": "decoder-limit-0001"},
+        json={
+            "access_method_index": 0,
+            "credential_reference": document("new-ref", "credential_reference").model_dump(),
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "service_record_invalid"
+    with alembic_session_factory() as session:
+        row = session.get(CatalogObject, HIDDEN)
+        assert (row.data_json, row.revision) == (raw, revision)
+        assert session.get(CatalogObject, "new-ref") is None

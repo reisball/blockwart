@@ -163,8 +163,9 @@ unreadable rows.
 
 Use the authorized needs-attention view (`record_corrupt`) to locate affected
 catalog objects, or involve an operator with access to the affected records.
-UI section edits cannot repair unreadable catalog objects. Saving a section
-returns HTTP 409 instead of replacing the missing data with the edited fields.
+UI section edits return HTTP 409 when the read projection is empty due to
+unreadable data, invalid provenance or a schema violation. Seed imports also
+refuse to overwrite corrupt import-managed objects, even for same-kind updates.
 For a full replacement:
 
 1. Read `GET /api/v1/objects/{object_id}` for the current strong ETag. Obtain
