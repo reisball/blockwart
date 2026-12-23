@@ -331,6 +331,7 @@ class GiteaClient:
         items: list[dict[str, Any]] = []
         expected_total: int | None = None
         page = 1
+        seen_pages: set[str] = set()
         pages_read = 0
         while True:
             query = dict(params or {})
@@ -371,8 +372,15 @@ class GiteaClient:
                     break
                 if not payload:
                     raise ExportError("paginated result ended before X-Total-Count")
-            elif len(payload) < PER_PAGE:
+            elif not payload:
                 break
+            else:
+                # The server may cap the requested limit. Only an empty page
+                # proves completion when there is no total.
+                fingerprint = _semantic_digest(payload)
+                if fingerprint in seen_pages:
+                    raise ExportError("Gitea returned a repeated page without X-Total-Count")
+                seen_pages.add(fingerprint)
             page += 1
             if page > 100_000:
                 raise ExportError("pagination safety limit exceeded")
