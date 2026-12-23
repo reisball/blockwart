@@ -323,11 +323,13 @@ subdomains are verified. Blockwart identity, login-challenge, CSRF, and cookie-c
 always carry `Secure`; there is no configuration downgrade for direct HTTP browser sessions.
 
 Blockwart does not infer trust from `Forwarded`, `X-Forwarded-Proto`, or arbitrary
-`X-Forwarded-*` headers. For service-token source limiting, `X-Forwarded-For` is used only when the
-direct transport peer belongs to `BLOCKWART_AUTH_TRUSTED_PROXY_CIDRS`, and the header contains
-exactly one valid IP address in exactly one header field. The trusted proxy must overwrite, never
-append, `X-Forwarded-For`. Configure the smallest exact proxy IP/CIDR set; duplicate, malformed, or
-chained values are ignored in favor of the direct peer. The packaged launcher disables Uvicorn's
+`X-Forwarded-*` headers. Browser login challenges, password attempts, and service-token failures
+share the same source policy for rate limiting. By default, only the direct transport peer counts.
+Blockwart uses `X-Forwarded-For` only when that peer belongs to `BLOCKWART_AUTH_TRUSTED_PROXY_CIDRS`
+and exactly one header field contains exactly one valid IP address. The trusted proxy must
+overwrite, never append, `X-Forwarded-For`. Configure the smallest exact proxy IP/CIDR set;
+duplicate, malformed, or chained values are ignored in favor of the direct peer. A missing or
+invalid peer maps to `unknown`. The packaged launcher disables Uvicorn's
 own proxy-header rewriting so this explicit Blockwart allowlist is the sole source-attribution
 policy.
 
