@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from markdown_it import MarkdownIt
 from markdown_it.rules_block.table import escapedSplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -744,6 +745,15 @@ def _merge_existing_object(
     return None
 
 
+def _is_unframed_table_row(line: str) -> bool:
+    # Inside a table an unescaped delimiter can separate cells even when both
+    # outer pipes are missing. A new Markdown block (heading, list, etc.) ends it.
+    if "|" not in line or len(escapedSplit(line)) < 2:
+        return False
+    tokens = MarkdownIt().disable("inline").parse(line)
+    return bool(tokens) and tokens[0].type == "paragraph_open"
+
+
 def _parse_markdown_tables(markdown: str) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     header: list[str] | None = None
@@ -751,9 +761,11 @@ def _parse_markdown_tables(markdown: str) -> list[dict[str, str]]:
 
     for line_number, raw_line in enumerate(markdown.splitlines(), start=1):
         line = raw_line.strip()
-        if not line.startswith("|") or not line.endswith("|") or line.endswith(r"\|"):
+        leading = line.startswith("|")
+        trailing = line.endswith("|") and not line.endswith(r"\|")
+        if not (leading and trailing):
             if header is not None and not awaiting_separator and (
-                line.startswith("|") or line.endswith("|")
+                leading or trailing or _is_unframed_table_row(raw_line)
             ):
                 raise MarkdownTableError(f"line={line_number} missing_outer_pipe")
             header = None

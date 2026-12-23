@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from ownership_support import SEED_OWNER_LOGIN, ensure_seed_owner
 from sqlalchemy import func, select
 
 from blockwart.api.deps import get_session
@@ -649,3 +650,70 @@ def test_markdown_rejects_mismatched_separator_before_apply(
     assert capsys.readouterr().err == (
         "markdown_import_error=malformed_table_row line=2 expected=2 actual=1\n"
     )
+
+
+def test_markdown_missing_both_outer_pipes_preserves_snapshot_and_catalog(
+    tmp_path: Path, alembic_database, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tools = tmp_path / "TOOLS.md"
+    inventory = (
+        "|System|Type|Usage|\n"
+        "|---|---|---|\n"
+        "|Other|Service|original|\n"
+        "|Demo|Service|tail|\n"
+        "|Last|Service|ok|\n"
+    )
+    tools.write_text(inventory, encoding="utf-8")
+    args = ["--database-url", alembic_database.database_url, "--tools", str(tools)]
+    apply_args = [*args, "--apply", "--owner-login", SEED_OWNER_LOGIN]
+    with alembic_database.sessions() as session, transaction(session):
+        ensure_seed_owner(session)
+    assert import_markdown_cli.main(apply_args) == 0
+    assert import_markdown_cli.main([*args, "--record-coverage"]) == 0
+    capsys.readouterr()
+
+    catalog = select(CatalogObject.id, CatalogObject.revision, CatalogObject.summary).order_by(
+        CatalogObject.id
+    )
+    with alembic_database.sessions() as session:
+        original = load_current_snapshot(session)
+        assert original is not None
+        before = session.execute(catalog).all()
+        assert [row.id for row in before] == ["demo", "last", "other"]
+
+    changed = inventory.replace("original", "changed")
+    tools.write_text(
+        changed.replace("|Demo|Service|tail|", "Demo|Service|tail"),
+        encoding="utf-8",
+    )
+    for command in ([*args, "--record-coverage"], [*apply_args, "--replace"]):
+        assert import_markdown_cli.main(command) == 1
+        output = capsys.readouterr()
+        assert output.err == "markdown_import_error=malformed_table_row line=4 missing_outer_pipe\n"
+        assert not output.out
+        with alembic_database.sessions() as session:
+            assert load_current_snapshot(session) == original
+            assert session.scalar(select(func.count()).select_from(SourceSnapshotRow)) == 1
+            assert session.execute(catalog).all() == before
+
+
+@pytest.mark.parametrize(
+    "after_table",
+    [
+        "Plain prose.",
+        r"Escaped a\|b\|c",
+        r"Literal pipe: \|",
+        "## Notes | Read | Write",
+        "- Notes | Read | Write",
+        "> Notes | Read | Write",
+        "    cat inventory | sort | uniq",
+        "\nRead | write | edit",
+    ],
+)
+def test_markdown_non_rows_can_follow_a_table(tmp_path: Path, after_table: str) -> None:
+    tools = tmp_path / "TOOLS.md"
+    tools.write_text(
+        "|System|Type|Usage|\n|---|---|---|\n|Demo|Service|ok|\n" + after_table + "\n",
+        encoding="utf-8",
+    )
+    assert build_tools_import_plan(tools).source_rows == 1
