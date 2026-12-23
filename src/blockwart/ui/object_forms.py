@@ -217,10 +217,12 @@ def _apply_endpoint_rows(
             if port_text
             else ""
         )
-        validated.append(_endpoint_payload(original, endpoint_type, url, port))
+        payload = _endpoint_payload(original, endpoint_type, url, port)
+        validated.append(payload)
         endpoint_id = original.get("id")
-        if isinstance(endpoint_id, str) and original.get("url") != url:
-            changed_urls[endpoint_id] = url
+        new_url = payload.get("url")
+        if isinstance(endpoint_id, str) and new_url and original.get("url") != new_url:
+            changed_urls[endpoint_id] = new_url
     data["endpoints"] = validated
     # Keep existing compatibility aliases in sync, without converting
     # standalone legacy access URLs into bindings.
@@ -542,10 +544,19 @@ def _endpoint_payload(
     if not normalized_type:
         allowed = ", ".join(ENDPOINT_TYPES)
         raise ValueError(f"endpoint type must be one of: {allowed}")
-    payload["type"] = normalized_type
-    payload["url"] = str(url).strip()
     port = int(port_value) if str(port_value).strip() else None
     old_url = endpoint.get("url")
+    # The URL control displays the host when no URL is stored. Re-parsing
+    # that unchanged fallback as a URL would discard the protocol and path.
+    if (
+        not old_url
+        and endpoint.get("host") == str(url).strip()
+        and endpoint.get("type") == normalized_type
+        and endpoint.get("port") == port
+    ):
+        return payload
+    payload["type"] = normalized_type
+    payload["url"] = str(url).strip()
     if old_url and old_url != payload["url"] and port is not None and port == endpoint.get("port"):
         # The form also submits an unchanged port derived from the previous
         # URL. Retain a separate override, but recompute an inherited port.

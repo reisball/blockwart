@@ -46,7 +46,9 @@ can be parsed (for example, in a JDBC URL), an explicit host is retained.
 An empty or root
 path clears a previous application path. If the URL omits a port, a
 separate port takes precedence over the protocol default. A
-host-only endpoint retains its separate fields.
+host-only endpoint retains its separate fields. The network form displays
+its host in the URL field. Submitting that row unchanged preserves the
+protocol, port, path and bound access aliases without adding a URL.
 
 Editing a normalized URL in the network form refreshes the stored parts
 and the aliases of access methods bound to that ID. A submitted port that
