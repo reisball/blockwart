@@ -22,8 +22,6 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-from yaml.constructor import ConstructorError
-from yaml.nodes import MappingNode
 
 from blockwart.db.session import build_engine, build_read_only_engine
 from blockwart.domain.auth import Permission
@@ -48,6 +46,7 @@ from blockwart.domain.source_coverage import (
     validate_snapshot,
 )
 from blockwart.models import CatalogObject, Principal
+from blockwart.services.import_yaml import load_unique_yaml
 from blockwart.services.policy import policy_for_principal
 from blockwart.services.source_coverage import load_current_snapshot, record_source_snapshot
 
@@ -1126,37 +1125,11 @@ def _load_document(path: str | Path, code: str, *, max_bytes: int) -> Any:
         body = candidate.read_text(encoding="utf-8")
         if candidate.suffix.lower() == ".json":
             return json.loads(body, object_pairs_hook=_unique_json_object)
-        return yaml.load(body, Loader=_UniqueKeySafeLoader)
+        return load_unique_yaml(body)
     except SourceCoverageManifestError:
         raise
     except (OSError, UnicodeError, json.JSONDecodeError, yaml.YAMLError, ValueError) as exc:
         raise SourceCoverageManifestError(code) from exc
-
-
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[Any, Any]:
-        self.flatten_mapping(node)
-        result: dict[Any, Any] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                duplicate = key in result
-            except TypeError as exc:
-                raise ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found an unhashable mapping key",
-                    key_node.start_mark,
-                ) from exc
-            if duplicate:
-                raise ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found a duplicate mapping key",
-                    key_node.start_mark,
-                )
-            result[key] = self.construct_object(value_node, deep=deep)
-        return result
 
 
 def _unique_json_object(pairs: Sequence[tuple[str, Any]]) -> dict[str, Any]:

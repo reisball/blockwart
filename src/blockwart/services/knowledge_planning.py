@@ -11,8 +11,6 @@ from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-from yaml.constructor import ConstructorError
-from yaml.nodes import MappingNode
 
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
@@ -22,6 +20,7 @@ from blockwart.domain.relationships import (
 )
 from blockwart.domain.security import find_acl_data_violations, find_secret_violations
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.import_yaml import load_unique_yaml
 
 MANIFEST_SCHEMA_VERSION = 1
 TARGET_SCHEMA_VERSION = 1
@@ -447,32 +446,6 @@ class TargetSnapshot(_ContractModel):
         return payload
 
 
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[Any, Any]:
-        self.flatten_mapping(node)
-        result: dict[Any, Any] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                duplicate = key in result
-            except TypeError as exc:
-                raise ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found an unhashable mapping key",
-                    key_node.start_mark,
-                ) from exc
-            if duplicate:
-                raise ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found a duplicate mapping key",
-                    key_node.start_mark,
-                )
-            result[key] = self.construct_object(value_node, deep=deep)
-        return result
-
-
 def load_manifest(path: str | Path) -> KnowledgeManifest:
     payload = _load_document(path, "invalid_manifest")
     if find_secret_violations(payload):
@@ -818,7 +791,7 @@ def _load_document(path: str | Path, code: str) -> Any:
         text = Path(path).read_text(encoding="utf-8")
         if str(path).lower().endswith(".json"):
             return json.loads(text, object_pairs_hook=_unique_json_object)
-        return yaml.load(text, Loader=_UniqueKeySafeLoader)
+        return load_unique_yaml(text)
     except (OSError, UnicodeError, json.JSONDecodeError, yaml.YAMLError, ValueError) as exc:
         raise KnowledgePlanError(code) from exc
 

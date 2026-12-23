@@ -30,6 +30,11 @@ duplicate keys and identities, incomplete counts, unstable paths/URIs/IDs,
 unclassified decisions, raw secret-shaped values, ACL-shaped data, and
 unbounded inputs are rejected.
 
+YAML mappings must have unique keys at every depth, even after expanding
+merge keys (`<<`). Knowledge planning, source coverage, Network classification
+and Runbook migration share this rule. Each reader keeps its own schema and
+diagnostics; the coverage collector also checks input size before parsing.
+
 The public synthetic example is
 [`examples/source-coverage/manifest.json`](../examples/source-coverage/manifest.json).
 It is intentionally excluded from the catalog and contains no private
