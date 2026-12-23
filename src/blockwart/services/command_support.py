@@ -817,8 +817,19 @@ def _preserve_knowledge_links(
         # Structured forms omit empty lists. A partially visible list must
         # round-trip exactly; never infer where an edit belongs among hidden links.
         submitted = payload.data.get(key, [] if is_list else None)
-        if payload.kind != row.kind or submitted != visible.get(key):
+        if payload.kind != row.kind:
             raise CommandNotFound(message)
+        if submitted != visible.get(key):
+            # Reads also omit invalid legacy strings. Permit an explicit
+            # canonical repair only when no typed target is concealed.
+            if not is_list or any(
+                not context.policy.can(Permission.DISCOVER, ref.object_id)
+                for ref in knowledge_references(raw)
+            ):
+                raise CommandNotFound(message)
+            if if_links_match is None:
+                raise CommandPreconditionFailed("reload the object and confirm visible links")
+            continue
         for value in raw if is_list else [raw]:
             try:
                 ref = TypedReference.parse(value)

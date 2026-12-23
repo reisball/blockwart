@@ -468,3 +468,38 @@ def test_free_form_project_scope_remains_repairable(preview_client, preview_stat
     assert client.post(path + "/update-preview", headers=headers, json=body).status_code == 200
     assert client.put(path, headers=headers, json=body).status_code == 200
     assert client.get(path, headers=_auth(state)).json()["data"] == corrected
+
+
+@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("concealed", [False, True])
+def test_legacy_list_text_repair(
+    preview_client, preview_state, kind, concealed,  # noqa: F811
+):
+    client, state = preview_client, preview_state
+    object_id = f"preview-{kind}"
+    field = "related_assets" if kind == "project" else "applies_to"
+    path = f"/api/v1/objects/{object_id}"
+    items = ["entire fleet"]
+    if concealed:
+        items.append("service:preview-concealed")
+    stored = {**KIND_DATA[kind], field: items}
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, object_id).data_json = json.dumps(stored)
+    read = client.get(path, headers=_auth(state)).json()
+    assert read["data"][field] == []
+    corrected = {**stored, field: ["service:preview-read-only"]}
+    body = _object(object_id, kind=kind, data=corrected).model_dump(mode="json")
+    headers = {**_auth(state), "If-Match": read["etag"]}
+    unconfirmed = client.put(path, headers=headers, json=body)
+    assert unconfirmed.status_code == (404 if concealed else 412)
+    headers["If-Links-Match"] = read["links_tag"]
+    for response in (
+        client.post(path + "/update-preview", headers=headers, json=body),
+        client.put(path, headers=headers, json=body),
+    ):
+        assert response.status_code == (404 if concealed else 200), response.text
+        assert "preview-concealed" not in response.text
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, object_id)
+        assert json.loads(saved.data_json) == (stored if concealed else corrected)
+        assert saved.revision == read["revision"] + int(not concealed)
