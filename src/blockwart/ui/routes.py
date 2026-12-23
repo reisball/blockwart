@@ -2644,6 +2644,12 @@ def update_object(
         )
         if read_model is None:
             raise HTTPException(status_code=404, detail="Catalog object not found") from exc
+        # Shared controls (review_after, related_projects, ...) also populate
+        # the decision fields. Only reopen the stored object's own editor.
+        stored_kind = read_model.catalog_object.kind
+        decision_edit = stored_kind == DECISION_KIND and submitted_decision
+        project_edit = stored_kind == PROJECT_KIND and submitted_project
+        runbook_edit = stored_kind == RUNBOOK_KIND and submitted_runbook
         return _render_object_detail(
             request,
             session,
@@ -2653,22 +2659,22 @@ def update_object(
                 form_error(request, exc)
                 if isinstance(exc, HTTPException)
                 else _decision_form_error(request, exc)
-                if submitted_decision
+                if decision_edit
                 else _project_form_error(request, exc)
-                if submitted_project
+                if project_edit
                 else _runbook_form_error(request, exc)
-                if submitted_runbook
+                if runbook_edit
                 else translation_context(request)["t"]("reference_content.metadata_invalid")
                 if read_model.catalog_object.kind == "credential_reference"
                 else form_error(request, exc)
             ),
             edit_section=(
                 "decision"
-                if submitted_decision
+                if decision_edit
                 else "project"
-                if submitted_project
+                if project_edit
                 else "runbook"
-                if submitted_runbook
+                if runbook_edit
                 else "device"
                 if submitted_device
                 else "service-information"
@@ -2684,7 +2690,7 @@ def update_object(
                     "decision_form": [_safe_decision_form_values(decision_values)],
                     "decision_docs": _safe_decision_form_docs(decision_docs),
                 }
-                if submitted_decision
+                if decision_edit
                 else {
                     "project_form": [safe_project_form_values(project_form)],
                     **{
@@ -2692,7 +2698,7 @@ def update_object(
                         for table in PROJECT_TABLES
                     },
                 }
-                if submitted_project
+                if project_edit
                 else {
                     "runbook_form": [safe_runbook_form_values(runbook_form)],
                     **{
@@ -2700,7 +2706,7 @@ def update_object(
                         for table in RUNBOOK_TABLES
                     },
                 }
-                if submitted_runbook
+                if runbook_edit
                 else {
                     "device_fields": [
                         {

@@ -128,6 +128,11 @@ canonical data path, so no second control can decide a submitted value or overwr
 empty one. Labels and help text stay scoped to each kind's own schema and follow the selected
 kind; the Project editor keeps the same one-control-per-path rule.
 
+On a validation error or revision conflict, the catalog detail page reopens the
+stored object's Project, Runbook or Decision editor with the error and safe
+submitted values. Shared fields such as `review_after` do not select the editor.
+Compare concurrent changes before resubmitting.
+
 The Project professional chronology reuses `object_comments` and has exactly seven stable kinds:
 `intent`, `implementation`, `result`, `decision`, `milestone`, `blocker`, and `note`. Each entry
 retains its immutable ID, author snapshot, server-derived origin, source format, source text, and
