@@ -148,6 +148,7 @@ _INPUT_PATH_KEYS = frozenset(
         "source_type",
         "applies_to",
         "if-match",
+        "if-links-match",
         "idempotency-key",
         "x-correlation-id",
         # Declared REST/MCP boundary names; pinned by contract-driven tests.
@@ -156,6 +157,7 @@ _INPUT_PATH_KEYS = frozenset(
         "preset",
         "Idempotency-Key",
         "If-Match",
+        "If-Links-Match",
         "X-CSRF-Token",
         "assignment_type",
         "blocked",
@@ -164,6 +166,7 @@ _INPUT_PATH_KEYS = frozenset(
         "grant_id",
         "idempotency_key",
         "if_match",
+        "if_links_match",
         "overdue",
         "reason_code",
         "record_id",

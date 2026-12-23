@@ -100,6 +100,7 @@ class ObjectUpdatePlan:
     expected_revision: int
     upsert: ObjectUpsertPlan
     context: WriteContext
+    repaired_link_fields: tuple[str, ...] = ()
     blind_reference_replacement: bool = False
 
     @property
@@ -198,7 +199,7 @@ def plan_object_update(
             and not current_context.policy.can(Permission.READ_REFERENCE_CONTENT, object_id)
         ),
     )
-    payload = _preserve_knowledge_links(
+    payload, repaired_link_fields = _preserve_knowledge_links(
         session, current_context, row, stored_data, payload, if_links_match,
     )
     try:
@@ -233,6 +234,7 @@ def plan_object_update(
         expected_revision=resolved_revision,
         upsert=upsert_plan,
         context=current_context,
+        repaired_link_fields=repaired_link_fields,
         blind_reference_replacement=blind_reference_replacement,
     )
 
@@ -305,6 +307,8 @@ def update_catalog_object(
     expected_revision = plan.expected_revision
     before = _object_snapshot(row)
     _project_snapshot_links(before, context)
+    for field in plan.repaired_link_fields:
+        before["data"][field] = "[invalid link text]"
     try:
         apply_object_upsert(session, plan.upsert, write_audit=False)
     except RevisionConflict as exc:
@@ -394,6 +398,11 @@ def preview_catalog_object_update(
     rendered_before = _render_preview_snapshot(before, context=plan.context)
     rendered_after = _render_preview_snapshot(after, context=plan.context)
     digest_after = _render_preview_snapshot(after)
+    # A confirmed repair may leave the visible projection identical. Mark
+    # only the repaired fields, never the number, content or position of omissions.
+    for field in plan.repaired_link_fields:
+        before["data"][field] = REDACTED_PREVIEW_VALUE
+        rendered_before["data"][field] = REDACTED_PREVIEW_VALUE
     if plan.payload.kind == CREDENTIAL_REFERENCE_KIND and not plan.context.policy.can(
         Permission.READ_REFERENCE_CONTENT, object_id,
     ):

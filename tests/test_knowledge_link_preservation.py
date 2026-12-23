@@ -582,3 +582,69 @@ def test_legacy_repair_requires_explicit_api_list(preview_client, preview_state)
     with state["session_factory"]() as session:
         saved = session.get(CatalogObject, "preview-project")
         assert json.loads(saved.data_json) == stored and saved.revision == read["revision"]
+
+
+@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("summary", ["before", "after"])
+def test_legacy_repair_evidence(preview_client, preview_state, kind, summary):  # noqa: F811
+    from sqlalchemy import select
+
+    from blockwart.models.catalog import AuditEvent
+
+    client, state = preview_client, preview_state
+    object_id = f"preview-{kind}"
+    field = "related_assets" if kind == "project" else "applies_to"
+    path = f"/api/v1/objects/{object_id}"
+    stored = {**KIND_DATA[kind], field: ["entire fleet", "service:preview-read-only"]}
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, object_id).data_json = json.dumps(stored)
+    read = client.get(path, headers=_auth(state)).json()
+    body = _object(object_id, kind=kind, data=read["data"], summary=summary).model_dump(mode="json")
+    headers = {**_auth(state), "If-Match": read["etag"]}
+    response = client.post(path + "/update-preview", headers=headers, json=body)
+    assert response.status_code == 412
+    headers["If-Links-Match"] = read["links_tag"]
+    preview = client.post(path + "/update-preview", headers=headers, json=body)
+    assert preview.status_code == 200 and "entire fleet" not in preview.text
+    diff = {item["path"]: item for item in preview.json()["diff"]}
+    assert diff[f"/data/{field}"]["before"]["state"] == "redacted"
+    assert ("/summary" in diff) == (summary != "before")
+    assert "invalid text" in response.text and "entire fleet" not in response.text
+    assert client.put(path, headers=headers, json=body).status_code == 200
+    with state["session_factory"]() as session:
+        event = session.scalar(select(AuditEvent).where(
+            AuditEvent.object_id == object_id, AuditEvent.action == "update"
+        ).order_by(AuditEvent.id.desc()))
+        assert "entire fleet" not in event.details_json
+        changes = {item["field"]: item for item in json.loads(event.details_json)["changes"]}
+        assert changes[field]["before"] == "[invalid link text]"
+
+
+@pytest.mark.parametrize("kind", ["decision", "runbook"])
+def test_explicit_legacy_successor_repair(preview_client, preview_state, kind):  # noqa: F811
+    from blockwart.domain.auth import GrantScope, Role
+    from blockwart.services.access import create_object_grant
+
+    client, state = preview_client, preview_state
+    object_id = f"preview-{kind}"
+    path = f"/api/v1/objects/{object_id}"
+    stored = {**KIND_DATA[kind], "superseded_by": "legacy text"}
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, object_id).data_json = json.dumps(stored)
+        upsert_object(session, _object("successor", kind=kind))
+        create_object_grant(
+            session, principal_id=state["principal_id"], object_id="successor",
+            role=Role.VIEWER, scope=GrantScope.SELF,
+        )
+    read = client.get(path, headers=_auth(state)).json()
+    assert "superseded_by" not in read["data"]
+    body = _object(object_id, kind=kind, data=read["data"]).model_dump(mode="json")
+    headers = {**_auth(state), "If-Match": read["etag"]}
+    confirmed = {**headers, "If-Links-Match": read["links_tag"]}
+    assert client.put(path, headers=confirmed, json=body).status_code == 404
+    body["data"]["superseded_by"] = f"{kind}:successor"
+    assert client.put(path, headers=headers, json=body).status_code == 412
+    preview = client.post(path + "/update-preview", headers=confirmed, json=body)
+    assert preview.status_code == 200 and "legacy text" not in preview.text
+    assert client.put(path, headers=confirmed, json=body).status_code == 200
+    assert client.get(path, headers=_auth(state)).json()["data"] == body["data"]

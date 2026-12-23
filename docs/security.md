@@ -168,3 +168,7 @@ canonical list explicitly in the API or MCP replacement, even if it matches
 the visible list (including `[]`). Sending both current conditions with this
 list confirms removal of invalid text. A concealed typed target prevents
 this repair. Structured forms cannot confirm removal of undisplayed text.
+For invalid legacy text in a singular successor field, supply a valid
+replacement link with both conditions. Omission does not authorize removal.
+Preview marks the old field as redacted and the audit records an invalid-text
+marker, even when the visible list is unchanged. Neither includes the old text.

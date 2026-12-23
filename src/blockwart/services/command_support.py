@@ -785,10 +785,11 @@ def _preserve_knowledge_links(
     stored: object,
     payload: CatalogObjectIn,
     if_links_match: str | None,
-) -> CatalogObjectIn:
+) -> tuple[CatalogObjectIn, tuple[str, ...]]:
     """Restore only server-owned omissions after authorizing the submitted document."""
+    repairs: list[str] = []
     if row.kind not in _KNOWLEDGE_LINKS:
-        return payload
+        return payload, tuple(repairs)
     message = f"{row.kind} reference target not found"
     if not isinstance(stored, dict):
         raise CommandNotFound(message)
@@ -820,17 +821,18 @@ def _preserve_knowledge_links(
         if payload.kind != row.kind:
             raise CommandNotFound(message)
         # Reads omit invalid legacy strings as well as concealed links. A
-        # confirmed API list may repair just that text, even when the submitted
+        # confirmed API replacement may repair just that text, even when the submitted
         # list matches the projection. UI confirmations are automatic and do
         # not express an intent to drop data the form could not display.
-        if is_list and not any(
+        if not any(
             not context.policy.can(Permission.DISCOVER, ref.object_id)
             for ref in knowledge_references(raw)
         ):
             if key not in payload.data or context.channel == "ui":
                 raise CommandNotFound(message)
-            if if_links_match is None:
-                raise CommandPreconditionFailed("reload the object and confirm visible links")
+            if not is_list and not isinstance(submitted, str):
+                raise CommandNotFound(message)
+            repairs.append(key)
             continue
         if submitted != visible.get(key):
             raise CommandNotFound(message)
@@ -847,6 +849,10 @@ def _preserve_knowledge_links(
     # Revision alone does not capture changes to target discoverability.
     # Older clients may still add links or round-trip all visible ones.
     current = visible_links_tag(row.kind, visible)
+    if repairs and if_links_match != current:
+        raise CommandPreconditionFailed(
+            "reload the object and confirm visible links and removal of invalid text"
+        )
     if if_links_match != current and (
         if_links_match is not None
         or Counter(_knowledge_links(row.kind, visible))
@@ -854,7 +860,7 @@ def _preserve_knowledge_links(
     ):
         raise CommandPreconditionFailed("reload the object and confirm visible links")
     if not restore:
-        return payload
+        return payload, tuple(repairs)
     try:
         restored = CatalogObjectIn.model_validate({
             **payload.model_dump(), "data": {**payload.data, **restore},
@@ -863,7 +869,7 @@ def _preserve_knowledge_links(
         raise CommandNotFound(message) from None
     if any(restored.data.get(key) != value for key, value in restore.items()):
         raise CommandNotFound(message)
-    return restored
+    return restored, tuple(repairs)
 
 
 def _require_knowledge_reference_access(
