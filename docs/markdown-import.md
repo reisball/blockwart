@@ -35,6 +35,12 @@ source_coverage_snapshot digest=<sha256> entries=39 mappings=0 states={...}
 markdown_import_dry_run apply=false
 ~~~
 
+Use outer pipes on table rows and write `\|` for a literal pipe in a cell.
+Empty edge cells count as columns. A column count mismatch or a missing
+outer pipe on a data row stops the import with
+`markdown_import_error=malformed_table_row` and a one-based line number,
+without echoing the row or replacing the last recorded snapshot.
+
 The dry run classifies each `System`/`Name` row without reading linked reference
 prose. An omitted classification is `operational`; an explicit
 `Classification` or `Source Classification` cell may be `operational`,

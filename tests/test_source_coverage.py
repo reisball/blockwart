@@ -578,3 +578,74 @@ def test_rest_projects_recorded_snapshot_without_workspace_io(
     assert payload["summary"]["total"] == payload["total"] == 1
     assert payload["items"][0]["state"] == "mapped_current"
     assert payload["items"][0]["mappings"][0]["target_kind"] == "service"
+
+
+def test_markdown_preserves_escaped_pipes_and_empty_edge_cells(tmp_path: Path) -> None:
+    tools = tmp_path / "TOOLS.md"
+    tools.write_text(
+        "|Status|System|Type|Usage|Ref|\n"
+        "|---|---|---|---|---|\n"
+        "|active|Demo|Service|read \\| write|ref|\n"
+        "||Second|Service|other||\n",
+        encoding="utf-8",
+    )
+    plan = build_tools_import_plan(tools, observed_at=NOW)
+    assert plan.source_rows == 2
+    assert plan.payload["objects"][0]["summary"] == "read | write"
+    repeated = build_tools_import_plan(
+        tools, observed_at=LATER, previous_snapshot=plan.coverage_snapshot
+    )
+    assert repeated.coverage_snapshot.digest == plan.coverage_snapshot.digest
+    assert [entry.entry_id for entry in repeated.coverage_snapshot.entries] == ["demo", "second"]
+
+
+@pytest.mark.parametrize(
+    ("bad_row", "detail"),
+    [
+        ("|Demo|Service|", "expected=3 actual=2"),
+        ("|Demo|Service|unexpected|extra|", "expected=3 actual=4"),
+        ("|Demo|Service|tail", "missing_outer_pipe"),
+        ("Demo|Service|tail|", "missing_outer_pipe"),
+    ],
+)
+def test_malformed_markdown_cannot_record_a_disappearance(
+    tmp_path: Path, alembic_database, capsys: pytest.CaptureFixture[str], bad_row: str, detail: str
+) -> None:
+    tools = tmp_path / "TOOLS.md"
+    header = "# Inventory\n\n|System|Type|Usage|\n|---|---|---|\n|Other|Service|ok|\n"
+    tools.write_text(header + "|Demo|Service|working|\n", encoding="utf-8")
+    args = [
+        "--database-url",
+        alembic_database.database_url,
+        "--tools",
+        str(tools),
+        "--record-coverage",
+    ]
+    assert import_markdown_cli.main(args) == 0
+    capsys.readouterr()
+    with alembic_database.sessions() as session:
+        original = load_current_snapshot(session)
+        assert original is not None
+        assert {entry.entry_id for entry in original.entries} == {"demo", "other"}
+
+    tools.write_text(header + bad_row + "\n", encoding="utf-8")
+    assert import_markdown_cli.main(args) == 1
+    output = capsys.readouterr()
+    assert output.err == f"markdown_import_error=malformed_table_row line=6 {detail}\n"
+    assert not output.out
+    with alembic_database.sessions() as session:
+        assert load_current_snapshot(session) == original
+        assert session.scalar(select(func.count()).select_from(SourceSnapshotRow)) == 1
+
+
+def test_markdown_rejects_mismatched_separator_before_apply(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tools = tmp_path / "TOOLS.md"
+    tools.write_text("|System|Type|\n|---|\n|Demo|Service|\n", encoding="utf-8")
+    assert import_markdown_cli.main(
+        ["--tools", str(tools), "--apply", "--database-url", "sqlite://"]
+    ) == 1
+    assert capsys.readouterr().err == (
+        "markdown_import_error=malformed_table_row line=2 expected=2 actual=1\n"
+    )

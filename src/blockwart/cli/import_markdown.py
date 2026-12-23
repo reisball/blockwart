@@ -15,6 +15,7 @@ from blockwart.domain.source_coverage import resolve_coverage, summarize_coverag
 from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
 from blockwart.services.markdown_import import (
     MarkdownImportNetworkError,
+    MarkdownTableError,
     build_tools_import_plan,
     import_tools_markdown,
     workspace_import_object_ids,
@@ -104,6 +105,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _payload_error(exc: ValueError) -> int:
+    if isinstance(exc, MarkdownTableError):
+        print(f"markdown_import_error=malformed_table_row {exc}", file=sys.stderr)
+    else:
+        print("markdown_import_error=invalid_payload", file=sys.stderr)
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -143,9 +152,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except NetworkClassificationError:
         print("markdown_import_error=invalid_network_mapping", file=sys.stderr)
         return 1
-    except ValueError:
-        print("markdown_import_error=invalid_payload", file=sys.stderr)
-        return 1
+    except ValueError as exc:
+        return _payload_error(exc)
     if args.create_schema and (args.apply or args.record_coverage):
         try:
             upgrade_database(args.database_url)
@@ -179,9 +187,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         except DatabaseTransactionError:
             print("markdown_import_error=database_transaction_failed", file=sys.stderr)
             return 1
-        except ValueError:
-            print("markdown_import_error=invalid_payload", file=sys.stderr)
-            return 1
+        except ValueError as exc:
+            return _payload_error(exc)
         finally:
             engine.dispose()
 
@@ -252,9 +259,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except DatabaseTransactionError:
         print("markdown_import_error=database_transaction_failed", file=sys.stderr)
         return 1
-    except ValueError:
-        print("markdown_import_error=invalid_payload", file=sys.stderr)
-        return 1
+    except ValueError as exc:
+        return _payload_error(exc)
 
     print(
         "markdown_import_applied "

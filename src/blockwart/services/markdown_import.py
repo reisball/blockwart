@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from markdown_it.rules_block.table import escapedSplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -93,6 +94,10 @@ class MarkdownImportPlan:
     object_count: int
     credential_reference_count: int
     coverage_snapshot: SourceSnapshot
+
+
+class MarkdownTableError(ValueError):
+    """A malformed table row; diagnostics must never include cell contents."""
 
 
 class MarkdownImportNetworkError(ValueError):
@@ -744,35 +749,36 @@ def _parse_markdown_tables(markdown: str) -> list[dict[str, str]]:
     header: list[str] | None = None
     awaiting_separator = False
 
-    for raw_line in markdown.splitlines():
+    for line_number, raw_line in enumerate(markdown.splitlines(), start=1):
         line = raw_line.strip()
-        if not line.startswith("|") or not line.endswith("|"):
+        if not line.startswith("|") or not line.endswith("|") or line.endswith(r"\|"):
+            if header is not None and not awaiting_separator and (
+                line.startswith("|") or line.endswith("|")
+            ):
+                raise MarkdownTableError(f"line={line_number} missing_outer_pipe")
             header = None
             awaiting_separator = False
             continue
 
-        cells = _split_markdown_row(line)
-        if not cells:
-            continue
-        if _is_separator_row(cells):
-            awaiting_separator = False
-            continue
-        if header is None:
+        # Remove exactly one pair of outer pipes, preserving empty edge cells.
+        cells = [cell.strip() for cell in escapedSplit(line[1:-1])]
+        separator = _is_separator_row(cells)
+        if not separator and (header is None or awaiting_separator):
             header = cells
             awaiting_separator = True
             continue
-        if awaiting_separator:
-            header = cells
+        if header is None:
             continue
         if len(cells) != len(header):
+            raise MarkdownTableError(
+                f"line={line_number} expected={len(header)} actual={len(cells)}"
+            )
+        if separator:
+            awaiting_separator = False
             continue
         rows.append(dict(zip(header, cells, strict=True)))
 
     return rows
-
-
-def _split_markdown_row(line: str) -> list[str]:
-    return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
 
 def _is_separator_row(cells: list[str]) -> bool:
