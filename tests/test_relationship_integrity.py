@@ -59,6 +59,8 @@ def test_relationship_registry_is_explicit_and_stable() -> None:
         "uses",
         "related_to",
         "attached_to",
+        "member_of",
+        "routes_via",
         "uplinks_to",
     )
 

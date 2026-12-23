@@ -16,6 +16,8 @@ Blockwart stores every cross-object graph edge as one directed relationship. The
 | `related_to` | any catalog kind → any catalog kind |
 | `attached_to` | `host|system → network-device`; `device → host|system|network-device|device` |
 | `uplinks_to` | network-device → network-device |
+| `member_of` | host, system, device or service → network segment |
+| `routes_via` | host, system, device or service → network gateway, router or service |
 
 `provides` is obsolete placement storage and is not an allowed type.
 
@@ -65,7 +67,12 @@ validated object data, so category-sensitive rules reject services, Network segm
 without a device category fail-closed.
 
 Each relationship stores canonical JSON metadata in `metadata_json`; the database default is `{}`.
-Every other relationship type accepts only `{}`. `attached_to` and `uplinks_to` accept optional,
+Types without metadata fields accept only `{}`. For [documented network paths](network-paths.md),
+`member_of` requires `memberships` and `routes_via` requires `routes`: each is a complete list
+of 1–128 distinct entries. Create, replace and delete require write on the source
+and read on the target. Deletion identifies the triplet without requiring its list.
+
+`attached_to` and `uplinks_to` accept optional,
 trimmed `source_interface` and `target_interface_or_port` values (maximum 128 characters),
 `link_kind`, boolean `primary`, and a maximum-512-character `note`. `uplinks_to` alone also accepts
 `mode`. Unknown fields, empty or excessive strings, invalid enum values, non-boolean primary values,
@@ -78,7 +85,7 @@ The device-to-device `attached_to` graph and network-device `uplinks_to` graph a
 parents or uplinks are valid, but only one edge per source and relationship type may carry
 `primary=true`. Missing `primary` is false and stays absent from canonical JSON.
 
-The Network read resolver consumes only the policy-projected `hosts`,
+The physical topology resolver consumes only the policy-projected `hosts`,
 `attached_to`, and `uplinks_to` snapshot. Placement edges may expose their
 existing discover-safe stubs, while every Network edge requires `read` on both
 endpoints. Alternative uplinks remain visible; `primary` changes deterministic

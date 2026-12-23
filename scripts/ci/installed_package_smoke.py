@@ -287,6 +287,7 @@ async def check_mcp(
                 "blockwart.create_service_credential_reference",
                 "blockwart.get_device_graph",
                 "blockwart.get_network_topology",
+                "blockwart.get_network_path",
                 "blockwart.get_object_access",
                 "blockwart.search_principals",
                 "blockwart.list_admin_principals",
@@ -343,6 +344,7 @@ async def check_mcp(
                         "blockwart.preview_grant_scope",
                         "blockwart.get_device_graph",
                         "blockwart.get_network_topology",
+                        "blockwart.get_network_path",
                         "blockwart.preview_object_update",
                         "blockwart.preview_object_rename",
                     }
@@ -444,6 +446,8 @@ async def check_mcp(
                 "uses",
                 "related_to",
                 "attached_to",
+                "member_of",
+                "routes_via",
                 "uplinks_to",
             ]
             assert set(relationship_types) == set(relationships["relation_types"])
@@ -989,6 +993,17 @@ async def check_mcp(
             assert network_topology_payload["object_ref"] == ("device:package-smoke-device")
             assert network_topology_payload["status"] == "unconnected"
             assert network_topology_payload["paths"] == []
+            path = await session.call_tool(
+                "blockwart.get_network_path",
+                {"object_id": "package-smoke-device", "destination": "192.0.2.42"},
+            )
+            assert _tool_payload(path) == {
+                "object_ref": "device:package-smoke-device",
+                "destination": "192.0.2.42",
+                "status": "no_match",
+                "memberships": [],
+                "routes": [],
+            }
             device_detached = await session.call_tool(
                 "blockwart.delete_relationship",
                 {
@@ -1091,7 +1106,7 @@ def main() -> None:
         token=api_token,
     )["objects"][0]
 
-    assert readiness["revision"] == "20261111_0033"
+    assert readiness["revision"] == "20261223_0034"
     assert "Blockwart" in index
     assert static_content_type == "text/css"
     assert not any(
@@ -1119,7 +1134,7 @@ def main() -> None:
     print(
         "installed_package=ok "
         f"cwd={Path.cwd()} revision={readiness['revision']} "
-        f"openapi_paths={len(openapi['paths'])} mcp_protocol={protocol} mcp_calls=48 "
+        f"openapi_paths={len(openapi['paths'])} mcp_protocol={protocol} mcp_calls=49 "
         "mcp_contract=compatible mcp_contract_drift=fail_fast"
     )
 

@@ -341,6 +341,10 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
                             "blockwart.get_device_graph",
                             {"object_id": "host/fabrik"},
                         ),
+                        "blockwart.get_network_path": await session.call_tool(
+                            "blockwart.get_network_path",
+                            {"object_id": "host/fabrik", "destination": "192.0.2.42"},
+                        ),
                         "blockwart.get_network_topology": await session.call_tool(
                             "blockwart.get_network_topology",
                             {"object_id": "host/fabrik"},
@@ -430,6 +434,7 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
         "blockwart.create_service_credential_reference",
         "blockwart.get_device_graph",
         "blockwart.get_network_topology",
+        "blockwart.get_network_path",
         "blockwart.get_object_access",
         "blockwart.search_principals",
         "blockwart.list_admin_principals",
@@ -476,6 +481,7 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
             "blockwart.preview_grant_scope",
             "blockwart.get_device_graph",
             "blockwart.get_network_topology",
+            "blockwart.get_network_path",
             "blockwart.get_project_record",
             "blockwart.get_project_overview",
             "blockwart.list_project_record_events",
@@ -640,7 +646,7 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
         "GET",
         "GET",
         "POST",
-        *["GET"] * 18,
+        *["GET"] * 19,
     ]
     assert [request["path"] for request in requests] == [
         "/api/v1/objects",
@@ -662,6 +668,7 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
         "/api/v1/admin/principals/principal%2Fadmin/assignments",
         "/api/v1/objects/host%2Ffabrik/access/preview",
         "/api/v1/objects/host%2Ffabrik/device-graph",
+        "/api/v1/objects/host%2Ffabrik/network-path",
         "/api/v1/objects/host%2Ffabrik/network-topology",
         "/api/v1/objects",
     ]
@@ -1347,6 +1354,7 @@ def test_mcp_tools_publish_explicit_read_write_and_delete_hints() -> None:
         "blockwart.create_service_credential_reference",
         "blockwart.get_device_graph",
         "blockwart.get_network_topology",
+        "blockwart.get_network_path",
         "blockwart.get_object_access",
         "blockwart.search_principals",
         "blockwart.list_admin_principals",
@@ -1384,6 +1392,7 @@ def test_mcp_tools_publish_explicit_read_write_and_delete_hints() -> None:
             "blockwart.preview_grant_scope",
             "blockwart.get_device_graph",
             "blockwart.get_network_topology",
+            "blockwart.get_network_path",
             "blockwart.preview_object_update",
             "blockwart.preview_object_rename",
         }

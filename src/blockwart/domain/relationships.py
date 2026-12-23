@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal
 
+from pydantic import ValidationError
+
+from blockwart.domain.network_routes import MAX_LINK_ENTRIES, Membership, Route
 from blockwart.domain.object_schema import (
     DEVICE_CATEGORIES,
     NETWORK_CATEGORIES,
@@ -51,7 +54,7 @@ LINK_KINDS = frozenset(
     }
 )
 UPLINK_MODES = frozenset({"access", "trunk", "routed", "bridged", "mesh", "other"})
-RelationshipMetadataJsonType = Literal["string", "boolean"]
+RelationshipMetadataJsonType = Literal["string", "boolean", "array"]
 
 # Request paths a rejected relationship command can name. They are the closed
 # set of canonical relationship locations a boundary may publish; anything else
@@ -75,6 +78,8 @@ ENDPOINT_PREDICATE_CONTRACTS: Mapping[str, str] = MappingProxyType(
             "device. A network endpoint qualifies as a network device only "
             "through its published network device categories."
         ),
+        "logical_segment": "Target must be a network of category segment.",
+        "routing_gateway": "Target must be a service or a router or gateway network.",
         "network_devices_only": (
             "Both endpoints must be network objects whose category is one of "
             "the published network device categories."
@@ -83,7 +88,9 @@ ENDPOINT_PREDICATE_CONTRACTS: Mapping[str, str] = MappingProxyType(
 )
 # Predicates that additionally depend on the stored endpoint category, so a
 # client cannot decide them from the typed references alone.
-CATEGORY_SENSITIVE_PREDICATES = frozenset({"attached_endpoint_allowed", "network_devices_only"})
+CATEGORY_SENSITIVE_PREDICATES = frozenset({
+    "attached_endpoint_allowed", "network_devices_only", "logical_segment", "routing_gateway",
+})
 
 # Graph rules hold across a set of edges instead of one command payload. They
 # are declared per relationship type and enforced by the central collection
@@ -128,6 +135,7 @@ class RelationshipMetadataFieldSpec:
     max_length: int | None = None
     enum_values: frozenset[str] = frozenset()
     reject_secrets: bool = True
+    item_model: type[Membership] | type[Route] | None = None
 
 
 _COMMON_LINK_METADATA_FIELDS = (
@@ -252,6 +260,31 @@ RELATIONSHIP_RULES: dict[str, RelationshipRule] = {
         endpoint_predicate=_attached_endpoint_allowed,
         metadata_fields=_COMMON_LINK_METADATA_FIELDS,
         graph_rules=frozenset({"single_primary_per_source", "acyclic_edges"}),
+    ),
+    "member_of": RelationshipRule(
+        relation_type="member_of",
+        from_kinds=frozenset({"host", "system", "device", "service"}),
+        to_kinds=frozenset({"network"}),
+        description="Logical interface memberships, not placement or connectivity grants.",
+        endpoint_predicate_name="logical_segment",
+        endpoint_predicate=lambda source, target: _network_category(target) == "segment",
+        metadata_fields=(
+            RelationshipMetadataFieldSpec(
+                "memberships", "array", required=True, item_model=Membership
+            ),
+        ),
+    ),
+    "routes_via": RelationshipRule(
+        relation_type="routes_via",
+        from_kinds=frozenset({"host", "system", "device", "service"}),
+        to_kinds=frozenset({"network", "service"}),
+        description="Destination prefixes documented only for this exact source via this target.",
+        endpoint_predicate_name="routing_gateway",
+        endpoint_predicate=lambda source, target: target.kind == "service"
+        or _network_category(target) in {"gateway", "router"},
+        metadata_fields=(
+            RelationshipMetadataFieldSpec("routes", "array", required=True, item_model=Route),
+        ),
     ),
     "uplinks_to": RelationshipRule(
         relation_type="uplinks_to",
@@ -560,6 +593,7 @@ def validate_relationship_request(
     relation_type: str,
     to_ref: str,
     metadata: Mapping[str, Any] | None = None,
+    deleting: bool = False,
 ) -> dict[str, Any]:
     """Validate one relationship command payload against the canonical registry.
 
@@ -582,6 +616,8 @@ def validate_relationship_request(
         to_ref=to_ref,
         target=target,
     )
+    if deleting and not metadata:
+        return {}
     return validate_relationship_metadata(relation_type, metadata)
 
 
@@ -723,6 +759,33 @@ def validate_relationship_metadata(
                 )
             continue
         value = raw_metadata[spec.name]
+        if spec.item_model is not None:
+            if not isinstance(value, list) or not 1 <= len(value) <= MAX_LINK_ENTRIES:
+                raise RelationshipIntegrityError(
+                    "invalid_relationship_metadata",
+                    f"{path} requires 1 to {MAX_LINK_ENTRIES} entries",
+                    path=path,
+                    violation=VIOLATION_VALUE_NOT_ALLOWED if isinstance(value, list)
+                    else VIOLATION_TYPE_MISMATCH,
+                )
+            try:
+                items = [spec.item_model.model_validate(item) for item in value]
+            except ValidationError:
+                raise RelationshipIntegrityError(
+                    "invalid_relationship_metadata",
+                    f"Invalid entry in {path}",
+                    path=path,
+                    violation=VIOLATION_INVALID_FORMAT,
+                ) from None
+            if len(set(items)) != len(items):
+                raise RelationshipIntegrityError(
+                    "invalid_relationship_metadata",
+                    f"Duplicate entry in {path}",
+                    path=path,
+                    violation=VIOLATION_VALUE_NOT_ALLOWED,
+                )
+            canonical[spec.name] = [item.model_dump(exclude_none=True) for item in items]
+            continue
         if spec.json_type == "boolean":
             if not isinstance(value, bool):
                 raise RelationshipIntegrityError(

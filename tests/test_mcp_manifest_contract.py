@@ -21,14 +21,40 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
     assert metadata == {
         "build_revision": "issue-188-236-245-248-249-250-251",
         "contract_version": "1",
-        "manifest_digest": "7f5c618f29a5b61f3d57e6f487ec279e25df01a0f3789a5d0dc77ce42d73f94b",
-        "tool_count": 49,
+        "manifest_digest": "1943b52e08b53bb65d6386aa6044912bea264d1ccd48309d6ab2704419b6fb2f",
+        "tool_count": 50,
     }
+
+
+def _before_documented_paths() -> list[JSON]:
+    previous = [
+        copy.deepcopy(tool) for tool in TOOLS if tool["name"] != "blockwart.get_network_path"
+    ]
+    for tool in previous:
+        props = tool["inputSchema"]["properties"]
+        if tool["name"] in {
+            "blockwart.describe_schema",
+            "blockwart.create_relationship",
+            "blockwart.delete_relationship",
+        }:
+            for name in ("member_of", "routes_via"):
+                props["relation_type"]["enum"].remove(name)
+        if tool["name"] in {"blockwart.create_relationship", "blockwart.delete_relationship"}:
+            fields = props["metadata"]["properties"]
+            assert fields.pop("memberships")["items"]["required"] == ["interface", "kind"]
+            assert fields.pop("routes")["items"]["required"] == ["destination"]
+    return previous
+
+
+def test_only_documented_paths_extend_the_reviewed_manifest() -> None:
+    assert contract_metadata(_before_documented_paths(), build_revision="base")[
+        "manifest_digest"
+    ] == ("7f5c618f29a5b61f3d57e6f487ec279e25df01a0f3789a5d0dc77ce42d73f94b")
 
 
 def _reviewed_tools(*, undo_links: bool = False, undo_annotation: bool = False) -> list[JSON]:
     # Copy each tool separately because registration reuses scope and projection schemas.
-    previous = [copy.deepcopy(tool) for tool in TOOLS]
+    previous = _before_documented_paths()
     for tool in previous:
         if tool["name"] in {
             "blockwart.save_project_record",
@@ -111,9 +137,10 @@ def _restore_agent_guidance(previous: list[JSON]) -> list[JSON]:
 
 
 def test_agent_guidance_only_changes_reviewed_descriptions() -> None:
-    assert contract_metadata(_tools_before_agent_guidance(), build_revision="base")[
-        "manifest_digest"
-    ] == "45edd4d24d681faf6dba79bc278c712cf7312825190a4c29230611b8becd2820"
+    assert (
+        contract_metadata(_tools_before_agent_guidance(), build_revision="base")["manifest_digest"]
+        == "45edd4d24d681faf6dba79bc278c712cf7312825190a4c29230611b8becd2820"
+    )
 
 
 def _tools_before_grant_scope_guidance() -> list[JSON]:
@@ -160,7 +187,8 @@ def test_grant_scope_manifest_delta_is_only_four_descriptions() -> None:
 
 def test_safe_manifest_delta_is_one_new_tool():
     previous = [
-        tool for tool in _tools_before_grant_scope_guidance()
+        tool
+        for tool in _tools_before_grant_scope_guidance()
         if tool["name"] != "blockwart.credential_safe"
     ]
     assert len(previous) == 48
@@ -172,7 +200,8 @@ def test_safe_manifest_delta_is_one_new_tool():
 def test_project_instruction_manifest_delta_is_only_three_projection_descriptions() -> None:
     """Reversing the reviewed description change restores the pre-#333 digest."""
     previous = [
-        tool for tool in _tools_before_grant_scope_guidance()
+        tool
+        for tool in _tools_before_grant_scope_guidance()
         if tool["name"] != "blockwart.credential_safe"
     ]
     changed = set()
@@ -205,9 +234,7 @@ def test_project_instruction_manifest_delta_is_only_three_projection_description
 
 def test_manifest_bytes_and_digest_ignore_registered_tool_order() -> None:
     original = copy.deepcopy(TOOLS)
-    reordered = [
-        _reverse_mapping_order(tool) for tool in reversed(copy.deepcopy(TOOLS))
-    ]
+    reordered = [_reverse_mapping_order(tool) for tool in reversed(copy.deepcopy(TOOLS))]
 
     assert canonical_manifest_bytes(original) == canonical_manifest_bytes(reordered)
     assert contract_metadata(original, build_revision="same-build") == contract_metadata(
@@ -230,7 +257,7 @@ def test_reduced_catalog_is_incompatible_before_normal_tool_use() -> None:
 
     diagnosis = diagnose_contract(local, api=reduced)
 
-    assert local["tool_count"] == 49
+    assert local["tool_count"] == 50
     assert reduced["tool_count"] == 22
     assert diagnosis["status"] == "incompatible"
     assert diagnosis["classification"] == "wrapper_drift"
@@ -342,7 +369,8 @@ def test_safe_reconciliation_manifest_delta_is_explicit():
     assert properties.pop("operation_id") == {"type": "string", "pattern": "^[a-f0-9]{64}$"}
     properties["action"]["enum"].remove("reconcile")
     safe_tool["description"] = safe_tool["description"].replace(
-        "Dispatched operations only reconcile; reconcile accepts its operation_id. ", "")
+        "Dispatched operations only reconcile; reconcile accepts its operation_id. ", ""
+    )
     assert contract_metadata(previous, build_revision="base")["manifest_digest"] == (
         "4adaea66354cf559dd1ad6cc4465acb23bcf6e700a9d07291de53d1024f35cf8"
     )

@@ -796,12 +796,18 @@ Requires `write` on the path object, discoverability of the peer, and current
 optional `metadata`. Shared relationship, canonical-placement, last-owner, and
 rollback checks apply.
 
+For `member_of` and `routes_via`, the path object must be the source.
+These commands require source write and target read access, including for
+deletion. POST supplies the complete `metadata.memberships` or
+`metadata.routes` list (1–128 distinct entries). DELETE needs only the
+directed triplet. See [Documented network paths](network-paths.md).
+
 `relation_type` is the closed registered vocabulary, and the accepted endpoint
 kinds and metadata fields depend on that exact value. The request schema is
 generated from the domain relationship registry: it publishes the closed
 `relation_type` enum, the union of every metadata field, and one `allOf`
 condition per relationship type that binds the accepted metadata document to
-its type. `depends_on` and the other non-link types accept an empty metadata
+its type. `depends_on` and other types without metadata fields accept an empty metadata
 document only; `attached_to` publishes exactly its five link fields and
 `uplinks_to` those plus `mode`. `POST /attached-devices` publishes exactly the
 `attached_to` metadata contract.

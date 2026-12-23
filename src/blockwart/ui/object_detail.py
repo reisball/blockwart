@@ -28,6 +28,8 @@ from blockwart.domain.object_schema import (
 from blockwart.domain.projects import project_category_fields
 from blockwart.domain.relationships import (
     NETWORK_DEVICE_CATEGORIES,
+    RELATIONSHIP_RULES,
+    EndpointDescriptor,
 )
 from blockwart.domain.release_monitoring import (
     RELEASE_PROVIDER_VALUES,
@@ -66,6 +68,7 @@ from blockwart.ui.object_fields import (
     NETWORK_PORT_EDIT_KINDS,
     OBJECT_KINDS,
     OBJECT_STATUSES_UI,
+    PATH_RELATIONS,
     PLATFORM_TYPES,
     PROJECT_KIND,
     REFERENCE_UI_SCHEMA,
@@ -646,6 +649,10 @@ def _detail_template_context(
         ],
         "can_edit_network_links": _is_network_device(catalog_object),
         "relationship_form": dict(relationship_form or {}),
+        "path_editors": (
+            _path_editors(read_model) if can_write_enabled and edit_section == "relationship-add"
+            else []
+        ),
         "network_address_rows": network_address_rows,
         "port_rows": port_rows,
         "endpoint_rows": endpoint_rows,
@@ -815,6 +822,7 @@ def _detail_navigation_context(
         "include_inherited_services": include_inherited_services,
         "return_state": return_state,
         "detail_query_string": detail_query_string,
+        "detail_params": detail_params,
         "detail_href": detail_href,
         "detail_edit_hrefs": {
             section: f"{detail_href}&edit={section}" for section in edit_sections
@@ -1162,6 +1170,31 @@ def _supports_device_attachment_parent(catalog_object: Any) -> bool:
     if catalog_object.kind in {"host", "system", DEVICE_OBJECT_KIND}:
         return True
     return _is_network_device(catalog_object)
+
+
+def _path_editors(read_model: Any) -> list[dict[str, Any]]:
+    """New links offer only unused targets; replacements edit one fixed, complete list."""
+    obj = read_model.catalog_object
+    source = EndpointDescriptor(obj.kind, obj.data)
+    editors = []
+    for relation, field in PATH_RELATIONS.items():
+        rule = RELATIONSHIP_RULES[relation]
+        if obj.kind not in rule.from_kinds:
+            continue
+        existing = {
+            edge["to_ref"]: edge["metadata"][field]
+            for edge in read_model.relationship_groups.get("outbound", [])
+            if edge["relation_type"] == relation
+        }
+        targets = {
+            f"{peer.kind}:{peer.id}": peer.label
+            for peer in read_model.relationship_targets
+            if peer.visibility == "detail" and peer.kind in rule.to_kinds
+            and rule.endpoint_predicate(source, EndpointDescriptor(peer.kind, peer.data))
+            and f"{peer.kind}:{peer.id}" not in existing
+        }
+        editors.append({"relation": relation, "targets": targets, "existing": existing})
+    return editors
 
 
 def _is_network_device(catalog_object: Any) -> bool:

@@ -379,6 +379,10 @@ RELATIONSHIP_VALIDATION_SCHEMA: JSON = {
     **RELATIONSHIP_AGENT_INPUT_SCHEMA,
     "allOf": RELATIONSHIP_METADATA_CONDITIONS,
 }
+RELATIONSHIP_DELETE_VALIDATION_SCHEMA: JSON = {
+    **RELATIONSHIP_AGENT_INPUT_SCHEMA,
+    "allOf": relationship_metadata_conditions(deleting=True),
+}
 ATTACHED_DEVICE_METADATA_SCHEMA: JSON = {
     **metadata_json_schema("attached_to"),
     "default": {},
@@ -1290,6 +1294,30 @@ TOOLS: list[JSON] = [
         "inputSchema": {
             "type": "object",
             "properties": NETWORK_TOPOLOGY_PROPERTIES,
+            "required": ["object_id"],
+            "additionalProperties": False,
+        },
+        "annotations": READ_ONLY_ANNOTATIONS,
+    },
+    {
+        "name": "blockwart.get_network_path",
+        "description": (
+            "Read visible direct or inherited interface memberships and documented routes "
+            "for this exact source. Omit destination for inventory, or supply an IP address "
+            "to return the longest matching prefix and any equally specific alternatives. "
+            "Routes are not inherited. No live reachability check."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **NETWORK_TOPOLOGY_PROPERTIES,
+                "destination": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 45,
+                    "description": "Unscoped IPv4 or IPv6 address, not a CIDR or hostname.",
+                },
+            },
             "required": ["object_id"],
             "additionalProperties": False,
         },
@@ -2346,7 +2374,9 @@ def _compile_input_validator(schema: JSON) -> Validator:
 
 TOOL_INPUT_VALIDATORS: dict[str, Validator] = {
     name: _compile_input_validator(
-        RELATIONSHIP_VALIDATION_SCHEMA if name in RELATIONSHIP_TOOLS else tool["inputSchema"]
+        RELATIONSHIP_DELETE_VALIDATION_SCHEMA if name == "blockwart.delete_relationship"
+        else RELATIONSHIP_VALIDATION_SCHEMA if name == "blockwart.create_relationship"
+        else tool["inputSchema"]
     )
     for name, tool in TOOL_DEFINITIONS.items()
 }

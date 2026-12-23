@@ -4,11 +4,25 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from blockwart.models import AuditEvent
+from blockwart.domain.network_routes import PATH_RELATION_TYPES
+from blockwart.models import AuditEvent, CatalogObject
 
 AUDIT_DETAILS_VERSION = 1
+
+
+def path_endpoint_instances(session: Session, refs: set[str]) -> dict[str, str]:
+    """Resolve typed references in one query; IDs can outlive their objects."""
+    if not refs:
+        return {}
+    rows = session.execute(
+        select(CatalogObject.kind, CatalogObject.id, CatalogObject.instance_id).where(
+            CatalogObject.id.in_({ref.partition(":")[2] for ref in refs})
+        )
+    )
+    return {f"{kind}:{key}": instance for kind, key, instance in rows}
 
 
 def add_audit_event(
@@ -24,6 +38,9 @@ def add_audit_event(
         "version": AUDIT_DETAILS_VERSION,
         **dict(details or {}),
     }
+    if payload.get("relation_type") in PATH_RELATION_TYPES:
+        refs = {str(payload.get(key)) for key in ("from_ref", "to_ref")}
+        payload["path_instances"] = path_endpoint_instances(session, refs)
     session.add(
         AuditEvent(
             object_id=object_id,
