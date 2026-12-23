@@ -446,6 +446,8 @@ async def check_mcp(
                 "uses",
                 "related_to",
                 "attached_to",
+                "member_of",
+                "routes_via",
                 "uplinks_to",
             ]
             assert set(relationship_types) == set(relationships["relation_types"])
