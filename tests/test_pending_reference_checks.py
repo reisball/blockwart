@@ -69,6 +69,38 @@ def test_check_tracks_each_pending_change(alembic_session_factory, source):
         assert row in session.deleted
 
 
+@pytest.mark.parametrize("source, target", [(REF, "service:peer"), ("service:peer", REF)])
+@pytest.mark.parametrize("write", ["upsert", "seed"])
+def test_kind_change_after_pending_relationship_deletion(
+    alembic_session_factory, source, target, write,
+):
+    with alembic_session_factory(autoflush=False) as session:
+        owner = ensure_seed_owner(session)
+        obj = {"id": "target", "kind": "service", "label": "Target", "data": {"schema_version": 1}}
+        peer = {**obj, "id": "peer", "label": "Peer"}
+        payload = {"schema_version": 1, "objects": [obj, peer]}
+        import_seed_payload(session, payload, owner_principal_id=owner)
+        edge = Relationship(from_ref=source, to_ref=target, relation_type="related_to")
+        session.add(edge)
+        session.flush()
+        session.delete(edge)
+        obj["kind"] = "host"
+
+        if write == "upsert":
+            proposal = CatalogObjectIn.model_validate(obj)
+            plan = plan_object_upsert(session, proposal)
+            assert not plan.unchanged
+            assert edge in session.deleted
+            assert session.get(CatalogObject, "target").kind == "service"
+            upsert_object(session, proposal)
+        else:
+            import_seed_payload(session, payload, owner_principal_id=owner)
+
+        session.expire_all()
+        assert session.get(CatalogObject, "target").kind == "host"
+        assert session.get(Relationship, edge.id) is None
+
+
 def test_pending_workspace_membership(alembic_session_factory):
     with alembic_session_factory() as session:
         session.add(page())

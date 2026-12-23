@@ -771,8 +771,11 @@ def ensure_projected_relationship_endpoints_valid(
         return
 
     object_refs = tuple(sorted({f"{row.kind}:{row.id}", f"{payload.kind}:{payload.id}"}))
-    relationship_rows = list(
-        session.scalars(
+    # With autoflush disabled, the query still returns edges pending deletion.
+    deleted = session.deleted
+    relationship_rows = [
+        relationship
+        for relationship in session.scalars(
             select(Relationship)
             .where(
                 Relationship.from_ref.in_(object_refs)
@@ -784,8 +787,9 @@ def ensure_projected_relationship_endpoints_valid(
                 Relationship.relation_type,
                 Relationship.to_ref,
             )
-        ).all()
-    )
+        )
+        if relationship not in deleted
+    ]
     if not relationship_rows:
         return
 
