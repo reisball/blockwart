@@ -26,6 +26,7 @@ from blockwart.services.identity import (
     verify_browser_csrf,
 )
 from blockwart.services.login_protection import LoginProtector
+from blockwart.services.token_failure_buckets import resolve_service_token_source
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.paths import TEMPLATE_DIR
 from blockwart.ui.security import (
@@ -399,4 +400,8 @@ def _login_protector(request: Request) -> LoginProtector:
 
 
 def _request_source(request: Request) -> str:
-    return request.client.host if request.client is not None else "unknown"
+    return resolve_service_token_source(
+        direct_peer=request.client.host if request.client is not None else None,
+        forwarded_for=request.headers.getlist("X-Forwarded-For"),
+        trusted_proxy_cidrs=_settings(request).auth_trusted_proxy_cidrs,
+    )
