@@ -162,6 +162,7 @@ _INPUT_PATH_KEYS = frozenset(
         "assignment_type",
         "blocked",
         "classification",
+        "destination",
         "event_type",
         "grant_id",
         "idempotency_key",
