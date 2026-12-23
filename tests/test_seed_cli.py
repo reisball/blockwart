@@ -121,3 +121,37 @@ def test_seed_cli_rejects_invalid_input_without_partial_import(
                 assert session.query(model).count() == 0
     finally:
         engine.dispose()
+
+
+def test_seed_cli_rejects_non_json_extension_before_import(tmp_path, capsys):
+    database_url = f"sqlite:///{tmp_path / 'blockwart.sqlite3'}"
+    owner_login = prepare_cli_owner(database_url)
+    seed = tmp_path / "input.yaml"
+    seed.write_text(
+        "schema_version: 1\n"
+        "objects:\n"
+        "  - {id: first, kind: host, label: First, data: {platform: linux}}\n"
+        "  - id: second\n"
+        "    kind: host\n"
+        "    label: Second\n"
+        "    data:\n"
+        "      platform: linux\n"
+        "      future_extension: {observed: 2026-01-02}\n",
+        encoding="utf-8",
+    )
+
+    result = main(
+        ["--database-url", database_url, "--seed", str(seed), "--owner-login", owner_login]
+    )
+
+    assert result == 2
+    output = capsys.readouterr()
+    assert output.err == "seed_error=invalid_payload\n"
+    assert not output.out
+    engine = create_engine(database_url)
+    try:
+        with sessionmaker(bind=engine)() as session:
+            for model in (CatalogObject, Relationship, ObjectGrant, AuditEvent):
+                assert session.query(model).count() == 0
+    finally:
+        engine.dispose()

@@ -954,3 +954,26 @@ def test_overview_preserves_assessment_snapshot_shape(project, root_client, root
     current = entry["record"]["context"]["assessment"]
     assert current.pop("stale") is False
     assert entry["assessment"] == current
+
+
+def test_overview_preserves_original_indices_in_historical_lists(project, root_client, root_state):
+    with root_state["session_factory"]() as session:
+        row = session.get(CatalogObject, project)
+        data = json.loads(row.data_json)
+        data.pop("category", None)
+        data["next_actions"] = [{"title": "Historical action"}, "Import this"]
+        row.data_json = before = json.dumps(data)
+        session.commit()
+
+    assert overview(root_client, root_state)["legacy"] == [
+        {
+            "field": "next_actions",
+            "index": 1,
+            "text": "Import this",
+            "record_id": None,
+            "authority": "legacy",
+            "reconciliation_required": False,
+        }
+    ]
+    with root_state["session_factory"]() as session:
+        assert session.get(CatalogObject, project).data_json == before

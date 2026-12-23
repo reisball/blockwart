@@ -660,11 +660,16 @@ def project_overview(session, access, *, object_id, snapshot=None):
     legacy = []
     project_data = json.loads(project.data_json)
     for field in ("open_questions", "blockers", "next_actions"):
-        for index, value in enumerate(project_data.get(field, [])):
+        values = project_data.get(field)
+        if not isinstance(values, list):
+            continue
+        for index, value in enumerate(values):
+            # Historical lists can contain objects. Only exact strings can be
+            # imported; keep their original indices and full source fingerprint.
+            if not isinstance(value, str):
+                continue
             origin = {"field": field, "index": index, "text": value}
-            migrated, ambiguous = _legacy_match(
-                rows, events, field, project_data.get(field, []), index
-            )
+            migrated, ambiguous = _legacy_match(rows, events, field, values, index)
             legacy.append(
                 {
                     **origin,
