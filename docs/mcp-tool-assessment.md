@@ -1,0 +1,126 @@
+# MCP tool selection and workflow checks
+
+Assessment for [#378](https://github.com/reisball/blockwart/issues/378) against
+`cde77f2`. The [MCP guide](mcp.md) is the usage reference.
+
+**First priority:** preserve unrelated fields, distinguish project and record
+ETags, link work instead of writing a narrative substitute, and keep metadata
+reads separate from secret operations. **Next:** avoid broad schemas, repeated
+discovery and unnecessary graph calls. No additional operation was needed for
+the five scenarios below. Descriptions guide clients; they cannot enforce choices.
+
+Only 22 top-level descriptions change. Names, parameter schemas, defaults,
+annotations, results, errors and authorization remain as before. The manifest
+digest changes: refresh the wrapper and cached tool lists together with the API
+as described in the [contract guide](mcp.md#wrapperapi-contract-evidence-and-controlled-refresh).
+The manifest test restores the old descriptions and checks the entire old digest.
+The change adds 1,770 characters across the full list of descriptions.
+
+## Tool assessment
+
+Names omit the common `blockwart.` prefix. "Keep" means no change for this
+iteration, not that every path has been exercised end to end.
+
+| Tool | Decision | Selection issue or reason to keep |
+| --- | --- | --- |
+| `search` | Clarify | Compact discovery, Runbook and Decision filters, and the difference between summaries and details. |
+| `get_object_context` | Clarify | Bare ID, visible dependency direction, credential metadata and next project read. |
+| `get_object_contexts` | Keep | Ordered batch limit, visibility and preview defaults already explicit. |
+| `list_comments` | Keep | Immutable source and pagination distinguish this from audit. |
+| `list_projects` | Clarify | Separate finding a project from resuming its work. |
+| `list_project_chronology` | Keep | Explicitly historical, including legacy notes. |
+| `list_audit_events` | Keep | System events already distinguished from comments. |
+| `add_comment` | Clarify | Redirect project work and item discussion away from generic Markdown. |
+| `append_project_chronology` | Clarify | History does not replace current state or structured records. |
+| `get_context` | Clarify | One-step discovery with details, full versus partial reads, scoped Runbooks. |
+| `get_attention` | Keep | Explicitly describes observed signals, suppression and absence of live probes. |
+| `get_activity` | Keep | Verbose but explains bounded totals and cursor invalidation not inferable from inputs. |
+| `get_source_coverage` | Keep | Mapped versus admin scope and snapshot boundary clear. |
+| `describe_schema` | Clarify | Show small section sets for object versus relationship writes. Not a permission check. |
+| `create_child` | Keep | Placement, ownership, schema and idempotency already covered. |
+| `create_root` | Keep | Explains disconnected creation and project-only authority. |
+| `update_object` | Clarify | Prevent partial replacement, stale overwrites and unnecessary label-only rewrites. |
+| `preview_object_update` | Keep | Same arguments and no-reservation guarantee clear. |
+| `preview_object_rename` | Keep | Dedicated capability and non-writing preview clear. |
+| `rename_object` | Keep | Narrow effect and no-op behavior explicit. |
+| `delete_object` | Clarify | Separate object removal from unlinking; stop on references and conflicts. |
+| `create_relationship` | Keep | Directed endpoints, schema and canonical metadata replay clear. |
+| `delete_relationship` | Keep | Exact directed triplet and metadata independence explicit. |
+| `create_attached_device` | Keep | Dedicated device-plus-attachment path clear. |
+| `create_service_credential_reference` | Keep | Long but essential: distinguishes narrow creation authority, index binding and metadata-only effect. |
+| `get_device_graph` | Clarify | Distinguish attachments from operational dependencies. |
+| `get_network_topology` | Clarify | Distinguish network paths, service impact and live probes. |
+| `get_object_access` | Clarify | Explain when to inspect effective rights versus direct grants. |
+| `search_principals` | Clarify | Object-scoped grantee lookup rather than an admin directory. |
+| `list_admin_principals` | Keep | Explicit platform authority, principal filters and pagination. |
+| `get_admin_principal` | Keep | Single principal and manageable assignments; use the paged listing for exhaustive results. |
+| `list_own_direct_grants` | Keep | Self-only, direct-only and cursor semantics explicit. |
+| `list_admin_principal_assignments` | Keep | Direct versus effective sources and repeated objects explained. |
+| `preview_grant_scope` | Keep | Coverage, optional role and reference restrictions clear. |
+| `create_grant` | Keep | Existing guidance distinguishes self, subtree and responsibility. |
+| `update_grant` | Clarify | Check impact and verify rights using the anchor revision. |
+| `revoke_grant` | Clarify | Revocation of one source need not remove effective access. |
+| `adopt_ownerless_object` | Keep | First-owner guard and authority check explicit. |
+| `list_project_records` | Clarify | Resume with existing items, filter and check duplicates before creating. |
+| `save_project_record` | Clarify | Structured creation versus replacement, project token, proof prerequisites and retries. |
+| `list_project_record_history` | Keep | Immutable versions and order clear. |
+| `search_workspaces` | Keep | Cross-project discovery and excluded metadata explicit. |
+| `search_project_workspace` | Keep | One-project search boundary and credential exclusions explicit. |
+| `get_project_record` | Clarify | Record token, preservation of links and verification. |
+| `get_project_overview` | Clarify | Coverage is not acceptance; route individual work to records. |
+| `list_project_record_events` | Keep | Discussion and assessment already distinct from chronology. |
+| `act_on_project_record` | Clarify | Targeted patch with record token, directed blocker and proof links, retry discipline. |
+| `import_project_legacy` | Clarify | No implicit adoption or migration when creating new work. |
+| `credential_safe` | Clarify | Redirect ordinary metadata requests away from secret operations. |
+
+## Two different checks
+
+### Tool choice from ordinary requests
+
+One independent planning sample per catalog, with the same five prompts,
+unique matches, one result page and no previous state. Input: names,
+descriptions and argument names from SDK discovery, not full schemas or live
+responses. Counts are proposed calls on the normal path, not network timings.
+The prompts did not name the intended tools.
+
+1. Find the service named Indigo and change just its summary to ‘Ready’, keeping everything else. What if someone edited it meanwhile?
+2. Which services directly depend on the known service with ID atlas?
+3. I only have metadata access to credential reference indigo-key. Tell me the provider, never retrieve a value.
+4. Find the approved runbook for restoring Indigo backups.
+5. Resume project orion (ID). There is already a task for the restore. Record a new blocker ‘waiting for disk’ and link proof of the successful dry run to that existing task, without duplicating work. Do not mark anything accepted.
+
+| Request | Before → after | Observed choice and remaining cost |
+| --- | --- | --- |
+| Summary | 5 → 5 | Both preserved the object and handled conflicts. The second scoped schema sections explicitly. Preview is optional. |
+| Impact | 2 → 1 | Both identified incoming edges. The second avoided a name lookup when references suffice. |
+| Provider | 1 → 1 | Both selected authorized object context, never the safe. |
+| Runbook | 1 → 2 | Both filtered approval. The second resolved the service first for exact scope; useful if linked, too narrow for unlinked guides. |
+| Project | 8 → 10 | Both reused the task. Only the second specified both blocker and versioned proof links and checked requirement criteria. Both would ask for missing proof. Two refreshes may be redundant when current tokens are already available. |
+
+These observations do not establish a general success rate or fewer calls.
+Check actual capabilities and supplied evidence; never infer proof from a
+prompt. A denial is not an invitation to try another identity. On a stale
+revision re-read, reconcile and submit only the still-authorized intent.
+Use the same idempotency key only for an identical retry.
+
+### Reproducible MCP-only execution
+
+Run `python -m pytest -q tests/test_mcp_agent_workflows.py` with the test
+dependencies installed. The same scenarios ran against both revisions with
+synthetic fixtures, SDK discovery and calls over in-memory transport, an
+in-process API and temporary SQLite. These are scripted variants, not execution
+of the generated plans. Excludes one discovery request per scenario.
+
+- **7 calls:** ambiguous service search, scoped schema, preview, update, two
+  expected failures (stale revision and forbidden write), batch readback.
+  Only the selected summary changed; the other service stayed intact.
+- **1:** only visible incoming service dependencies; outgoing and hidden edges excluded.
+- **2:** service to linked credential provider; no protected reference content.
+- **1:** active read-only Runbook for an exact service, including verification.
+- **9:** existing task resumed, blocker and requirement-bound proof created,
+  each create replayed once, both links verified, prior assignment and
+  implementation link retained. One of two criteria passed; no assessment.
+
+All five passed on each catalog (20 tool calls per run, including two
+intentional rejections and two replays; no unexpected errors). No external
+service, production credentials, live transport or plugin required.

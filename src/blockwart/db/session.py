@@ -7,9 +7,9 @@ from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import create_engine, event, make_url
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, SessionTransaction
 
 from blockwart.config import get_settings
 
@@ -248,13 +248,48 @@ def _is_persistent_sqlite(database: str | None) -> bool:
     return normalized != ":memory:" and not normalized.startswith("file::memory:")
 
 
+def ensure_sqlite_write_transaction(connection: Connection) -> None:
+    """Reserve SQLite's writer before reading state used to authorize a write."""
+    # SQLAlchemy may already have autobegun on a SELECT without sqlite3
+    # actually starting a transaction. Conversely, never restart an active
+    # driver transaction (e.g. after a flush).
+    if (
+        connection.dialect.name == "sqlite"
+        and not connection.connection.driver_connection.in_transaction
+    ):
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+@contextmanager
+def _write_scope(session: Session) -> Iterator[None]:
+    if session.get_bind().dialect.name != "sqlite":
+        yield
+        return
+
+    ensure_sqlite_write_transaction(session.connection())
+
+    # Multi-phase commands deliberately commit before external I/O. Reserve
+    # again only on the next database access, not during the gap.
+    @event.listens_for(session, "after_begin")
+    def reserve_next_phase(
+        _session: Session, _transaction: SessionTransaction, connection: Connection
+    ) -> None:
+        ensure_sqlite_write_transaction(connection)
+
+    try:
+        yield
+    finally:
+        event.remove(session, "after_begin", reserve_next_phase)
+
+
 @contextmanager
 def transaction(session: Session) -> Iterator[None]:
     """Commit one application use case or roll back all of its changes."""
 
     try:
-        yield
-        session.commit()
+        with _write_scope(session):
+            yield
+            session.commit()
     except SQLAlchemyError as exc:
         session.rollback()
         raise DatabaseTransactionError("Database transaction failed") from exc

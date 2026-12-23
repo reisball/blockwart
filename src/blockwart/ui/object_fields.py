@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE, normalize_interface_data
 from blockwart.domain.relationships import (
     LINK_KINDS,
     RELATIONSHIP_TYPES,
@@ -135,10 +136,14 @@ def _access_methods(
     source_ref: str,
 ) -> list[dict[str, Any]]:
     methods = _list_of_mappings(data.get("access_methods"))
+    # Resolve ID-only rows for display without persisting synthesized aliases.
+    resolved = methods
+    if any(method.get("endpoint_id") and not method.get("endpoint") for method in methods):
+        resolved = normalize_interface_data(dict(data), kind=source_kind).data["access_methods"]
     return [
         {
-            "type": str(method.get("type") or "access"),
-            "endpoint": str(method.get("endpoint") or ""),
+            "type": str(method.get("type") or DEFAULT_ACCESS_TYPE),
+            "endpoint": str(resolved[index].get("endpoint") or "").strip(),
             "auth_mode": str(method.get("auth_mode") or "unknown"),
             "source_kind": source_kind,
             "source_label": source_label,
@@ -147,6 +152,13 @@ def _access_methods(
         }
         for index, method in enumerate(methods)
     ]
+
+
+def _endpoint_form_type(endpoint: Mapping[str, Any]) -> str:
+    """Compare submissions against the same selection shown for sparse rows."""
+    return _normalize_endpoint_type(
+        endpoint.get("type") or endpoint.get("name") or endpoint.get("label")
+    )
 
 
 def _normalize_endpoint_type(value: object) -> str:
