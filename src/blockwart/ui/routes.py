@@ -13,6 +13,11 @@ from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
 from blockwart.domain.activity import ACTIVITY_EVENT_TYPES
+from blockwart.domain.asset_state import (
+    DEFAULT_ENVIRONMENT,
+    ENVIRONMENT_DATA_KEY,
+    ENVIRONMENT_VALUES,
+)
 from blockwart.domain.attention import (
     ATTENTION_CATEGORY_VALUES,
     ATTENTION_REASON_VALUES,
@@ -363,6 +368,7 @@ def _index_template_context(
         "object_kinds": OBJECT_KINDS,
         "object_statuses": OBJECT_STATUSES_UI,
         "platform_types": PLATFORM_TYPES,
+        "environment_values": ENVIRONMENT_VALUES,
         "device_categories": sorted(DEVICE_CATEGORIES),
         "decision_statuses": DECISION_STATUS_VALUES,
         "decision_source_types": DECISION_SOURCE_TYPE_VALUES,
@@ -1603,6 +1609,7 @@ def save_object(
     primary_name: Annotated[str | None, Form()] = None,
     labels: Annotated[str, Form()] = "",
     platform: Annotated[str, Form()] = "",
+    environment: Annotated[str | None, Form()] = None,
     hostname: Annotated[str | None, Form()] = None,
     device_category: Annotated[str | None, Form()] = None,
     device_manufacturer: Annotated[str | None, Form()] = None,
@@ -1633,6 +1640,7 @@ def save_object(
         "primary_name": primary_name or hostname or label or "",
         "labels": labels,
         "platform": platform,
+        "environment": environment or DEFAULT_ENVIRONMENT,
         "hostname": hostname or "",
         "device_category": device_category or "",
         "device_manufacturer": device_manufacturer or "",
@@ -1663,6 +1671,8 @@ def save_object(
                 data.pop("platform", None)
         else:
             data.pop("platform", None)
+        if environment is not None:
+            data[ENVIRONMENT_DATA_KEY] = environment
         primary_value = (primary_name or hostname or label or object_id).strip()
         _apply_primary_name(data, ui_schema, primary_value)
         if kind == DEVICE_OBJECT_KIND:
@@ -1791,6 +1801,7 @@ def save_root(
     primary_name: Annotated[str | None, Form()] = None,
     labels: Annotated[str, Form()] = "",
     platform: Annotated[str, Form()] = "",
+    environment: Annotated[str | None, Form()] = None,
     hostname: Annotated[str | None, Form()] = None,
     device_category: Annotated[str | None, Form()] = None,
     device_manufacturer: Annotated[str | None, Form()] = None,
@@ -1862,6 +1873,7 @@ def save_root(
         "primary_name": primary_name or hostname or label or "",
         "labels": labels,
         "platform": platform,
+        "environment": environment or DEFAULT_ENVIRONMENT,
         "hostname": hostname or "",
         "device_category": device_category or "",
         "device_manufacturer": device_manufacturer or "",
@@ -1897,6 +1909,8 @@ def save_root(
                 raise ValueError("Unsupported platform")
             if platform:
                 data["platform"] = platform
+        if environment is not None:
+            data[ENVIRONMENT_DATA_KEY] = environment
         primary_value = (primary_name or hostname or label or object_id).strip()
         _apply_primary_name(data, ui_schema, primary_value)
         if kind == DEVICE_OBJECT_KIND:
@@ -2351,6 +2365,7 @@ def update_object(
     kind: Annotated[str | None, Form()] = None,
     status: Annotated[str | None, Form()] = None,
     platform: Annotated[str | None, Form()] = None,
+    environment: Annotated[str | None, Form()] = None,
     summary: Annotated[str | None, Form()] = None,
     hostname: Annotated[str | None, Form()] = None,
     container_id: Annotated[str | None, Form()] = None,
@@ -2477,6 +2492,11 @@ def update_object(
         if primary_name is not None or hostname is not None or label is not None:
             primary_value = (primary_name or hostname or label or "").strip()
             _apply_primary_name(data, ui_schema, primary_value)
+        # Do not materialize an implicit default on an unrelated overview edit.
+        if environment is not None and (
+            environment != DEFAULT_ENVIRONMENT or ENVIRONMENT_DATA_KEY in data
+        ):
+            data[ENVIRONMENT_DATA_KEY] = environment
         if platform is not None:
             cleaned_platform = platform.strip()
             if ui_schema.supports_platform:
@@ -3527,6 +3547,7 @@ def _empty_form() -> dict[str, Any]:
         "primary_name": "",
         "labels": "",
         "platform": "",
+        "environment": DEFAULT_ENVIRONMENT,
         "hostname": "",
         "device_category": "",
         "device_manufacturer": "",

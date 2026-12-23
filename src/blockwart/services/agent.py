@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from blockwart.domain.asset_state import state_from_record
+from blockwart.domain.asset_state import operating_environment, state_from_record
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.catalog_data import CatalogDataRead
 from blockwart.domain.decisions import (
@@ -661,6 +661,7 @@ class _AgentCatalogResolver:
             primary_endpoint=endpoints[0] if endpoints else None,
             lifecycle=state.lifecycle if state is not None else None,
             health=projected_health,
+            environment=operating_environment(obj.kind, data),
             decision_status=(
                 projected_knowledge_data.get("decision_status") if obj.kind == "decision" else None
             ),

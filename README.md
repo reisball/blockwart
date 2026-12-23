@@ -65,8 +65,8 @@ an optional four-object fictional seed and screenshots of the actual UI.
 
 **Agent integration:** use the [Agent quickstart](docs/agent-quickstart.md) for
 client configuration, scoped access, and a first read-only result. The stdio
-wrapper runs beside your MCP client and connects to the separately running API;
-Blockwart itself requires no model, GPU or paid service.
+wrapper runs beside your MCP client and connects to the separately running API. Alternatively, enable the [native HTTP endpoint](docs/mcp.md#streamable-http)
+for remote clients without a local wrapper. Blockwart itself requires no model, GPU or paid service.
 
 **Installation effort:** choose Python **3.12+** or a source-built container.
 You need database migration, an initial owner and owned catalog data, and HTTPS
