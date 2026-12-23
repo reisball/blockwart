@@ -14,6 +14,7 @@ from blockwart.domain.asset_state import (
     resolve_asset_state,
     state_from_record,
 )
+from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.decisions import validate_decision_integrity
 from blockwart.domain.placement import (
     CANONICAL_PLACEMENT_RELATION_TYPE,
@@ -548,6 +549,7 @@ def plan_object_upsert(
     *,
     known_object_kinds: Mapping[str, str] | None = None,
     expected_revision: int | None = None,
+    allow_corrupt_repair: bool = False,
 ) -> ObjectUpsertPlan:
     """Resolve one canonical object write without mutating any state.
 
@@ -622,14 +624,29 @@ def plan_object_upsert(
         }
     else:
         action = "update"
-        audit_details = _update_audit_details(
-            row,
-            payload,
-            data_json,
-            provenance_json,
-            target_state=target_state,
-            target_status=target_status,
-        )
+        stored = load_catalog_data(row.id, row.data_json)
+        if stored.record_state == "corrupt":
+            # Imports and other low-level upserts must not become an implicit
+            # repair path. Only the ETag-bound object command authorizes this.
+            if not allow_corrupt_repair or expected_revision is None:
+                raise RelationshipIntegrityError(
+                    "corrupt_record", "unreadable data requires an authorized object update",
+                )
+            audit_details = {
+                "object_ref": f"{payload.kind}:{payload.id}",
+                "repaired_corrupt_data": True,
+                "changes": [{"field": "data", "value_change": False}],
+            }
+        else:
+            audit_details = _update_audit_details(
+                row,
+                payload,
+                data_json,
+                provenance_json,
+                old_data=stored.data,
+                target_state=target_state,
+                target_status=target_status,
+            )
     return ObjectUpsertPlan(
         payload=payload,
         row=row,
@@ -748,11 +765,8 @@ def ensure_projected_relationship_endpoints_valid(
     row: CatalogObject,
     payload: CatalogObjectIn,
 ) -> None:
-    try:
-        current_data = json.loads(row.data_json)
-    except (TypeError, json.JSONDecodeError):
-        current_data = None
-    if row.kind == payload.kind and current_data == payload.data:
+    stored = load_catalog_data(row.id, row.data_json)
+    if row.kind == payload.kind and stored.record_state == "valid" and stored.data == payload.data:
         return
 
     object_refs = tuple(sorted({f"{row.kind}:{row.id}", f"{payload.kind}:{payload.id}"}))
@@ -798,7 +812,7 @@ def ensure_projected_relationship_endpoints_valid(
         )
         for endpoint_row in endpoint_rows
     ]
-    endpoints = endpoint_descriptor_map(projected_rows)
+    endpoints = _write_endpoint_descriptors(projected_rows)
     validate_relationship_collection(relationship_rows, endpoints)
 
 
@@ -831,6 +845,7 @@ def _update_audit_details(
     *,
     target_state: AssetState | None,
     target_status: str,
+    old_data: dict,
 ) -> dict[str, object]:
     changes: list[dict[str, object]] = []
     current_state = state_from_record(
@@ -875,7 +890,6 @@ def _update_audit_details(
     if (row.summary or "") != (payload.summary or ""):
         changes.append(_field_change("summary", row.summary or "", payload.summary or ""))
 
-    old_data = json.loads(row.data_json or "{}")
     if old_data != payload.data:
         changes.extend(_data_changes(old_data, payload.data))
     if not changes and row.data_json != data_json:
@@ -972,12 +986,9 @@ def delete_object(
 
     kind = row.kind
     object_ref = f"{kind}:{object_id}"
-    blockers = _reference_blockers(session, object_ref)
-    if blockers:
-        raise RelationshipIntegrityError(
-            "delete_referenced_object",
-            f"cannot delete {object_ref}: {len(blockers)} typed reference(s) still exist",
-        )
+    _ensure_unreferenced(
+        session, object_ref, "delete_referenced_object", f"cannot delete {object_ref}",
+    )
     session.delete(row)
     if write_audit:
         _write_audit(session, object_id, "delete", {"object_ref": object_ref})
@@ -1022,6 +1033,24 @@ def current_object_kinds(session: Session) -> dict[str, str]:
     return {str(object_id): str(kind) for object_id, kind in rows}
 
 
+def _write_endpoint_descriptors(
+    rows: Iterable[CatalogObject | Mapping[str, object]],
+    *,
+    validate_catalog_schema_for: Collection[str] | None = None,
+) -> dict[str, EndpointDescriptor]:
+    # The validated graph may include endpoints the writer cannot discover.
+    try:
+        return endpoint_descriptor_map(
+            rows, validate_catalog_schema_for=validate_catalog_schema_for,
+        )
+    except RelationshipIntegrityError as exc:
+        if exc.code != "invalid_endpoint_data":
+            raise
+    raise RelationshipIntegrityError(
+        "invalid_endpoint_data", "relationship endpoint data is unreadable or invalid",
+    )
+
+
 def current_endpoint_descriptors(
     session: Session,
     *,
@@ -1029,7 +1058,7 @@ def current_endpoint_descriptors(
     validate_catalog_schema_for: Collection[str] | None = None,
 ) -> dict[str, EndpointDescriptor]:
     rows = session.scalars(_endpoint_descriptor_rows_statement(object_ids)).all()
-    return endpoint_descriptor_map(
+    return _write_endpoint_descriptors(
         rows,
         validate_catalog_schema_for=validate_catalog_schema_for,
     )
@@ -1093,25 +1122,35 @@ def ensure_kind_change_allowed(
     if row.kind == new_kind:
         return
     old_ref = f"{row.kind}:{row.id}"
-    blockers = _reference_blockers(session, old_ref)
-    if blockers:
-        raise RelationshipIntegrityError(
-            "kind_change_referenced",
-            f"cannot change {old_ref} to {new_kind}: "
-            f"{len(blockers)} typed reference(s) still exist",
-        )
+    _ensure_unreferenced(
+        session, old_ref, "kind_change_referenced", f"cannot change {old_ref} to {new_kind}",
+    )
+
+
+_INCOMPLETE_CHECK = "reference check incomplete: unreadable stored data"
+
+
+def _ensure_unreferenced(session: Session, object_ref: str, code: str, message: str) -> None:
+    holders, incomplete = _reference_blockers(session, object_ref)
+    if holders:
+        detail = f"{len(holders)} typed reference(s) still exist"
+        if incomplete:
+            detail += f"; {_INCOMPLETE_CHECK}"
+        raise RelationshipIntegrityError(code, f"{message}: {detail}")
+    if incomplete:
+        raise RelationshipIntegrityError("reference_check_incomplete", _INCOMPLETE_CHECK)
 
 
 def typed_reference_holders(session: Session, object_ref: str) -> list[str]:
-    """Return every relationship and object document that names ``object_ref``.
+    """Only allow binding a fresh ID when all existing references are known."""
+    holders, incomplete = _reference_blockers(session, object_ref)
+    if incomplete:
+        raise RelationshipIntegrityError("reference_check_incomplete", _INCOMPLETE_CHECK)
+    return holders
 
-    A new object whose typed reference is already held somewhere — a dangling
-    legacy reference, for instance — would silently become the target of that
-    existing reference. Callers that must bind a new object to exactly one
-    place use this to fail closed instead. Documents are prefiltered by the
-    exact serialized reference string and then confirmed by parsing; a
-    matching document that cannot be parsed counts as a holder.
-    """
+
+def _reference_blockers(session: Session, object_ref: str) -> tuple[list[str], bool]:
+    """Separate confirmed holders from uncertainty without exposing broken rows."""
     holders = [
         f"relationship:{relationship_id}"
         for relationship_id in session.scalars(
@@ -1121,54 +1160,21 @@ def typed_reference_holders(session: Session, object_ref: str) -> list[str]:
                 | (Relationship.to_ref == object_ref)
             )
             .order_by(Relationship.id)
-        ).all()
+        )
     ]
-    candidates = session.scalars(
-        select(CatalogObject)
-        .where(CatalogObject.data_json.contains(json.dumps(object_ref), autoescape=True))
-        .order_by(CatalogObject.id)
-    ).all()
-    for row in candidates:
-        try:
-            data = json.loads(row.data_json)
-        except (TypeError, json.JSONDecodeError):
-            holders.append(f"catalog_object:{row.id}")
-            continue
-        if object_ref in iter_typed_reference_strings(data):
-            holders.append(f"catalog_object:{row.id}")
-    return holders + _workspace_reference_holders(session, object_ref)
-
-
-def _reference_blockers(session: Session, object_ref: str) -> list[str]:
-    blockers = [
-        f"relationship:{row.id}"
-        for row in session.scalars(
-            select(Relationship).where(
-                (Relationship.from_ref == object_ref)
-                | (Relationship.to_ref == object_ref)
-            )
-        ).all()
-    ]
-    for row in session.scalars(select(CatalogObject).order_by(CatalogObject.id)).all():
-        try:
-            data = json.loads(row.data_json)
-        except (TypeError, json.JSONDecodeError):
-            blockers.append(f"catalog_object:{row.id}:invalid_json")
-            continue
-        if object_ref in iter_typed_reference_strings(data):
-            blockers.append(f"catalog_object:{row.id}")
-    return blockers + _workspace_reference_holders(session, object_ref)
-
-
-def _workspace_reference_holders(session: Session, object_ref: str) -> list[str]:
-    """Current records of live projects participate in catalog reference integrity."""
-    candidates = session.scalars(
-        select(ProjectRecord)
-        .join(CatalogObject, CatalogObject.instance_id == ProjectRecord.project_instance_id)
-        .where(ProjectRecord.data_json.contains(json.dumps(object_ref), autoescape=True))
-    ).all()
-    return [
-        f"project_record:{row.id}"
-        for row in candidates
-        if object_ref in iter_typed_reference_strings(json.loads(row.data_json))
-    ]
+    # A substring filter cannot prove absence in broken or escaped JSON.
+    # Stream only the two needed columns, including current live project records.
+    documents = select(CatalogObject.id, CatalogObject.data_json).order_by(CatalogObject.id)
+    workspace = select(ProjectRecord.id, ProjectRecord.data_json).join(
+        CatalogObject, CatalogObject.instance_id == ProjectRecord.project_instance_id,
+    )
+    incomplete = False
+    for source, statement in (("catalog_object", documents), ("project_record", workspace)):
+        for identity, raw in session.execute(statement.execution_options(yield_per=256)):
+            record = load_catalog_data(identity, raw)
+            if record.record_state == "corrupt":
+                incomplete = True
+                continue
+            if object_ref in iter_typed_reference_strings(record.data):
+                holders.append(f"{source}:{identity}")
+    return holders, incomplete

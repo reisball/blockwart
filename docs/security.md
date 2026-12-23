@@ -147,3 +147,36 @@ and may send a Bearer token from a protected runtime file bound to that exact
 deployment-configured Gatus source; catalog data cannot choose the URL, file
 or credential. Raw bodies and token values are never stored or returned. See
 [Service monitoring](service-monitoring.md) and [Gatus pull](gatus-pull.md).
+
+## Repairing unreadable catalog data
+
+An invalid JSON document or a non-object root is not evidence of a typed
+reference. Deletion and kind changes still fail with HTTP 409 if the reference
+scan cannot establish absence. The conflict reports an incomplete check
+separately from any confirmed references. The scan covers catalog objects and
+current records of live projects, including when binding a new credential
+reference to exactly one location. Relationship writes also fail closed if a
+required graph endpoint cannot be validated. These errors do not name the
+unreadable rows.
+
+Use the authorized needs-attention view (`record_corrupt`) to locate affected
+catalog objects, or involve an operator with access to the affected records.
+For an unreadable catalog object:
+
+1. Read `GET /api/v1/objects/{object_id}` for the current strong ETag. Obtain
+   the complete replacement from a trusted source; the empty read projection
+   is **not** a backup.
+2. With object `write` permission, preview the validated same-kind replacement
+   via `POST /api/v1/objects/{object_id}/update-preview`, then send the same
+   body to `PUT /api/v1/objects/{object_id}`. Use the original ETag as
+   `If-Match` on both requests. Normal schema, target access and relationship
+   checks still apply. A stale revision requires a fresh read.
+3. Check the new revision and retry the blocked operation. The `update`
+   audit records the actor, revisions and `repaired_corrupt_data` marker,
+   never the unreadable document.
+
+For unreadable `credential_reference` data, repair also requires
+`write_reference_content` and an explicit `data.reference` object. Omission
+cannot safely preserve unknown content and is refused even for owners.
+Use `{}` only to deliberately clear a locator. The repair audit omits the
+replacement locator. Repair does not read or modify credential-safe values.
