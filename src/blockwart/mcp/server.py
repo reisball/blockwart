@@ -1088,6 +1088,14 @@ TOOLS: list[JSON] = [
             "properties": {
                 "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
                 "if_match": ETAG_SCHEMA,
+                "if_links_match": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$",
+                    "description": (
+                        "Pass links_tag from the same full object read when removing or "
+                        "replacing project, decision or runbook links."
+                    ),
+                },
                 "object": OBJECT_WRITE_SCHEMA,
             },
             "required": ["object_id", "if_match", "object"],
@@ -1110,6 +1118,14 @@ TOOLS: list[JSON] = [
             "properties": {
                 "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
                 "if_match": ETAG_SCHEMA,
+                "if_links_match": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$",
+                    "description": (
+                        "Pass links_tag from the same full object read when removing or "
+                        "replacing project, decision or runbook links."
+                    ),
+                },
                 "object": OBJECT_WRITE_SCHEMA,
             },
             "required": ["object_id", "if_match", "object"],

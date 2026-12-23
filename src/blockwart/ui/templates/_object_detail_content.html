@@ -142,6 +142,7 @@
               <div class="error">{{ error }}</div>
             {% endif %}
             <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
+              {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <input type="hidden" name="if_match" value="{{ object_etag }}" />
               <div class="fact fact-small">
@@ -321,6 +322,7 @@
               {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
               {% for table in runbook_detail.legacy_rows_blocked %}<div class="error" role="alert">{{ t("runbook.validation.legacy_rows", section=schema_fields_by_key[table].label) }}</div>{% endfor %}
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
+              {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ object_etag }}" />
                 {% for field in ui_schema.schema_fields if field.storage_path.startswith("data_json.") and field.key not in ["prerequisites", "steps", "verification", "rollback", "recovery", "sources"] %}
                   <label>{{ field.label }}
@@ -372,6 +374,7 @@
               {% for table in project_detail.legacy_rows_blocked %}<div class="error" role="alert">{{ t("project.validation.legacy_rows", section=t("project.field." ~ table ~ ".label")) }}</div>{% endfor %}
               <p class="meta">{{ t("project.editor.help") }}</p>
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
+              {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                 <input type="hidden" name="if_match" value="{{ object_etag }}" />
                 <fieldset>
@@ -679,6 +682,7 @@
               {% if decision_detail.legacy_docs_blocked %}<div class="error" role="alert">{{ t("decision.validation.legacy_docs") }}</div>{% endif %}
               <p class="meta">{{ t("decision.editor.help") }}</p>
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
+              {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                 <input type="hidden" name="if_match" value="{{ object_etag }}" />
                 <label>{{ schema_fields_by_key.decision_status.label }}
@@ -800,6 +804,7 @@
                 <div class="error">{{ error }}</div>
               {% endif %}
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
+              {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                 <input type="hidden" name="if_match" value="{{ object_etag }}" />
                 {% for field in hardware_fields %}
@@ -922,6 +927,7 @@
                 <div class="error">{{ error }}</div>
               {% endif %}
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
+              {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                 <input type="hidden" name="if_match" value="{{ object_etag }}" />
                 {% for field in service_information_fields %}

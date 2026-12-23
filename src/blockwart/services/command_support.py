@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -741,12 +742,40 @@ def visible_knowledge_data(kind: str, data: dict, policy: PolicySnapshot) -> dic
     return project(data, can_discover=lambda target: policy.can(Permission.DISCOVER, target))
 
 
+def _knowledge_links(kind: str, data: Mapping) -> list[tuple[str, str]]:
+    """Collect only well-formed declared links, including multiplicity."""
+    links = []
+    if kind not in _KNOWLEDGE_LINKS:
+        return links
+    for path in _KNOWLEDGE_LINKS[kind][0]():
+        raw = data.get(path.removesuffix("[]"))
+        if path.endswith("[]") and not isinstance(raw, list):
+            continue
+        for value in raw if path.endswith("[]") else [raw]:
+            if isinstance(value, str):
+                try:
+                    TypedReference.parse(value)
+                except ValueError:
+                    continue
+                links.append((path, value))
+    return links
+
+
+def visible_links_tag(kind: str, data: Mapping) -> str | None:
+    """Bind removals to the reader's visible links, never to hidden data."""
+    if kind not in _KNOWLEDGE_LINKS:
+        return None
+    document = json.dumps([kind, _knowledge_links(kind, data)], ensure_ascii=True)
+    return hashlib.sha256(document.encode("ascii")).hexdigest()
+
+
 def _preserve_knowledge_links(
     session: Session,
     context: WriteContext,
     row: CatalogObject,
     stored: object,
     payload: CatalogObjectIn,
+    if_links_match: str | None,
 ) -> CatalogObjectIn:
     """Restore only server-owned omissions after authorizing the submitted document."""
     if row.kind not in _KNOWLEDGE_LINKS:
@@ -763,17 +792,20 @@ def _preserve_knowledge_links(
             continue
         raw = stored[key]
         is_list = path.endswith("[]")
+        # Legacy containers and individual list items can both be malformed.
+        # Only allow correction if it cannot discard a concealed target.
+        values = raw if is_list and isinstance(raw, list) else [raw]
+        if (is_list and not isinstance(raw, list)) or any(
+            not isinstance(value, str) for value in values
+        ):
+            for value in iter_typed_reference_strings(raw):
+                try:
+                    ref = TypedReference.parse(value)
+                except ValueError:
+                    continue
+                if not context.policy.can(Permission.DISCOVER, ref.object_id):
+                    raise CommandNotFound(message)
         if raw == visible.get(key):
-            # The projection leaves wrong-shaped legacy fields untouched.
-            # Allow correction only when no concealed link would be lost.
-            if not isinstance(raw, list if is_list else str):
-                for value in iter_typed_reference_strings(raw):
-                    try:
-                        ref = TypedReference.parse(value)
-                    except ValueError:
-                        continue
-                    if not context.policy.can(Permission.DISCOVER, ref.object_id):
-                        raise CommandNotFound(message)
             continue
         if not isinstance(raw, list if is_list else str):
             raise CommandNotFound(message)
@@ -792,6 +824,15 @@ def _preserve_knowledge_links(
                 if target is None or target.kind != ref.kind:
                     raise CommandNotFound(message)
         restore[key] = deepcopy(raw)
+    # Revision alone does not capture changes to target discoverability.
+    # Older clients may still add links or round-trip all visible ones.
+    current = visible_links_tag(row.kind, visible)
+    if if_links_match != current and (
+        if_links_match is not None
+        or Counter(_knowledge_links(row.kind, visible))
+        - Counter(_knowledge_links(payload.kind, payload.data))
+    ):
+        raise CommandPreconditionFailed("reload the object and confirm visible links")
     if not restore:
         return payload
     try:

@@ -311,6 +311,17 @@
             ],
             "title": "Lifecycle"
           },
+          "links_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links Tag"
+          },
           "monitoring": {
             "anyOf": [
               {
@@ -17765,6 +17776,22 @@
           },
           {
             "in": "header",
+            "name": "If-Links-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Links-Match"
+            }
+          },
+          {
+            "in": "header",
             "name": "If-Match",
             "required": false,
             "schema": {
@@ -21114,6 +21141,22 @@
             "schema": {
               "title": "Object Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Links-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Links-Match"
             }
           },
           {

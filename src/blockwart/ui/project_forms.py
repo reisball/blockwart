@@ -367,7 +367,14 @@ def apply_project_workspace_form_data(
         "next_actions",
         *PROJECT_REFERENCE_LIST_FIELDS,
     ):
-        items = _deduplicated_lines(form.values.get(field_name))
+        raw = form.values.get(field_name)
+        # Keep existing multiplicity on an unchanged projected reference list.
+        # New entries still use the workspace's normal deduplication rules.
+        if field_name in PROJECT_REFERENCE_LIST_FIELDS and split_form_lines(raw) == data.get(
+            field_name
+        ):
+            continue
+        items = _deduplicated_lines(raw)
         for reference in (concealed_references or {}).get(field_name, []):
             if reference not in items:
                 items.append(reference)

@@ -35,6 +35,7 @@
           {% if edit %}
             <form class="form-grid" method="post" action="/projects/{{ object.id }}/work">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ object_etag }}" />
+              {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
               <label>{{ t('project.field.project_status.label') }}<select name="project_status">{% for option in project_statuses %}<option value="{{ option }}"{% if project_form.project_status == option %} selected{% endif %}>{{ t('project.status.' ~ option) }}</option>{% endfor %}</select></label>
               {% for field in ['started_at', 'completed_at', 'review_after'] %}<label>{{ t('project.field.' ~ field ~ '.label') }}<input name="{{ field }}" value="{{ project_form[field] }}" placeholder="2026-11-01T09:00:00Z" /></label>{% endfor %}
               <label>{{ t('project.records.manager_kind') }}<select name="managed_by_kind"><option value="">—</option>{% for option in ['person', 'team', 'principal'] %}<option value="{{ option }}"{% if project_form.managed_by_kind == option %} selected{% endif %}>{{ t('project.records.manager.' ~ option) }}</option>{% endfor %}</select></label>

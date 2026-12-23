@@ -155,3 +155,10 @@ and may send a Bearer token from a protected runtime file bound to that exact
 deployment-configured Gatus source; catalog data cannot choose the URL, file
 or credential. Raw bodies and token values are never stored or returned. See
 [Service monitoring](service-monitoring.md) and [Gatus pull](gatus-pull.md).
+
+For Project, Decision and Runbook replacements, use the full object read's
+`links_tag` as `If-Links-Match` (MCP: `if_links_match`) alongside its strong
+ETag on both preview and update. This additional condition covers the visible
+declared links, not hidden targets. It is required to remove or replace visible
+links; older clients can still preserve or add them. On HTTP 412 reload and
+reconcile the edit rather than retrying the old payload with fresh conditions.

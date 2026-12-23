@@ -72,7 +72,7 @@ from blockwart.services.attention import (
     query_attention_page,
 )
 from blockwart.services.catalog import get_object
-from blockwart.services.command_support import visible_knowledge_data
+from blockwart.services.command_support import visible_knowledge_data, visible_links_tag
 from blockwart.services.commands import (
     CommandAuthorizationDenied,
     authorize_object_command,
@@ -941,6 +941,7 @@ def _project_workspace_response(
                 "note",
             ),
             "object_etag": revision_etag(project.revision),
+            "links_tag": None if error else visible_links_tag(project.kind, project.data),
             "chronology_idempotency_key": f"ui-project-chronology-{uuid4().hex}",
             "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
             **i18n,
@@ -982,6 +983,7 @@ def update_project_workspace(
     session: Annotated[Session, Depends(get_session)],
     project_form: Annotated[ProjectForm, Depends()],
     submitted_controls: Annotated[frozenset[str], Depends(submitted_project_controls)],
+    if_links_match: Annotated[str | None, Form()] = None,
     if_match: Annotated[str, Form()] = "",
 ):
     access = read_access_from_request(request)
@@ -1024,6 +1026,7 @@ def update_project_workspace(
                 context,
                 object_id=object_id,
                 payload=payload,
+                if_links_match=if_links_match,
                 expected_revision=_ui_expected_revision(
                     request,
                     if_match,
@@ -2386,6 +2389,7 @@ def update_object(
     doc_url: Annotated[list[str] | None, Form()] = None,
     doc_published_at: Annotated[list[str] | None, Form()] = None,
     data_json: Annotated[str | None, Form()] = None,
+    if_links_match: Annotated[str | None, Form()] = None,
     if_match: Annotated[str, Form()] = "",
 ):
     access = read_access_from_request(request)
@@ -2596,6 +2600,7 @@ def update_object(
                 context,
                 object_id=object_id,
                 payload=payload,
+                if_links_match=if_links_match,
                 expected_revision=_ui_expected_revision(
                     request,
                     if_match,

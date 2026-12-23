@@ -242,3 +242,97 @@ def test_extension_is_not_a_decode_status(
             assert json.loads(saved.data_json) == KIND_DATA["decision"]
         else:
             assert saved.data_json == raw
+
+
+def test_grant_between_preview_and_save(preview_client, preview_state):  # noqa: F811
+    from blockwart.domain.auth import GrantScope, Role
+    from blockwart.services.access import create_object_grant
+
+    client, state = preview_client, preview_state
+    object_id, _, stored = _seed(state, "project")
+    path = f"/api/v1/objects/{object_id}"
+    read = client.get(path, headers=_auth(state))
+    etag = read.headers["etag"]
+    proposal = _object(
+        object_id, kind="project", summary="Updated", data=read.json()["data"]
+    ).model_dump(mode="json")
+    assert _preview(client, state, object_id, proposal, if_match=etag).status_code == 200
+    with state["session_factory"]() as session, transaction(session):
+        create_object_grant(
+            session, principal_id=state["principal_id"], object_id="preview-concealed",
+            role=Role.DISCOVERER, scope=GrantScope.SELF,
+        )
+    fresh = client.get(path, headers=_auth(state)).json()
+    assert fresh["etag"] == etag and fresh["links_tag"] != read.json()["links_tag"]
+    stale = {**_auth(state), "If-Match": etag, "If-Links-Match": read.json()["links_tag"]}
+    for response in (
+        _preview(client, state, object_id, proposal, if_match=etag),
+        client.put(path, headers={**_auth(state), "If-Match": etag}, json=proposal),
+        client.post(path + "/update-preview", headers=stale, json=proposal),
+        client.put(path, headers=stale, json=proposal),
+    ):
+        assert response.status_code == 412
+    with state["session_factory"]() as session:
+        saved = get_object(session, object_id)
+        assert saved.data == stored and saved.revision == read.json()["revision"]
+
+
+@pytest.mark.parametrize("target", ["preview-read-only", "preview-concealed"])
+def test_malformed_nested_links(preview_client, preview_state, target):  # noqa: F811
+    client, state = preview_client, preview_state
+    object_id = "preview-decision"
+    path = f"/api/v1/objects/{object_id}"
+    stored = {**KIND_DATA["decision"], "applies_to": [{"old": [f"service:{target}"]}]}
+    with state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, object_id).data_json = json.dumps(stored)
+    read = client.get(path, headers=_auth(state))
+    etag = read.headers["etag"]
+    proposal = _object(object_id, kind="decision").model_dump(mode="json")
+    allowed = target == "preview-read-only"
+    for response in (
+        _preview(client, state, object_id, proposal, if_match=etag),
+        client.put(path, headers={**_auth(state), "If-Match": etag}, json=proposal),
+    ):
+        assert response.status_code == (200 if allowed else 404)
+    with state["session_factory"]() as session:
+        saved = session.get(CatalogObject, object_id)
+        assert json.loads(saved.data_json) == (KIND_DATA["decision"] if allowed else stored)
+        assert saved.revision == read.json()["revision"] + int(allowed)
+
+
+def test_mcp_explicit_link_removal(preview_client, preview_state):  # noqa: F811
+    client, state = preview_client, preview_state
+    object_id = "preview-project"
+    path = f"/api/v1/objects/{object_id}"
+    data = {**KIND_DATA["project"], "related_assets": ["service:preview-read-only"]}
+    with state["session_factory"]() as session, transaction(session):
+        upsert_object(session, _object(object_id, kind="project", data=data))
+    read = client.get(path, headers=_auth(state)).json()
+    args = {
+        "object_id": object_id, "if_match": read["etag"],
+        "if_links_match": read["links_tag"],
+        "object": _object(object_id, kind="project").model_dump(mode="json"),
+    }
+
+    def requester(method, path, body, headers):
+        assert headers["If-Links-Match"] == read["links_tag"]
+        response = client.request(method, path, json=body, headers={**headers, **_auth(state)})
+        response.raise_for_status()
+        return response.json()
+
+    for tool in ("blockwart.preview_object_update", "blockwart.update_object"):
+        result = call_tool(tool, args, requester=requester)
+        assert json.loads(result["content"][0]["text"])["changed"]
+    after = client.get(path, headers=_auth(state)).json()
+    assert after["links_tag"] != read["links_tag"]
+    assert "related_assets" not in after["data"]
+
+
+def test_workspace_round_trips_repeated_visible_links():
+    from blockwart.ui.project_forms import ProjectForm, apply_project_workspace_form_data
+
+    value = "service:preview-read-only"
+    data = {**KIND_DATA["project"], "related_assets": [value, value]}
+    form = ProjectForm(related_assets=f"{value}\n{value}")
+    apply_project_workspace_form_data(data, form, submitted_controls=frozenset({"related_assets"}))
+    assert data["related_assets"] == [value, value]

@@ -229,6 +229,7 @@ class ProjectAccessPreview(BaseModel):
 class AgentCatalogObjectContext(AgentCatalogObjectSummary):
     external_access: ProjectAccessPreview | None = None
     etag: str
+    links_tag: str | None = Field(default=None, exclude_if=lambda value: value is None)
     data: dict[str, Any] = Field(default_factory=dict)
     relationships: list[AgentRelationshipOut] = Field(default_factory=list)
     parent_path: list[AgentAssetReadNode] = Field(default_factory=list)

@@ -7,6 +7,7 @@ from blockwart.mcp.tool_support import (
     Fetcher,
     Handler,
     Requester,
+    ToolInputError,
     _required_index,
     _required_object,
     _required_string,
@@ -66,6 +67,15 @@ def create_root(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JS
     )
 
 
+def _link_condition(args: JSON) -> dict[str, str]:
+    if "if_links_match" not in args:
+        return {}
+    tag = _required_string(args, "if_links_match")
+    if len(tag) != 64 or any(c not in "0123456789abcdef" for c in tag):
+        raise ToolInputError("invalid if_links_match")
+    return {"If-Links-Match": tag}
+
+
 def update_object(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
     object_id = _required_string(args, "object_id")
     return request(
@@ -74,6 +84,7 @@ def update_object(name: str, args: JSON, fetch: Fetcher, request: Requester) -> 
         _required_object(args, "object"),
         {
             "If-Match": _required_string(args, "if_match"),
+            **_link_condition(args),
             "X-Blockwart-Channel": "mcp",
         },
     )
@@ -87,6 +98,7 @@ def preview_object_update(name: str, args: JSON, fetch: Fetcher, request: Reques
         _required_object(args, "object"),
         {
             "If-Match": _required_string(args, "if_match"),
+            **_link_condition(args),
             "X-Blockwart-Channel": "mcp",
         },
     )

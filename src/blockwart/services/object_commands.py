@@ -131,6 +131,7 @@ def plan_object_update(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    if_links_match: str | None = None,
 ) -> ObjectUpdatePlan:
     """Resolve one full-object update completely, without mutating anything.
 
@@ -197,7 +198,9 @@ def plan_object_update(
             and not current_context.policy.can(Permission.READ_REFERENCE_CONTENT, object_id)
         ),
     )
-    payload = _preserve_knowledge_links(session, current_context, row, stored_data, payload)
+    payload = _preserve_knowledge_links(
+        session, current_context, row, stored_data, payload, if_links_match,
+    )
     try:
         upsert_plan = plan_object_upsert(
             session,
@@ -278,6 +281,7 @@ def update_catalog_object(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    if_links_match: str | None = None,
 ) -> ObjectCommandResult:
     """Plan and apply one authorized full-object update in this transaction.
 
@@ -294,6 +298,7 @@ def update_catalog_object(
         payload=payload,
         expected_revision=expected_revision,
         refresh_policy=refresh_policy,
+        if_links_match=if_links_match,
     )
     row = plan.row
     context = plan.context
@@ -362,6 +367,7 @@ def preview_catalog_object_update(
     payload: CatalogObjectIn,
     expected_revision: int | str | None,
     refresh_policy: bool = False,
+    if_links_match: str | None = None,
 ) -> ObjectUpdatePreviewResult:
     """Resolve the same update read-only and publish its safe bounded preview.
 
@@ -379,6 +385,7 @@ def preview_catalog_object_update(
         payload=payload,
         expected_revision=expected_revision,
         refresh_policy=refresh_policy,
+        if_links_match=if_links_match,
     )
     before = _current_snapshot(plan.row)
     after = _proposed_snapshot(plan.upsert)
