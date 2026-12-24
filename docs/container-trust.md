@@ -1,10 +1,10 @@
-# Application image: emSign trust policy
+# Application and Safe images: emSign trust policy
 
 Release checks and monitoring probes use `ssl.create_default_context()`.
 Changing the Python dependency lock alone does not change this system trust
 store, or the copy of certifi vendored by pip.
 
-## Base-image evidence (2026-12-20, issue #330)
+## Base-image evidence (2026-12-24, issue #330)
 
 The Docker Official Image indexes for `python:3.12-slim` identify these
 Linux/amd64 builds. These are registry and package metadata, not TLS
@@ -17,12 +17,12 @@ handshake results.
   matches the [archived package inventory](https://github.com/docker-library/repo-info/blob/65e5f1eacb168415fbec39e74653c3850b4b4473/repos/python/local/3.12-slim.md):
   `ca-certificates=20250419`, before Debian removed G3. This corroborates the
   [previous layer inspection](https://github.com/reisball/blockwart/issues/330).
-- **Replacement:** [3.12.16-slim-trixie index](https://github.com/docker-library/repo-info/blob/ce41cf67e013744daa9ca405412db7b68cfc0c10/repos/python/remote/3.12-slim.md)
-  `sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14`,
+- **Replacement:** [3.12.16-slim-trixie index](https://github.com/docker-library/repo-info/blob/6d2a25fbacf1858b5f173488745c242a8cd80663/repos/python/remote/3.12-slim.md)
+  `sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76`,
   amd64 manifest `sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd`.
   [Trixie's CA update](https://metadata.ftp-master.debian.org/changelogs/main/c/ca-certificates/ca-certificates_20250419+deb13u1_changelog)
   blocks G3, but the [package](https://packages.debian.org/trixie/all/ca-certificates/filelist)
-  still ships C1, C3 and G1. The Dockerfile explicitly disables the
+  still ships C1, C3 and G1. The shared [build script](../scripts/container-trust.sh) explicitly disables the
   [withdrawn C1 and C3](https://bugzilla.mozilla.org/show_bug.cgi?id=2083709)
   and regenerates the bundle and hashed directory. G1 stays enabled under
   this Debian policy; do not re-add it if a future base distrusts it.
@@ -38,7 +38,8 @@ wheel used to seed new virtual environments or the development lock.
 
 ## Offline verification
 
-The [container smoke](ci.md#contract-proof) runs the following check on the
+Both Dockerfiles check the system and installer stores during the build.
+The [container smoke](ci.md#contract-proof) repeats the following check on the
 built application image. To reproduce the comparison using locally cached
 images only, set `IMAGE` to the built tag or to `python@sha256:…` with the
 previous index above:

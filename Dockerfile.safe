@@ -1,6 +1,6 @@
 # Optional internal backend only; existing Dockerfile/compose defaults are unchanged.
 FROM quay.io/openbao/openbao@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f AS upstream
-FROM python:3.12-slim@sha256:9d3abd9fc11d06998ccdbdd93b4dd49b5ad7d67fcbbc11c016eb0eb2c2194891
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 # Register maintained pinned tools and dependencies for package/SBOM scanners.
 # Debian depends on cron; policy-rc.d blocks startup and the Python entrypoint
 # never starts cron. Rotation remains exclusively owned by the supervisor.
@@ -8,6 +8,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends logrotate=3.22.0-1 libpopt0=1.19+dfsg-2 \
     && dpkg --audit \
     && rm -rf /var/lib/apt/lists/*
+COPY scripts/container-trust.sh scripts/ci/container_trust.py /tmp/blockwart-trust/
+RUN sh /tmp/blockwart-trust/container-trust.sh \
+    && python /tmp/blockwart-trust/container_trust.py \
+    && rm /tmp/blockwart-trust/container-trust.sh /tmp/blockwart-trust/container_trust.py \
+    && rmdir /tmp/blockwart-trust
 COPY docs/credential-safe.logrotate /etc/logrotate-safe.conf
 # Host worktree modes must not make root logrotate reject its configuration.
 RUN chmod 0644 /etc/logrotate-safe.conf
