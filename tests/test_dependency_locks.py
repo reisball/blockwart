@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import subprocess
 from pathlib import Path
 from shutil import copy2
+
+import pip
+import pytest
+from pip._vendor import certifi
 
 SCRIPT_SOURCE = Path(__file__).resolve().parents[1] / "scripts/update-dependency-locks.sh"
 HEADER = """\
@@ -13,6 +18,26 @@ HEADER = """\
 # Do not edit manually; see docs/ci.md.
 
 """
+
+
+def test_locked_pip_vendored_ca_bundle_excludes_removed_emsign_roots() -> None:
+    lock = SCRIPT_SOURCE.parents[1] / "requirements/dev.txt"
+    assert f"pip=={pip.__version__}" in lock.read_text().splitlines()
+
+    # Start with an empty trust store: system roots and top-level certifi are independent.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=certifi.where())
+    names = {
+        value
+        for root in context.get_ca_certs()
+        for rdn in root["subject"]
+        for key, value in rdn
+        if key == "commonName"
+    }
+    assert names
+    assert not names.intersection(
+        {"emSign ECC Root CA - G3", "emSign Root CA - C1", "emSign ECC Root CA - C3"}
+    )
 
 
 def _lock(pin: str = "1.4.0", *, removed: bool = False) -> str:
@@ -32,7 +57,10 @@ import re
 import sys
 
 if sys.argv[1:2] == ["-c"]:
-    print("7.6.1")
+    if 'version("pip")' in sys.argv[2]:
+        print(os.environ.get("FAKE_PIP_VERSION", "26.3.1"))
+    else:
+        print("7.6.1")
     raise SystemExit(0)
 
 args = sys.argv[1:]
@@ -146,6 +174,21 @@ def _run(
 
 def _events(resolver_log: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in resolver_log.read_text().splitlines()]
+
+
+def test_wrong_pip_stops_before_compilation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, fake_python, resolver_log = _miniature_project(tmp_path)
+    before = _snapshot(project)
+    monkeypatch.setenv("FAKE_PIP_VERSION", "26.2")
+
+    completed = _run(project, fake_python, resolver_log, "compatible-newer")
+
+    assert completed.returncode != 0
+    assert "pip 26.3.1 is required; found 26.2" in completed.stderr
+    assert not resolver_log.exists()
+    assert _snapshot(project) == before
 
 
 def test_check_retains_compatible_pins_and_never_writes_project(tmp_path: Path) -> None:
