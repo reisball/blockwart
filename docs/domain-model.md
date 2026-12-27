@@ -228,3 +228,7 @@ relationships; they are not duplicated in object JSON.
 Application rollback does not automatically downgrade canonical placement.
 Restore the verified pre-upgrade database backup together with the matching
 application image.
+
+## Graph transition
+
+See the [0.3 graph contract](graph-contract.md) for the target model and migration gates.

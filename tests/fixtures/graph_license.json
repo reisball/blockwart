@@ -1,0 +1,13 @@
+{
+  "kind": "software_license",
+  "version": 1,
+  "fields": [
+    {"path": "product", "field_type": "string", "required": true, "min_length": 1, "max_length": 80},
+    {"path": "seats", "field_type": "integer", "minimum": 1}
+  ],
+  "edge": {
+    "type": "licenses",
+    "pairs": [["software_license", "service"], ["software_license", "system"]],
+    "inverse": "licensed_by"
+  }
+}
