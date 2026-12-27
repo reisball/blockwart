@@ -413,10 +413,8 @@ def record_service_observation(
     newer_acquisition = changed_target | table.c.last_received_at.is_(None) | (
         excluded.last_received_at > table.c.last_received_at
     )
-    # SQLite ignores FOR UPDATE. Validate the catalog snapshot again inside
-    # the write statement so a target edit between validation and INSERT cannot
-    # replace the new target's evidence. This writes only observation storage;
-    # it never locks by mutating the catalog or advancing its revision.
+    # FOR UPDATE serializes ingestion with catalog edits. Also bind the INSERT
+    # to the validated instance and revision without mutating the catalog.
     live_snapshot = exists(select(CatalogObject.id).where(
         CatalogObject.id == object_id,
         CatalogObject.instance_id == object_instance_id,
@@ -652,8 +650,8 @@ def claim_due_checks(
     """Claim due leases with one conditional UPDATE each.
 
     The guard is re-evaluated inside the UPDATE, so two processes selecting the
-    same candidate rows still produce exactly one winner per service on both
-    SQLite and PostgreSQL, without ``SKIP LOCKED`` or a vendor-specific lock.
+    same candidate rows still produce exactly one winner per service without
+    ``SKIP LOCKED``.
     """
 
     resolved = settings or MonitoringSettings()
