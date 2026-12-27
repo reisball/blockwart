@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 import blockwart.api.routes.v1 as v1_routes
@@ -773,8 +774,10 @@ def test_critical_service_runbook_readiness_is_explicit_authorized_and_correctab
 
 
 def test_relationship_diagnostics_are_redacted_target_bound_deduplicated_and_correctable(
-    alembic_session_factory,
+    legacy_database,
 ) -> None:
+    # Only the pre-graph schema admits duplicate primaries and invalid endpoint pairs.
+    alembic_session_factory = legacy_database.sessions
     ids = {
         "dangling-book",
         "mismatch-book",
@@ -888,10 +891,68 @@ def test_relationship_diagnostics_are_redacted_target_bound_deduplicated_and_cor
     assert corrected_placement.items == []
 
 
-def test_unresolved_reference_and_edge_targets_conceal_existence_and_correct_cleanly(
-    alembic_database,
+def test_graph_rejects_invalid_edges_but_redacts_concealed_targets(
     alembic_session_factory,
 ) -> None:
+    with alembic_session_factory.begin() as session:
+        upsert_object(session, _asset("sensor", "device", data={"device": {"category": "sensor"}}))
+        upsert_object(session, _asset("primary-a", "system"))
+        upsert_object(session, _asset("primary-b", "system"))
+        upsert_object(session, _asset("host"))
+        upsert_object(session, _asset("private", "service"))
+        upsert_object(session, _active_runbook("book", applies_to=["service:private"]))
+        primary = '{"primary":true}'
+        session.add_all(
+            [
+                Relationship(
+                    from_ref="device:sensor",
+                    relation_type="attached_to",
+                    to_ref="system:primary-a",
+                    metadata_json=primary,
+                ),
+                Relationship(
+                    from_ref="host:host", relation_type="related_to", to_ref="service:private"
+                ),
+            ]
+        )
+        session.flush()
+        for source, relation, target, metadata, sqlstate in (
+            ("device:sensor", "attached_to", "system:primary-b", primary, "23505"),
+            ("service:private", "hosts", "host:host", "{}", "23514"),
+            ("host:host", "supports", "service:private", "{}", "23514"),
+            ("service:missing", "related_to", "host:host", "{}", "P0002"),
+        ):
+            with pytest.raises(DBAPIError) as error, session.begin_nested():
+                session.add(
+                    Relationship(
+                        from_ref=source,
+                        relation_type=relation,
+                        to_ref=target,
+                        metadata_json=metadata,
+                    )
+                )
+                session.flush()
+            assert error.value.orig.pgcode == sqlstate
+
+    readable = {"book", "host", "sensor", "primary-a", "primary-b"}
+    with alembic_session_factory() as session:
+        page = _page(session, _access(readable=readable), category="relationship_integrity")
+        assert page.total == 2
+        assert set(_reasons(page)) == {
+            ("host:host", "relationship_target_unresolved"),
+            ("runbook:book", "relationship_target_unresolved"),
+        }
+        assert "private" not in repr(page)
+        complete = _access(readable=readable | {"private"})
+        assert _page(session, complete, category="relationship_integrity").items == []
+        assert _page(session, complete, category="placement").items == []
+
+
+def test_unresolved_reference_and_edge_targets_conceal_existence_and_correct_cleanly(
+    legacy_database,
+) -> None:
+    # Deliberately compare concealed and physically dangling edges before graph binding.
+    alembic_session_factory = legacy_database.sessions
     source_ids = {
         "typed-hidden-source",
         "typed-missing-source",
@@ -938,7 +999,7 @@ def test_unresolved_reference_and_edge_targets_conceal_existence_and_correct_cle
             if statement.lstrip().upper().startswith("SELECT"):
                 statements.append(statement)
 
-        event.listen(alembic_database.engine, "before_cursor_execute", listener)
+        event.listen(legacy_database.engine, "before_cursor_execute", listener)
         try:
             with alembic_session_factory() as session:
                 page = _page(
@@ -949,7 +1010,7 @@ def test_unresolved_reference_and_edge_targets_conceal_existence_and_correct_cle
                     cursor=cursor,
                 )
         finally:
-            event.remove(alembic_database.engine, "before_cursor_execute", listener)
+            event.remove(legacy_database.engine, "before_cursor_execute", listener)
         return page, len(statements)
 
     before, before_queries = read_and_count()
@@ -1186,8 +1247,16 @@ def test_summary_pagination_order_and_cursor_invalidation_are_bound_to_authorize
 
 def test_concealed_objects_mappings_and_discover_stubs_are_observationally_absent(
     alembic_database,
-    alembic_session_factory,
 ) -> None:
+    _check_concealed_objects(alembic_database, graph=True)
+
+
+def test_concealed_objects_remain_absent_with_legacy_dangling_edge(legacy_database) -> None:
+    _check_concealed_objects(legacy_database, graph=False)
+
+
+def _check_concealed_objects(alembic_database, *, graph: bool) -> None:
+    alembic_session_factory = alembic_database.sessions
     visible_fp = _fingerprint("visible")
     hidden_fp = _fingerprint("hidden-new")
     stub_fp = _fingerprint("stub-new")
@@ -1280,7 +1349,24 @@ def test_concealed_objects_mappings_and_discover_stubs_are_observationally_absen
     assert refreshed.total == before.total
     assert refreshed_queries == before_queries
 
+    if graph:
+        # A physical deletion cannot leave a dangling edge. Remove the hidden
+        # objects below while keeping a valid edge to another concealed host.
+        with pytest.raises(IntegrityError) as error, alembic_session_factory.begin() as session:
+            session.delete(session.get(CatalogObject, "hidden"))
+        assert error.value.orig.pgcode == "23503"
+
     with alembic_session_factory() as session, transaction(session):
+        if graph:
+            upsert_object(session, _asset("other-hidden"))
+            session.delete(session.scalars(select(Relationship)).one())
+            session.add(
+                Relationship(
+                    from_ref="host:visible",
+                    relation_type="related_to",
+                    to_ref="host:other-hidden",
+                )
+            )
         for object_id in ("hidden", "stub"):
             row = session.get(CatalogObject, object_id)
             assert row is not None
