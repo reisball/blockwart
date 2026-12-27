@@ -84,7 +84,9 @@ def test_catalog_and_workspace_writes_share_one_revision(project, root_client, r
     assert latest["data"]["related_objects"] == data["related_objects"]
 
 
-def test_reused_project_id_does_not_rebind_task_history(project, root_client, root_state):
+def test_reused_project_id_does_not_rebind_task_history(project, root_client, root_state, request):
+    graph = request.node.callspec.params["alembic_session_factory"] == "graph"
+    stored_ids = select(AuditEvent.id).where(AuditEvent.object_id == project)
     client, state = root_client, root_state
     token = state["owner_token"]
     old = make(client, state, "Former task", related_objects=["host:existing-object"])
@@ -100,7 +102,12 @@ def test_reused_project_id_does_not_rebind_task_history(project, root_client, ro
     with state["session_factory"]() as session:
         assert session.get(ObjectRevisionClock, project).revision >= old_revision
         deleted_events = list_audit_events_for_object(session, project)
-        assert len(deleted_events) > len(old_events)
+        retained = set(session.scalars(stored_ids))
+        assert {event["id"] for event in old_events} < retained
+        if graph:
+            assert deleted_events == []
+        else:
+            assert len(deleted_events) > len(old_events)
     recreated = client.post(
         "/api/v1/roots",
         headers=_auth(token, key="graph-recreate-project"),
@@ -121,7 +128,12 @@ def test_reused_project_id_does_not_rebind_task_history(project, root_client, ro
         # Input hazard, not a 0.3 visibility rule: the legacy audit reader
         # returns multiple lifetimes even though record history is isolated.
         reused = list_audit_events_for_object(session, project)
-        assert {e["id"] for e in deleted_events} < {e["id"] for e in reused}
+        stored = set(session.scalars(stored_ids))
+        assert retained < stored
+        if graph:
+            assert {event["id"] for event in reused} == stored - retained
+        else:
+            assert {e["id"] for e in deleted_events} < {e["id"] for e in reused}
     new = make(client, state, "Replacement task")
     assert new["id"] != old["id"]
     with state["session_factory"]() as session:
