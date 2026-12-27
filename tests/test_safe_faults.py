@@ -22,7 +22,11 @@ def test_database_failure_never_blindly_replays(safe_client, monkeypatch,
         rows = [row for row in list(session.new) + list(session.dirty)
                 if isinstance(row, SafeOperation)]
         state = {"intent": "intent", "dispatch": "dispatched", "finish": "succeeded"}[point]
-        if any(row.state == state for row in rows) or any(
+        # Graph audit binding can flush earlier than Session.commit. Observe
+        # Core updates in this transaction as well as still-pending ORM rows.
+        with session.no_autoflush:
+            stored = session.query(SafeOperation).filter_by(state=state).first()
+        if stored is not None or any(row.state == state for row in rows) or any(
                 isinstance(row, AuditEvent) and json.loads(row.details_json or "{}").get(
                     "state") == state for row in session.new):
             raise OperationalError("synthetic", {}, Exception("synthetic"))
@@ -127,13 +131,13 @@ def test_failed_audit_commit_recovers_even_after_later_version(safe_client, monk
     assert len(versions) == 2
 
 
-def test_additive_migration_has_no_value_columns_or_credential_rewrites(tmp_path):
+def test_additive_migration_has_no_value_columns_or_credential_rewrites(pg_url_factory):
     from alembic import command
     from sqlalchemy import inspect
 
     from blockwart.db.migrations import build_alembic_config
     from blockwart.db.session import build_engine
-    url = "sqlite:///" + str(tmp_path / "migration.db")
+    url = pg_url_factory()
     config = build_alembic_config(url)
     command.upgrade(config, "20261028_0032")
     engine = build_engine(url)
@@ -186,12 +190,17 @@ def test_concurrent_same_operation_only_one_dispatches(safe_client, monkeypatch)
     assert len(versions) == 1
 
 
-def test_nonempty_custody_blocks_downgrade(safe_client, alembic_database):
-    from alembic import command
+class TestLegacyDowngrade:
+    @pytest.fixture
+    def alembic_session_factory(self, legacy_database):
+        return legacy_database.sessions
 
-    from blockwart.db.migrations import build_alembic_config
-    client, actors, _ = safe_client
-    assert invoke(client, actors, "writer", action="write", cas=0,
-                  fields={"token": VALUE}).status_code == 200
-    with pytest.raises(RuntimeError, match="Retain Safe operation custody"):
-        command.downgrade(build_alembic_config(alembic_database.database_url), "20261028_0032")
+    def test_nonempty_custody_blocks_downgrade(self, safe_client, legacy_database):
+        from alembic import command
+
+        from blockwart.db.migrations import build_alembic_config
+        client, actors, _ = safe_client
+        assert invoke(client, actors, "writer", action="write", cas=0,
+                      fields={"token": VALUE}).status_code == 200
+        with pytest.raises(RuntimeError, match="Retain Safe operation custody"):
+            command.downgrade(build_alembic_config(legacy_database.database_url), "20261028_0032")

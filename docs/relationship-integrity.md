@@ -158,10 +158,11 @@ Success reports the current revision and zero diagnostics. Failures use stable c
 `multiple_placement_parents`, `invalid_relationship_metadata`,
 `multiple_primary_relationships`, `relationship_cycle`, and `obsolete_data_dependencies`.
 
-Alembic revision `20260801_0013` rebuilds both SQLite tables after validating the complete existing
-catalog and relationship set, and copies existing edges with `{}` metadata. Its downgrade is
-intentionally refused. Application rollback requires the paired pre-upgrade database backup and
-matching previous image.
+Historical Alembic revision `20260801_0013` validates the complete existing
+catalog and relationship set and gives existing edges `{}` metadata. The
+[0.3 migration](graph-migration.md) preserves the edges and their current
+metadata. Use [forward recovery](deployment.md#backup-and-forward-recovery)
+rather than downgrading.
 
 ## Operations Runbook authority
 

@@ -45,14 +45,10 @@ def id_page(
         query={"access": access.cursor_scope, **EMPTY_SEARCH.cursor_fields()},
     )
     position = decode_page_cursor(cursor, **options)
-    postgres = session.get_bind().dialect.name == "postgresql"
-    key = CatalogObject.id.collate("C" if postgres else "BINARY")
-    # Use one parameter even for a global policy larger than SQLite's bind limit.
+    key = CatalogObject.id.collate("C")
+    # Keep even a large global policy within a single bind parameter.
     payload = json.dumps(list(ids), separators=(",", ":"))
-    if postgres:
-        visible = select(func.json_array_elements_text(payload))
-    else:
-        visible = select(func.json_each(payload).table_valued("value").c.value)
+    visible = select(func.json_array_elements_text(payload))
     permitted = CatalogObject.id.in_(visible)
     total = (
         session.scalar(select(func.count()).select_from(CatalogObject).where(permitted))

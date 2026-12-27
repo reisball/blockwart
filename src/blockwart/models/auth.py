@@ -53,10 +53,7 @@ class Principal(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     principal_type: Mapped[str] = mapped_column(String(32), index=True)
     login: Mapped[str] = mapped_column(
-        String(128).with_variant(
-            String(128, collation="NOCASE"),
-            "sqlite",
-        ),
+        String(128),
     )
     display_name: Mapped[str] = mapped_column(String(255))
     active: Mapped[bool] = mapped_column(
@@ -331,111 +328,6 @@ class IdempotencyRecord(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
-_SQLITE_PRINCIPAL_INVARIANT_DDL = (
-    """
-    CREATE TRIGGER ck_principals_last_active_admin_update
-    BEFORE UPDATE OF active, platform_role ON principals
-    WHEN OLD.active = 1 AND OLD.platform_role = 'admin'
-      AND (NEW.active = 0 OR NEW.platform_role IS NULL OR NEW.platform_role <> 'admin')
-      AND NOT EXISTS (
-        SELECT 1 FROM principals
-        WHERE id <> OLD.id AND active = 1 AND platform_role = 'admin'
-      )
-    BEGIN SELECT RAISE(ABORT, 'last active platform admin'); END
-    """,
-    """
-    CREATE TRIGGER ck_principals_last_active_admin_delete
-    BEFORE DELETE ON principals
-    WHEN OLD.active = 1 AND OLD.platform_role = 'admin'
-      AND NOT EXISTS (
-        SELECT 1 FROM principals
-        WHERE id <> OLD.id AND active = 1 AND platform_role = 'admin'
-      )
-    BEGIN SELECT RAISE(ABORT, 'last active platform admin'); END
-    """,
-    """
-    CREATE TRIGGER ck_principals_last_active_catalog_owner_update
-    BEFORE UPDATE OF active, catalog_role ON principals
-    WHEN OLD.active = 1 AND OLD.catalog_role = 'catalog_owner'
-      AND (NEW.active = 0 OR NEW.catalog_role IS NULL OR NEW.catalog_role <> 'catalog_owner')
-      AND NOT EXISTS (
-        SELECT 1 FROM principals
-        WHERE id <> OLD.id AND active = 1 AND catalog_role = 'catalog_owner'
-      )
-    BEGIN SELECT RAISE(ABORT, 'last active catalog owner'); END
-    """,
-    """
-    CREATE TRIGGER ck_principals_last_active_catalog_owner_delete
-    BEFORE DELETE ON principals
-    WHEN OLD.active = 1 AND OLD.catalog_role = 'catalog_owner'
-      AND NOT EXISTS (
-        SELECT 1 FROM principals
-        WHERE id <> OLD.id AND active = 1 AND catalog_role = 'catalog_owner'
-      )
-    BEGIN SELECT RAISE(ABORT, 'last active catalog owner'); END
-    """,
-    """
-    CREATE TRIGGER ck_principals_active_admin_counter_insert
-    AFTER INSERT ON principals
-    WHEN NEW.active = 1 AND NEW.platform_role = 'admin'
-    BEGIN
-      UPDATE principal_invariant_counts SET active_count = active_count + 1
-      WHERE invariant = 'platform_admin';
-    END
-    """,
-    """
-    CREATE TRIGGER ck_principals_active_admin_counter_update
-    AFTER UPDATE OF active, platform_role ON principals
-    WHEN (CASE WHEN OLD.active = 1 AND OLD.platform_role = 'admin' THEN 1 ELSE 0 END)
-      <> (CASE WHEN NEW.active = 1 AND NEW.platform_role = 'admin' THEN 1 ELSE 0 END)
-    BEGIN
-      UPDATE principal_invariant_counts
-      SET active_count = active_count + CASE
-        WHEN NEW.active = 1 AND NEW.platform_role = 'admin' THEN 1 ELSE -1 END
-      WHERE invariant = 'platform_admin';
-    END
-    """,
-    """
-    CREATE TRIGGER ck_principals_active_admin_counter_delete
-    AFTER DELETE ON principals
-    WHEN OLD.active = 1 AND OLD.platform_role = 'admin'
-    BEGIN
-      UPDATE principal_invariant_counts SET active_count = active_count - 1
-      WHERE invariant = 'platform_admin';
-    END
-    """,
-    """
-    CREATE TRIGGER ck_principals_active_catalog_owner_counter_insert
-    AFTER INSERT ON principals
-    WHEN NEW.active = 1 AND NEW.catalog_role = 'catalog_owner'
-    BEGIN
-      UPDATE principal_invariant_counts SET active_count = active_count + 1
-      WHERE invariant = 'catalog_owner';
-    END
-    """,
-    """
-    CREATE TRIGGER ck_principals_active_catalog_owner_counter_update
-    AFTER UPDATE OF active, catalog_role ON principals
-    WHEN (CASE WHEN OLD.active = 1 AND OLD.catalog_role = 'catalog_owner' THEN 1 ELSE 0 END)
-      <> (CASE WHEN NEW.active = 1 AND NEW.catalog_role = 'catalog_owner' THEN 1 ELSE 0 END)
-    BEGIN
-      UPDATE principal_invariant_counts
-      SET active_count = active_count + CASE
-        WHEN NEW.active = 1 AND NEW.catalog_role = 'catalog_owner' THEN 1 ELSE -1 END
-      WHERE invariant = 'catalog_owner';
-    END
-    """,
-    """
-    CREATE TRIGGER ck_principals_active_catalog_owner_counter_delete
-    AFTER DELETE ON principals
-    WHEN OLD.active = 1 AND OLD.catalog_role = 'catalog_owner'
-    BEGIN
-      UPDATE principal_invariant_counts SET active_count = active_count - 1
-      WHERE invariant = 'catalog_owner';
-    END
-    """,
-)
-
 _POSTGRESQL_PRINCIPAL_INVARIANT_DDL = (
     """
     CREATE OR REPLACE FUNCTION blockwart_check_last_active_admin()
@@ -539,12 +431,6 @@ event.listen(
         "VALUES ('platform_admin', 0), ('catalog_owner', 0)"
     ),
 )
-for _statement in _SQLITE_PRINCIPAL_INVARIANT_DDL:
-    event.listen(
-        PrincipalInvariantCount.__table__,
-        "after_create",
-        DDL(_statement).execute_if(dialect="sqlite"),
-    )
 for _statement in _POSTGRESQL_PRINCIPAL_INVARIANT_DDL:
     event.listen(
         PrincipalInvariantCount.__table__,

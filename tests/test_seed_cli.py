@@ -11,9 +11,8 @@ from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationshi
 SEED_PATH = Path("seeds/pilot_objects.yaml")
 
 
-def test_seed_cli_creates_schema_and_imports_seed(tmp_path, capsys):
-    db_path = tmp_path / "blockwart.sqlite3"
-    database_url = f"sqlite:///{db_path}"
+def test_seed_cli_creates_schema_and_imports_seed(pg_url_factory, capsys):
+    database_url = pg_url_factory()
     owner_login = prepare_cli_owner(database_url)
     exit_code = main(
         [
@@ -32,7 +31,7 @@ def test_seed_cli_creates_schema_and_imports_seed(tmp_path, capsys):
     assert "seed_imported objects=52 relationships=63" in output
     assert "catalog_summary objects=52 relationships=63 audit_events=115" in output
 
-    engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    engine = create_engine(database_url)
     session_factory = sessionmaker(bind=engine)
     with session_factory() as session:
         assert session.query(CatalogObject).count() == 52
@@ -41,11 +40,11 @@ def test_seed_cli_creates_schema_and_imports_seed(tmp_path, capsys):
         assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
             "20261223_0034"
         )
+    engine.dispose()
 
 
-def test_seed_cli_summary_only_reads_existing_database(tmp_path, capsys):
-    db_path = tmp_path / "blockwart.sqlite3"
-    database_url = f"sqlite:///{db_path}"
+def test_seed_cli_summary_only_reads_existing_database(pg_url_factory, capsys):
+    database_url = pg_url_factory()
     owner_login = prepare_cli_owner(database_url)
     assert main(
         [
@@ -66,12 +65,11 @@ def test_seed_cli_summary_only_reads_existing_database(tmp_path, capsys):
     assert "catalog_summary objects=52 relationships=63 audit_events=115" in output
 
 
-def test_seed_cli_rejects_missing_seed_file(tmp_path, capsys):
-    db_path = tmp_path / "blockwart.sqlite3"
+def test_seed_cli_rejects_missing_seed_file(tmp_path, pg_url_factory, capsys):
     exit_code = main(
         [
             "--database-url",
-            f"sqlite:///{db_path}",
+            pg_url_factory(),
             "--seed",
             str(tmp_path / "missing.yaml"),
             "--create-schema",
@@ -99,9 +97,9 @@ def test_seed_cli_rejects_missing_seed_file(tmp_path, capsys):
     ],
 )
 def test_seed_cli_rejects_invalid_input_without_partial_import(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], document: bytes, code: str
+    pg_url_factory, tmp_path: Path, capsys: pytest.CaptureFixture[str], document: bytes, code: str
 ) -> None:
-    database_url = f"sqlite:///{tmp_path / 'blockwart.sqlite3'}"
+    database_url = pg_url_factory()
     owner_login = prepare_cli_owner(database_url)
     seed = tmp_path / "input.yaml"
     seed.write_bytes(document)
@@ -123,8 +121,8 @@ def test_seed_cli_rejects_invalid_input_without_partial_import(
         engine.dispose()
 
 
-def test_seed_cli_rejects_non_json_extension_before_import(tmp_path, capsys):
-    database_url = f"sqlite:///{tmp_path / 'blockwart.sqlite3'}"
+def test_seed_cli_rejects_non_json_extension_before_import(tmp_path, pg_url_factory, capsys):
+    database_url = pg_url_factory()
     owner_login = prepare_cli_owner(database_url)
     seed = tmp_path / "input.yaml"
     seed.write_text(

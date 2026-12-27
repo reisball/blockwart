@@ -216,12 +216,12 @@ operational step, not evidence supplied by these source changes.
 
 ## Data preservation and release verification
 
-Migration `20261023_0030` widens the workspace kind check, adds code/revision columns and a new
-append-only event table. SQLite batch-copies the workspace table to widen its check; original
-columns and every history row are preserved byte-for-byte. PostgreSQL uses the corresponding
-constraint/column operations. No project text, grants, relationship, requirement classification
-or existing status is changed. Downgrade is permitted only with empty workspace/event data;
-otherwise it refuses and requires a verified pre-upgrade recovery backup.
+**Historical schema change (before 0.3):** Migration `20261023_0030` widens the
+workspace kind check, adds code/revision columns and a new append-only event
+table. PostgreSQL uses constraint/column operations. Original columns and
+history rows are preserved. No project text, grants, relationship, requirement
+classification or existing status is changed. The 0.3 [offline migration](graph-migration.md)
+carries this history forward; there is no downgrade.
 
 A populated synthetic migration test and a protected consistent live-state backup rehearsal
 compare every original table/column before and after migration, including record JSON, IDs and

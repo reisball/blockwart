@@ -1,6 +1,5 @@
-# ruff: noqa: F811 -- imported PostgreSQL pytest fixtures.
 """R2 independent review repro (not product code): a manual release check keeps
-the global authorization locks (and SQLite's write lock) across the provider call,
+the global authorization locks across the provider call,
 stalling unrelated writes by unrelated principals on unrelated objects."""
 
 import threading
@@ -10,14 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
-from test_postgresql_compat_regressions import (  # noqa: F401,E402
-    migrated_pg_engine,
-    pg_database_name,
-)
 from test_rbac_boundaries_297 import context, seed  # noqa: E402
 from test_release_monitoring import _observed, _service  # noqa: E402
 
-from blockwart.db.session import DatabaseTransactionError, build_engine, transaction  # noqa: E402
+from blockwart.db.session import DatabaseTransactionError, transaction  # noqa: E402
 from blockwart.domain.auth import GrantScope, Role  # noqa: E402
 from blockwart.services import release_monitoring as releases  # noqa: E402
 from blockwart.services.access import create_object_grant  # noqa: E402
@@ -43,8 +38,9 @@ def _seed(s):
 
 
 def test_pg_unrelated_comment_finishes_before_manual_release_provider_returns(
-    migrated_pg_engine, monkeypatch,
+    alembic_database, monkeypatch,
 ):
+    migrated_pg_engine = alembic_database.engine
     factory = sessionmaker(bind=migrated_pg_engine, autoflush=False)
     with factory() as s, transaction(s):
         actor_id, bystander_id = _seed(s)
@@ -118,16 +114,17 @@ def test_pg_unrelated_comment_finishes_before_manual_release_provider_returns(
     )
 
 
-def test_sqlite_unrelated_comment_succeeds_while_manual_release_provider_runs(
+def test_pg_short_timeout_unrelated_comment_succeeds_while_manual_release_provider_runs(
     alembic_database, monkeypatch
 ):
     with alembic_database.sessions() as s, transaction(s):
         actor_id, bystander_id = _seed(s)
     with alembic_database.sessions() as s:
         actor_ctx, bystander_ctx = context(s, actor_id), context(s, bystander_id)
-    # Production defaults: sqlite_busy_timeout_ms=5000, release total timeout 5000 (max 30000).
-    # Scaled down here: busy timeout 300 ms, provider takes 1.5 s.
-    engine = build_engine(alembic_database.database_url, sqlite_busy_timeout_ms=300)
+    # Let any lock contention surface before the slow provider returns.
+    engine = create_engine(
+        alembic_database.database_url, connect_args={"options": "-c lock_timeout=300ms"}
+    )
     factory = sessionmaker(bind=engine, autoflush=False)
     entered, release = threading.Event(), threading.Event()
 

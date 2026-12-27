@@ -37,18 +37,26 @@ def seed(engine):
 
 
 @pytest.fixture
-def sqlite_inputs(tmp_path, alembic_database, migrated_pg_engine):  # noqa: F811
-    seed(alembic_database.engine)
+def sqlite_inputs(tmp_path, migrated_pg_engine):  # noqa: F811
+    from alembic import command
+
+    from blockwart.db.graph_storage import SOURCE_REVISION
+    from blockwart.db.migrations import build_alembic_config
+
+    original = tmp_path / "source.sqlite3"
+    source_url = f"sqlite:///{original}"
+    command.upgrade(build_alembic_config(source_url), SOURCE_REVISION)
+    seed(create_engine(source_url))
     path = tmp_path / "verified.sqlite3"
     with (
-        sqlite3.connect(alembic_database.engine.url.database) as source,
+        sqlite3.connect(original) as source,
         sqlite3.connect(path) as dst,
     ):
         source.backup(dst)
     source.close()
     dst.close()
     return (
-        alembic_database.database_url,
+        source_url,
         f"sqlite:///{path}",
         migrated_pg_engine.url.render_as_string(hide_password=False),
     )

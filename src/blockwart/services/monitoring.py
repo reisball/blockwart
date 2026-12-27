@@ -30,7 +30,6 @@ from typing import Any
 
 from sqlalchemy import case, delete, exists, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from blockwart.config import (
@@ -184,11 +183,7 @@ async def run_monitoring_poller(
         resolved = monitoring_settings(settings)
         if not resolved.poller_enabled:
             return
-        engine = build_engine(
-            settings.database_url,
-            sqlite_busy_timeout_ms=settings.sqlite_busy_timeout_ms,
-            sqlite_wal_enabled=settings.sqlite_wal_enabled,
-        )
+        engine = build_engine(settings.database_url)
     except Exception:  # noqa: BLE001 - never log database/config exception text
         logger.error("monitoring_poller_error code=initialization_failed")
         return
@@ -399,8 +394,7 @@ def record_service_observation(
         "updated_at": _naive(moment),
     }
     table = ServiceObservation.__table__
-    dialect = session.get_bind().dialect.name
-    insert = sqlite_insert(table) if dialect == "sqlite" else pg_insert(table)
+    insert = pg_insert(table)
     excluded = insert.excluded
     # Evidence and acquisition advance independently.
     #
@@ -419,10 +413,8 @@ def record_service_observation(
     newer_acquisition = changed_target | table.c.last_received_at.is_(None) | (
         excluded.last_received_at > table.c.last_received_at
     )
-    # SQLite ignores FOR UPDATE. Validate the catalog snapshot again inside
-    # the write statement so a target edit between validation and INSERT cannot
-    # replace the new target's evidence. This writes only observation storage;
-    # it never locks by mutating the catalog or advancing its revision.
+    # FOR UPDATE serializes ingestion with catalog edits. Also bind the INSERT
+    # to the validated instance and revision without mutating the catalog.
     live_snapshot = exists(select(CatalogObject.id).where(
         CatalogObject.id == object_id,
         CatalogObject.instance_id == object_instance_id,
@@ -636,8 +628,7 @@ def synchronize_check_schedule(
             "updated_at": _naive(moment),
         }
         table = ServiceCheckLease.__table__
-        dialect = session.get_bind().dialect.name
-        insert = sqlite_insert(table) if dialect == "sqlite" else pg_insert(table)
+        insert = pg_insert(table)
         result = session.execute(
             insert.values(**values).on_conflict_do_nothing(
                 index_elements=["object_id", "object_instance_id"]
@@ -659,8 +650,8 @@ def claim_due_checks(
     """Claim due leases with one conditional UPDATE each.
 
     The guard is re-evaluated inside the UPDATE, so two processes selecting the
-    same candidate rows still produce exactly one winner per service on both
-    SQLite and PostgreSQL, without ``SKIP LOCKED`` or a vendor-specific lock.
+    same candidate rows still produce exactly one winner per service without
+    ``SKIP LOCKED``.
     """
 
     resolved = settings or MonitoringSettings()

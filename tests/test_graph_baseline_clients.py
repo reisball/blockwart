@@ -10,7 +10,6 @@ from test_device_commands import _device
 from test_mcp_agent_workflows import agent, anyio_backend  # noqa: F401
 from test_network_topology import _install_topology
 from test_postgresql_compat_regressions import (
-    PG_SKIP,
     migrated_pg_engine,  # noqa: F401
     pg_database_name,  # noqa: F401
 )
@@ -21,9 +20,9 @@ from blockwart.services.access import create_object_grant
 from blockwart.services.catalog import create_relationship, upsert_object
 
 
-@pytest.fixture(params=["sqlite", pytest.param("postgresql", marks=PG_SKIP)])
+@pytest.fixture(params=["graph", "postgresql"])
 def alembic_session_factory(request):
-    if request.param == "sqlite":
+    if request.param == "graph":
         return request.getfixturevalue("alembic_database").sessions
     return sessionmaker(bind=request.getfixturevalue("migrated_pg_engine"), autoflush=False)
 

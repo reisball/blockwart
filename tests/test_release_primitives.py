@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
+from release_support import connect, restored_archive
 
 from blockwart.release.backup import (
     create_online_backup,
@@ -102,40 +102,32 @@ def test_real_git_rejects_an_unreachable_commit_object(tmp_path: Path) -> None:
     assert failure.value.code == "source_commit_unreachable"
 
 
-def test_sqlite_online_backup_excludes_uncommitted_writes_and_verifies_receipt(
+def test_postgres_online_backup_excludes_uncommitted_writes_and_verifies_receipt(
     tmp_path: Path,
+    pg_url_factory,
 ) -> None:
-    database = tmp_path / "live.sqlite3"
-    backup = tmp_path / "backups" / "pre-release.sqlite3"
+    url = pg_url_factory()
+    backup = tmp_path / "backups" / "pre-release.dump"
     backup.parent.mkdir(mode=0o750)
-    writer = sqlite3.connect(database)
-    writer.execute("PRAGMA journal_mode=WAL")
-    writer.execute("CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
-    writer.execute("INSERT INTO records(value) VALUES ('committed')")
-    writer.commit()
-    database.chmod(0o640)
-    writer.execute("BEGIN IMMEDIATE")
-    writer.execute("INSERT INTO records(value) VALUES ('uncommitted')")
-    try:
+    with connect(url) as writer:
+        writer.exec_driver_sql("CREATE TABLE records (id serial PRIMARY KEY, value TEXT NOT NULL)")
+        writer.exec_driver_sql("INSERT INTO records(value) VALUES ('committed')")
+    with connect(url) as writer:
+        writer.exec_driver_sql("INSERT INTO records(value) VALUES ('uncommitted')")
         receipt = create_online_backup(
-            database_path=database,
+            database_url=url,
             backup_path=backup,
             release_id="release-test",
             source_commit="a" * 40,
             created_at="2026-08-22T12:00:00Z",
         )
-    finally:
         writer.rollback()
-        writer.close()
 
     verify_backup(backup, receipt, gate="test")
-    restored = sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)
-    try:
-        assert restored.execute("SELECT value FROM records ORDER BY id").fetchall() == [
+    with restored_archive(backup) as restored:
+        assert restored.exec_driver_sql("SELECT value FROM records ORDER BY id").all() == [
             ("committed",)
         ]
-    finally:
-        restored.close()
 
     receipt_path = backup.with_name(f"{backup.name}.receipt.json")
     receipt_path.chmod(0o600)
@@ -146,13 +138,10 @@ def test_sqlite_online_backup_excludes_uncommitted_writes_and_verifies_receipt(
     assert tampered.value.code == "invalid_backup_receipt"
 
 
-def test_backup_retention_removes_only_old_managed_attempts(tmp_path: Path) -> None:
-    database = tmp_path / "live.sqlite3"
-    connection = sqlite3.connect(database)
-    connection.execute("CREATE TABLE records (id INTEGER PRIMARY KEY)")
-    connection.commit()
-    connection.close()
-    database.chmod(0o640)
+def test_backup_retention_removes_only_old_managed_attempts(tmp_path: Path, pg_url_factory) -> None:
+    url = pg_url_factory()
+    with connect(url) as db:
+        db.exec_driver_sql("CREATE TABLE records (id INTEGER PRIMARY KEY)")
     root = tmp_path / "backups"
     root.mkdir(mode=0o750)
     attempts: list[Path] = []
@@ -160,8 +149,8 @@ def test_backup_retention_removes_only_old_managed_attempts(tmp_path: Path) -> N
         directory = root / f"release-{index}-20260822T12000{index}000000Z"
         directory.mkdir(mode=0o750)
         create_online_backup(
-            database_path=database,
-            backup_path=directory / "pre-release.sqlite3",
+            database_url=url,
+            backup_path=directory / "pre-release.dump",
             release_id=f"release-{index}",
             source_commit="a" * 40,
             created_at=f"2026-08-22T12:00:0{index}Z",

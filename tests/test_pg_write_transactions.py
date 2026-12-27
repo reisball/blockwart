@@ -1,8 +1,4 @@
-"""SQLite transaction boundaries on independent connections to a disposable file."""
-
-import sqlite3
-from collections.abc import Iterator
-from pathlib import Path
+"""PostgreSQL transaction boundaries on independent connections."""
 
 import pytest
 from sqlalchemy import text
@@ -12,26 +8,18 @@ from sqlalchemy.orm import Session
 
 from blockwart.db.session import (
     DatabaseTransactionError,
-    build_engine,
     read_only_transaction,
     transaction,
 )
 
 
-@pytest.fixture(params=[True, False], ids=["wal", "delete"])
-def engine(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Engine]:
-    engine = build_engine(
-        f"sqlite:///{tmp_path / 'transactions.db'}",
-        sqlite_busy_timeout_ms=100,
-        sqlite_wal_enabled=request.param,
-    )
-    try:
-        with engine.begin() as connection:
-            connection.exec_driver_sql("CREATE TABLE counter (value INTEGER)")
-            connection.exec_driver_sql("INSERT INTO counter VALUES (0)")
-        yield engine
-    finally:
-        engine.dispose()
+@pytest.fixture
+def engine(alembic_database) -> Engine:
+    engine = alembic_database.engine
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE counter (value INTEGER)")
+        connection.exec_driver_sql("INSERT INTO counter VALUES (0)")
+    return engine
 
 
 def test_writer_reserves_before_checks_and_releases_after_commit(engine: Engine) -> None:
@@ -39,13 +27,13 @@ def test_writer_reserves_before_checks_and_releases_after_commit(engine: Engine)
         # A previous SELECT may have started SQLAlchemy's logical transaction only.
         assert writer.scalar(text("SELECT value FROM counter")) == 0
         with transaction(writer):
-            checked = writer.scalar(text("SELECT value FROM counter"))
+            checked = writer.scalar(text("SELECT value FROM counter FOR UPDATE"))
             with read_only_transaction(peer):
                 assert peer.scalar(text("SELECT value FROM counter")) == checked
             with pytest.raises(DatabaseTransactionError) as error, transaction(peer):
-                pytest.fail("competing writer entered before the first writer committed")
+                peer.execute(text("SELECT value FROM counter FOR UPDATE NOWAIT"))
             assert isinstance(error.value.__cause__, OperationalError)
-            assert error.value.__cause__.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+            assert error.value.__cause__.orig.pgcode == "55P03"
             assert not peer.in_transaction()
             writer.execute(text("UPDATE counter SET value = :n"), {"n": checked + 1})
 
@@ -68,13 +56,15 @@ def test_new_phase_reserves_again_only_when_database_work_resumes(
                 session.rollback()
             # No lock across a deliberate break between phases.
             assert not session.in_transaction()
-            peer.exec_driver_sql("BEGIN IMMEDIATE")
+            peer.exec_driver_sql("SELECT value FROM counter FOR UPDATE NOWAIT")
             peer.rollback()
 
-            assert session.scalar(text("SELECT value FROM counter")) == int(end_phase == "commit")
+            assert session.scalar(text("SELECT value FROM counter FOR UPDATE")) == int(
+                end_phase == "commit"
+            )
             with pytest.raises(OperationalError) as error:
-                peer.exec_driver_sql("BEGIN IMMEDIATE")
-            assert error.value.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                peer.exec_driver_sql("SELECT value FROM counter FOR UPDATE NOWAIT")
+            assert error.value.orig.pgcode == "55P03"
             peer.rollback()
             session.execute(text("UPDATE counter SET value = 2"))
 

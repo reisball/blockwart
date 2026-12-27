@@ -4,17 +4,25 @@ Blockwart configuration uses environment variables prefixed with `BLOCKWART_`.
 
 ## Application database lifetime
 
-Each `create_app(settings=...)` call binds its own request session factory to
-the supplied database URL and SQLite options. Without explicit settings the
-factory resolves the environment at app creation. Readiness uses the same
-configuration. Requests close their own sessions and application shutdown
-disposes the app's connection pool. CLI commands and migrations retain their
-own explicit engines.
+Blockwart requires a named PostgreSQL database. Set `BLOCKWART_DATABASE_URL`
+for the server and database-backed commands. For example, use
+`postgresql+psycopg2://blockwart@localhost/blockwart` for a local server with
+authentication configured separately. `postgresql://` is also accepted.
+There is no default catalog. Keep any credentials in protected runtime
+configuration; never put credential-bearing URLs in examples, logs or argv.
 
-For SQLite, use a plain SQLAlchemy path or enable native file URIs with
-`uri=true`, e.g. `sqlite:///file:/srv/blockwart/my%20catalog.sqlite3?uri=true`.
-Only an empty authority or `localhost` is supported. Readiness and inspection
-resolve the same file; readiness still requires a writable catalog.
+Remove `BLOCKWART_SQLITE_BUSY_TIMEOUT_MS` and `BLOCKWART_SQLITE_WAL_ENABLED`
+entirely, even if set to false or empty. SQLite application URLs and these
+settings are rejected. Only the [offline migration](graph-migration.md)
+accepts SQLite sources and backups. Its `BLOCKWART_MIGRATION_SOURCE_URL`,
+`BLOCKWART_MIGRATION_BACKUP_URL` and `BLOCKWART_MIGRATION_TARGET_URL` are
+separate from the application URL. Do not pass migration inputs to the server.
+
+Each `create_app(settings=...)` call binds its own request session factory to
+the supplied database URL. Without explicit settings the factory resolves the
+environment at app creation. Readiness uses the same configuration. Requests
+close their own sessions and application shutdown disposes the app's connection
+pool. CLI commands and migrations retain their own explicit engines.
 
 ## Server settings
 
@@ -29,9 +37,7 @@ The MCP wrapper has separate [client settings](mcp.md#configuration).
 | `BLOCKWART_ENV` | `"dev"` | — | Environment label. |
 | `BLOCKWART_BUILD_REVISION` | `"unknown"` | min_length=1, max_length=128 | Build or Git revision exposed by health endpoints. |
 | `BLOCKWART_MCP_HTTP_HOST` | `""` | max_length=259 | Exact Host header (hostname and optional port, no scheme or path) for [Streamable HTTP](mcp.md#streamable-http). Empty disables `/mcp`. |
-| `BLOCKWART_DATABASE_URL` | `"sqlite:///./blockwart.sqlite3"` | — | SQLAlchemy database URL; explicitly set this for an instance. |
-| `BLOCKWART_SQLITE_BUSY_TIMEOUT_MS` | `5000` | ge=100, le=60000 | Maximum SQLite lock wait in milliseconds. |
-| `BLOCKWART_SQLITE_WAL_ENABLED` | `true` | — | Enable WAL journal mode for persistent SQLite databases. |
+| `BLOCKWART_DATABASE_URL` | `""` | Required for the server | Named PostgreSQL database; no automatic initialization. |
 | `BLOCKWART_SECRET_REFERENCE` | `"local-dev-placeholder"` | — | Reference label only; never a secret value. |
 | `BLOCKWART_SAFE_URL` | `""` | — | Operator-approved internal OpenBao URL; see [credential-safe setup](credential-safe.md). |
 | `BLOCKWART_SAFE_AUTH_FILE` | `""` | — | Protected broker JSON file for the optional safe; empty defaults disable safe operations. |
@@ -152,35 +158,32 @@ explicitly anonymous/public-only. See [Project management](project-management.md
 
 The example catalog seed lives at `seeds/pilot_objects.yaml`. Its hostnames,
 addresses, identities, and credential references are fictional. Use the
-packaged CLI only after database migration and creation of the existing active
-owner principal. `--create-schema` migrates the schema; it does **not** create
-that identity. Follow the ordered [local bootstrap](deployment.md#local-package-run)
-first, then use the chosen owner login:
+packaged CLI only after initializing the new PostgreSQL catalog and creating
+an active owner principal. Follow [local bootstrap](deployment.md#local-package-run)
+through owner creation, then import once with that login:
 
 ```bash
-blockwart-seed --create-schema --seed seeds/pilot_objects.yaml --owner-login example-owner
+blockwart-seed --seed seeds/pilot_objects.yaml --owner-login example-owner
 ```
 
-The CLI uses `BLOCKWART_DATABASE_URL` unless `--database-url` is supplied. `--create-schema` runs
-the packaged Alembic migrations through `upgrade head`; it does not bypass migrations with
-`create_all()`. It can also print a database summary without importing:
+The CLI uses `BLOCKWART_DATABASE_URL` unless `--database-url` is supplied.
+It can also print a database summary without importing:
 
 ```bash
 blockwart-seed --summary-only
 ```
 
-The same lifecycle is directly available for deployment checks:
+Use `blockwart-db upgrade` to initialize a **new, empty** PostgreSQL database
+before bootstrap. The optional seed flag `--create-schema` uses that same
+initializer; it does not create an owner or convert a legacy installation.
+Neither the server nor a health probe initializes the schema.
 
-```bash
-blockwart-db upgrade
-blockwart-db check
-```
-
-`check` exits non-zero unless the configured database is at the exact revision expected by the
-installed application. For file-backed SQLite, `check`, `integrity`, and the default
-`interfaces` and `placements` previews inspect temporary snapshots. They neither
-create a missing database nor change the source journal mode. Use `--apply`
-with `interfaces` or `placements` to write the reviewed changes.
+`blockwart-db check` checks the packaged Alembic revision. That marker alone
+does not establish graph or [application readiness](deployment.md#liveness-and-readiness).
+Run `blockwart-db integrity` for relationship diagnostics and review any
+owner warnings. The default `interfaces` and `placements` previews are read-only;
+use `--apply` only for reviewed changes after a
+[verified backup](deployment.md#backup-and-forward-recovery).
 
 The seed stores credential references only; it must not contain raw passwords, tokens, private keys,
 cookies, or `.env` file bodies.

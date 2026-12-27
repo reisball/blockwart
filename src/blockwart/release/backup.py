@@ -1,13 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
-import sqlite3
 import stat
 import tempfile
-import time
-from collections.abc import Callable
-from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -20,10 +17,10 @@ from blockwart.release.canonical import (
     read_json_document,
 )
 from blockwart.release.errors import ReleaseError
+from blockwart.release.postgres import isolated_postgres, run
 
-BACKUP_RECEIPT_SCHEMA_VERSION = 1
+BACKUP_RECEIPT_SCHEMA_VERSION = 2
 BACKUP_RECEIPT_MODE = "release-pre-cutover-backup"
-_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +31,7 @@ class BackupReceipt:
     source_commit: str
     backup_file: str
     backup_sha256: str
+    snapshot_sha256: str
     receipt_sha256: str
     size_bytes: int
     created_at: str
@@ -49,58 +47,20 @@ class BackupReceipt:
 
 def create_online_backup(
     *,
-    database_path: Path,
+    database_url: str,
     backup_path: Path,
     release_id: str,
     source_commit: str,
     created_at: str,
     timeout_seconds: int = 300,
-    monotonic: Callable[[], float] = time.monotonic,
 ) -> BackupReceipt:
-    """Create and verify a consistent SQLite online backup.
-
-    The live database is opened read-only and copied through SQLite's own
-    backup API, so the copy is transaction consistent and the live file is
-    never written by this workflow.
-    """
-    if not database_path.is_file() or database_path.is_symlink():
-        raise ReleaseError("live_database_missing", gate="database_backup")
-    if backup_path.exists():
+    """Bind the physical archive and its reproducible logical contents."""
+    if backup_path.exists() or backup_path.is_symlink():
         raise ReleaseError("backup_target_exists", gate="database_backup")
     receipt_path = _receipt_path(backup_path)
-    if receipt_path.exists():
+    if receipt_path.exists() or receipt_path.is_symlink():
         raise ReleaseError("backup_target_exists", gate="database_backup")
-    descriptor, temporary_raw = tempfile.mkstemp(
-        prefix=f".{backup_path.name}.", suffix=".tmp", dir=backup_path.parent
-    )
-    os.close(descriptor)
-    temporary = Path(temporary_raw)
-    try:
-        os.chmod(temporary, 0o600)
-        _copy_database(
-            database_path,
-            temporary,
-            timeout_seconds=timeout_seconds,
-            monotonic=monotonic,
-        )
-        require_sqlite_integrity(
-            temporary,
-            gate="database_backup",
-            timeout_seconds=timeout_seconds,
-            monotonic=monotonic,
-        )
-        os.chmod(temporary, 0o400)
-        os.replace(temporary, backup_path)
-        fsync_directory(backup_path.parent)
-    except ReleaseError:
-        temporary.unlink(missing_ok=True)
-        raise
-    except SQLiteBackupTimeout as exc:
-        temporary.unlink(missing_ok=True)
-        raise ReleaseError("database_backup_timeout", gate="database_backup") from exc
-    except (OSError, sqlite3.Error) as exc:
-        temporary.unlink(missing_ok=True)
-        raise ReleaseError("database_backup_failed", gate="database_backup") from exc
+    snapshot = _archive(database_url, backup_path, gate="database_backup", timeout=timeout_seconds)
     payload = {
         "schema_version": BACKUP_RECEIPT_SCHEMA_VERSION,
         "mode": BACKUP_RECEIPT_MODE,
@@ -109,7 +69,7 @@ def create_online_backup(
         "backup_file": backup_path.name,
         "backup_sha256": file_digest(backup_path),
         "size_bytes": backup_path.stat().st_size,
-        "sqlite_integrity": "ok",
+        "snapshot_sha256": snapshot,
         "created_at": created_at,
     }
     receipt_digest = create_exclusive_json(receipt_path, payload, mode=0o400)
@@ -118,6 +78,7 @@ def create_online_backup(
         source_commit=source_commit,
         backup_file=backup_path.name,
         backup_sha256=str(payload["backup_sha256"]),
+        snapshot_sha256=snapshot,
         receipt_sha256=receipt_digest,
         size_bytes=int(payload["size_bytes"]),
         created_at=created_at,
@@ -130,14 +91,13 @@ def verify_backup(
     *,
     gate: str,
     timeout_seconds: int = 300,
-    monotonic: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Re-verify digest, permissions, and SQLite integrity before trusting a backup."""
+    """Re-verify digest, permissions, and archive integrity before trusting a backup."""
     if not backup_path.is_file() or backup_path.is_symlink():
         raise ReleaseError("backup_missing", gate=gate)
     backup_info = backup_path.lstat()
     mode = stat.S_IMODE(backup_info.st_mode)
-    if mode & 0o222 or backup_info.st_uid != os.geteuid():
+    if mode != 0o400 or backup_info.st_uid != os.geteuid():
         raise ReleaseError("backup_unprotected", gate=gate)
     receipt_path = _receipt_path(backup_path)
     if not receipt_path.is_file() or receipt_path.is_symlink():
@@ -145,7 +105,7 @@ def verify_backup(
     receipt_info = receipt_path.lstat()
     if (
         receipt_info.st_uid != os.geteuid()
-        or stat.S_IMODE(receipt_info.st_mode) & 0o222
+        or stat.S_IMODE(receipt_info.st_mode) != 0o400
         or file_digest(receipt_path) != receipt.receipt_sha256
     ):
         raise ReleaseError("invalid_backup_receipt", gate=gate)
@@ -160,7 +120,7 @@ def verify_backup(
         "backup_file",
         "backup_sha256",
         "size_bytes",
-        "sqlite_integrity",
+        "snapshot_sha256",
         "created_at",
     }
     if (
@@ -172,7 +132,9 @@ def verify_backup(
         or stored.get("source_commit") != receipt.source_commit
         or stored.get("backup_file") != receipt.backup_file
         or stored.get("size_bytes") != receipt.size_bytes
-        or stored.get("sqlite_integrity") != "ok"
+        or stored.get("snapshot_sha256") != receipt.snapshot_sha256
+        or stored.get("backup_file") != backup_path.name
+        or stored.get("size_bytes") != backup_info.st_size
         or stored.get("created_at") != receipt.created_at
     ):
         raise ReleaseError("invalid_backup_receipt", gate=gate)
@@ -180,12 +142,8 @@ def verify_backup(
         stored.get("backup_sha256") != receipt.backup_sha256
     ):
         raise ReleaseError("backup_digest_mismatch", gate=gate)
-    require_sqlite_integrity(
-        backup_path,
-        gate=gate,
-        timeout_seconds=timeout_seconds,
-        monotonic=monotonic,
-    )
+    if _snapshot(backup_path, gate=gate, timeout=timeout_seconds) != receipt.snapshot_sha256:
+        raise ReleaseError("backup_digest_mismatch", gate=gate)
 
 
 def prune_managed_backups(
@@ -212,7 +170,7 @@ def prune_managed_backups(
             continue
         if directory.is_symlink() or not directory.is_dir():
             continue
-        receipt_path = directory / "pre-release.sqlite3.receipt.json"
+        receipt_path = directory / "pre-release.dump.receipt.json"
         if not receipt_path.is_file() or receipt_path.is_symlink():
             continue
         document = read_json_document(receipt_path, code="invalid_backup_receipt")
@@ -246,206 +204,177 @@ def prune_managed_backups(
     return tuple(removed)
 
 
-def restore_candidate_copy(
-    backup_path: Path,
-    target_path: Path,
-    *,
-    gate: str,
-    timeout_seconds: int = 300,
-    monotonic: Callable[[], float] = time.monotonic,
-) -> str:
-    """Materialize a private, writable candidate database from a verified backup."""
-    if target_path.exists():
-        raise ReleaseError("candidate_database_exists", gate=gate)
-    target_path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
-    if target_path.parent.is_symlink():
-        raise ReleaseError("candidate_restore_failed", gate=gate)
+def _snapshot(archive: Path, *, gate: str, timeout: int, data_only: bool = False) -> str:
+    """Compare logical SQL, not archive timestamps. Never execute this output."""
+    with tempfile.TemporaryFile() as output:
+        options = ("--data-only", "--no-owner", "--no-privileges") if data_only else ()
+        run(
+            "pg_restore",
+            "--file=-",
+            "--restrict-key=ComparisonOnly",
+            *options,
+            str(archive),
+            gate=gate,
+            timeout=timeout,
+            output=output,
+        )
+        output.seek(0)
+        return hashlib.file_digest(output, "sha256").hexdigest()
+
+
+def _archive(url: str, path: Path, *, gate: str, timeout: int) -> str:
     try:
-        descriptor = os.open(
-            target_path,
-            os.O_WRONLY
-            | os.O_CREAT
-            | os.O_EXCL
-            | getattr(os, "O_NOFOLLOW", 0),
-            0o600,
-        )
-        os.close(descriptor)
-        _copy_database(
-            backup_path,
-            target_path,
-            timeout_seconds=timeout_seconds,
-            monotonic=monotonic,
-        )
-    except SQLiteBackupTimeout as exc:
-        target_path.unlink(missing_ok=True)
-        raise ReleaseError("candidate_restore_timeout", gate=gate) from exc
-    except (OSError, sqlite3.Error) as exc:
-        target_path.unlink(missing_ok=True)
-        raise ReleaseError("candidate_restore_failed", gate=gate) from exc
-    require_sqlite_integrity(
-        target_path,
+        with tempfile.NamedTemporaryFile(dir=path.parent) as output:
+            run("pg_dump", "--format=custom", gate=gate, timeout=timeout, url=url, output=output)
+            os.fsync(output.fileno())
+            snapshot = _snapshot(Path(output.name), gate=gate, timeout=timeout)
+            os.fchmod(output.fileno(), 0o400)
+            os.link(output.name, path)
+        fsync_directory(path.parent)
+        return snapshot
+    except OSError as exc:
+        raise ReleaseError(f"{gate}_failed", gate=gate) from exc
+
+
+# Blockwart owns a dedicated database with just the public application schema.
+# Do not replay an archive over a different, empty or shared database.
+_GUARD = """
+DO $$ BEGIN
+    IF to_regclass('public.alembic_version') IS NULL
+       OR to_regclass('public.catalog_objects') IS NULL
+       OR to_regclass('public.graph_types') IS NULL
+       OR EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN ('information_schema','public')
+                  AND nspname !~ '^pg_')
+       OR EXISTS (SELECT FROM pg_largeobject_metadata)
+       OR EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql')
+       OR EXISTS (SELECT FROM pg_database WHERE datname=current_database()
+                  AND datdba <> current_user::regrole)
+    THEN RAISE EXCEPTION 'expected dedicated catalog'; END IF;
+END $$;
+"""
+_STOPPED = """
+DO $$ BEGIN
+    IF EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
+               AND pid <> pg_backend_pid()
+               -- PG17 hides other roles' backend types but not their session user OIDs.
+               -- Autovacuum workers have no session user.
+               AND (backend_type = 'client backend'
+                    OR (backend_type IS NULL AND usesysid IS NOT NULL)))
+    THEN RAISE EXCEPTION 'expected exclusive maintenance window'; END IF;
+END $$;
+"""
+
+
+def require_catalog(url: str, *, gate: str, timeout: int, stopped: bool = False) -> None:
+    run(
+        "psql",
+        "-X",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        _GUARD + (_STOPPED if stopped else ""),
+        url=url,
+        timeout=timeout,
         gate=gate,
-        timeout_seconds=timeout_seconds,
-        monotonic=monotonic,
     )
-    return file_digest(target_path)
 
 
-def _rollback_files(database_path: Path, evidence_path: Path, *, gate: str) -> dict[Path, Path]:
-    """Check the entire stopped SQLite file set before creating any evidence."""
-    files = {}
-    for suffix in ("", *_SIDECAR_SUFFIXES):
-        source = database_path.with_name(database_path.name + suffix)
-        saved = evidence_path.with_name(evidence_path.name + suffix)
-        if saved.exists() or saved.is_symlink():
-            raise ReleaseError("rollback_evidence_exists", gate=gate)
-        try:
-            info = source.lstat()
-        except FileNotFoundError:
-            continue
-        if not stat.S_ISREG(info.st_mode):
-            raise ReleaseError("unsafe_live_database", gate=gate)
-        files[source] = saved
-    return files
-
-
-def _preserve_rollback_files(files: dict[Path, Path], *, gate: str) -> None:
-    """Copy rather than rename: evidence may be on a different filesystem."""
-    with ExitStack() as incomplete:
-        for source, saved in files.items():
-            try:
-                descriptor = os.open(saved, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o400)
-            except FileExistsError as exc:
-                raise ReleaseError("rollback_evidence_exists", gate=gate) from exc
-            incomplete.callback(saved.unlink, missing_ok=True)
-            with os.fdopen(descriptor, "wb") as target, source.open("rb") as handle:
-                shutil.copyfileobj(handle, target)
-                target.flush()
-                os.fsync(target.fileno())
-        incomplete.pop_all()
+def restore_candidate_copy(
+    backup_path: Path, candidate_url: str, *, expected_sha256: str, gate: str, timeout: int
+) -> str:
+    """Rebuild indexes, constraints and data as the disposable database owner."""
+    with backup_path.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != expected_sha256:
+            raise ReleaseError("backup_digest_mismatch", gate=gate)
+        source.seek(0)
+        run(
+            "pg_restore",
+            "--single-transaction",
+            "--no-owner",
+            "--no-privileges",
+            "--dbname=postgres",
+            url=candidate_url,
+            gate=gate,
+            timeout=timeout,
+            source=source,
+        )
+    require_catalog(candidate_url, gate=gate, timeout=timeout)
+    return expected_sha256
 
 
 def restore_live_database(
     *,
     backup_path: Path,
-    database_path: Path,
+    database_url: str,
     evidence_path: Path,
+    expected_sha256: str,
     gate: str,
-    expected_sha256: str | None = None,
     timeout_seconds: int = 300,
-    monotonic: Callable[[], float] = time.monotonic,
 ) -> tuple[str, bool]:
-    """Stage a verified backup and atomically replace the stopped database."""
-    try:
-        files = _rollback_files(database_path, evidence_path, gate=gate)
-        if expected_sha256 is None:
-            expected_sha256 = file_digest(backup_path)
-        with tempfile.TemporaryDirectory(
-            prefix=f".{database_path.name}.restore.", dir=database_path.parent
-        ) as directory:
-            staging = Path(directory)
-            candidate = staging / "replacement.sqlite3"
-            candidate.touch(mode=0o600, exist_ok=False)
-            shutil.copyfile(backup_path, candidate)
-            require_sqlite_integrity(
-                candidate,
-                gate=gate,
-                timeout_seconds=timeout_seconds,
-                monotonic=monotonic,
-            )
-            if file_digest(candidate) != expected_sha256:
-                raise ReleaseError("rollback_database_digest_mismatch", gate=gate)
-            with candidate.open("rb") as handle:
-                os.fsync(handle.fileno())
+    """Stage before touching the stopped database; replace public in ONE transaction.
 
-            evidence_path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
-            _preserve_rollback_files(files, gate=gate)
-            fsync_directory(evidence_path.parent)
-
-            # Keep the original database at its path right up to the atomic switch.
-            # Park sidecars locally so undo never needs a cross-device copy.
-            with ExitStack() as undo:
-                for source in files:
-                    if source != database_path:
-                        parked = staging / source.name
-                        os.replace(source, parked)
-                        undo.callback(os.replace, parked, source)
-                os.replace(candidate, database_path)
-                undo.pop_all()
-        fsync_directory(database_path.parent)
-        return file_digest(database_path), database_path in files
-    except (OSError, sqlite3.Error) as exc:
-        raise ReleaseError("rollback_database_restore_failed", gate=gate) from exc
-
-
-def require_sqlite_integrity(
-    path: Path,
-    *,
-    gate: str,
-    timeout_seconds: int = 300,
-    monotonic: Callable[[], float] = time.monotonic,
-) -> None:
-    deadline = monotonic() + timeout_seconds
-    timed_out = False
-
-    def progress() -> int:
-        nonlocal timed_out
-        if monotonic() >= deadline:
-            timed_out = True
-            return 1
-        return 0
-
-    try:
-        connection = sqlite3.connect(_read_only_uri(path), uri=True)
-    except sqlite3.Error as exc:
-        raise ReleaseError("sqlite_integrity_failed", gate=gate) from exc
-    try:
-        connection.set_progress_handler(progress, 10_000)
-        integrity = connection.execute("PRAGMA integrity_check").fetchone()
-        foreign_keys = connection.execute("PRAGMA foreign_key_check").fetchone()
-    except sqlite3.Error as exc:
-        if timed_out:
-            raise ReleaseError("sqlite_integrity_timeout", gate=gate) from exc
-        raise ReleaseError("sqlite_integrity_failed", gate=gate) from exc
-    finally:
-        connection.close()
-    if integrity != ("ok",) or foreign_keys is not None:
-        raise ReleaseError("sqlite_integrity_failed", gate=gate)
-
-
-class SQLiteBackupTimeout(RuntimeError):
-    """Internal bounded-backup timeout."""
-
-
-def _copy_database(
-    source_path: Path,
-    destination_path: Path,
-    *,
-    timeout_seconds: int,
-    monotonic: Callable[[], float],
-) -> None:
-    source = sqlite3.connect(_read_only_uri(source_path), uri=True)
-    destination = sqlite3.connect(destination_path)
-    deadline = monotonic() + timeout_seconds
-
-    def progress(_status: int, _remaining: int, _total: int) -> None:
-        if monotonic() >= deadline:
-            raise SQLiteBackupTimeout
-
-    try:
-        source.backup(destination, pages=256, progress=progress, sleep=0.05)
-        destination.execute("PRAGMA journal_mode=DELETE").fetchone()
-    finally:
-        source.close()
-        destination.close()
+    Never use a partial --clean restore: it would leave newly introduced objects
+    behind. Keep database identity, database ACLs and role-level settings intact.
+    """
+    if evidence_path.exists() or evidence_path.is_symlink():
+        raise ReleaseError("rollback_evidence_exists", gate=gate)
+    require_catalog(database_url, gate=gate, timeout=timeout_seconds, stopped=True)
+    with isolated_postgres(gate=gate, timeout=timeout_seconds) as (_, url):
+        restore_candidate_copy(
+            backup_path, url, expected_sha256=expected_sha256, gate=gate, timeout=timeout_seconds
+        )
+    with tempfile.TemporaryFile() as sql, backup_path.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != expected_sha256:
+            raise ReleaseError("rollback_database_digest_mismatch", gate=gate)
+        source.seek(0)
+        # Unlike the comparison-only stream, retain a random psql restriction key.
+        run("pg_restore", "--file=-", timeout=timeout_seconds, gate=gate, source=source, output=sql)
+        sql.seek(0)
+        _archive(database_url, evidence_path, gate=gate, timeout=timeout_seconds)
+        run(
+            "psql",
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "--single-transaction",
+            "-c",
+            _GUARD
+            + _STOPPED
+            + """
+            DROP SCHEMA public CASCADE;
+            CREATE SCHEMA public AUTHORIZATION pg_database_owner;
+            GRANT USAGE ON SCHEMA public TO PUBLIC;
+            COMMENT ON SCHEMA public IS 'standard public schema';
+            """,
+            "-f",
+            "-",
+            "-c",
+            _GUARD,
+            url=database_url,
+            timeout=timeout_seconds,
+            gate=gate,
+            source=sql,
+        )
+    # Re-dump committed contents independently. Schema DDL can be reordered
+    # by pg_restore, so compare table contents and sequence values here.
+    with tempfile.NamedTemporaryFile() as restored:
+        run(
+            "pg_dump",
+            "--format=custom",
+            url=database_url,
+            output=restored,
+            timeout=timeout_seconds,
+            gate=gate,
+        )
+        if _snapshot(Path(restored.name), gate=gate, timeout=timeout_seconds, data_only=True) != (
+            _snapshot(backup_path, gate=gate, timeout=timeout_seconds, data_only=True)
+        ):
+            raise ReleaseError("rollback_database_digest_mismatch", gate=gate)
+    return expected_sha256, True
 
 
 def _receipt_path(backup_path: Path) -> Path:
     return backup_path.with_name(f"{backup_path.name}.receipt.json")
-
-
-def _read_only_uri(path: Path) -> str:
-    return f"{path.resolve().as_uri()}?mode=ro"
 
 
 def _remove_managed_backup_tree(directory: Path) -> None:

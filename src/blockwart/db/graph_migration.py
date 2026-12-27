@@ -19,7 +19,8 @@ from blockwart.db.graph_storage import (
     install_graph_storage,
 )
 from blockwart.db.graph_transfer import assert_empty_target, copy_rows, sqlite_value
-from blockwart.db.session import build_engine, build_read_only_engine, sqlite_database_path
+from blockwart.db.session import build_engine, build_read_only_engine
+from blockwart.db.sqlite_import import open_snapshot, sqlite_database_path
 
 _TABLES = Base.metadata.tables
 _GRAPH_COLUMNS = {"graph_domain", "graph_type", "graph_version", "graph_properties"}
@@ -41,7 +42,10 @@ class MigrationError(ValueError):
 
 
 def _connect(stack: ExitStack, url: str, *, writable: bool = False) -> Connection:
-    engine = build_engine(url) if writable else build_read_only_engine(url)
+    if not writable and make_url(url).get_backend_name() == "sqlite":
+        engine = open_snapshot(url)
+    else:
+        engine = build_engine(url) if writable else build_read_only_engine(url)
     stack.callback(engine.dispose)
     conn = stack.enter_context(engine.connect())
     stack.enter_context(conn.begin())

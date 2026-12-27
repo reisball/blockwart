@@ -20,11 +20,12 @@ import blockwart.api.routes.v1 as v1_routes
 import blockwart.services.activity as activity_service
 import blockwart.ui.routes as ui_routes
 from blockwart.api.deps import get_session
+from blockwart.db.graph_history import GRAPH_AUDIT
 from blockwart.domain.activity import classify_activity_event_type
 from blockwart.domain.auth import CatalogRole, Permission, PrincipalContext, PrincipalType
 from blockwart.main import create_app
 from blockwart.mcp.server import TOOLS, call_tool
-from blockwart.models import AuditEvent, Principal, Relationship
+from blockwart.models import CatalogObject, Principal, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import delete_object, upsert_object
 from blockwart.services.identity import create_service_account, issue_service_token
@@ -90,37 +91,43 @@ def _seed(
 ) -> None:
     """Create one object plus its revision audit row at a fixed timestamp."""
     upsert_object(session, _asset(object_id, kind), write_audit=False)
-    session.add(_audit(object_id, "create", created_at=created_at))
+    _audit(session, object_id, "create", created_at=created_at)
 
 
 def _audit(
+    session: Session,
     object_id: str,
     action: str,
     *,
     created_at: datetime,
-    actor: str = "tester",
-    details: dict | None = None,
-    sequence: int = 0,
-) -> AuditEvent:
-    """One deterministic audit row exactly as the reviewed writers shape it."""
-    return AuditEvent(
-        id=None,
-        object_id=object_id,
-        action=action,
-        actor=actor,
-        summary=action,
-        created_at=created_at.replace(tzinfo=None),
-        details_json=json.dumps(
-            {
-                "event": action,
-                "version": 1,
-                "object_ref": f"host:{object_id}" if action != "comment_create" else None,
-                **(details or {}),
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ),
+    child_id: str | None = None,
+) -> None:
+    """Bind deterministic timestamps to the same graph instances as the audit writer."""
+    anchor = session.get_one(CatalogObject, object_id)
+    ref = f"{anchor.kind}:{anchor.id}"
+    details = {
+        "event": action,
+        "version": 1,
+        "object_ref": ref if action != "comment_create" else None,
+    }
+    peers = []
+    if child_id is not None:
+        child = session.get_one(CatalogObject, child_id)
+        peers.append(child.instance_id)
+        details.update(from_ref=ref, to_ref=f"{child.kind}:{child.id}", relation_type="hosts")
+    session.execute(
+        GRAPH_AUDIT.insert().values(
+            object_id=object_id,
+            object_instance_id=anchor.instance_id,
+            peer_instance_ids=peers,
+            action=action,
+            actor="tester",
+            summary=action,
+            created_at=created_at.replace(tzinfo=None),
+            details_json=json.dumps(
+                details, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ),
+        )
     )
 
 
@@ -141,15 +148,8 @@ def test_equal_timestamps_keep_a_stable_newest_first_order(
     with alembic_session_factory() as session, session.begin():
         upsert_object(session, _asset("stable-one"))
         upsert_object(session, _asset("stable-two"))
-        for sequence, object_id in ((1, "stable-one"), (2, "stable-two")):
-            session.add(
-                _audit(
-                    object_id,
-                    "update",
-                    created_at=same_instant,
-                    sequence=sequence,
-                )
-            )
+        for object_id in ("stable-one", "stable-two"):
+            _audit(session, object_id, "update", created_at=same_instant)
 
     with alembic_session_factory() as session:
         newest_first = _page(session, _access(readable={"stable-one", "stable-two"}))
@@ -186,7 +186,7 @@ def test_comment_is_visible_while_the_faceted_updated_at_stays_unchanged(
     with alembic_session_factory() as session, session.begin():
         upsert_object(session, _asset("quiet-service", kind="service"))
         # The catalog row keeps its original updated_at: only the feed sees it.
-        session.add(_audit("quiet-service", "comment_create", created_at=comment_time))
+        _audit(session, "quiet-service", "comment_create", created_at=comment_time)
 
     with alembic_session_factory() as session:
         page = _page(
@@ -208,7 +208,7 @@ def test_concealed_objects_influence_nothing(alembic_session_factory) -> None:
     with alembic_session_factory() as session, session.begin():
         for object_id in ("open-object", "hidden-object", "stub-object"):
             _seed(session, object_id, created_at=hidden_time)
-            session.add(_audit(object_id, "update", created_at=hidden_time))
+            _audit(session, object_id, "update", created_at=hidden_time)
 
     with alembic_session_factory() as session:
         full_access = _access(readable={"open-object", "hidden-object", "stub-object"})
@@ -244,7 +244,7 @@ def test_deleted_objects_fail_closed(alembic_session_factory) -> None:
     with alembic_session_factory() as session, session.begin():
         _seed(session, "gone-host", created_at=delete_time)
         _seed(session, "kept-host", created_at=delete_time)
-        session.add(_audit("gone-host", "update", created_at=delete_time))
+        _audit(session, "gone-host", "update", created_at=delete_time)
 
     with alembic_session_factory() as session, session.begin():
         access = _access(readable={"gone-host", "kept-host"})
@@ -271,7 +271,7 @@ def test_rights_loss_between_pages_fails_closed(alembic_session_factory) -> None
         upsert_object(session, _asset("page-a"))
         upsert_object(session, _asset("page-b"))
         for offset, object_id in enumerate(("page-a", "page-b")):
-            session.add(_audit(object_id, "update", created_at=stamp - timedelta(seconds=offset)))
+            _audit(session, object_id, "update", created_at=stamp - timedelta(seconds=offset))
 
     with alembic_session_factory() as session:
         first = _page(
@@ -310,7 +310,7 @@ def test_pagination_cursor_boundaries_are_deterministic(
         ids = [f"paged-{index}" for index in range(5)]
         for index, object_id in enumerate(ids):
             _seed(session, object_id, created_at=base - timedelta(seconds=index))
-            session.add(_audit(object_id, "update", created_at=base - timedelta(seconds=index)))
+            _audit(session, object_id, "update", created_at=base - timedelta(seconds=index))
 
     access = _access(readable=set(ids), principal_id="walker")
     collected: list[str] = []
@@ -365,9 +365,11 @@ def test_filters_since_event_type_kind_parent_and_subtree(
                 metadata_json="{}",
             )
         )
-        session.add(_audit("parent-host", "relationship_create", created_at=base))
-        session.add(_audit("child-system", "update", created_at=base))
-        session.add(_audit("other-host", "update", created_at=base - timedelta(seconds=30)))
+        _audit(
+            session, "parent-host", "relationship_create", created_at=base, child_id="child-system"
+        )
+        _audit(session, "child-system", "update", created_at=base)
+        _audit(session, "other-host", "update", created_at=base - timedelta(seconds=30))
 
     access = _access(readable={"parent-host", "child-system", "other-host"})
     with alembic_session_factory() as session:
@@ -377,6 +379,9 @@ def test_filters_since_event_type_kind_parent_and_subtree(
         )
         since_only = _page(session, access, since=since_stamp)
         typed = _page(session, access, event_type="relationship_mutation")
+        hidden_child = _page(
+            session, _access(readable={"parent-host"}), event_type="relationship_mutation"
+        )
         kinded = _page(session, access, kind="system")
         self_parent = _page(session, access, parent="other-host")
         unknown_parent = _page(session, access, parent="missing-object")
@@ -387,6 +392,7 @@ def test_filters_since_event_type_kind_parent_and_subtree(
         "child-system",
     }
     assert _types(typed) == ["relationship_mutation"]
+    assert hidden_child.total == 0 and hidden_child.items == []
     assert {item.object.object_id for item in kinded.items} == {"child-system"}
     # A visible parent without descendants scopes to itself only.
     assert {item.object.object_id for item in self_parent.items} == {"other-host"}
@@ -523,7 +529,7 @@ def test_page_and_count_queries_have_candidate_limits(
         for object_id in sorted(ids):
             _seed(session, object_id, created_at=stamp)
 
-    statements: list[tuple[str, tuple]] = []
+    statements: list[tuple[str, dict]] = []
 
     def observe(_conn, _cursor, statement, parameters, _context, _executemany):
         if "FROM audit_events" in statement and statement.lstrip().startswith("SELECT"):
@@ -544,12 +550,28 @@ def test_page_and_count_queries_have_candidate_limits(
     assert len(history) == 1
     history_sql, history_params = history[0]
     assert "audit_events.object_id IN" in history_sql
-    assert set(history_params[:-1]).issubset(ids)
-    assert len(history_params[:-1]) <= 3
-    assert history_params[-1] == "credential/_reference"
+    # The policy array is separate from the expanded IN binds: only the two
+    # newest objects and the look-ahead row may enter reference classification.
+    history_ids = [v for k, v in history_params.items() if k.startswith("object_id_")]
+    assert len(history_ids) == 3
+    assert sorted(history_ids) == sorted(ids)[-3:]
+    assert set(history_params["history_readable"]) == ids
+    assert history_params["details_json_1"] == "credential/_reference"
     assert len(event_queries) == 2
-    assert all(" LIMIT " in sql and "count(" not in sql.lower() for sql, _ in event_queries)
-    assert [params[-2] for _, params in event_queries] == [3, 4]
+    assert all(
+        " LIMIT %(param_1)s" in sql and "count(" not in sql.lower() for sql, _ in event_queries
+    )
+    assert [params["param_1"] for _, params in event_queries] == [3, 4]
+
+
+def _assert_bounded_catalog_reads(statements: list[str]) -> None:
+    # Peer checks are correlated lookups by instance, not catalog enumeration.
+    # Only exclude that exact lookup, never the surrounding query.
+    for statement in statements:
+        sql = " ".join(statement.split()).replace(
+            "FROM catalog_objects AS peer WHERE peer.instance_id = participant.instance_id", ""
+        )
+        assert "FROM catalog_objects" not in sql or "WHERE catalog_objects.id IN" in sql
 
 
 def test_catalog_viewer_activity_avoids_full_catalog_id_read_and_revokes_cursor(
@@ -584,10 +606,7 @@ def test_catalog_viewer_activity_avoids_full_catalog_id_read_and_revokes_cursor(
     assert first.items[0].object.object_id in {"global-a", "global-b", "global-c"}
     assert first.total == 3 and first.total_status == "exact"
     assert first.next_cursor
-    assert not any(
-        "FROM catalog_objects" in sql and "WHERE catalog_objects.id IN" not in sql
-        for sql in statements
-    )
+    _assert_bounded_catalog_reads(statements)
 
     with alembic_session_factory() as session, session.begin():
         stored = session.get(Principal, principal.id)
@@ -677,10 +696,7 @@ def test_catalog_viewer_rest_dependency_uses_nonmaterialized_policy(
     assert response.status_code == 200, response.text
     assert response.json()["total_status"] == "exact"
     assert any(item["object"]["object_id"] == "rest-global" for item in response.json()["items"])
-    assert not any(
-        "FROM catalog_objects" in sql and "WHERE catalog_objects.id IN" not in sql
-        for sql in statements
-    )
+    _assert_bounded_catalog_reads(statements)
 
 
 def test_new_event_between_pages_does_not_duplicate_or_gap(
@@ -701,12 +717,11 @@ def test_new_event_between_pages_does_not_duplicate_or_gap(
     # page requests. It must not invalidate the continuation, duplicate an
     # already-seen event, or open a gap.
     with alembic_session_factory() as session, session.begin():
-        session.add(
-            _audit(
-                "live-0",
-                "update",
-                created_at=base - timedelta(seconds=2, microseconds=500000),
-            )
+        _audit(
+            session,
+            "live-0",
+            "update",
+            created_at=base - timedelta(seconds=2, microseconds=500000),
         )
 
     collected = [item.event_id for item in first.items]
@@ -731,7 +746,7 @@ def test_cursor_binds_to_policy_fingerprint_across_principals(
         upsert_object(session, _asset("fp-a"))
         upsert_object(session, _asset("fp-b"))
         for offset, object_id in enumerate(("fp-a", "fp-b")):
-            session.add(_audit(object_id, "update", created_at=stamp - timedelta(seconds=offset)))
+            _audit(session, object_id, "update", created_at=stamp - timedelta(seconds=offset))
 
     with alembic_session_factory() as session:
         first = _page(
@@ -781,7 +796,7 @@ def test_parent_subtree_ignores_unrelated_placement_relationships(
             )
         )
         for object_id in ("root-host", "child-system", "unrelated-host", "unrelated-system"):
-            session.add(_audit(object_id, "update", created_at=base))
+            _audit(session, object_id, "update", created_at=base)
 
     access = _access(readable={"root-host", "child-system", "unrelated-host", "unrelated-system"})
     with alembic_session_factory() as session:

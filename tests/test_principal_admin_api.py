@@ -115,7 +115,7 @@ def principal_admin_api_state(alembic_session_factory):
             target_visible_grant_id = target_visible_grant.id
     return {
         "session_factory": alembic_session_factory,
-        "database_url": str(alembic_session_factory.kw["bind"].url),
+        "database_url": alembic_session_factory.kw["bind"].url,
         "api_admin_id": api_admin.id,
         "api_admin_grant_id": api_admin_grant_id,
         "human_admin_id": owner.id,
@@ -552,7 +552,7 @@ def test_protected_cli_mutations_invalidate_stale_admin_api_etags(
     login = detail.json()["principal"]["login"]
     database_args = [
         "--database-url",
-        principal_admin_api_state["database_url"],
+        principal_admin_api_state["database_url"].render_as_string(hide_password=False),
     ]
     if operation == "password":
         monkeypatch.setattr("sys.stdin", __import__("io").StringIO("new-cli-password-value\n"))
@@ -571,7 +571,9 @@ def test_protected_cli_mutations_invalidate_stale_admin_api_etags(
     else:
         cli_args = [*database_args, "deactivate-principal", "--login", login]
 
-    assert auth_cli.main(cli_args) == 0
+    # Keep the connection string out of pytest's assertion diagnostics.
+    exit_code = auth_cli.main(cli_args)
+    assert exit_code == 0
     capsys.readouterr()
     stale = principal_admin_api_client.put(
         f"/api/v1/admin/principals/{principal_id}",

@@ -1,7 +1,6 @@
 """Retry identity binds backend content without persisting value fingerprints."""
 # ruff: noqa: F401, F811
 import json
-import sqlite3
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -63,43 +62,28 @@ def test_future_cas_rejection_does_not_poison_legacy_retry(safe_client,
     assert len(versions) == 3
 
 
-def test_sqlite_serializes_concurrent_admission(safe_client, monkeypatch,
-                                                alembic_session_factory):
+def test_postgres_serializes_duplicate_admission(safe_client, alembic_session_factory):
+    from sqlalchemy import text
+
     client, actors, versions = safe_client
-    original = SafeOperation.__init__
-    admitted = []
-    def race(self, **kwargs):
-        original(self, **kwargs)
-        if not admitted:
-            admitted.append(True)
-            with alembic_session_factory() as session:
-                session.add(SafeOperation(**{**kwargs, "state": "dispatched"}))
-                conn = session.connection()
-                timeout = conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
-                try:
-                    conn.exec_driver_sql("PRAGMA busy_timeout = 0")
-                    with pytest.raises(OperationalError) as error:
-                        session.commit()
-                    assert error.value.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
-                finally:
-                    session.rollback()
-                    session.connection().exec_driver_sql(f"PRAGMA busy_timeout = {timeout}")
-    monkeypatch.setattr(SafeOperation, "__init__", race)
     command = dict(action="write", cas=0, fields={"token": VALUE})
     assert invoke(client, actors, "writer", **command).json() == {"version": 1}
-    assert admitted
+    with alembic_session_factory() as writer, alembic_session_factory() as peer:
+        row = writer.query(SafeOperation).with_for_update().one()
+        assert (row.state, row.result_version) == ("succeeded", 1)
+        with pytest.raises(OperationalError) as error:
+            peer.execute(text("SELECT * FROM safe_operations FOR UPDATE NOWAIT"))
+        assert error.value.orig.pgcode == "55P03"
     assert invoke(client, actors, "writer", **command).json() == {"version": 1}
     assert len(versions) == 1
-    with alembic_session_factory() as session:
-        row = session.query(SafeOperation).one()
-        assert (row.state, row.result_version) == ("succeeded", 1)
 
 
-def test_concurrent_admission_is_pending_not_database_outage(safe_client, monkeypatch,
+@pytest.mark.parametrize("stage", ["first", "claim"])
+def test_concurrent_admission_is_pending_not_database_outage(stage, safe_client, monkeypatch,
                                                              alembic_session_factory):
     client, actors, versions = safe_client
 
-    if alembic_session_factory.kw["bind"].dialect.name == "postgresql":
+    if stage == "first":
         # Preserve the competing first admission on independent connections.
         original = SafeOperation.__init__
         admitted = []

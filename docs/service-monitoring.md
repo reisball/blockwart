@@ -175,7 +175,7 @@ upstream error string. Public and operator results use only controlled codes.
 When `BLOCKWART_MONITORING_POLLER_ENABLED=true`, each web process runs a small
 due-check loop. A database lease keyed by service instance permits one effective
 check even with multiple web processes. Lease acquisition uses a conditional
-write on both SQLite and PostgreSQL. A process performs at most the configured
+write on PostgreSQL. A process performs at most the configured
 checks per pass and uses bounded local worker concurrency. It commits the
 catalog/lease read before network I/O. A process never claims more checks than
 its worker slots, and renews each still-live lease immediately before
@@ -218,10 +218,9 @@ a normal recovery step.
 
 Revision `0017` adds only `service_observations` and
 `service_check_leases`. Revision `20260824_0020` widens their provider/error
-constraints for Gatus and adds nullable `last_received_at`; it refuses to
-downgrade while Gatus rows or pull-source errors remain. Before a
-live rollback, stop Blockwart and restore the verified pre-upgrade database with
-the matching previous image according to the deployment recovery contract.
+constraints for Gatus and adds nullable `last_received_at`. These historical
+changes precede the [0.3 migration](graph-migration.md). Preserve monitoring
+data during [forward recovery](deployment.md#backup-and-forward-recovery).
 
 ## Target-bound evidence (Refs #269)
 
@@ -250,8 +249,7 @@ usual separate rollout decision; this change does not modify live configuration.
 ### Atomic target validation and reconciliation
 
 Observation ingestion revalidates the catalog instance and revision inside its
-`INSERT ... SELECT` statement. SQLite does not implement `SELECT FOR UPDATE`;
-Python-side validation alone could therefore let late target-A ingestion replace
+`INSERT ... SELECT` statement so late target-A ingestion cannot replace
 already committed target-B evidence. If the validated catalog snapshot changed,
 the statement writes nothing and ingestion returns `None`. A concurrent label or
 interval edit may conservatively discard one in-flight result; the next check
@@ -260,5 +258,4 @@ recovers normally without changing the catalog revision or audit trail.
 Lease rebinding is a conditional database update, guarded by the previously read
 provider/target and an expiry check evaluated at write time. A stale reconciler
 cannot clear a live claim committed by another worker after candidate selection.
-Deterministic two-session regressions cover late SQLite ingestion and live-lease
-preservation on both SQLite and PostgreSQL (`test_monitoring_target_races.py`).
+See `test_monitoring_target_races.py` for the PostgreSQL concurrency cases.

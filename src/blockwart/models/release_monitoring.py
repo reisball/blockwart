@@ -125,7 +125,7 @@ class ServiceReleaseCheckLease(Base):
 
     Acquiring it is a single conditional ``UPDATE`` guarded by the current due
     time and lease expiry, so two web processes racing for the same service
-    produce exactly one outbound request on both SQLite and PostgreSQL without
+    produce exactly one outbound request on PostgreSQL without
     vendor-specific locking.
     """
 

@@ -1,7 +1,7 @@
 """Transactional PostgreSQL storage step for the offline 0.3 migration.
 
-Do not invoke from the 0.2 startup/upgrade path: source backup, verification and
-publication of the converted target belong to the migration coordinator.
+Install only on an explicitly initialized empty target or via the migration
+coordinator after backup verification. Server startup never installs storage.
 """
 
 import json
@@ -49,7 +49,22 @@ def _pin(table: str, domain: str, name: str, payload: str) -> str:
     """
 
 
+# In a BEFORE trigger PostgreSQL has not computed NEW's generated graph
+# columns. The 0028 whole-row comparison would advance every no-op. Restrict
+# invocation to changes to the persisted representation (including revision).
 _NODES = """
+DROP TRIGGER catalog_revision_advance ON catalog_objects;
+CREATE TRIGGER catalog_revision_advance BEFORE UPDATE ON catalog_objects
+FOR EACH ROW WHEN (
+    (NEW.id, NEW.instance_id, NEW.kind, NEW.label, NEW.status, NEW.lifecycle,
+     NEW.health, NEW.summary, NEW.data_json, NEW.provenance_json,
+     NEW.created_at, NEW.updated_at, NEW.revision)
+    IS DISTINCT FROM
+    (OLD.id, OLD.instance_id, OLD.kind, OLD.label, OLD.status, OLD.lifecycle,
+     OLD.health, OLD.summary, OLD.data_json, OLD.provenance_json,
+     OLD.created_at, OLD.updated_at, OLD.revision)
+) EXECUTE FUNCTION blockwart_catalog_revision();
+
 ALTER TABLE catalog_objects
     ADD COLUMN graph_ref text GENERATED ALWAYS AS (kind || ':' || id) STORED,
     ADD UNIQUE (graph_ref, instance_id);
@@ -61,11 +76,20 @@ BEGIN
         IF NEW.graph_type LIKE 'legacy.v02.%' THEN
             RAISE EXCEPTION 'legacy pin is import-only' USING ERRCODE = '23514';
         END IF;
-    ELSIF (NEW.id, NEW.instance_id, NEW.kind, NEW.graph_type, NEW.graph_version)
-          IS DISTINCT FROM
-          (OLD.id, OLD.instance_id, OLD.kind, OLD.graph_type, OLD.graph_version)
+    ELSIF (NEW.id, NEW.instance_id, NEW.graph_version)
+          IS DISTINCT FROM (OLD.id, OLD.instance_id, OLD.graph_version) THEN
+        RAISE EXCEPTION 'immutable graph identity or version' USING ERRCODE = '23514';
+    ELSIF (NEW.kind, NEW.graph_type) IS DISTINCT FROM (OLD.kind, OLD.graph_type)
           OR (OLD.graph_type LIKE 'legacy.v02.%'
               AND NEW.data_json IS DISTINCT FROM OLD.data_json) THEN
+        -- A validated write must submit the matching current declaration in
+        -- the same UPDATE. Never infer a conversion from a raw kind change.
+        IF NEW.graph_type = 'catalog.' || NEW.kind
+           AND (NEW.kind IS DISTINCT FROM OLD.kind OR
+                (OLD.graph_type LIKE 'legacy.v02.%'
+                 AND NEW.data_json IS DISTINCT FROM OLD.data_json)) THEN
+            RETURN NEW;
+        END IF;
         RAISE EXCEPTION 'explicit graph conversion required' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;

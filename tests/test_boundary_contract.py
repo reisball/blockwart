@@ -9,10 +9,11 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
+from blockwart.db.graph_history import GRAPH_AUDIT
 from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.main import create_app
-from blockwart.models import AuditEvent, CatalogObject
+from blockwart.models import CatalogObject
 from blockwart.services.catalog import list_audit_events_for_object
 
 
@@ -57,9 +58,12 @@ def test_external_timestamps_are_rfc3339_utc_and_legacy_naive_values_are_utc(
                 updated_at=legacy_timestamp,
             )
         )
-        session.add(
-            AuditEvent(
+        session.flush()
+        session.execute(
+            GRAPH_AUDIT.insert().values(
                 object_id="legacy-time",
+                object_instance_id=session.get_one(CatalogObject, "legacy-time").instance_id,
+                peer_instance_ids=[],
                 action="update",
                 actor="test",
                 summary="Timestamp proof",
@@ -109,9 +113,11 @@ def test_non_object_catalog_json_is_explicitly_corrupt() -> None:
 
 
 def test_corrupt_catalog_row_is_marked_without_breaking_catalog_or_agent_reads(
-    session_factory,
+    legacy_database,
     install_unrestricted_read_access,
 ) -> None:
+    # Only the pre-graph schema can persist malformed JSON alongside a healthy row.
+    session_factory = legacy_database.sessions
     with session_factory() as session:
         session.add_all(
             [

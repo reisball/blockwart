@@ -29,6 +29,7 @@ from blockwart.models import CatalogObject, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
 from blockwart.services.catalog import (
+    convert_graph_object,
     create_relationship,
     ensure_kind_change_allowed,
     ensure_projected_relationship_endpoints_valid,
@@ -222,18 +223,23 @@ def import_seed_payload(
         )
         if current_values != target_values:
             ensure_projected_relationship_endpoints_valid(session, row, obj)
-            (
-                row.kind,
-                row.label,
-                row.status,
-                row.lifecycle,
-                row.health,
-                row.summary,
-                row.data_json,
-                row.provenance_json,
-            ) = target_values
-            row.revision += 1
-            row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            changed_at = datetime.now(UTC).replace(tzinfo=None)
+            if not convert_graph_object(
+                session, row, obj, data_json=data_json, provenance_json=provenance_json,
+                status=target_status, state=target_state, changed_at=changed_at,
+            ):
+                (
+                    row.kind,
+                    row.label,
+                    row.status,
+                    row.lifecycle,
+                    row.health,
+                    row.summary,
+                    row.data_json,
+                    row.provenance_json,
+                ) = target_values
+                row.revision += 1
+                row.updated_at = changed_at
         _write_seed_audit(
             session,
             obj.id,

@@ -26,10 +26,9 @@ source provenance. The original list text remains a historical/reference source;
 record leads current work state. There is no automatic conversion, synchronization, list removal
 or interpretation of chronology. See the canonical-home table in the PM extension.
 
-Downgrade refuses while either new table contains data. It never silently discards pages or
-status history. Export and explicitly reconcile that data before attempting an older application;
-there is no automatic destructive rollback. This feature does not itself deploy or migrate a live
-instance.
+Preserve the workspace and version tables together. The
+[offline migration](graph-migration.md) is forward-only; use a verified full
+PostgreSQL backup for [recovery](deployment.md#backup-and-forward-recovery).
 
 ## Records and workflows
 
@@ -59,8 +58,8 @@ Each record exposes creation/update times, version number, current completion ti
 state. Every version retains its safe payload, author ID/display-name snapshot, origin and
 server timestamp. The origin is bound to the authenticated token audience (`api`/`mcp`)
 or a browser session (`ui`), and mismatches fail before mutation or idempotent replay.
-History is read-only and guarded against SQL UPDATE/DELETE on SQLite and
-PostgreSQL. Technical audit stores only record identity/kind/version/revision metadata, never
+History is read-only and guarded against SQL UPDATE/DELETE on PostgreSQL.
+Technical audit stores only record identity/kind/version/revision metadata, never
 page bodies or a second credential payload. No delete-record operation is provided; completed
 items remain available, and pages/accesses retain their history.
 

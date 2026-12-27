@@ -8,7 +8,7 @@ import sys
 import tarfile
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -18,6 +18,7 @@ from blockwart.release.backup import (
     BackupReceipt,
     create_online_backup,
     prune_managed_backups,
+    require_catalog,
     restore_candidate_copy,
     restore_live_database,
     verify_backup,
@@ -34,6 +35,7 @@ from blockwart.release.canonical import (
 )
 from blockwart.release.errors import ReleaseError, ReleaseRollbackError
 from blockwart.release.manifest import build_artifacts, build_manifest
+from blockwart.release.postgres import CANDIDATE_URL, isolated_postgres
 from blockwart.release.runtime import (
     PACKAGED_SCHEMA_PROBE,
     READINESS_PROBE,
@@ -143,9 +145,7 @@ class ReleaseOutcome:
 class ReleaseWorkflow:
     """Host-neutral, rollback-safe release state machine.
 
-    Every process and container interaction is injected, so the complete
-    state machine, including each post-cutover failure path, is exercised
-    without touching a real host.
+    Container interactions are injectable. Backup and restore always use PostgreSQL.
     """
 
     def __init__(
@@ -363,6 +363,7 @@ class ReleaseWorkflow:
         if source is None:  # pragma: no cover - guarded by the source gate
             raise ReleaseError("source_evidence_missing", gate="source_verified")
         with gates.gate("current_pointer_verified"):
+            state.database_url = self._database_url()
             state.current = self._verify_current_pointer(expect_current)
             state.previous = self._read_pointer_if_present(PREVIOUS_POINTER)
             state.previous_image_digest = (
@@ -411,15 +412,21 @@ class ReleaseWorkflow:
             state.manifest = manifest
             state.manifest_digest = record.manifest_digest
         with gates.gate("database_backup"):
+            if state.database_url != self._database_url():
+                raise ReleaseError("environment_drift", gate="database_backup")
+            require_catalog(state.database_url, gate="database_backup",
+                            timeout=self.spec.timeouts.command_seconds)
             state.backup = self._create_backup(state)
         with gates.gate("rollback_image_pinned"):
             self._pin_rollback_image(state)
 
-        try:
-            self._run_candidate(gates=gates, state=state)
-        finally:
-            with gates.gate("candidate_cleanup"):
-                self._release_candidate(state)
+        with ExitStack() as staging:
+            try:
+                self._run_candidate(gates=gates, state=state, staging=staging)
+            finally:
+                with gates.gate("candidate_cleanup"):
+                    self._release_candidate(state)
+                    staging.close()
 
         try:
             self._cutover(gates=gates, state=state)
@@ -437,7 +444,6 @@ class ReleaseWorkflow:
             )
 
         self._apply_retention(gates=gates, state=state, diagnostics=diagnostics)
-        self._discard_candidate_database(state)
         report = self._report(
             mode=APPLY_MODE,
             outcome=OUTCOME_SUCCEEDED,
@@ -473,7 +479,7 @@ class ReleaseWorkflow:
             )
         return ReleaseOutcome(report)
 
-    def _run_candidate(self, *, gates: GateLog, state: _ApplyState) -> None:
+    def _run_candidate(self, *, gates: GateLog, state: _ApplyState, staging: ExitStack) -> None:
         """Prove the release against a restored copy, never the live database."""
         with gates.gate("candidate_restore"):
             verify_backup(
@@ -481,17 +487,26 @@ class ReleaseWorkflow:
                 state.backup,
                 gate="candidate_restore",
                 timeout_seconds=self.spec.timeouts.command_seconds,
-                monotonic=self.clock.monotonic,
+            )
+            state.socket, candidate_url = staging.enter_context(
+                isolated_postgres(
+                    gate="candidate_restore", timeout=self.spec.timeouts.command_seconds
+                )
             )
             state.candidate_digest = restore_candidate_copy(
                 state.backup_path(self.paths),
-                state.candidate_database_path(
-                    self.paths, self.spec.service.database_filename
-                ),
+                candidate_url,
+                expected_sha256=state.backup.backup_sha256,
                 gate="candidate_restore",
-                timeout_seconds=self.spec.timeouts.command_seconds,
-                monotonic=self.clock.monotonic,
+                timeout=self.spec.timeouts.command_seconds,
             )
+            directory = state.candidate_directory(self.paths)
+            directory.mkdir(mode=0o700)
+            staging.callback(shutil.rmtree, directory)
+            # Never expose live credentials (even as overridden env-file keys).
+            env = self._candidate_environment()
+            with (state.socket.parent / "candidate.env").open("x", encoding="utf-8") as file:
+                file.writelines(f"{key}={value}\n" for key, value in env.items())
         candidate_name = state.candidate_container(self.spec)
         if self.engine.container_exists(candidate_name):
             removed = self.engine.remove_container(
@@ -575,6 +590,8 @@ class ReleaseWorkflow:
         with gates.gate("cutover_database_snapshot"):
             self._refresh_backup_after_stop(state)
         with gates.gate("cutover_service_started"):
+            if state.database_url != self._database_url():
+                raise ReleaseError("environment_drift", gate="cutover_service_started")
             state.cutover_started = True
             result = self.engine.run_detached(
                 self._service_run_argv(
@@ -817,16 +834,14 @@ class ReleaseWorkflow:
                     state.backup,
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
-                    monotonic=self.clock.monotonic,
                 )
                 restored_digest, failed_database_preserved = restore_live_database(
                     backup_path=state.backup_path(self.paths),
-                    database_path=self.paths.database_path,
+                    database_url=state.database_url,
                     evidence_path=state.failed_database_path(self.paths),
                     expected_sha256=state.backup.backup_sha256,
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
-                    monotonic=self.clock.monotonic,
                 )
                 if restored_digest != state.backup.backup_sha256:
                     raise ReleaseError(
@@ -889,24 +904,22 @@ class ReleaseWorkflow:
 
     def _refresh_rollback_backup_if_needed(self, state: _ApplyState) -> None:
         """Preserve writes when cutover failed before the post-stop snapshot."""
-        if state.backup is None or state.backup.backup_file != "pre-release.sqlite3":
+        if state.backup is None or state.backup.backup_file != "pre-release.dump":
             return
-        rollback_path = state.backup_directory(self.paths) / "rollback-cutover.sqlite3"
+        rollback_path = state.backup_directory(self.paths) / "rollback-cutover.dump"
         refreshed = create_online_backup(
-            database_path=self.paths.database_path,
+            database_url=state.database_url,
             backup_path=rollback_path,
             release_id=self.release_id,
             source_commit=self.spec.source.commit,
             created_at=self._timestamp(),
             timeout_seconds=self.spec.timeouts.command_seconds,
-            monotonic=self.clock.monotonic,
         )
         verify_backup(
             rollback_path,
             refreshed,
             gate="rollback_database_restored",
             timeout_seconds=self.spec.timeouts.command_seconds,
-            monotonic=self.clock.monotonic,
         )
         state.backup = refreshed
 
@@ -934,6 +947,8 @@ class ReleaseWorkflow:
             evidence["service_restored"] = False
             return
         with gates.gate("rollback_service_started"):
+            if state.database_url != self._database_url():
+                raise ReleaseError("environment_drift", gate="rollback_service_started")
             result = self.engine.run_detached(
                 self._service_run_argv(
                     state.previous_image_digest,
@@ -1267,16 +1282,17 @@ class ReleaseWorkflow:
         )
         expected_environment = dict(image_environment or {})
         expected_environment.update(
-            runtime_environment(self.spec, build_revision=self.spec.source.commit)
+            self._candidate_environment()
         )
-        expected_mounts = (
+        expected_mounts = tuple(sorted((
+            ("bind", str(state.socket), "/run/blockwart-pg", False),
             (
                 "bind",
                 str(state.candidate_directory(self.paths)),
                 self.spec.service.container_data_path,
                 True,
             ),
-        )
+        )))
         if (
             configuration is None
             or image_environment is None
@@ -1541,20 +1557,18 @@ class ReleaseWorkflow:
             raise ReleaseError("unsafe_backup_root", gate="database_backup") from exc
         require_protected_directory(directory, code="unsafe_backup_root")
         receipt = create_online_backup(
-            database_path=self.paths.database_path,
+            database_url=state.database_url,
             backup_path=state.backup_path(self.paths),
             release_id=self.release_id,
             source_commit=self.spec.source.commit,
             created_at=self._timestamp(),
             timeout_seconds=self.spec.timeouts.command_seconds,
-            monotonic=self.clock.monotonic,
         )
         verify_backup(
             state.backup_path(self.paths),
             receipt,
             gate="database_backup",
             timeout_seconds=self.spec.timeouts.command_seconds,
-            monotonic=self.clock.monotonic,
         )
         return receipt
 
@@ -1570,25 +1584,27 @@ class ReleaseWorkflow:
             raise ReleaseError(
                 "rollback_backup_missing", gate="cutover_database_snapshot"
             )
-        final_path = state.backup_directory(self.paths) / "cutover.sqlite3"
+        if state.database_url != self._database_url():
+            raise ReleaseError("environment_drift", gate="cutover_database_snapshot")
+        require_catalog(state.database_url, gate="cutover_database_snapshot",
+                        timeout=self.spec.timeouts.command_seconds, stopped=True)
+        final_path = state.backup_directory(self.paths) / "cutover.dump"
         final = create_online_backup(
-            database_path=self.paths.database_path,
+            database_url=state.database_url,
             backup_path=final_path,
             release_id=self.release_id,
             source_commit=self.spec.source.commit,
             created_at=self._timestamp(),
             timeout_seconds=self.spec.timeouts.command_seconds,
-            monotonic=self.clock.monotonic,
         )
         verify_backup(
             final_path,
             final,
             gate="cutover_database_snapshot",
             timeout_seconds=self.spec.timeouts.command_seconds,
-            monotonic=self.clock.monotonic,
         )
         state.backup = final
-        if final.backup_sha256 != original.backup_sha256:
+        if final.snapshot_sha256 != original.snapshot_sha256:
             raise ReleaseError(
                 "stale_live_database", gate="cutover_database_snapshot"
             )
@@ -1605,30 +1621,27 @@ class ReleaseWorkflow:
         if not result.ok:
             raise ReleaseError("candidate_cleanup_failed", gate="candidate_cleanup")
 
-    def _discard_candidate_database(self, state: _ApplyState) -> None:
-        directory = state.candidate_directory(self.paths)
-        if directory.is_dir() and not directory.is_symlink():
-            shutil.rmtree(directory, ignore_errors=True)
-
-    # ------------------------------------------------------------------
-    # argv construction
-    # ------------------------------------------------------------------
     def _database_url(self) -> str:
-        return (
-            f"sqlite:///{self.spec.service.container_data_path}/"
-            f"{self.spec.service.database_filename}"
-        )
+        require_protected_file(self.paths.environment_file, code="unsafe_environment_file")
+        return runtime_environment(self.spec, build_revision=self.spec.source.commit)[
+            "BLOCKWART_DATABASE_URL"
+        ]
+
+    def _candidate_environment(self) -> dict[str, str]:
+        values = runtime_environment(self.spec, build_revision=self.spec.source.commit)
+        values["BLOCKWART_DATABASE_URL"] = CANDIDATE_URL
+        return values
 
     def _candidate_mount_argv(self, state: _ApplyState) -> tuple[str, ...]:
         return (
             "--volume",
             f"{state.candidate_directory(self.paths)}:{self.spec.service.container_data_path}",
+            "--volume",
+            f"{state.socket}:/run/blockwart-pg:ro",
             "--network",
             "none",
-            "--env",
-            f"BLOCKWART_DATABASE_URL={self._database_url()}",
-            "--env",
-            f"BLOCKWART_BUILD_REVISION={self.spec.source.commit}",
+            "--env-file",
+            str(state.socket.parent / "candidate.env"),
         )
 
     def _candidate_run_argv(self, state: _ApplyState) -> tuple[str, ...]:
@@ -1638,8 +1651,6 @@ class ReleaseWorkflow:
             "--restart",
             "no",
         ]
-        if self.spec.service.environment_file is not None:
-            argv.extend(("--env-file", str(self.paths.environment_file)))
         argv.extend(self._candidate_mount_argv(state))
         argv.append(state.image_digest)
         return tuple(argv)
@@ -1653,14 +1664,11 @@ class ReleaseWorkflow:
             "--restart",
             "unless-stopped",
         ]
-        if self.spec.service.environment_file is not None:
-            argv.extend(("--env-file", str(self.paths.environment_file)))
+        argv.extend(("--env-file", str(self.paths.environment_file)))
         argv.extend(
             (
                 "--volume",
                 f"{self.paths.data_directory}:{self.spec.service.container_data_path}",
-                "--env",
-                f"BLOCKWART_DATABASE_URL={self._database_url()}",
                 "--env",
                 f"BLOCKWART_BUILD_REVISION={build_revision}",
                 "--publish",
@@ -1693,12 +1701,8 @@ class ReleaseWorkflow:
         require_regular_file(paths.containerfile, code="unsafe_containerfile")
         if not paths.data_directory.is_dir() or paths.data_directory.is_symlink():
             raise ReleaseError("unsafe_data_directory")
-        if paths.database_path.is_symlink():
-            raise ReleaseError("unsafe_data_directory")
         require_protected_directory(paths.data_directory, code="unsafe_data_directory")
-        require_protected_file(paths.database_path, code="unsafe_live_database")
-        if paths.environment_file is not None:
-            require_protected_file(paths.environment_file, code="unsafe_environment_file")
+        self._database_url()
         if paths.backup_root.exists():
             require_protected_directory(paths.backup_root, code="unsafe_backup_root")
         if self.store.exists():
@@ -1852,6 +1856,8 @@ class _ApplyState:
     packaged_schema_revision: str | None = None
     candidate_schema_revision: str | None = None
     candidate_digest: str | None = None
+    socket: Path = field(init=False)
+    database_url: str = field(init=False, repr=False)
     candidate_readiness: ReadinessObservation | None = None
     service_readiness: ReadinessObservation | None = None
     manifest: dict[str, Any] | None = None
@@ -1883,17 +1889,14 @@ class _ApplyState:
         return paths.backup_root / f"{self.release_id}-{self.token}"
 
     def backup_path(self, paths: ResolvedPaths) -> Path:
-        filename = self.backup.backup_file if self.backup is not None else "pre-release.sqlite3"
+        filename = self.backup.backup_file if self.backup is not None else "pre-release.dump"
         return self.backup_directory(paths) / filename
 
     def failed_database_path(self, paths: ResolvedPaths) -> Path:
-        return self.backup_directory(paths) / "failed.sqlite3"
+        return self.backup_directory(paths) / "failed.dump"
 
     def candidate_directory(self, paths: ResolvedPaths) -> Path:
         return self.backup_directory(paths) / "candidate"
-
-    def candidate_database_path(self, paths: ResolvedPaths, filename: str) -> Path:
-        return self.candidate_directory(paths) / filename
 
     def candidate_container(self, spec: ReleaseSpec) -> str:
         return f"{spec.service.container_name}-candidate-{self.token}"

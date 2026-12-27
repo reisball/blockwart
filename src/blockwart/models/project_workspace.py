@@ -50,15 +50,6 @@ for operation in ("update", "delete"):
         "after_create",
         DDL(
             f"CREATE TRIGGER project_versions_no_{operation} BEFORE {operation.upper()} "
-            "ON project_record_versions BEGIN "
-            "SELECT RAISE(ABORT, 'project record history is append-only'); END"
-        ).execute_if(dialect="sqlite"),
-    )
-    event.listen(
-        ProjectRecordVersion.__table__,
-        "after_create",
-        DDL(
-            f"CREATE TRIGGER project_versions_no_{operation} BEFORE {operation.upper()} "
             "ON project_record_versions FOR EACH ROW EXECUTE FUNCTION blockwart_raise_exception()"
         ).execute_if(dialect="postgresql"),
     )
@@ -80,15 +71,6 @@ class ProjectRecordEvent(Base):
 
 
 for operation in ("update", "delete"):
-    event.listen(
-        ProjectRecordEvent.__table__,
-        "after_create",
-        DDL(
-            f"CREATE TRIGGER project_events_no_{operation} BEFORE {operation.upper()} "
-            "ON project_record_events BEGIN "
-            "SELECT RAISE(ABORT, 'project event history is append-only'); END"
-        ).execute_if(dialect="sqlite"),
-    )
     event.listen(
         ProjectRecordEvent.__table__,
         "after_create",

@@ -1,12 +1,31 @@
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import make_url
+from sqlalchemy.exc import ArgumentError
+
+
+def postgres_url(url: str) -> str:
+    """Validate before opening an engine; never include connection details in errors."""
+    try:
+        parsed = make_url(url)
+        if parsed.drivername in {"postgresql", "postgresql+psycopg2"} and parsed.database:
+            return url
+    except ArgumentError:
+        pass
+    raise ValueError(
+        "Set BLOCKWART_DATABASE_URL to a named PostgreSQL database; "
+        "use blockwart-db migrate-graph for existing catalogs"
+    ) from None
+
 
 MONITORING_LEASE_SAFETY_MARGIN_MS = 1000
 RELEASE_MONITORING_MAX_RESPONSE_BYTES = 512 * 1024
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="BLOCKWART_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="BLOCKWART_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     mcp_http_host: str = Field(
         default="",
@@ -25,17 +44,22 @@ class Settings(BaseSettings):
         pattern=r"^[A-Za-z0-9._+-]+$",
         description="Build or Git revision exposed by health endpoints.",
     )
-    database_url: str = "sqlite:///./blockwart.sqlite3"
-    sqlite_busy_timeout_ms: int = Field(
-        default=5000,
-        ge=100,
-        le=60000,
-        description="Maximum SQLite lock wait in milliseconds.",
-    )
-    sqlite_wal_enabled: bool = Field(
-        default=True,
-        description="Enable WAL journal mode for persistent SQLite databases.",
-    )
+    # Offline tools and schema-only callers do not require a live catalog URL.
+    database_url: str = Field(default="", repr=False)
+    sqlite_busy_timeout_ms: str | None = Field(default=None, exclude=True, repr=False)
+    sqlite_wal_enabled: str | None = Field(default=None, exclude=True, repr=False)
+
+    @model_validator(mode="after")
+    def validate_database(self) -> "Settings":
+        if self.sqlite_busy_timeout_ms is not None or self.sqlite_wal_enabled is not None:
+            raise ValueError(
+                "Remove BLOCKWART_SQLITE_BUSY_TIMEOUT_MS and BLOCKWART_SQLITE_WAL_ENABLED; "
+                "only PostgreSQL is supported"
+            )
+        if self.database_url:
+            postgres_url(self.database_url)
+        return self
+
     secret_reference: str = Field(
         default="local-dev-placeholder",
         description="Reference label only; never a secret value.",

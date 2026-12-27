@@ -141,12 +141,16 @@ def test_stored_vocabulary_matches_the_registry(alembic_session_factory) -> None
         if getattr(entry, "name", None) == "ck_relationships_known_type"
     )
     with alembic_session_factory() as session:
-        migrated = session.execute(
-            text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'relationships'")
-        ).scalar_one()
+        migrated = session.scalars(
+            text("SELECT name FROM graph_types WHERE domain='edge'")
+        ).all()
+        assert session.scalar(text(
+            "SELECT count(*) FROM pg_constraint WHERE conrelid='relationships'::regclass "
+            "AND confrelid='graph_types'::regclass AND contype='f' AND convalidated"
+        )) == 1
 
     assert _constrained_types(str(constraint.sqltext)) == set(RELATIONSHIP_TYPES)
-    assert _constrained_types(migrated) == set(RELATIONSHIP_TYPES)
+    assert set(migrated) == set(RELATIONSHIP_TYPES)
 
 
 def _constrained_types(sql: str) -> set[str]:

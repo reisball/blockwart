@@ -28,12 +28,11 @@ permission grants, and a historical test result is not evidence for your build.
 
 - [Product versioning, changelog and GitHub releases](versioning.md)
 - [Configuration](config.md) and [deployment readiness](deployment.md)
+- [Offline migration from 0.2](graph-migration.md) and [PostgreSQL backup and forward recovery](deployment.md#backup-and-forward-recovery)
 - [Optional credential safe](credential-safe.md): internal OpenBao setup and operation
 - [Reproducible builds and CI](ci.md), including the host-neutral parity
   contract for `.gitea/workflows/ci.yml` and `.github/workflows/ci.yml`
-- [Atomic container release workflow](release-workflow.md), including the
-  versioned specification, immutable evidence, candidate gates, cutover, and
-  verified backup/image rollback contract
+- [Release workflow](release-workflow.md): operator procedure and release boundaries
 - [Markdown import](markdown-import.md) and [canonical English/UI
   localization](internationalization.md)
 - [Write-free Knowledge planning](knowledge-planning.md)

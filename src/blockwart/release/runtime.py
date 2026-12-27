@@ -40,7 +40,7 @@ PACKAGED_SCHEMA_PROBE = (
     "from alembic.script import ScriptDirectory;"
     "from blockwart.db.migrations import build_alembic_config;"
     "print(json.dumps(sorted("
-    "ScriptDirectory.from_config(build_alembic_config('sqlite:///:memory:')).get_heads())))"
+    "ScriptDirectory.from_config(build_alembic_config('postgresql+psycopg2:///packaged_schema')).get_heads())))"
 )
 
 

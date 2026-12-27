@@ -50,6 +50,7 @@ def test_launcher_requires_both_workers(tmp_path, export, failure, codes):
         PATH=f"{binary}:{os.environ['PATH']}",
         RUN_EXPORT=export,
         PYTEST_ADDOPTS="",
+        BLOCKWART_TEST_PG_URL="postgresql://test@localhost/unused",
         PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
     )
     run = subprocess.run(
@@ -77,6 +78,7 @@ def test_workers_execute_bodies_despite_setup_plan(tmp_path, source):
     env = dict(
         os.environ,
         PATH=f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+        BLOCKWART_TEST_PG_URL="postgresql://test@localhost/unused",
         PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
         PYTEST_ADDOPTS="--setup-plan" if source == "environment" else "",
     )

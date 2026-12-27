@@ -27,6 +27,7 @@ from blockwart.domain.security import find_secret_violations
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
+from blockwart.services.catalog import convert_graph_object
 from blockwart.services.import_yaml import load_unique_yaml
 
 
@@ -46,6 +47,8 @@ class RunbookObjectChange:
     before: dict[str, Any]
     after: dict[str, Any]
     expected_data_sha256: str
+    instance_id: str
+    revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +207,8 @@ def build_runbook_migration_plan(
                 before=before,
                 after=candidate.data,
                 expected_data_sha256=fingerprint,
+                instance_id=row.instance_id,
+                revision=row.revision,
             )
         )
 
@@ -290,15 +295,28 @@ def apply_runbook_migration_plan(session: Session, plan: RunbookMigrationPlan) -
 
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
-        row = session.get(CatalogObject, change.object_id)
-        if row is None or row.kind != "runbook":
+        row = session.get(
+            CatalogObject, change.object_id, with_for_update=True, populate_existing=True
+        )
+        if (
+            row is None
+            or row.kind != "runbook"
+            or row.instance_id != change.instance_id
+            or row.revision != change.revision
+        ):
             raise RunbookMigrationError("runbook changed after planning")
         current = json.loads(row.data_json)
         if current != change.before or _sha256_json(current) != change.expected_data_sha256:
             raise RunbookMigrationError("runbook changed after planning")
-        row.data_json = json.dumps(change.after, ensure_ascii=False, sort_keys=True)
-        row.revision += 1
-        row.updated_at = changed_at
+        candidate = _candidate_payload(row, change.after)
+        data_json = json.dumps(candidate.data, ensure_ascii=False, sort_keys=True)
+        if not convert_graph_object(
+            session, row, candidate, data_json=data_json, provenance_json=row.provenance_json,
+            status=row.status, state=None, changed_at=changed_at, expected_revision=change.revision,
+        ):
+            row.data_json = data_json
+            row.revision += 1
+            row.updated_at = changed_at
         add_audit_event(
             session,
             object_id=row.id,
@@ -324,21 +342,8 @@ def _canonical_candidate(
     rows: list[CatalogObject],
     object_kinds: Mapping[str, str],
 ) -> CatalogObjectIn | None:
-    provenance, _ = load_provenance(row.provenance_json)
     try:
-        candidate = CatalogObjectIn.model_validate(
-            {
-                "id": row.id,
-                "kind": row.kind,
-                "label": row.label,
-                "status": row.status,
-                "lifecycle": row.lifecycle,
-                "health": row.health,
-                "summary": row.summary,
-                "data": dict(data),
-                "provenance": provenance.model_dump(),
-            }
-        )
+        candidate = _candidate_payload(row, data)
         validate_data_references(candidate.data, object_kinds, object_id=row.id)
         validate_runbook_integrity(rows, object_id=row.id, data=candidate.data)
     except (
@@ -379,3 +384,20 @@ def _has_unsafe_content(value: Any) -> bool:
     if isinstance(value, list):
         return any(_has_unsafe_content(child) for child in value)
     return False
+
+
+def _candidate_payload(row: CatalogObject, data: Mapping[str, Any]) -> CatalogObjectIn:
+    provenance, _ = load_provenance(row.provenance_json)
+    return CatalogObjectIn.model_validate(
+        {
+            "id": row.id,
+            "kind": row.kind,
+            "label": row.label,
+            "status": row.status,
+            "lifecycle": row.lifecycle,
+            "health": row.health,
+            "summary": row.summary,
+            "data": dict(data),
+            "provenance": provenance.model_dump(),
+        }
+    )

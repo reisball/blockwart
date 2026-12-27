@@ -384,3 +384,36 @@ def test_upgrade_preserves_legacy_endpoint_aliases(database):
                 )
                 == "legacy.v02." + kind
             )
+
+
+def test_validated_update_promotes_legacy_pin_without_changing_identity(database):
+    from sqlalchemy.orm import Session
+
+    from blockwart.schemas.catalog import CatalogObjectIn
+    from blockwart.services.catalog import upsert_object
+
+    with database.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO catalog_objects(id,instance_id,kind,label,status,data_json) "
+            "VALUES ('p','p1','project','Old','active','{}')"
+        ))
+        install_graph_storage(conn)
+        with pytest.raises(DBAPIError), conn.begin_nested():
+            conn.exec_driver_sql(
+                "UPDATE catalog_objects SET data_json='{\"notes\":1}' WHERE id='p'"
+            )
+        revision = conn.scalar(text("SELECT revision FROM catalog_objects WHERE id='p'"))
+    with Session(database) as session, session.begin():
+        upsert_object(
+            session,
+            CatalogObjectIn(
+                id="p", kind="project", label="Converted",
+                data={"schema_version": 1, "category": "other", "project_status": "planned",
+                      "objective": "Preserve identity"},
+            ),
+            expected_revision=revision,
+        )
+    with database.connect() as conn:
+        assert conn.execute(text(
+            "SELECT instance_id, graph_type, revision FROM catalog_objects WHERE id='p'"
+        )).one() == ("p1", "catalog.project", revision + 1)

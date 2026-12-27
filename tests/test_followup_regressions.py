@@ -1,7 +1,7 @@
 """Follow-up regression tests for 2nd review on PR #162.
 
 Covers:
-- SQLite ``Base.metadata.create_all`` (review follow-up #3)
+- PostgreSQL ``Base.metadata.create_all`` (review follow-up #3)
 - FK ``object_grants.object_id -> catalog_objects.id`` after 0013 rebuild (#4)
 - ``relationships.id`` auto-increment on PostgreSQL (#4)
 - Token-bucket ``LEAST`` on-conflict clamp path (#5)
@@ -11,69 +11,14 @@ Covers:
 
 from __future__ import annotations
 
-import os
-import uuid
-from collections.abc import Iterator
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from alembic import command
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
 from blockwart.db.base import Base
-from blockwart.db.migrations import build_alembic_config
-
-PG_TEST_URL = os.environ.get(
-    "BLOCKWART_TEST_PG_URL",
-    "postgresql+psycopg2://postgres:test@127.0.0.1:5432/blockwart_test",
-)
-
-
-def _pg_url(database: str) -> str:
-    return PG_TEST_URL.rsplit("/", 1)[0] + f"/{database}"
-
-
-def _admin_database_exists() -> bool:
-    try:
-        engine = create_engine(_pg_url("postgres"))
-    except Exception:
-        return False
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except Exception:
-        return False
-    finally:
-        engine.dispose()
-    return True
-
-
-PG_AVAILABLE = _admin_database_exists()
-PG_SKIP = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL unreachable")
-
-
-def _create_pg_database(name: str) -> None:
-    engine = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with engine.connect() as conn:
-        conn.execute(text(f'CREATE DATABASE "{name}"'))
-    engine.dispose()
-
-
-def _drop_pg_database(name: str) -> None:
-    engine = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with engine.connect() as conn:
-        conn.execute(
-            text(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                "WHERE datname = :name AND pid <> pg_backend_pid()"
-            ),
-            {"name": name},
-        )
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-    engine.dispose()
 
 
 def _insert_principal(connection, *, principal_id, login, active=True,
@@ -97,48 +42,25 @@ def _insert_principal(connection, *, principal_id, login, active=True,
     )
 
 
-# --- Fixtures ---
-
-
 @pytest.fixture
-def pg_database_name() -> Iterator[str]:
-    if not PG_AVAILABLE:
-        pytest.skip("PostgreSQL unreachable")
-    name = f"bw_followup_{uuid.uuid4().hex[:12]}"
-    _create_pg_database(name)
-    yield name
-    _drop_pg_database(name)
+def migrated_pg_engine(alembic_database) -> Engine:
+    return alembic_database.engine
 
 
-@pytest.fixture
-def migrated_pg_engine(pg_database_name: str) -> Iterator[Engine]:
-    config = build_alembic_config(_pg_url(pg_database_name))
-    command.upgrade(config, "head")
-    engine = create_engine(_pg_url(pg_database_name))
-    yield engine
-    engine.dispose()
+# --- PostgreSQL metadata.create_all (review follow-up #3) ---
 
 
-# --- SQLite metadata.create_all (review follow-up #3) ---
+def test_postgres_metadata_create_all_works(pg_url_factory) -> None:
+    """The ORM schema supports PostgreSQL constraints and generated identity DDL."""
+    from sqlalchemy import inspect
 
-
-def test_sqlite_metadata_create_all_works(tmp_path: Path) -> None:
-    """Base.metadata.create_all on SQLite must not raise.
-
-    The after_create DDL listener for CatalogObject.instance_id must
-    skip the SQLite ALTER TABLE ... ALTER COLUMN path.
-    """
-    engine = create_engine(f"sqlite:///{tmp_path / 'meta.sqlite3'}")
+    engine = create_engine(pg_url_factory())
     try:
         Base.metadata.create_all(engine)
-        with engine.connect() as conn:
-            principal_ddl = conn.execute(
-                text(
-                    "SELECT sql FROM sqlite_master "
-                    "WHERE type = 'table' AND name = 'principals'"
-                )
-            ).scalar_one()
-        assert 'COLLATE "NOCASE"' in principal_ddl
+        assert any(
+            key["column_names"] == ["login"]
+            for key in inspect(engine).get_unique_constraints("principals")
+        )
         with engine.begin() as conn:
             conn.execute(
                 text(
@@ -164,7 +86,6 @@ def test_sqlite_metadata_create_all_works(tmp_path: Path) -> None:
 # --- FK object_grants after 0013 rebuild (review follow-up #4) ---
 
 
-@PG_SKIP
 def test_postgresql_object_grants_fk_after_0013(migrated_pg_engine: Engine) -> None:
     """object_grants.object_id -> catalog_objects.id FK must exist after
     the migration 0013 CASCADE rebuild."""
@@ -184,7 +105,6 @@ def test_postgresql_object_grants_fk_after_0013(migrated_pg_engine: Engine) -> N
 # --- relationships.id auto-increment (review follow-up #4) ---
 
 
-@PG_SKIP
 def test_postgresql_relationships_id_autoincrement(migrated_pg_engine: Engine) -> None:
     """relationships.id must auto-increment on PG after 0013 rebuild."""
     with migrated_pg_engine.begin() as conn:
@@ -212,7 +132,6 @@ def test_postgresql_relationships_id_autoincrement(migrated_pg_engine: Engine) -
 # --- Token-bucket LEAST on-conflict clamp (review follow-up #5) ---
 
 
-@PG_SKIP
 def test_postgresql_token_bucket_least_clamp(migrated_pg_engine: Engine) -> None:
     """The on-conflict update uses LEAST on PG, clamping at limit+1."""
     from blockwart.models import ServiceTokenFailureBucket
@@ -255,7 +174,6 @@ def test_postgresql_token_bucket_least_clamp(migrated_pg_engine: Engine) -> None
 # --- Partial-index allows multiple non-host (review follow-up #7) ---
 
 
-@PG_SKIP
 def test_postgresql_partial_index_non_host(migrated_pg_engine: Engine) -> None:
     """The partial unique index on relationships(to_ref) WHERE
     relation_type='hosts' must not block multiple non-host relationships."""

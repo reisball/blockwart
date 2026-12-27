@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
@@ -32,9 +33,31 @@ def document(name, kind="service", **data):
     return CatalogObjectIn(id=name, kind=kind, label=name, data={"schema_version": 1, **data})
 
 
+def decoder_limit_json():
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("integer conversion limit disabled")
+    return '{"n":' + "9" * (limit + 1) + "}"
+
+
+@pytest.fixture(params=["legacy", "graph"])
+def repair_case(request):
+    # Only historical rows can have malformed JSON. A valid JSON object with an
+    # oversized integer remains unreadable to the application even on the graph.
+    if request.param == "legacy":
+        return request.getfixturevalue("legacy_database").sessions, BROKEN
+    return request.getfixturevalue("alembic_database").sessions, decoder_limit_json()
+
+
 @pytest.fixture
-def catalog(alembic_session_factory):
-    with alembic_session_factory() as session, transaction(session):
+def repair_sessions(repair_case):
+    return repair_case[0]
+
+
+@pytest.fixture
+def catalog(repair_case):
+    repair_sessions, unreadable = repair_case
+    with repair_sessions() as session, transaction(session):
         for name in (HIDDEN, "peer", "unrelated", "free"):
             upsert_object(session, document(name))
         upsert_object(session, document("locator", "credential_reference"))
@@ -61,16 +84,16 @@ def catalog(alembic_session_factory):
                 )
             token = issue_service_token(session, principal_id=actor.id, name="test")
             users[role] = (actor.id, {"Authorization": f"Bearer {token.value}"})
-        session.get(CatalogObject, HIDDEN).data_json = BROKEN
+        session.get(CatalogObject, HIDDEN).data_json = unreadable
     return users
 
 
 @pytest.fixture
-def client(alembic_session_factory, catalog):
+def client(repair_sessions, catalog):
     app = create_app()
 
     def sessions():
-        with alembic_session_factory() as session:
+        with repair_sessions() as session:
             yield session
 
     app.dependency_overrides[get_session] = sessions
@@ -78,9 +101,10 @@ def client(alembic_session_factory, catalog):
         yield test_client
 
 
+@pytest.mark.parametrize("repair_case", ["legacy"], indirect=True)
 @pytest.mark.parametrize("raw", [BROKEN, '["unreadable.example.invalid"]', "null"])
-def test_unknown_is_not_a_reference(alembic_session_factory, catalog, raw):
-    with alembic_session_factory() as session:
+def test_unknown_is_not_a_reference(repair_sessions, catalog, raw):
+    with repair_sessions() as session:
         session.get(CatalogObject, HIDDEN).data_json = raw
         session.flush()
         for operation in (
@@ -102,8 +126,8 @@ def test_unknown_is_not_a_reference(alembic_session_factory, catalog, raw):
         assert HIDDEN not in str(mixed.value)
 
 
-def test_graph_failure_conceals_unrelated_endpoint(alembic_session_factory, catalog):
-    with alembic_session_factory() as session:
+def test_graph_failure_conceals_unrelated_endpoint(repair_sessions, catalog):
+    with repair_sessions() as session:
         with pytest.raises(RelationshipIntegrityError) as error:
             create_relationship(
                 session,
@@ -119,7 +143,8 @@ def test_graph_failure_conceals_unrelated_endpoint(alembic_session_factory, cata
         assert HIDDEN not in str(peer_error.value)
 
 
-def test_repair_rechecks_permissions_etag_and_integrity(client, catalog, alembic_session_factory):
+def test_repair_rechecks_permissions_etag_and_integrity(client, catalog, repair_case):
+    repair_sessions, unreadable = repair_case
     url = f"/api/v1/objects/{HIDDEN}"
     actor, auth = catalog[Role.OWNER]
     read = client.get(url, headers=auth)
@@ -137,12 +162,12 @@ def test_repair_rechecks_permissions_etag_and_integrity(client, catalog, alembic
     preview = client.post(url + "/update-preview", headers=headers, json=body)
     assert preview.status_code == 200, preview.text
     assert preview.json()["changed"] and "unreadable.example.invalid" not in preview.text
-    with alembic_session_factory() as session:
-        assert session.get(CatalogObject, HIDDEN).data_json == BROKEN
+    with repair_sessions() as session:
+        assert session.get(CatalogObject, HIDDEN).data_json == unreadable
     applied = client.put(url, headers=headers, json=body)
     assert applied.status_code == 200 and applied.headers["etag"] != etag
     assert client.put(url, headers=headers, json=body).status_code == 412
-    with alembic_session_factory() as session:
+    with repair_sessions() as session:
         row = session.get(CatalogObject, HIDDEN)
         event = session.scalars(
             select(AuditEvent).filter_by(object_id=HIDDEN, action="update")
@@ -154,10 +179,16 @@ def test_repair_rechecks_permissions_etag_and_integrity(client, catalog, alembic
         assert details["old_revision"] + 1 == details["new_revision"] == row.revision
         assert json.loads(row.data_json) == body["data"]
         assert delete_object(session, "free")
-        upsert_object(session, document("unrelated", "host"))
+        if unreadable == BROKEN:
+            upsert_object(session, document("unrelated", "host"))
+            source = "host:unrelated"
+        else:
+            # Graph node kinds are pinned; edit the service in place.
+            upsert_object(session, document("unrelated", notes="new"))
+            source = "service:unrelated"
         create_relationship(
             session,
-            from_ref="host:unrelated",
+            from_ref=source,
             relation_type="related_to",
             to_ref="service:peer",
         )
@@ -165,15 +196,16 @@ def test_repair_rechecks_permissions_etag_and_integrity(client, catalog, alembic
             delete_object(session, HIDDEN)
 
 
+@pytest.mark.parametrize("repair_case", ["legacy"], indirect=True)
 @pytest.mark.parametrize("raw", [BROKEN, '"unreadable.example.invalid"'])
 def test_protected_repair_requires_explicit_authorized_replacement(
     client,
     catalog,
-    alembic_session_factory,
+    repair_sessions,
     raw,
 ):
     url = "/api/v1/objects/locator"
-    with alembic_session_factory() as session, transaction(session):
+    with repair_sessions() as session, transaction(session):
         session.get(CatalogObject, "locator").data_json = raw
     etag = client.get(url, headers=catalog[Role.OWNER][1]).headers["etag"]
     omitted = document("locator", "credential_reference").model_dump()
@@ -195,7 +227,7 @@ def test_protected_repair_requires_explicit_authorized_replacement(
         ):
             assert response.status_code == status, response.text
             assert "unreadable.example.invalid" not in response.text
-    with alembic_session_factory() as session:
+    with repair_sessions() as session:
         assert session.get(CatalogObject, "locator").data_json == raw
         with pytest.raises(RelationshipIntegrityError):
             upsert_object(session, CatalogObjectIn(**omitted))
@@ -207,7 +239,7 @@ def test_protected_repair_requires_explicit_authorized_replacement(
     assert (
         "replacement.example.invalid" not in client.get(url, headers=catalog[Role.EDITOR][1]).text
     )
-    with alembic_session_factory() as session:
+    with repair_sessions() as session:
         row = session.get(CatalogObject, "locator")
         assert json.loads(row.data_json)["reference"] == explicit["data"]["reference"]
         event = session.scalars(
@@ -241,12 +273,9 @@ def test_api_conflict_is_opaque_and_rolls_back(client, catalog):
     assert client.get(url, headers=auth).headers["etag"] == etag
 
 
-def test_unreadable_existing_endpoint_at_decoder_limit(alembic_session_factory, catalog):
-    with alembic_session_factory() as session:
-        limit = sys.get_int_max_str_digits()
-        if not limit:
-            pytest.skip("integer conversion limit disabled")
-        session.get(CatalogObject, HIDDEN).data_json = '{"n":' + "9" * (limit + 1) + "}"
+def test_unreadable_existing_endpoint_at_decoder_limit(repair_sessions, catalog):
+    with repair_sessions() as session:
+        session.get(CatalogObject, HIDDEN).data_json = decoder_limit_json()
         session.flush()
         with pytest.raises(RelationshipIntegrityError, match="unreadable"):
             create_relationship(
@@ -257,8 +286,9 @@ def test_unreadable_existing_endpoint_at_decoder_limit(alembic_session_factory, 
             )
 
 
-def test_workspace_requires_a_complete_scan(alembic_session_factory):
-    with alembic_session_factory() as session:
+def test_workspace_requires_a_complete_scan(repair_case):
+    repair_sessions, unreadable = repair_case
+    with repair_sessions() as session:
         upsert_object(session, document("free"))
         upsert_object(
             session,
@@ -274,7 +304,7 @@ def test_workspace_requires_a_complete_scan(alembic_session_factory):
             id="entry",
             project_instance_id=session.get(CatalogObject, "workspace").instance_id,
             kind="page",
-            data_json=BROKEN,
+            data_json=unreadable,
             version=1,
             created_at=now,
             updated_at=now,
@@ -290,12 +320,9 @@ def test_workspace_requires_a_complete_scan(alembic_session_factory):
             delete_object(session, "free")
 
 
-def test_credential_binding_at_decoder_limit(client, catalog, alembic_session_factory):
-    limit = sys.get_int_max_str_digits()
-    if not limit:
-        pytest.skip("integer conversion limit disabled")
-    raw = '{"n":' + "9" * (limit + 1) + "}"
-    with alembic_session_factory() as session, transaction(session):
+def test_credential_binding_at_decoder_limit(client, catalog, repair_sessions):
+    raw = decoder_limit_json()
+    with repair_sessions() as session, transaction(session):
         row = session.get(CatalogObject, HIDDEN)
         row.data_json = raw
         session.flush()
@@ -315,7 +342,22 @@ def test_credential_binding_at_decoder_limit(client, catalog, alembic_session_fa
     )
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == "service_record_invalid"
-    with alembic_session_factory() as session:
+    with repair_sessions() as session:
         row = session.get(CatalogObject, HIDDEN)
         assert (row.data_json, row.revision) == (raw, revision)
         assert session.get(CatalogObject, "new-ref") is None
+
+
+
+@pytest.mark.parametrize("raw, sqlstate", [(BROKEN, "22P02"), ("[]", "23514"), ("null", "23514")])
+def test_graph_rejects_unreadable_catalog_json(alembic_session_factory, raw, sqlstate):
+    with alembic_session_factory() as session:
+        upsert_object(session, document("healthy"))
+        row = session.get_one(CatalogObject, "healthy")
+        before = row.data_json, row.revision
+        with pytest.raises(DBAPIError) as error, session.begin_nested():
+            row.data_json = raw
+            session.flush()
+        assert error.value.orig.pgcode == sqlstate
+        session.refresh(row)
+        assert (row.data_json, row.revision) == before

@@ -89,15 +89,20 @@ Apply creates `<configured-path>.v1.bak` with mode `0600` before atomically
 writing version 2. An existing backup is never overwritten. The active file is
 unchanged when validation or backup creation fails.
 
-## Production sequence and rollback
+## Historical production sequence and rollback (revision 0007)
 
-Before deploying this contract:
+This sequence documents the original schema and localization rollout only.
+For 0.3, use [offline migration](graph-migration.md) and
+[PostgreSQL recovery](deployment.md#backup-and-forward-recovery); preserve
+the matching override file separately.
+
+The original procedure was:
 
 1. stop or drain writers;
 2. create and verify a database backup;
 3. back up the configured schema override file, if present;
 4. run `blockwart-schema-overrides` and review the dry-run result;
-5. deploy the matching application image and run `blockwart-db upgrade`;
+5. deploy the matching historical application image and migrate the database;
 6. run `blockwart-schema-overrides --apply` when the plan reports a change;
 7. run `blockwart-db check`, `blockwart-db integrity`, readiness, API/MCP, and
    English/German UI smoke checks;

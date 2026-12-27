@@ -2,24 +2,21 @@
 
 import asyncio
 import os
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import timedelta
-from uuid import uuid4
 
 import httpx
 import uvicorn
 from installed_package_smoke import _tool_payload, mcp_parameters
 from mcp import ClientSession
 from mcp.client.stdio import stdio_client
-from sqlalchemy import Engine, create_engine, make_url
+from package_database import disposable_database
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from blockwart.config import Settings
-from blockwart.db.graph_storage import install_graph_storage
+from blockwart.db.graph_storage import check_graph_types
 from blockwart.db.migrations import upgrade_database
 from blockwart.domain.auth import GrantScope, Role
-from blockwart.main import create_app
 from blockwart.models import Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
@@ -32,38 +29,10 @@ PROVIDER = "service:provider"
 CONSUMER = "service:consumer"
 
 
-@contextmanager
-def disposable_database() -> Iterator[str]:
-    """Only use an explicit local test server; never upgrade the supplied database."""
-    url = make_url(os.environ["BLOCKWART_TEST_PG_URL"])
-    host = url.query.get("host", url.host)
-    if (
-        url.get_backend_name() != "postgresql"
-        or not url.username
-        or not url.database
-        or not isinstance(host, str)
-        or "," in host
-        or (host not in ("localhost", "127.0.0.1", "::1") and not host.startswith("/"))
-        or set(url.query) - {"host", "port"}
-        or (url.host and "host" in url.query)
-    ):
-        raise ValueError("An explicit local disposable PostgreSQL fixture is required")
-    name = "bw_graph_smoke_" + uuid4().hex
-    admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    try:
-        with admin.connect() as conn:
-            conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
-            try:
-                yield url.set(database=name).render_as_string(hide_password=False)
-            finally:
-                conn.exec_driver_sql(f'DROP DATABASE "{name}"')
-    finally:
-        admin.dispose()
-
-
 def seed_graph(engine: Engine) -> tuple[str, str]:
-    with engine.begin() as conn:
-        install_graph_storage(conn)
+    with engine.connect() as conn:
+        assert conn.dialect.name == "postgresql"
+        check_graph_types(conn)
     with Session(engine) as session, session.begin():
         principal = create_service_account(session, login="graph.smoke", display_name="Smoke")
         for ref in (HOST, SYSTEM, PROVIDER, CONSUMER):
@@ -143,12 +112,13 @@ async def check_impact(base_url: str, api: str, mcp: str) -> None:
 
 
 async def smoke(database_url: str) -> None:
+    from blockwart.main import create_app
+
     upgrade_database(database_url)
     app = create_app(Settings(database_url=database_url))
     try:
         api, mcp = seed_graph(app.state.engine)
-        # Keep the existing SQLite smoke on :8000. Bind a private ephemeral port
-        # before starting this server, so the wrapper cannot hit another process.
+        # Bind a private ephemeral port so the wrapper cannot hit another process.
         config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
         server = uvicorn.Server(config)
         with config.bind_socket() as sock:
@@ -169,5 +139,6 @@ async def smoke(database_url: str) -> None:
 
 if __name__ == "__main__":
     with disposable_database() as database_url:
+        os.environ["BLOCKWART_DATABASE_URL"] = database_url
         asyncio.run(smoke(database_url))
     print("installed_graph=passed backend=postgresql direction=impact transport=rest+stdio")

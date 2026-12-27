@@ -39,7 +39,12 @@ def test_workflow_parity_and_proof_wiring() -> None:
         assert jobs[name]["needs"] == "classify"
         assert jobs[name]["if"] == f"needs.classify.outputs.mode == '{name}'"
     assert "services" not in jobs["docs"]
-    assert jobs["full"]["services"]["postgres"]["image"] == "postgres:16"
+    service = jobs["full"]["services"]["postgres"]
+    assert service["image"] == "postgres:17"
+    assert service["ports"] == ["5432:5432"]
+    assert jobs["full"]["env"]["BLOCKWART_TEST_PG_URL"] == (
+        "postgresql+psycopg2://blockwart:blockwart@127.0.0.1:5432/blockwart"
+    )
     assert jobs["full"]["timeout-minutes"] == 60
     commands = "\n".join(step.get("run", "") for step in jobs["docs"]["steps"])
     assert "check_docs.py" in commands
@@ -54,7 +59,13 @@ def test_workflow_parity_and_proof_wiring() -> None:
     launch = full.index("bash scripts/ci/run-tests.sh")
     assert full.index("update_openapi_contract.py --check") < launch
     assert full.index("node tests/test_create_field_order.js") < launch
-    assert "BLOCKWART_TEST_PG_URL" in proof["run"]
+    assert 'BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL"' in proof["run"]
+    setup = full.index('pg_bin=$(./scripts/ci/pg-client.sh --provision)')
+    assert setup < full.index('export PATH="$pg_bin:$PATH"') < launch
+    assert "BLOCKWART_CI_PG_WORKDIR" not in full
+    assert "ln -s" not in proof["run"]
+    assert launch < full.index("./scripts/ci/package-smoke.sh")
+    assert launch < full.index("./scripts/ci/container-smoke.sh")
     assert '--export-bao "$proof/bao"' in proof["run"]
     assert 'BLOCKWART_TEST_BAO_BINARY="$proof/bao"' in proof["run"]
     runner = (ROOT / "scripts/ci/run-tests.sh").read_text()

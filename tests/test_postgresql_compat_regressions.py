@@ -1,9 +1,9 @@
-"""PostgreSQL/SQLite regression tests for the review findings on PR #162.
+"""PostgreSQL regression tests for the review findings on PR #162.
 
 Tracks review blockers 1, 2, 3, 4, 6 from `reisball/blockwart#163`:
 
-* fresh and seeded migrations through all revisions on PostgreSQL 16
-* the existing fresh SQLite migration path
+* fresh and seeded migrations through all revisions on PostgreSQL
+* the historical SQLite schema solely for offline import fixtures
 * last-admin and last-catalog-owner UPDATE/DELETE behaviour with one and
   multiple principals
 * fresh model-schema creation and append-only comment triggers on PostgreSQL
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import threading
 import time
 import uuid
@@ -24,15 +23,14 @@ from pathlib import Path
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, inspect, text
-from sqlalchemy.dialects import postgresql, sqlite
+from pg_template import admin_url
+from sqlalchemy import create_engine, event, inspect, make_url, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from blockwart.db.base import Base
 from blockwart.db.migrations import build_alembic_config
-from blockwart.db.session import build_engine
 from blockwart.domain.search import SearchQuery
 from blockwart.models import (
     CatalogObject,
@@ -56,11 +54,6 @@ from blockwart.services.project_migration import (
 # Constants and helpers
 # ---------------------------------------------------------------------------
 
-PG_TEST_URL = os.environ.get(
-    "BLOCKWART_TEST_PG_URL",
-    "postgresql+psycopg2://postgres:test@127.0.0.1:5432/blockwart_test",
-)
-
 CATALOG_OWNER_REVISION = "20260806_0015"
 SOURCE_COVERAGE_REVISION = "20260811_0016"
 PROJECT_CHRONOLOGY_REVISION = "20260818_0018"
@@ -73,28 +66,12 @@ HEAD_REVISION = "20261223_0034"
 
 
 def _pg_url(database: str) -> str:
-    return PG_TEST_URL.rsplit("/", 1)[0] + f"/{database}"
+    return admin_url().set(database=database).render_as_string(hide_password=False)
 
 
-def _admin_database_exists() -> bool:
-    """Whether a usable PostgreSQL admin database is reachable."""
-    try:
-        engine = create_engine(_pg_url("postgres"))
-    except Exception:
-        return False
-    try:
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-    except Exception:
-        return False
-    finally:
-        engine.dispose()
-    return True
-
-
-PG_AVAILABLE = _admin_database_exists()
-PG_REASON = "PostgreSQL test database unreachable" if not PG_AVAILABLE else ""
-PG_SKIP = pytest.mark.skipif(not PG_AVAILABLE, reason=PG_REASON)
+# Older graph test modules import this mark. Require a real PostgreSQL bootstrap
+# instead of silently skipping when the test server is missing or inaccessible.
+PG_SKIP = pytest.mark.usefixtures("pg_template_name")
 
 
 def _create_pg_database(name: str) -> None:
@@ -128,7 +105,7 @@ def _upgrade_to(url: str, revision: str) -> None:
 
 
 def _make_pg_engine(database_name: str) -> Engine:
-    return build_engine(_pg_url(database_name))
+    return create_engine(_pg_url(database_name))
 
 
 def _table_rows(engine: Engine, tables: set[str]) -> dict[str, list[tuple[object, ...]]]:
@@ -199,15 +176,10 @@ def _insert_principal(
 
 
 @pytest.fixture
-def pg_database_name() -> Iterator[str]:
-    if not PG_AVAILABLE:
-        pytest.skip(PG_REASON)
-    name = f"bw_test_{uuid.uuid4().hex[:12]}"
-    _create_pg_database(name)
-    try:
-        yield name
-    finally:
-        _drop_pg_database(name)
+def pg_database_name(pg_url_factory) -> str:
+    name = make_url(pg_url_factory()).database
+    assert name
+    return name
 
 
 @pytest.fixture
@@ -220,15 +192,10 @@ def pg_engine(pg_database_name: str) -> Iterator[Engine]:
 
 
 @pytest.fixture
-def pg_session_factory(pg_engine: Engine) -> sessionmaker[Session]:
-    return sessionmaker(bind=pg_engine, autoflush=False, autocommit=False)
-
-
-@pytest.fixture
 def migrated_pg_engine(pg_database_name: str) -> Iterator[Engine]:
-    if not PG_AVAILABLE:
-        pytest.skip(PG_REASON)
-    _upgrade_to(_pg_url(pg_database_name), HEAD_REVISION)
+    """Legacy 0034 source for graph migration tests; graph DDL is not installed yet."""
+    database_url = _pg_url(pg_database_name)
+    _upgrade_to(database_url, HEAD_REVISION)
     engine = _make_pg_engine(pg_database_name)
     try:
         yield engine
@@ -236,29 +203,42 @@ def migrated_pg_engine(pg_database_name: str) -> Iterator[Engine]:
         engine.dispose()
 
 
-# ---------------------------------------------------------------------------
-# Review blocker 1: SQLite migration path stays green
-# Review blocker 4: model DDL is PostgreSQL-compatible
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def runtime_pg_engine(alembic_database) -> Engine:
+    """Behavioral regressions exercise the installed PostgreSQL graph."""
+    return alembic_database.engine
 
 
-def test_scoped_relationship_endpoint_query_compiles_for_sqlite_and_postgresql() -> None:
+@pytest.fixture
+def pg_session_factory(alembic_database) -> sessionmaker[Session]:
+    return alembic_database.sessions
+
+
+def test_scoped_relationship_endpoint_query_runs_on_postgresql(runtime_pg_engine: Engine) -> None:
     statement = _endpoint_descriptor_rows_statement(
         {"direct-endpoint", "graph-endpoint"}
     )
-
-    for dialect in (sqlite.dialect(), postgresql.dialect()):
-        compiled = str(
-            statement.compile(
-                dialect=dialect,
-                compile_kwargs={"literal_binds": True},
-            )
+    compiled = str(
+        statement.compile(
+            dialect=runtime_pg_engine.dialect,
+            compile_kwargs={"literal_binds": True},
         )
-        assert "catalog_objects.id IN ('direct-endpoint', 'graph-endpoint')" in compiled
-        assert "ORDER BY catalog_objects.id" in compiled
+    )
+    assert "catalog_objects.id IN ('direct-endpoint', 'graph-endpoint')" in compiled
+    assert "ORDER BY catalog_objects.id" in compiled
+    with runtime_pg_engine.connect() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO catalog_objects (id, kind, label, status, lifecycle, health, data_json) "
+            "VALUES (%s, 'service', 'Endpoint', 'active', 'active', 'unknown', '{}')",
+            [("graph-endpoint",), ("other",), ("direct-endpoint",)],
+        )
+        assert [row.id for row in connection.execute(statement)] == [
+            "direct-endpoint",
+            "graph-endpoint",
+        ]
 
 
-def test_sqlite_fresh_migrations_match_model_schema(tmp_path: Path) -> None:
+def test_offline_sqlite_source_migrations_match_model_schema(tmp_path: Path) -> None:
     """The SQLite migration chain leaves a schema equal to ``Base.metadata``."""
     database_url = f"sqlite:///{tmp_path / 'fresh.sqlite3'}"
     _upgrade_to(database_url, HEAD_REVISION)
@@ -266,7 +246,7 @@ def test_sqlite_fresh_migrations_match_model_schema(tmp_path: Path) -> None:
     config = build_alembic_config(database_url)
     command.check(config)
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert set(inspect(engine).get_table_names()) >= {
             "alembic_version",
@@ -278,7 +258,6 @@ def test_sqlite_fresh_migrations_match_model_schema(tmp_path: Path) -> None:
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_fresh_migrations_match_model_schema(
     pg_database_name: str,
 ) -> None:
@@ -287,7 +266,7 @@ def test_postgresql_fresh_migrations_match_model_schema(
     _upgrade_to(database_url, HEAD_REVISION)
     command.check(build_alembic_config(database_url))
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.connect() as connection:
             tables = {
@@ -312,13 +291,12 @@ def test_postgresql_fresh_migrations_match_model_schema(
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_project_creator_migration_upgrade_and_safe_downgrade(
     pg_database_name: str,
 ) -> None:
     database_url = _pg_url(pg_database_name)
     _upgrade_to(database_url, OBJECT_RENAME_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             _insert_principal(
@@ -343,7 +321,7 @@ def test_postgresql_project_creator_migration_upgrade_and_safe_downgrade(
         engine.dispose()
 
     _upgrade_to(database_url, HEAD_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         # Widening the constraint rewrites no row and adds no counter row.
         assert _table_rows_for_columns(engine, existing_columns) == before
@@ -369,7 +347,7 @@ def test_postgresql_project_creator_migration_upgrade_and_safe_downgrade(
     with pytest.raises(RuntimeError, match="explicitly removed before downgrade"):
         command.downgrade(config, OBJECT_RENAME_REVISION)
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -378,7 +356,7 @@ def test_postgresql_project_creator_migration_upgrade_and_safe_downgrade(
     finally:
         engine.dispose()
     command.downgrade(config, OBJECT_RENAME_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert _table_rows(engine, {"principals", "principal_invariant_counts"}) == before
         with pytest.raises(IntegrityError):
@@ -401,13 +379,12 @@ def test_postgresql_project_creator_migration_upgrade_and_safe_downgrade(
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_credential_reference_creator_migration_round_trip(
     pg_database_name: str,
 ) -> None:
     database_url = _pg_url(pg_database_name)
     _upgrade_to(database_url, ADDITIVE_PROJECT_CREATOR_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             _insert_principal(
@@ -439,7 +416,7 @@ def test_postgresql_credential_reference_creator_migration_round_trip(
         engine.dispose()
 
     _upgrade_to(database_url, CREDENTIAL_REFERENCE_CREATOR_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         # Widening the constraint rewrites and grants nothing.
         assert _table_rows(engine, tables) == before
@@ -466,7 +443,7 @@ def test_postgresql_credential_reference_creator_migration_round_trip(
     with pytest.raises(RuntimeError, match="explicitly revoked before downgrade"):
         command.downgrade(config, ADDITIVE_PROJECT_CREATOR_REVISION)
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -478,7 +455,7 @@ def test_postgresql_credential_reference_creator_migration_round_trip(
     finally:
         engine.dispose()
     command.downgrade(config, ADDITIVE_PROJECT_CREATOR_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert _table_rows(engine, tables) == before
         with pytest.raises(IntegrityError):
@@ -494,13 +471,12 @@ def test_postgresql_credential_reference_creator_migration_round_trip(
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_catalog_viewer_migration_upgrade_and_safe_downgrade(
     pg_database_name: str,
 ) -> None:
     database_url = _pg_url(pg_database_name)
     _upgrade_to(database_url, PROJECT_CHRONOLOGY_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             _insert_principal(
@@ -519,7 +495,7 @@ def test_postgresql_catalog_viewer_migration_upgrade_and_safe_downgrade(
         engine.dispose()
 
     _upgrade_to(database_url, HEAD_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert _table_rows_for_columns(engine, existing_columns) == before
         with engine.begin() as connection:
@@ -550,7 +526,7 @@ def test_postgresql_catalog_viewer_migration_upgrade_and_safe_downgrade(
     with pytest.raises(RuntimeError, match="explicitly removed before downgrade"):
         command.downgrade(config, PROJECT_CHRONOLOGY_REVISION)
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -559,7 +535,7 @@ def test_postgresql_catalog_viewer_migration_upgrade_and_safe_downgrade(
     finally:
         engine.dispose()
     command.downgrade(config, PROJECT_CHRONOLOGY_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert _table_rows(engine, {"principals", "principal_invariant_counts"}) == before
         with pytest.raises(IntegrityError):
@@ -582,7 +558,6 @@ def test_postgresql_catalog_viewer_migration_upgrade_and_safe_downgrade(
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_gatus_pull_migration_upgrade_and_safe_downgrade(
     pg_database_name: str,
 ) -> None:
@@ -591,7 +566,7 @@ def test_postgresql_gatus_pull_migration_upgrade_and_safe_downgrade(
     database_url = _pg_url(pg_database_name)
     config = build_alembic_config(database_url)
     _upgrade_to(database_url, CATALOG_VIEWER_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -628,7 +603,7 @@ def test_postgresql_gatus_pull_migration_upgrade_and_safe_downgrade(
         engine.dispose()
 
     _upgrade_to(database_url, "20261022_0027")
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert _table_rows_for_columns(
             engine,
@@ -671,7 +646,7 @@ def test_postgresql_gatus_pull_migration_upgrade_and_safe_downgrade(
     with pytest.raises(RuntimeError, match="gatus check leases exist"):
         command.downgrade(config, CATALOG_VIEWER_REVISION)
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -682,7 +657,7 @@ def test_postgresql_gatus_pull_migration_upgrade_and_safe_downgrade(
     with pytest.raises(RuntimeError, match="gatus observations exist"):
         command.downgrade(config, CATALOG_VIEWER_REVISION)
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -692,7 +667,7 @@ def test_postgresql_gatus_pull_migration_upgrade_and_safe_downgrade(
         engine.dispose()
     command.downgrade(config, CATALOG_VIEWER_REVISION)
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert "last_received_at" not in {
             column["name"] for column in inspect(engine).get_columns("service_observations")
@@ -725,7 +700,6 @@ def test_postgresql_gatus_pull_migration_upgrade_and_safe_downgrade(
     _upgrade_to(database_url, "20261022_0027")
 
 
-@PG_SKIP
 def test_postgresql_populated_0015_source_coverage_upgrade_and_downgrade(
     pg_database_name: str,
 ) -> None:
@@ -738,7 +712,7 @@ def test_postgresql_populated_0015_source_coverage_upgrade_and_downgrade(
     """
     database_url = _pg_url(pg_database_name)
     _upgrade_to(database_url, CATALOG_OWNER_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     preserved_principal = "00000000-0000-0000-0000-000000000142"
     preserved_token = "00000000-0000-0000-0000-000000000143"
     preserved_session = "00000000-0000-0000-0000-000000000144"
@@ -913,7 +887,7 @@ def test_postgresql_populated_0015_source_coverage_upgrade_and_downgrade(
         engine.dispose()
 
     _upgrade_to(database_url, "20261022_0027")
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert _table_rows_for_columns(engine, existing_columns) == before
         with engine.connect() as connection:
@@ -1025,7 +999,7 @@ def test_postgresql_populated_0015_source_coverage_upgrade_and_downgrade(
         engine.dispose()
 
     command.downgrade(build_alembic_config(database_url), CATALOG_OWNER_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         assert _table_rows(engine, existing_tables) == before
         assert not {
@@ -1041,7 +1015,6 @@ def test_postgresql_populated_0015_source_coverage_upgrade_and_downgrade(
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_seeded_migration_upgrades_cleanly(
     pg_database_name: str,
 ) -> None:
@@ -1054,7 +1027,7 @@ def test_postgresql_seeded_migration_upgrades_cleanly(
     database_url = _pg_url(pg_database_name)
     _upgrade_to(database_url, "20260723_0002")
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -1077,7 +1050,7 @@ def test_postgresql_seeded_migration_upgrades_cleanly(
         engine.dispose()
 
     _upgrade_to(database_url, HEAD_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.connect() as connection:
             row = connection.execute(
@@ -1093,12 +1066,11 @@ def test_postgresql_seeded_migration_upgrades_cleanly(
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_decision_plan_preserves_legacy_data_and_applies_explicitly(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     before = {"schema_version": 1, "decision": "Preserve PostgreSQL data."}
-    with Session(migrated_pg_engine) as session:
+    with Session(runtime_pg_engine) as session:
         with session.begin():
             session.add(
                 CatalogObject(
@@ -1135,12 +1107,11 @@ def test_postgresql_decision_plan_preserves_legacy_data_and_applies_explicitly(
         }
 
 
-@PG_SKIP
 def test_postgresql_project_plan_preserves_identity_links_and_legacy_data(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     before = {"schema_version": 1, "notes": "Preserve PostgreSQL data."}
-    with Session(migrated_pg_engine) as session:
+    with Session(runtime_pg_engine) as session:
         with session.begin():
             session.add_all(
                 [
@@ -1194,14 +1165,13 @@ def test_postgresql_project_plan_preserves_identity_links_and_legacy_data(
         assert session.get(CatalogObject, "linked-pg-system") is not None
 
 
-@PG_SKIP
 def test_postgresql_populated_0013_upgrade_preserves_fks_and_reseeds_identity(
     pg_database_name: str,
 ) -> None:
     """Explicit legacy relationship IDs advance the replacement identity."""
     database_url = _pg_url(pg_database_name)
     _upgrade_to(database_url, "20260731_0012")
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -1252,7 +1222,7 @@ def test_postgresql_populated_0013_upgrade_preserves_fks_and_reseeds_identity(
         engine.dispose()
 
     _upgrade_to(database_url, HEAD_REVISION)
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             next_id = connection.execute(
@@ -1281,7 +1251,6 @@ def test_postgresql_populated_0013_upgrade_preserves_fks_and_reseeds_identity(
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_empty_comments_downgrade_0015_to_0013(
     pg_database_name: str,
 ) -> None:
@@ -1290,7 +1259,7 @@ def test_postgresql_empty_comments_downgrade_0015_to_0013(
     config = build_alembic_config(database_url)
     command.downgrade(config, "20260801_0013")
 
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         inspector = inspect(engine)
         assert "object_comments" not in inspector.get_table_names()
@@ -1304,13 +1273,12 @@ def test_postgresql_empty_comments_downgrade_0015_to_0013(
         engine.dispose()
 
 
-@PG_SKIP
 def test_postgresql_nonempty_comments_downgrade_fails_closed(
     pg_database_name: str,
 ) -> None:
     database_url = _pg_url(pg_database_name)
     _upgrade_to(database_url, "20261022_0027")
-    engine = build_engine(database_url)
+    engine = create_engine(database_url)
     try:
         with engine.begin() as connection:
             connection.execute(
@@ -1350,9 +1318,8 @@ def test_postgresql_nonempty_comments_downgrade_fails_closed(
 # ---------------------------------------------------------------------------
 
 
-@PG_SKIP
 def test_postgresql_last_admin_delete_with_multiple_admins_succeeds(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Deleting one of several admins on PostgreSQL must not be blocked.
 
@@ -1360,7 +1327,7 @@ def test_postgresql_last_admin_delete_with_multiple_admins_succeeds(
     function's body raises only when the to-be-deleted principal is the
     *last* active admin.
     """
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         _insert_principal(
             connection,
             principal_id="00000000-0000-0000-0000-000000000001",
@@ -1376,7 +1343,7 @@ def test_postgresql_last_admin_delete_with_multiple_admins_succeeds(
             platform_role="admin",
         )
 
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         # Deleting admin2 must succeed while admin1 remains.
         result = connection.execute(
             text("DELETE FROM principals WHERE id = :id"),
@@ -1384,7 +1351,7 @@ def test_postgresql_last_admin_delete_with_multiple_admins_succeeds(
         )
         assert result.rowcount == 1
 
-    with migrated_pg_engine.connect() as connection:
+    with runtime_pg_engine.connect() as connection:
         survivors = [
             row[0]
             for row in connection.execute(
@@ -1394,12 +1361,11 @@ def test_postgresql_last_admin_delete_with_multiple_admins_succeeds(
         assert survivors == ["admin1"]
 
 
-@PG_SKIP
 def test_postgresql_last_admin_delete_is_blocked(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Removing the last active admin must raise the trigger exception on PG."""
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         _insert_principal(
             connection,
             principal_id="00000000-0000-0000-0000-000000000003",
@@ -1409,7 +1375,7 @@ def test_postgresql_last_admin_delete_is_blocked(
         )
 
     with pytest.raises(Exception) as excinfo:
-        with migrated_pg_engine.begin() as connection:
+        with runtime_pg_engine.begin() as connection:
             connection.execute(
                 text("DELETE FROM principals WHERE id = :id"),
                 {"id": "00000000-0000-0000-0000-000000000003"},
@@ -1418,12 +1384,11 @@ def test_postgresql_last_admin_delete_is_blocked(
     assert "last active platform admin" in str(excinfo.value).lower()
 
 
-@PG_SKIP
 def test_postgresql_last_catalog_owner_delete_with_multiple_owners_succeeds(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Deleting one of several catalog owners on PG must not be blocked."""
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         _insert_principal(
             connection,
             principal_id="00000000-0000-0000-0000-000000000004",
@@ -1439,7 +1404,7 @@ def test_postgresql_last_catalog_owner_delete_with_multiple_owners_succeeds(
             catalog_role="catalog_owner",
         )
 
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         result = connection.execute(
             text("DELETE FROM principals WHERE id = :id"),
             {"id": "00000000-0000-0000-0000-000000000004"},
@@ -1447,12 +1412,11 @@ def test_postgresql_last_catalog_owner_delete_with_multiple_owners_succeeds(
         assert result.rowcount == 1
 
 
-@PG_SKIP
 def test_postgresql_last_catalog_owner_delete_is_blocked(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Removing the last catalog owner must raise on PG."""
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         _insert_principal(
             connection,
             principal_id="00000000-0000-0000-0000-000000000006",
@@ -1462,7 +1426,7 @@ def test_postgresql_last_catalog_owner_delete_is_blocked(
         )
 
     with pytest.raises(Exception) as excinfo:
-        with migrated_pg_engine.begin() as connection:
+        with runtime_pg_engine.begin() as connection:
             connection.execute(
                 text("DELETE FROM principals WHERE id = :id"),
                 {"id": "00000000-0000-0000-0000-000000000006"},
@@ -1471,17 +1435,16 @@ def test_postgresql_last_catalog_owner_delete_is_blocked(
     assert "last active catalog owner" in str(excinfo.value).lower()
 
 
-@PG_SKIP
 @pytest.mark.parametrize("multiple", [False, True])
 def test_postgresql_last_catalog_owner_update_contract(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
     multiple: bool,
 ) -> None:
     """Owner demotion succeeds with a survivor and fails for the last owner."""
     owner_ids = ["00000000-0000-0000-0000-000000000016"]
     if multiple:
         owner_ids.append("00000000-0000-0000-0000-000000000017")
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         for index, principal_id in enumerate(owner_ids):
             _insert_principal(
                 connection,
@@ -1491,7 +1454,7 @@ def test_postgresql_last_catalog_owner_update_contract(
             )
 
     if multiple:
-        with migrated_pg_engine.begin() as connection:
+        with runtime_pg_engine.begin() as connection:
             result = connection.execute(
                 text("UPDATE principals SET catalog_role = NULL WHERE id = :id"),
                 {"id": owner_ids[0]},
@@ -1499,19 +1462,18 @@ def test_postgresql_last_catalog_owner_update_contract(
             assert result.rowcount == 1
     else:
         with pytest.raises(Exception, match="last active catalog owner"):
-            with migrated_pg_engine.begin() as connection:
+            with runtime_pg_engine.begin() as connection:
                 connection.execute(
                     text("UPDATE principals SET catalog_role = NULL WHERE id = :id"),
                     {"id": owner_ids[0]},
                 )
 
 
-@PG_SKIP
 def test_postgresql_last_admin_update_with_multiple_admins_succeeds(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Demoting one of several admins on PG must not be blocked."""
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         _insert_principal(
             connection,
             principal_id="00000000-0000-0000-0000-000000000007",
@@ -1527,7 +1489,7 @@ def test_postgresql_last_admin_update_with_multiple_admins_succeeds(
             platform_role="admin",
         )
 
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         # Demote adminB; adminA remains.
         result = connection.execute(
             text("UPDATE principals SET platform_role = NULL WHERE id = :id"),
@@ -1536,12 +1498,11 @@ def test_postgresql_last_admin_update_with_multiple_admins_succeeds(
         assert result.rowcount == 1
 
 
-@PG_SKIP
 def test_postgresql_last_admin_update_is_blocked(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Demoting the last admin on PG must raise."""
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         _insert_principal(
             connection,
             principal_id="00000000-0000-0000-0000-000000000009",
@@ -1551,7 +1512,7 @@ def test_postgresql_last_admin_update_is_blocked(
         )
 
     with pytest.raises(Exception) as excinfo:
-        with migrated_pg_engine.begin() as connection:
+        with runtime_pg_engine.begin() as connection:
             connection.execute(
                 text("UPDATE principals SET platform_role = NULL WHERE id = :id"),
                 {"id": "00000000-0000-0000-0000-000000000009"},
@@ -1560,7 +1521,6 @@ def test_postgresql_last_admin_update_is_blocked(
     assert "last active platform admin" in str(excinfo.value).lower()
 
 
-@PG_SKIP
 @pytest.mark.parametrize(
     ("role_column", "role_value", "operation", "invariant", "message"),
     [
@@ -1595,7 +1555,7 @@ def test_postgresql_last_admin_update_is_blocked(
     ],
 )
 def test_postgresql_concurrent_principal_invariant_is_serialized(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
     role_column: str,
     role_value: str,
     operation: str,
@@ -1607,7 +1567,7 @@ def test_postgresql_concurrent_principal_invariant_is_serialized(
         "00000000-0000-0000-0000-000000000021",
         "00000000-0000-0000-0000-000000000022",
     ]
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         for index, principal_id in enumerate(principal_ids):
             _insert_principal(
                 connection,
@@ -1633,7 +1593,7 @@ def test_postgresql_concurrent_principal_invariant_is_serialized(
 
     def first_transaction() -> None:
         engine = create_engine(
-            migrated_pg_engine.url,
+            runtime_pg_engine.url,
             isolation_level="READ COMMITTED",
         )
         try:
@@ -1655,7 +1615,7 @@ def test_postgresql_concurrent_principal_invariant_is_serialized(
     def second_transaction() -> None:
         assert first_mutated.wait(timeout=10)
         engine = create_engine(
-            migrated_pg_engine.url,
+            runtime_pg_engine.url,
             isolation_level="READ COMMITTED",
             connect_args={"application_name": application_name},
         )
@@ -1680,7 +1640,7 @@ def test_postgresql_concurrent_principal_invariant_is_serialized(
     deadline = time.monotonic() + 10
     lock_wait_observed = False
     while time.monotonic() < deadline:
-        with migrated_pg_engine.connect() as connection:
+        with runtime_pg_engine.connect() as connection:
             lock_wait_observed = (
                 connection.execute(
                     text(
@@ -1703,7 +1663,7 @@ def test_postgresql_concurrent_principal_invariant_is_serialized(
     assert outcomes["first"] == "committed"
     assert outcomes["second"].startswith("error:")
     assert message in outcomes["second"].lower()
-    with migrated_pg_engine.connect() as connection:
+    with runtime_pg_engine.connect() as connection:
         active_count = connection.execute(
             text(
                 f"SELECT COUNT(*) FROM principals WHERE active = true "
@@ -1726,7 +1686,6 @@ def test_postgresql_concurrent_principal_invariant_is_serialized(
 # ---------------------------------------------------------------------------
 
 
-@PG_SKIP
 def test_postgresql_fresh_model_schema_creates_required_objects(
     pg_engine: Engine,
 ) -> None:
@@ -1803,12 +1762,11 @@ def test_postgresql_fresh_model_schema_creates_required_objects(
         } <= trigger_names
 
 
-@PG_SKIP
 def test_postgresql_append_only_comment_triggers_block_update_and_delete(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """``blockwart_raise_exception`` blocks UPDATE/DELETE on ``object_comments``."""
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         connection.execute(
             text(
                 "INSERT INTO catalog_objects "
@@ -1842,7 +1800,7 @@ def test_postgresql_append_only_comment_triggers_block_update_and_delete(
 
     # UPDATE is blocked.
     with pytest.raises(Exception) as update_exc:
-        with migrated_pg_engine.begin() as connection:
+        with runtime_pg_engine.begin() as connection:
             connection.execute(
                 text("UPDATE object_comments SET body = 'changed' WHERE id = :id"),
                 {"id": "00000000-0000-0000-0000-000000000aaa"},
@@ -1851,7 +1809,7 @@ def test_postgresql_append_only_comment_triggers_block_update_and_delete(
 
     # DELETE is blocked.
     with pytest.raises(Exception) as delete_exc:
-        with migrated_pg_engine.begin() as connection:
+        with runtime_pg_engine.begin() as connection:
             connection.execute(
                 text("DELETE FROM object_comments WHERE id = :id"),
                 {"id": "00000000-0000-0000-0000-000000000aaa"},
@@ -1864,19 +1822,13 @@ def test_postgresql_append_only_comment_triggers_block_update_and_delete(
 # ---------------------------------------------------------------------------
 
 
-@PG_SKIP
 def test_postgresql_idempotency_insert_uses_explicit_columns(
     pg_session_factory: sessionmaker[Session],
 ) -> None:
     """The idempotency insert path is dialect-safe on PostgreSQL.
 
-    After PR #162 the code uses ``sqlalchemy.dialects.postgresql.insert``
-    (or its SQLite counterpart) for the upsert. We assert that the primary
-    key constraint enforces uniqueness on PG (a regression on the SQLite
-    upsert would silently no-op or raise depending on the dialect).
+    The primary key constraint must enforce uniqueness for the PostgreSQL upsert.
     """
-    _upgrade_to(_pg_url(pg_session_factory.kw["bind"].url.database), HEAD_REVISION)
-
     with pg_session_factory() as session:
         with session.get_bind().begin() as connection:
             _insert_principal(
@@ -1911,13 +1863,10 @@ def test_postgresql_idempotency_insert_uses_explicit_columns(
         assert rows[0].response_json == '{"ok": true}'
 
 
-@PG_SKIP
 def test_postgresql_token_bucket_inserts_round_trip(
     pg_session_factory: sessionmaker[Session],
 ) -> None:
     """Token-bucket rows round-trip on PG with the boolean event_emitted default."""
-    _upgrade_to(_pg_url(pg_session_factory.kw["bind"].url.database), HEAD_REVISION)
-
     with pg_session_factory() as session:
         window_start = session.execute(text("SELECT now()")).scalar()
         expires_at = session.execute(text("SELECT now() + interval '1 hour'")).scalar()
@@ -1943,11 +1892,10 @@ def test_postgresql_token_bucket_inserts_round_trip(
 # ---------------------------------------------------------------------------
 
 
-@PG_SKIP
-def test_postgresql_search_relevance_matches_the_sqlite_contract(
+def test_postgresql_search_relevance_matches_the_published_contract(
     pg_session_factory: sessionmaker[Session],
 ) -> None:
-    """Ranking, exact modes, and operational filtering agree on PG and SQLite.
+    """Ranking, exact modes, and operational filtering match the published contract.
 
     Ordering, tie breaking, and the operational filter are decided over the
     authorized projection rather than by the database, so a different server
@@ -1958,8 +1906,6 @@ def test_postgresql_search_relevance_matches_the_sqlite_contract(
         catalog_objects,
         full_reader,
     )
-
-    _upgrade_to(_pg_url(pg_session_factory.kw["bind"].url.database), HEAD_REVISION)
 
     with pg_session_factory() as session:
         for catalog_object in catalog_objects():
@@ -2013,9 +1959,8 @@ def test_postgresql_search_relevance_matches_the_sqlite_contract(
 
 # Source-coverage collector parity is kept in this PostgreSQL CI module so its
 # skip remains deterministic when the local PostgreSQL service is unavailable.
-@PG_SKIP
 def test_postgresql_reviewed_source_coverage_record_and_semantic_noop(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
     tmp_path: Path,
 ) -> None:
     from blockwart.services.source_coverage_manifest import (
@@ -2069,7 +2014,7 @@ def test_postgresql_reviewed_source_coverage_record_and_semantic_noop(
     }
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    with migrated_pg_engine.begin() as connection:
+    with runtime_pg_engine.begin() as connection:
         _insert_principal(
             connection,
             principal_id="postgres-coverage-owner",
@@ -2084,7 +2029,7 @@ def test_postgresql_reviewed_source_coverage_record_and_semantic_noop(
                 "'active', 'healthy', '{}')"
             )
         )
-    database_url = migrated_pg_engine.url.render_as_string(hide_password=False)
+    database_url = runtime_pg_engine.url.render_as_string(hide_password=False)
     first = dry_run(
         database_url=database_url,
         manifest_path=manifest_path,
@@ -2119,7 +2064,7 @@ def test_postgresql_reviewed_source_coverage_record_and_semantic_noop(
     )
     evidence_path.write_text(json.dumps(second["target_evidence"]), encoding="utf-8")
     assert record(second)["semantic_noop"] is True
-    with migrated_pg_engine.connect() as connection:
+    with runtime_pg_engine.connect() as connection:
         assert connection.scalar(text("SELECT count(*) FROM source_snapshots")) == 1
         assert connection.scalar(text("SELECT count(*) FROM source_entries")) == 1
         assert connection.scalar(text("SELECT count(*) FROM source_entry_mappings")) == 1
@@ -2133,7 +2078,7 @@ def test_postgresql_reviewed_source_coverage_record_and_semantic_noop(
 
 
 def test_postgresql_object_update_preview_mutates_no_row_or_sequence(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Prove the preview is read-only where SQLite semantics cannot vouch for it.
 
@@ -2153,7 +2098,7 @@ def test_postgresql_object_update_preview_mutates_no_row_or_sequence(
         create_service_account,
         issue_service_token,
     )
-    sessions = sessionmaker(bind=migrated_pg_engine, autoflush=False, autocommit=False)
+    sessions = sessionmaker(bind=runtime_pg_engine, autoflush=False, autocommit=False)
     with sessions() as session:
         with db_transaction(session):
             row = upsert_object(
@@ -2196,7 +2141,7 @@ def test_postgresql_object_update_preview_mutates_no_row_or_sequence(
     authorization = {"Authorization": f"Bearer {token.value}"}
 
     def table_state() -> dict[str, object]:
-        with migrated_pg_engine.connect() as connection:
+        with runtime_pg_engine.connect() as connection:
             table_names = sorted(inspect(connection).get_table_names())
             rows = {
                 table: sorted(
@@ -2233,7 +2178,7 @@ def test_postgresql_object_update_preview_mutates_no_row_or_sequence(
         ) -> None:
             statements.append(str(statement))
 
-        event.listen(migrated_pg_engine, "before_cursor_execute", capture_statement)
+        event.listen(runtime_pg_engine, "before_cursor_execute", capture_statement)
 
         proposed = {
             "id": "pg-preview-target",
@@ -2267,7 +2212,7 @@ def test_postgresql_object_update_preview_mutates_no_row_or_sequence(
                 json={**proposed, "data": {"schema_version": 1, "password": "x"}},
             )
         finally:
-            event.remove(migrated_pg_engine, "before_cursor_execute", capture_statement)
+            event.remove(runtime_pg_engine, "before_cursor_execute", capture_statement)
 
         assert changed.status_code == 200, changed.text
         assert changed.json()["changed"] is True
@@ -2295,7 +2240,7 @@ def test_postgresql_object_update_preview_mutates_no_row_or_sequence(
 
     assert applied.status_code == 200, applied.text
     assert applied.headers["etag"] == changed.json()["expected_result_etag"]
-    with migrated_pg_engine.connect() as connection:
+    with runtime_pg_engine.connect() as connection:
         revision = connection.execute(
             text("SELECT revision FROM catalog_objects WHERE id = 'pg-preview-target'")
         ).scalar_one()
@@ -2303,7 +2248,7 @@ def test_postgresql_object_update_preview_mutates_no_row_or_sequence(
 
 
 def test_postgresql_preview_preserves_and_safely_digests_concealed_references(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Cover the F1/F2 reference semantics on the PostgreSQL REST path."""
     from blockwart.api.deps import get_session
@@ -2315,7 +2260,7 @@ def test_postgresql_preview_preserves_and_safely_digests_concealed_references(
     from blockwart.services.catalog import upsert_object
     from blockwart.services.identity import create_service_account, issue_service_token
 
-    sessions = sessionmaker(bind=migrated_pg_engine, autoflush=False, autocommit=False)
+    sessions = sessionmaker(bind=runtime_pg_engine, autoflush=False, autocommit=False)
     hidden_ids = ("pg-hidden-a", "pg-hidden-b", "pg-hidden-c")
     with sessions() as session:
         with db_transaction(session):
@@ -2471,7 +2416,7 @@ def test_postgresql_preview_preserves_and_safely_digests_concealed_references(
 
 
 def test_postgresql_noop_apply_rechecks_revision_after_competing_commit(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
 ) -> None:
     """Interleave two sessions between no-op planning and conditional apply."""
     from blockwart.db.session import transaction as db_transaction
@@ -2483,7 +2428,7 @@ def test_postgresql_noop_apply_rechecks_revision_after_competing_commit(
         upsert_object,
     )
 
-    sessions = sessionmaker(bind=migrated_pg_engine, autoflush=False, autocommit=False)
+    sessions = sessionmaker(bind=runtime_pg_engine, autoflush=False, autocommit=False)
     original = CatalogObjectIn(
         id="pg-noop-race-target",
         kind="service",
@@ -2519,7 +2464,7 @@ def test_postgresql_noop_apply_rechecks_revision_after_competing_commit(
             apply_object_upsert(late_session, stale_noop)
         late_session.rollback()
 
-    with migrated_pg_engine.connect() as connection:
+    with runtime_pg_engine.connect() as connection:
         assert connection.execute(
             text(
                 "SELECT revision FROM catalog_objects "
@@ -2533,7 +2478,6 @@ def test_postgresql_noop_apply_rechecks_revision_after_competing_commit(
 # ---------------------------------------------------------------------------
 
 
-@PG_SKIP
 @pytest.mark.parametrize(
     ("contention", "second_service", "second_reference", "expected_error"),
     [
@@ -2552,7 +2496,7 @@ def test_postgresql_noop_apply_rechecks_revision_after_competing_commit(
     ],
 )
 def test_postgresql_service_credential_reference_contention_has_one_winner(
-    migrated_pg_engine: Engine,
+    runtime_pg_engine: Engine,
     contention: str,
     second_service: str,
     second_reference: str,
@@ -2578,7 +2522,7 @@ def test_postgresql_service_credential_reference_contention_has_one_winner(
     from blockwart.services.identity import create_service_account, principal_context
     from blockwart.services.read_access import read_access_for_principal
 
-    sessions = sessionmaker(bind=migrated_pg_engine, autoflush=False, autocommit=False)
+    sessions = sessionmaker(bind=runtime_pg_engine, autoflush=False, autocommit=False)
     service_data = {
         "schema_version": 1,
         "access_methods": [{"type": "ssh", "endpoint": "ssh://192.0.2.40:22"}],
@@ -2647,7 +2591,7 @@ def test_postgresql_service_credential_reference_contention_has_one_winner(
             idempotency_ttl_seconds=86400,
         )
 
-    with migrated_pg_engine.connect() as connection:
+    with runtime_pg_engine.connect() as connection:
         # Both services share one base revision, so the second command names a
         # current ETag in either contention.
         base_revisions = connection.execute(
@@ -2682,7 +2626,7 @@ def test_postgresql_service_credential_reference_contention_has_one_winner(
     def second_transaction() -> None:
         assert first_linked.wait(timeout=10)
         engine = create_engine(
-            migrated_pg_engine.url,
+            runtime_pg_engine.url,
             connect_args={"application_name": application_name},
         )
         try:
@@ -2713,7 +2657,7 @@ def test_postgresql_service_credential_reference_contention_has_one_winner(
     deadline = time.monotonic() + 10
     lock_wait_observed = False
     while time.monotonic() < deadline:
-        with migrated_pg_engine.connect() as connection:
+        with runtime_pg_engine.connect() as connection:
             lock_wait_observed = (
                 connection.execute(
                     text(
@@ -2735,7 +2679,7 @@ def test_postgresql_service_credential_reference_contention_has_one_winner(
     assert not first.is_alive() and not second.is_alive()
     assert outcomes["first"] == "committed"
     assert outcomes["second"] == expected_error
-    with migrated_pg_engine.connect() as connection:
+    with runtime_pg_engine.connect() as connection:
         references = connection.execute(
             text(
                 "SELECT id FROM catalog_objects "
@@ -2778,7 +2722,7 @@ def test_postgresql_service_credential_reference_contention_has_one_winner(
     assert idempotency_keys == 1
 
 
-def test_postgresql_object_revision_clock_rejects_aba(migrated_pg_engine):
+def test_postgresql_object_revision_clock_rejects_aba(runtime_pg_engine):
     from blockwart.db.session import transaction
     from blockwart.schemas.catalog import CatalogObjectIn
     from blockwart.services.catalog import (
@@ -2792,13 +2736,13 @@ def test_postgresql_object_revision_clock_rejects_aba(migrated_pg_engine):
     payload = CatalogObjectIn(
         id="clocked", kind="host", label="Original", data={"schema_version": 1}
     )
-    with Session(migrated_pg_engine) as writer, transaction(writer):
+    with Session(runtime_pg_engine) as writer, transaction(writer):
         original = upsert_object(writer, payload)
     for unchanged in (True, False):
-        with Session(migrated_pg_engine) as reader:
+        with Session(runtime_pg_engine) as reader:
             candidate = payload if unchanged else payload.model_copy(update={"label": "Delayed"})
             plan = plan_object_upsert(reader, candidate, expected_revision=original.revision)
-            with Session(migrated_pg_engine) as writer, transaction(writer):
+            with Session(runtime_pg_engine) as writer, transaction(writer):
                 assert delete_object(writer, payload.id)
                 replacement = upsert_object(writer, payload)
                 assert replacement.revision > original.revision
@@ -2811,7 +2755,7 @@ def test_postgresql_object_revision_clock_rejects_aba(migrated_pg_engine):
 @pytest.mark.parametrize("chronology", [False, True])
 @pytest.mark.parametrize("replay", [False, True])
 def test_postgresql_297_comment_waits_for_committed_authority_change(
-    migrated_pg_engine, change, chronology, replay,
+    runtime_pg_engine, change, chronology, replay,
 ):
     """Observe a real PostgreSQL lock wait; a stale write/replay must then deny."""
     from concurrent.futures import ThreadPoolExecutor
@@ -2828,7 +2772,7 @@ def test_postgresql_297_comment_waits_for_committed_authority_change(
     from blockwart.services.identity import create_service_account, deactivate_principal
     from blockwart.services.project_chronology import add_project_chronology_entry
 
-    factory = sessionmaker(bind=migrated_pg_engine, autoflush=False)
+    factory = sessionmaker(bind=runtime_pg_engine, autoflush=False)
     with factory() as session:
         with transaction(session):
             actor_id, _ = seed(session, global_owner=change == "global_revoke")
@@ -2860,7 +2804,7 @@ def test_postgresql_297_comment_waits_for_committed_authority_change(
             revoker.execute(update(Principal).where(Principal.id == actor_id)
                             .values(catalog_role=None))
         application = f'bw-297-{uuid.uuid4().hex}'
-        writer_engine = create_engine(migrated_pg_engine.url,
+        writer_engine = create_engine(runtime_pg_engine.url,
                                      connect_args={'application_name': application})
         def writer():
             with Session(writer_engine) as session:
@@ -2876,7 +2820,7 @@ def test_postgresql_297_comment_waits_for_committed_authority_change(
                 observed = False
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
-                    with migrated_pg_engine.connect() as connection:
+                    with runtime_pg_engine.connect() as connection:
                         observed = connection.execute(text(
                             "SELECT wait_event_type = 'Lock' FROM pg_stat_activity "
                             "WHERE application_name = :application"
@@ -2895,8 +2839,7 @@ def test_postgresql_297_comment_waits_for_committed_authority_change(
         assert session.get(Principal, actor_id).active is (change != 'deactivate')
 
 
-@PG_SKIP
-def test_postgresql_320_responsibility_reach_and_single_target(migrated_pg_engine):
+def test_postgresql_320_responsibility_reach_and_single_target(runtime_pg_engine):
     from sqlalchemy import select
     from test_responsibility_policy_320 import _seed
 
@@ -2906,7 +2849,7 @@ def test_postgresql_320_responsibility_reach_and_single_target(migrated_pg_engin
     from blockwart.services.access import grant_scope_object_ids, owner_grant_covered_object_ids
     from blockwart.services.policy import policy_for_principal
 
-    with Session(migrated_pg_engine) as session, transaction(session):
+    with Session(runtime_pg_engine) as session, transaction(session):
         actor_id, _ = _seed(session)
         owned = {"lxc", "service", "operations"}
         assert grant_scope_object_ids(session, object_id="lxc", scope="responsibility") == owned
@@ -2925,8 +2868,7 @@ def test_postgresql_320_responsibility_reach_and_single_target(migrated_pg_engin
         )).all()) == 1
 
 
-@PG_SKIP
-def test_postgresql_320_relationship_write_waits_for_scope_revocation(migrated_pg_engine):
+def test_postgresql_320_relationship_write_waits_for_scope_revocation(runtime_pg_engine):
     """A stale Runbook-owner snapshot must wait for and observe a committed revoke."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -2943,7 +2885,7 @@ def test_postgresql_320_relationship_write_waits_for_scope_revocation(migrated_p
     )
     from blockwart.services.identity import create_service_account
 
-    factory = sessionmaker(bind=migrated_pg_engine, autoflush=False)
+    factory = sessionmaker(bind=runtime_pg_engine, autoflush=False)
     with factory() as session, transaction(session):
         actor_id, grant_id = _seed(session)
         backup = create_service_account(session, login="standby-320", display_name="Standby")
@@ -2959,7 +2901,7 @@ def test_postgresql_320_relationship_write_waits_for_scope_revocation(migrated_p
     with factory() as revoker:
         revoke_object_grant(revoker, grant_id=grant_id)
         application = f'bw-320-{uuid.uuid4().hex}'
-        writer_engine = create_engine(migrated_pg_engine.url,
+        writer_engine = create_engine(runtime_pg_engine.url,
                                      connect_args={'application_name': application})
 
         def writer():
@@ -2981,7 +2923,7 @@ def test_postgresql_320_relationship_write_waits_for_scope_revocation(migrated_p
                 observed = False
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
-                    with migrated_pg_engine.connect() as connection:
+                    with runtime_pg_engine.connect() as connection:
                         observed = connection.execute(text(
                             "SELECT wait_event_type = 'Lock' FROM pg_stat_activity "
                             "WHERE application_name = :application"

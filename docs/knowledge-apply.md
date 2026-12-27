@@ -3,9 +3,21 @@
 `blockwart-knowledge-apply` is the offline, explicitly mutating companion to
 the write-free [`blockwart-knowledge-plan`](knowledge-planning.md) command. It
 does not add an apply flag to the planner and is not exposed by the running
-HTTP, UI, or MCP service. Phase B supports persistent SQLite catalogs because
-the required local backup can be created and verified atomically; other
-database backends fail closed before a write-capable connection is opened.
+HTTP, UI, or MCP service. Both subcommands require an explicit PostgreSQL URL pointing
+to an existing, migrated Blockwart graph. They never initialize an empty
+catalog. For an older installation use the separate
+[offline migration](graph-migration.md) first. Finish or abandon any pending
+old-format recovery **before** migration: a paired rollback is not a schema
+downgrade or a reverse transfer to SQLite.
+
+Stop all writers (including workers and login traffic) until verification is
+complete. Use a dedicated Blockwart schema, the schema/table owner with
+temporary-table privileges and a protected libpq passfile, not a password
+in the command line. The database role does not replace the required
+Blockwart principal. Provide space for temporary tables, indexes, transaction
+logs and an uncompressed local archive. Retain the normal independent
+PostgreSQL backup as well: the paired archive contains data, **not** DDL,
+roles, sequence positions, external files or secret-store contents.
 
 The command is dry-run-first by construction. A controller must retain the
 three independent digests from an apply-ready Phase-A result and supply all of
@@ -13,7 +25,7 @@ them to `apply`: `classification_digest`, `target_snapshot_digest`, and
 `plan_digest`. Apply reloads the reviewed manifest and sanitized target
 snapshot, re-hashes the closed source bundle, verifies the implementation
 commit/tree and every schema/planner version, and rebuilds the complete Phase-A
-plan. A mismatch or `apply_ready=false` stops before backup or transaction.
+plan. A mismatch or `apply_ready=false` stops before backup or mutation.
 
 ## Apply contract
 
@@ -34,12 +46,23 @@ its provenance. Secret values, ACL fields, authors, source timestamps, and
 comments are never imported. Every candidate still passes the ordinary
 canonical object, provenance, typed-reference, and relationship validators.
 
-Immediately before mutation, apply creates a SQLite online backup in a
-caller-selected owner-protected directory, validates SQLite and foreign-key
-integrity, checks a logical whole-database digest, changes the backup and its
-paired receipt to mode `0400`, and verifies the same state again under the
-write lock. The single transaction then repeats authorization and drift
-checks, performs optimistic object updates and relationship creation, checks
+Before mutation, apply locks all Blockwart tables in one PostgreSQL
+transaction (`EXCLUSIVE NOWAIT`; a competing writer gives `catalog_busy`)
+and repeats the preflight. It streams each table through PostgreSQL COPY
+into a new local ZIP file, loads the archive into temporary tables with
+generated columns, checks and indexes, and compares the complete logical
+digest with the locked source. The digest covers table and column identities,
+all rows, including authentication, audit, revision clocks and graph pins,
+but not physical ordering or sequence counters. The current audit's own
+digest field is normalized to avoid a circular reference and checked
+separately. Never share the archive: it contains sensitive authentication data.
+
+Select an owner-controlled directory (prefer mode `0700`) on a filesystem
+supporting hard links and fsync. Both the archive and its JSON receipt are
+synced, published without overwriting existing files and protected with
+mode `0400`. Keep the pair together, and retain the result digests separately.
+If a failed attempt left files behind, preserve them for inspection and
+choose a new path for the retry. The same transaction performs optimistic object updates and relationship creation, checks
 the exact planned deltas, owner coverage, comments, and relationship
 integrity, and writes one bounded audit record. Audit evidence contains only
 digests, counts, IDs, and typed relationship identities. Each identity holds
@@ -49,7 +72,7 @@ Document bodies are never included either.
 
 An identical invocation finds the durable batch audit by `plan_digest`, checks
 stable `source_id/entry_id` ownership and the current post-state digest, and
-returns `changed=false`, `replayed=true` without a transaction, audit, or new
+returns `changed=false`, `replayed=true` without a write transaction, audit, or new
 backup. The stored classification, target snapshot, source bundle, source count
 and change summary must agree with the reviewed plan. The digest covers target revisions and canonical payloads, plus the
 presence and metadata of planned edges. Authorization, batch identities,
@@ -60,7 +83,7 @@ a fresh snapshot. Reusing a source entry under another plan fails closed.
 
 ```bash
 blockwart-knowledge-apply apply \
-  --database-url sqlite:////protected/candidate.sqlite3 \
+  --database-url postgresql+psycopg2:///blockwart \
   --manifest /review/manifest.json \
   --source-root /read-only/source-bundle \
   --target-snapshot /review/target-snapshot.json \
@@ -70,7 +93,7 @@ blockwart-knowledge-apply apply \
   --implementation-commit "$IMPLEMENTATION_COMMIT" \
   --implementation-tree "$IMPLEMENTATION_TREE" \
   --principal-id "$CATALOG_OWNER_ID" \
-  --backup /protected/backups/knowledge-before.sqlite3
+  --backup /protected/backups/knowledge-before.zip
 ```
 
 ## Explicit paired rollback
@@ -80,23 +103,30 @@ independently retained digest, the plan and post-state digests, and the exact
 whole-database digest returned by apply. It revalidates the receipt, backup
 file mode and content digest, backup integrity, current Catalog Owner, unique
 apply audit, current post state, and the whole live database. Any intervening
-catalog or audit change prevents rollback. Rollback never restores in place.
-It copies the protected backup into a private candidate beside the active
-database, adds the bounded rollback audit there, validates integrity and all
-logical digests, fsyncs the candidate, and rechecks that the active database
-is byte-for-byte unchanged. Only then does one same-filesystem atomic replace
-make the candidate active. The development catalog is deliberately restored
-as a whole; no post-Apply rows are merged or preserved. A pre-replacement
-failure leaves the active database untouched. CLI errors report
-`database_replaced=false` before that boundary and `database_replaced=true`
-when a failure occurs after replacement, so the outcome cannot be mistaken
-for an untouched database. A second rollback fails because the restored state
-no longer contains the Apply evidence.
+catalog or audit change prevents rollback. Rollback acquires
+the same locks, binds both file digests to the recorded Apply audit, and
+rechecks all logical data before changing any rows. It stages the COPY
+archive in private temporary tables, removes the additions from this batch,
+and restores affected catalog fields and revision clocks. To restore the
+exact old revisions, only the `catalog_revision_advance` update trigger is
+suspended and re-enabled inside that locked transaction. Graph identity and
+foreign-key constraints stay enabled. Sequence numbers are never rewound;
+gaps after a rollback or failed write are normal.
+
+The complete pre-Apply logical state must match before a bounded rollback
+audit is added. Only then can a single commit publish the result. A fresh
+read-only connection checks the final digest and audit. No post-Apply rows
+are merged or overwritten. A second rollback fails because the restored
+state no longer contains the Apply evidence. The legacy CLI field
+`database_replaced=false` indicates a pre-commit rollback failure;
+`true` means the recovery committed or the commit acknowledgement was lost.
+For `true` or `unknown`, keep writers stopped and inspect the database and
+audit before any retry. No database or filesystem swap is performed.
 
 ```bash
 blockwart-knowledge-apply rollback \
-  --database-url sqlite:////protected/candidate.sqlite3 \
-  --receipt /protected/backups/knowledge-before.sqlite3.receipt.json \
+  --database-url postgresql+psycopg2:///blockwart \
+  --receipt /protected/backups/knowledge-before.zip.receipt.json \
   --expected-receipt-digest "$RECEIPT_DIGEST" \
   --expected-plan-digest "$PLAN_DIGEST" \
   --expected-post-state-digest "$POST_STATE_DIGEST" \
@@ -113,5 +143,5 @@ blockwart-knowledge-apply --print-schema rollback-result
 ```
 
 This workflow does not change data routing, delete source files, deploy code,
-contact a runtime, resolve credentials, or perform remote writes. Backup
+contact the application runtime, or change any other database. Backup
 retention and any later routing cutover remain separate reviewed operations.

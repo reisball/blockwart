@@ -1182,7 +1182,7 @@ def test_migration_cli_dry_run_is_read_only_and_apply_is_separate(
     tmp_path,
     capsys,
 ) -> None:
-    database = alembic_database_factory("projects.sqlite3")
+    database = alembic_database_factory("projects")
     before = {"schema_version": 1, "notes": "cli legacy"}
     with database.sessions() as session:
         session.add(

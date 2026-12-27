@@ -66,29 +66,37 @@ focused pull request for a dependency with a known vulnerability.
 
 ## Disposable PostgreSQL prerequisite
 
-The full proof includes PostgreSQL 16, not only SQLite. Use a **disposable test
-server**: tests create/drop databases and need a role with `CREATEDB` (or a
-superuser). Never use a production database URL. For example, with Docker:
+PostgreSQL is the only application backend. The test suite, including
+the installed-wheel proof, needs an explicit **disposable local server**.
+Never use a production URL. Run as a **non-root user**: the release
+rehearsal starts its own private PostgreSQL server with `initdb`.
+Install PostgreSQL 17 server and client tools locally, including
+`pg_dump` and `pg_restore` with `--restrict-key` support, `psql`, `initdb`
+and `postgres` in the same bin directory. The test role must be able to
+connect to `postgres` and create databases (`CREATEDB` or superuser).
+For example, with Docker and matching local PostgreSQL tools:
 
 ```bash
 docker run --detach --rm --name blockwart-dev-postgres \
   --publish 127.0.0.1:55432:5432 \
   --env POSTGRES_USER=blockwart --env POSTGRES_PASSWORD=blockwart \
-  --env POSTGRES_DB=blockwart postgres:16
-docker exec blockwart-dev-postgres pg_isready -U blockwart
+  --env POSTGRES_DB=blockwart postgres:17
+docker exec blockwart-dev-postgres pg_isready -h 127.0.0.1 -U blockwart
 export BLOCKWART_TEST_PG_URL='postgresql+psycopg2://blockwart:blockwart@127.0.0.1:55432/blockwart'
 ```
 
-Run the proof only once `pg_isready` reports accepting connections. The example
-password is disposable test data. Confirm Python can reach the same server and
-the test role can create databases before starting pytest:
+Wait until PostgreSQL accepts connections. The example password is disposable
+test data. Check the actual server, tools and role before running the proof:
 
 ```bash
+pg_bin=$(./scripts/ci/pg-client.sh) || exit 1
+export PATH="$pg_bin:$PATH"
 python - <<'PYTHON'
 import os
-from sqlalchemy import create_engine, text
-url = os.environ["BLOCKWART_TEST_PG_URL"].rsplit("/", 1)[0] + "/postgres"
+from sqlalchemy import create_engine, make_url, text
+url = make_url(os.environ["BLOCKWART_TEST_PG_URL"]).set(database="postgres")
 with create_engine(url).connect() as connection:
+    assert connection.dialect.server_version_info[0] == 17
     assert connection.scalar(text(
         "SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user"
     )), "The disposable test role needs CREATEDB"
@@ -96,14 +104,20 @@ print("PostgreSQL test prerequisite passed")
 PYTHON
 ```
 
-Keep the URL exported for pytest below. Unreachable PostgreSQL otherwise causes
-compatibility tests to skip; a green exit with that skip reason is **not** full
-PostgreSQL proof. Inspect the `-ra` summary for
-`PostgreSQL test database unreachable` and retain the actual passed/skipped
-results. CI provisions the equivalent service on port 5432 and explicitly sets
-the URL. The full job rejects any skipped case and requires a real PostgreSQL
-migration result and the full set of selected tests in the pytest JUnit reports. Remove only your example server after testing with
-`docker stop blockwart-dev-postgres`.
+Keep `BLOCKWART_TEST_PG_URL` exported. The full launcher and wheel smoke
+refuse to run without it. It is not a fallback for the runtime setting
+`BLOCKWART_DATABASE_URL`. On both CI hosts the PostgreSQL 17 service
+listens on port 5432. The tests run native programs, not client containers:
+the release subprocesses use a clean environment and private Unix sockets.
+`scripts/ci/pg-client.sh` checks the installation next to `initdb` on PATH
+and then `/usr/lib/postgresql/17/bin`. Without arguments it never installs
+anything. The full Actions job uses `--provision` on disposable Ubuntu
+runners only: if the tools are missing or outdated, it needs noninteractive
+`sudo` and APT access to install the PostgreSQL 17 packages (using the
+official PostgreSQL APT repository if needed) without creating a default
+cluster. Preinstall the tools on runners without that access.
+Remove only your example server after
+testing with `docker stop blockwart-dev-postgres`.
 
 ## Conservative Documentation Path
 
@@ -222,13 +236,14 @@ cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
 actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
 ruff check --no-cache .
 python -m compileall -q src tests scripts
-PYTHONPATH=src python scripts/update_openapi_contract.py --check
+BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" PYTHONPATH=src python scripts/update_openapi_contract.py --check
 node tests/test_create_field_order.js
 (
   set -e
   proof=$(mktemp -d)
   trap 'rm -rf "$proof"' EXIT
-  PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
+  BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" \
+    PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
   export BLOCKWART_TEST_BAO_BINARY="$proof/bao"
   RUN_EXPORT=true bash scripts/ci/run-tests.sh
 )
@@ -242,7 +257,8 @@ docker build \
 ```
 
 The package smoke builds a wheel, installs it into a clean virtual environment, changes to a
-directory outside the repository, starts `blockwart-start`, loads packaged templates and static
+directory outside the repository, initializes a fresh PostgreSQL database
+with the installed `blockwart-db upgrade`, starts `blockwart-start`, loads packaged templates and static
 assets, runs the relationship-integrity diagnostic, and verifies the complete
 49-tool catalog. Its read/write, preview, Project-workspace, coverage, attention,
 activity, comment, audit, grant-management, and ownerless-adoption calls use the
@@ -268,7 +284,7 @@ also runs the read-only service-interface
 normalization, placement-state, network-classification, and canonical-Project plans from outside
 the source tree, plus the canonical-Runbook classification plan, the write-free synthetic
 Knowledge plan, and the installed reviewed-apply machine schemas. Productive Knowledge apply is
-covered only with synthetic SQLite catalogs in pytest; package smoke never mutates its seeded
+covered only with synthetic PostgreSQL catalogs in pytest; package smoke never mutates its seeded
 catalog through this workflow.
 The installed-package proof also resolves `blockwart-source-coverage` and validates that its
 manifest, target-evidence, and result schemas can be printed outside the source tree; it does not
@@ -278,12 +294,23 @@ that the release specification, manifest, report, pointer, status, and error
 JSON Schemas can be printed outside the source tree. CI never invokes its apply
 mode or touches a host service.
 
-The container smoke proves that an empty catalog fails the Owner invariant. It then upgrades a
-database written at the historical Alembic baseline and explicitly selects its catalog owner.
+The wheel smoke compares a seeded graph query over REST and MCP. A second
+fresh database proves that the normal installer creates the graph declarations
+and supports a three-hop impact path over both transports. Both databases
+are generated and dropped by the smoke; the supplied database is not upgraded.
+
+The container smoke runs a separate PostgreSQL 17 instance on an internal
+Docker network without published ports. Startup must reject an uninitialized
+database and, after explicit installation, an empty catalog without an Owner.
+The smoke writes legacy objects at the historical Alembic baseline, advances
+to the supported 0034 source revision, dumps it, restores separate backup
+and target databases and runs the packaged [offline migration](graph-migration.md)
+in preview and apply modes. It explicitly selects the target catalog owner.
 Next it proves that the image refuses to start with `startup_error=owner_coverage_incomplete`,
 and repairs it with the packaged `blockwart-db adopt-owners` preview, digest-bound apply, and
-no-op rerun before starting that candidate. Ready
-candidates must migrate to Head without losing legacy data. Both ready paths must also pass
+no-op rerun before starting that candidate. It checks the graph declarations,
+unchanged legacy JSON and PostgreSQL heap/index integrity (`pg_amcheck`).
+The candidate must also pass
 `blockwart-db integrity` plus the read-only `blockwart-db interfaces` and
 `blockwart-db placements` and `blockwart-db monitoring` plans. The monitoring
 plan is read-only and never resolves or contacts a catalog target.
@@ -292,7 +319,7 @@ The OpenAPI snapshot at `tests/contracts/openapi.json` is an intentionally revie
 contract. After an approved API change, update and review it with:
 
 ```bash
-PYTHONPATH=src python scripts/update_openapi_contract.py
+BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" PYTHONPATH=src python scripts/update_openapi_contract.py
 ```
 
 CI uses no live Blockwart instance, production database, or production secret. On both hosts, a
@@ -340,8 +367,7 @@ pytest -q tests/test_credential_safe.py tests/test_credential_safe_ui.py tests/t
 ```
 
 The PostgreSQL module uses `BLOCKWART_TEST_PG_URL` above and creates/drops its own
-random databases. Without that variable its tests explicitly skip; a SQLite
-pass does not prove the PostgreSQL lock behavior. The real optional-backend smoke
+random databases. Skipped tests never prove the PostgreSQL lock behavior. The real optional-backend smoke
 also checks operator recovery-share persistence and the runtime-only credential
 directory, without printing initialization material.
 
@@ -375,7 +401,11 @@ the pinned optional backend image build. The native tests start disposable
 loopback instances with fresh data, not a deployed service. Five audit cases
 cover session expiry, audit failures, lost responses and pre-send outcomes;
 five maintenance cases exercise restart and interrupted initialization.
-These are required on **every full run**, in addition to the container smoke.
+The full job also requires the PostgreSQL archive recovery cases for clean
+installation and both legacy backends, interrupted installation and explicit
+staging. SQLite files serve only as offline import fixtures, never as the
+application database. These checks are required on **every full run**, in
+addition to the container smoke.
 The disposable server processes use a private home; the development server
 does not store a CLI token. The evidence checker independently collects the
 suite without subset options and compares exact class and parameterized case
@@ -392,16 +422,15 @@ collection ignore `PYTEST_ADDOPTS` and configured `addopts` so that, for example
 `--setup-plan` cannot replace test execution. One runs the whole files in
 `scripts/ci/parallel-tests.txt`, selected using the module timings from #376
 and subsequent profiling. The other discovers all remaining tests, including
-new files, and runs the PostgreSQL and native backend groups. Keep shared
+new files, and runs the archive recovery and native backend groups. Keep shared
 external resources in that second group. Both exit codes must be successful
 before the two reports are checked against the independent collection.
 For serial diagnosis use `python -m pytest -q -ra` with the same prerequisites.
 
-The standard SQLite fixture may copy an empty schema migrated once per pytest
-process via SQLite backup. Only explicitly listed modules in
-`tests/sqlite_template.py` opt in. Each case opens its own file and engine;
-data and connections are never shared. Explicit factory calls, unlisted
-modules and the listed exceptions still migrate from scratch. Keep new
-migration, file lifecycle and concurrency tests on that fresh path. Shared
-API client and catalog-root fixtures live in test support modules, outside
-the collected tests that use them.
+Both workers use PostgreSQL. The standard Alembic fixture clones an empty
+graph database migrated once per pytest process. Each case opens its own
+randomly named database and engine. The explicit factory performs a fresh
+installation per call; tests that need a blank database use `pg_url_factory`.
+For a pre-graph database use the legacy fixture or run Alembic to the specific
+historical revision. Shared API client and catalog-root fixtures live in test
+support modules, outside the collected tests that use them.
