@@ -1,7 +1,7 @@
 # Preparing the 0.3 graph database
 
 This offline operation prepares a dedicated PostgreSQL target. It is not
-called by the 0.2 server or by a normal schema upgrade. It does **not** switch
+called by server startup or a normal schema upgrade. It does **not** switch
 traffic, change the application configuration, move external data or provide
 a downgrade. See the [graph contract](graph-contract.md). Do not point the
 0.2 application at the converted database. Runtime cutover is a separate step.

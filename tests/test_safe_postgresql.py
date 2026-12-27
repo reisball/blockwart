@@ -153,7 +153,7 @@ def test_pg_first_admission_race_is_not_outage(safe_client, monkeypatch,
                                                alembic_session_factory):  # noqa: F811
     from test_safe_retry_binding import test_concurrent_admission_is_pending_not_database_outage
     test_concurrent_admission_is_pending_not_database_outage(
-        safe_client, monkeypatch, alembic_session_factory)
+        "first", safe_client, monkeypatch, alembic_session_factory)
 
 
 def test_pg_lost_response_recovers_from_ledger(safe_client, monkeypatch,
