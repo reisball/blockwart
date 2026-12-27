@@ -234,3 +234,42 @@ def install_graph_storage(conn: Connection) -> None:
     conn.execute(text(_NODES))
     conn.exec_driver_sql(_EDGES)
     install_graph_history(conn)
+    conn.exec_driver_sql(_LINK_INDEXES)
+
+
+# Only candidate lookups: the pinned domain schema and access policy still
+# determine which leaves actually produce edges. No duplicate graph writes.
+_LINK_INDEXES = """
+CREATE FUNCTION graph_catalog_links(data jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
+  FROM jsonb_each(data)
+  WHERE key IN ('dependencies', 'related_assets', 'related_services', 'related_systems',
+    'related_projects', 'related_runbooks', 'related_decisions', 'runbooks',
+    'credential_references', 'access_methods', 'auth', 'applies_to', 'supersedes',
+    'superseded_by', 'scope', 'used_by')
+$$;
+CREATE FUNCTION graph_record_links(data jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT jsonb_build_object(
+    'parent_id', data->'parent_id',
+    'credential_reference', data->'credential_reference',
+    'related_objects', coalesce(data->'related_objects','[]'::jsonb),
+    'relations', coalesce(data->'relations','[]'::jsonb),
+    'evidence', CASE WHEN jsonb_typeof(data->'evidence')='object'
+      THEN jsonb_build_object(
+        'requirement_id', data#>'{evidence,requirement_id}',
+        'requirement_revision', data#>'{evidence,requirement_revision}',
+        'criteria', data#>'{evidence,criteria}') END)
+$$;
+CREATE FUNCTION graph_link_keys(data jsonb) RETURNS text[]
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT ARRAY(SELECT leaf #>> '{}'
+    FROM jsonb_path_query(data, 'strict $.** ? (@.type() == "string")') leaf
+    WHERE octet_length(leaf #>> '{}') <= 2048)
+$$;
+CREATE INDEX graph_catalog_backlinks ON catalog_objects
+    USING gin (graph_link_keys(graph_catalog_links(graph_properties)));
+CREATE INDEX graph_record_backlinks ON project_records
+    USING gin (graph_link_keys(graph_record_links(graph_properties)));
+"""
