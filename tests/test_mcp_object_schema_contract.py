@@ -488,7 +488,9 @@ def test_describe_schema_tool_is_local_read_only_and_deterministic() -> None:
     assert result == repeated
     payload = json.loads(result["content"][0]["text"])
     assert payload == describe_schema_payload()
-    assert result["content"][0]["text"] == json.dumps(payload, indent=2, sort_keys=True)
+    assert result["content"][0]["text"] == json.dumps(
+        payload, sort_keys=True, separators=(",", ":")
+    )
     assert payload["requested_kind"] is None
 
     # Each call returns an independent document; a mutated result cannot leak

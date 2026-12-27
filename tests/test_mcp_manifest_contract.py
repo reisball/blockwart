@@ -16,18 +16,41 @@ from blockwart.mcp.server import TOOLS, local_contract_metadata, validate_runtim
 
 
 def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
-    metadata = contract_metadata(TOOLS, build_revision="issue-188-236-245-248-249-250-251")
+    metadata = contract_metadata(TOOLS, build_revision="issue-448")
 
     assert metadata == {
-        "build_revision": "issue-188-236-245-248-249-250-251",
+        "build_revision": "issue-448",
         "contract_version": "1",
-        "manifest_digest": "658984aa8ec54cc4faba9a17616836b2e26c5971a0d058cb7266b909686ddf27",
+        "manifest_digest": "10af8b4fdd9112e6717d20d957a44851449751bbda0f8434e528c66193ff5a20",
         "tool_count": 51,
     }
 
 
+
+def _before_compact_descriptions() -> list[JSON]:
+    # Separate copies: registration shares field schemas across tools.
+    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    fixture = Path(__file__).parent / "contracts" / "mcp_descriptions_before_448.json"
+    for entry in json.loads(fixture.read_text(encoding="utf-8")):
+        for path in entry["paths"]:
+            node = previous
+            for key in path.split("/"):
+                node = node[key]
+            assert len(node["description"]) < len(entry["description"])
+            node["description"] = entry["description"]
+    return list(previous.values())
+
+
+def test_only_description_strings_changed_for_compact_guidance() -> None:
+    assert contract_metadata(_before_compact_descriptions(), build_revision="base")[
+        "manifest_digest"
+    ] == "658984aa8ec54cc4faba9a17616836b2e26c5971a0d058cb7266b909686ddf27"
+
+
 def _before_graph_queries() -> list[JSON]:
-    return [tool for tool in TOOLS if tool["name"] != "blockwart.query_graph"]
+    return [
+        tool for tool in _before_compact_descriptions() if tool["name"] != "blockwart.query_graph"
+    ]
 
 
 def test_graph_query_is_the_only_addition_to_the_previous_manifest() -> None:
