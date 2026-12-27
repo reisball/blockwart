@@ -52,7 +52,9 @@ reported source backend, per-table counts and readiness. The additional
 `counts.unbound_legacy_audit` is a **subset** of `audit_events`, not another
 table. It counts events lacking verifiable instance evidence. Only matching
 network endpoint instance pairs or a project record UUID with its owning
-project instance count as evidence. A public ID alone is insufficient, even
+live project instance count as evidence. For record saves, `version` is the
+record revision, so edits count just like the initial save.
+A public ID alone is insufficient, even
 if it currently exists. Compare this number before and after the migration.
 The command checks the subset against the backup and the populated target,
 as well as comparing every original event in full. It never rewrites history.

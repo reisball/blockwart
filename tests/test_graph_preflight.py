@@ -351,3 +351,32 @@ def test_audit_record_uuid_is_not_evidence_for_replacement_project(source):
     )
     assert _unbound_audit(source) == 1
     assert source.scalar(text("SELECT project_instance_id FROM project_records")) == "p1"
+
+
+@pytest.mark.parametrize("source", ["sqlite_source", "migrated_pg_engine"], indirect=True)
+def test_audit_record_edits_use_record_version_not_payload_version(source):
+    from sqlalchemy.orm import Session
+
+    from blockwart.db.graph_migration import _unbound_audit
+    from blockwart.services.audit import add_audit_event
+
+    key = str(uuid4())
+    _record(
+        source,
+        key,
+        {"kind": "item", "title": "Edited"},
+        previous={"kind": "item", "title": "Original"},
+    )
+    with Session(source) as session:
+        for version in (1, 2):
+            add_audit_event(
+                session,
+                object_id="p",
+                action="project_record_save",
+                actor="u",
+                details={"record_id": key, "kind": "item", "version": version},
+            )
+        session.flush()
+        assert _unbound_audit(source) == 0
+        source.execute(text("UPDATE catalog_objects SET instance_id='p2' WHERE id='p'"))
+        assert _unbound_audit(source) == 2

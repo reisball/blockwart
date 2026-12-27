@@ -172,20 +172,18 @@ def _unbound_audit(conn: Connection) -> int:
 
 
 def _has_instance_evidence(key, action, details, instances, owners):
-    if (
-        not key
-        or not isinstance(details, Mapping)
-        or details.get("version") != AUDIT_DETAILS_VERSION
-        or details.get("event") != action
-    ):
+    if not key or not isinstance(details, Mapping) or details.get("event") != action:
         return False
     if action == "project_record_save":
+        # In 0.2 record saves, version is the record revision, not the audit format.
         record = details.get("record_id")
         return (
             isinstance(record, str)
             and record in owners
             and owners[record] == instances.get(f"project:{key}")
         )
+    if details.get("version") != AUDIT_DETAILS_VERSION:
+        return False
     relation = details.get("relation_type")
     if (
         action
