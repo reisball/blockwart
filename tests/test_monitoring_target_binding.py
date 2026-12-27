@@ -27,9 +27,9 @@ from blockwart.services.monitoring import (
 )
 
 
-@pytest.fixture(params=["sqlite", "postgresql"])
+@pytest.fixture(params=["graph", "postgresql"])
 def binding_session_factory(request, alembic_session_factory):
-    if request.param == "sqlite":
+    if request.param == "graph":
         return alembic_session_factory
     return sessionmaker(request.getfixturevalue("migrated_pg_engine"))
 

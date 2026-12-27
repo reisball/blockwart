@@ -167,3 +167,20 @@ def install_unrestricted_read_access():
         app.dependency_overrides[require_browser_write_csrf] = lambda: None
 
     return install
+
+
+@pytest.fixture
+def legacy_database(pg_url_factory) -> Iterator[AlembicTestDatabase]:
+    """Dedicated pre-graph PostgreSQL database for historical Alembic tests."""
+    from alembic import command
+
+    from blockwart.db.graph_storage import SOURCE_REVISION
+    from blockwart.db.migrations import build_alembic_config
+
+    url = pg_url_factory()
+    command.upgrade(build_alembic_config(url), SOURCE_REVISION)
+    db = _open_database(url)
+    try:
+        yield db
+    finally:
+        db.engine.dispose()

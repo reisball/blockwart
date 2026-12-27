@@ -3,7 +3,7 @@
 The preview shares one planning core with the real full-object update, so
 these tests prove three separate things: that the shared plan really is the
 same decision, that the published preview contract is bounded, deterministic,
-and redacted, and that a preview mutates nothing at all on SQLite and
+and redacted, and that a preview mutates nothing at all on the PostgreSQL graph and
 PostgreSQL.
 """
 
@@ -259,18 +259,11 @@ def _database_fingerprint(session: Session) -> dict[str, list[tuple[object, ...]
     }
 
 
-def _sqlite_sequences(session: Session) -> list[tuple[str, int]]:
-    exists = session.execute(
-        text("SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'")
-    ).first()
-    if exists is None:
-        return []
-    return [
-        (str(name), int(seq))
-        for name, seq in session.execute(
-            text("SELECT name, seq FROM sqlite_sequence ORDER BY name")
-        )
-    ]
+def _graph_sequences(session: Session):
+    return session.execute(
+        text("SELECT sequencename, last_value FROM pg_sequences "
+             "WHERE schemaname = current_schema() ORDER BY sequencename")
+    ).all()
 
 
 # ---------------------------------------------------------------------------
@@ -1609,7 +1602,7 @@ def test_diff_digest_preserves_safe_siblings_and_rejects_forgeable_markers() -> 
 # ---------------------------------------------------------------------------
 
 
-def test_previews_leave_the_catalog_byte_and_row_exact_on_sqlite(
+def test_previews_leave_the_catalog_byte_and_row_exact_on_graph_schema(
     preview_client: TestClient,
     preview_state,
 ) -> None:
@@ -1619,7 +1612,7 @@ def test_previews_leave_the_catalog_byte_and_row_exact_on_sqlite(
 
     with session_factory() as session:
         before = _database_fingerprint(session)
-        before_sequences = _sqlite_sequences(session)
+        before_sequences = _graph_sequences(session)
         database_path = Path(str(session.get_bind().url.database))
     before_database_bytes = database_path.read_bytes()
 
@@ -1686,7 +1679,7 @@ def test_previews_leave_the_catalog_byte_and_row_exact_on_sqlite(
     ]
     with session_factory() as session:
         after = _database_fingerprint(session)
-        after_sequences = _sqlite_sequences(session)
+        after_sequences = _graph_sequences(session)
 
     assert after == before
     assert after_sequences == before_sequences

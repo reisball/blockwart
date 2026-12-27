@@ -669,12 +669,12 @@ def test_scoped_requirement_variant_does_not_change_other_use_case(
     assert read(c, s, b)["data"]["title"] == "UC-B"
 
 
-def test_populated_0029_upgrade_preserves_all_original_columns(alembic_database_factory):
+def test_populated_0029_upgrade_preserves_all_original_columns(legacy_database):
     from alembic import command
 
     from blockwart.db.migrations import build_alembic_config
 
-    db = alembic_database_factory("pm-populated.sqlite3")
+    db = legacy_database
     cfg = build_alembic_config(db.database_url)
     command.downgrade(cfg, "20261022_0029")
     raw = '{"kind":"item","title":"Preserve exact JSON","item_type":"task","status":"done"}'
@@ -696,16 +696,9 @@ def test_populated_0029_upgrade_preserves_all_original_columns(alembic_database_
             ),
             {"raw": raw},
         )
-        tables = [
-            r[0]
-            for r in conn.execute(
-                text(
-                    "SELECT name FROM sqlite_master WHERE type='table' "
-                    "AND name NOT LIKE 'sqlite_%' AND name!='alembic_version'"
-                )
-            )
-        ]
-        cols = {t: [r[1] for r in conn.execute(text(f'PRAGMA table_info("{t}")'))] for t in tables}
+        from sqlalchemy import inspect
+        tables = sorted(set(inspect(conn).get_table_names()) - {"alembic_version"})
+        cols = {t: [c["name"] for c in inspect(conn).get_columns(t)] for t in tables}
 
         def snap():
             return {
@@ -723,7 +716,10 @@ def test_populated_0029_upgrade_preserves_all_original_columns(alembic_database_
         assert conn.execute(
             text("SELECT short_code,requirement_revision FROM project_records WHERE id='old-id'")
         ).one() == ("REC-00001", 1)
-        assert conn.execute(text("pragma integrity_check")).one() == ("ok",)
+        assert not conn.scalar(
+            text("SELECT count(*) FROM pg_constraint WHERE NOT convalidated "
+                 "AND connamespace=current_schema()::regnamespace")
+        )
     with pytest.raises(RuntimeError, match="Refusing PM downgrade"):
         command.downgrade(cfg, "20261022_0029")
 

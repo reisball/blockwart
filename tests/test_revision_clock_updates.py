@@ -1,49 +1,25 @@
 """Review-only reproducer. No repository files are modified."""
 
-import os
-import sqlite3
-import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import text
 
 from blockwart.api.deps import get_session
 from blockwart.config import Settings
-from blockwart.db.migrations import upgrade_database
-from blockwart.db.session import build_engine, transaction
+from blockwart.db.session import transaction
 from blockwart.domain.auth import CatalogRole
 from blockwart.main import create_app
 from blockwart.services import seeds
 from blockwart.services.identity import create_service_account, issue_service_token
 
 
-@pytest.fixture(params=["sqlite", "postgresql"])
-def db(request, tmp_path):
-    admin = None
-    name = "bw_review_" + uuid.uuid4().hex[:12]
-    if request.param == "postgresql":
-        base = os.environ["BLOCKWART_TEST_PG_URL"].rsplit("/", 1)[0]
-        admin = create_engine(base + "/postgres", isolation_level="AUTOCOMMIT")
-        with admin.connect() as c:
-            c.execute(text(f'CREATE DATABASE "{name}"'))
-        url = base + "/" + name
-    else:
-        url = "sqlite:///" + str(tmp_path / "review.db")
-    engine = None
-    try:
-        upgrade_database(url)
-        engine = build_engine(url)
-        yield url, engine, sessionmaker(bind=engine, autoflush=False)
-    finally:
-        if engine is not None:
-            engine.dispose()
-        if admin is not None:
-            with admin.connect() as c:
-                c.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
-            admin.dispose()
+@pytest.fixture(params=["graph", "legacy"])
+def db(request):
+    db = request.getfixturevalue(
+        "alembic_database" if request.param == "graph" else "legacy_database"
+    )
+    return db.database_url, db.engine, db.sessions
 
 
 def test_seed_interleaving_must_not_reuse_a_published_etag(db, monkeypatch):
@@ -82,22 +58,6 @@ def test_seed_interleaving_must_not_reuse_a_published_etag(db, monkeypatch):
         def interleave(session, row, kind):
             assert row.revision == 1
             etag = '"rev-1"'
-            if engine.dialect.name == "sqlite":
-                # A published revision cannot change under the reserved writer.
-                with engine.connect() as writer:
-                    timeout = writer.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
-                    try:
-                        writer.exec_driver_sql("PRAGMA busy_timeout = 0")
-                        with pytest.raises(OperationalError) as error:
-                            writer.execute(text(
-                                "UPDATE catalog_objects SET revision=2 WHERE id='reused'"
-                            ))
-                        assert error.value.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
-                    finally:
-                        writer.exec_driver_sql(f"PRAGMA busy_timeout = {timeout}")
-                saved["old_etag"] = etag
-                original_check(session, row, kind)
-                return
             for revision in (2, 3, 4):
                 # Seed already holds Owner locks. Do not synchronously call an
                 # authorized API writer that is correctly serialized behind it.
@@ -124,8 +84,7 @@ def test_seed_interleaving_must_not_reuse_a_published_etag(db, monkeypatch):
             floor = c.execute(
                 text("SELECT revision FROM object_revision_clocks WHERE object_id='reused'")
             ).scalar_one()
-        if engine.dialect.name == "sqlite":
-            assert revision == floor == 2
+        assert revision == floor and revision > 4
         response = client.delete(
             "/api/v1/objects/reused", headers={**auth, "If-Match": f'"rev-{revision}"'}
         )
@@ -215,20 +174,17 @@ def test_every_update_keeps_the_clock_and_representation_revision_monotone(db):
         assert replacement.revision == 8
 
 
-def test_sqlite_recursive_update_guard_terminates_and_preserves_noop(alembic_database):
+def test_postgres_recursive_update_guard_terminates_and_preserves_noop(alembic_database):
     from blockwart.schemas.catalog import CatalogObjectIn
     from blockwart.services.catalog import upsert_object
 
     engine = alembic_database.engine
-    with engine.begin() as connection:
-        connection.execute(text("PRAGMA recursive_triggers=ON"))
     with alembic_database.sessions() as session, transaction(session):
         upsert_object(
             session,
             CatalogObjectIn(id="recursive", kind="host", label="First", data={"schema_version": 1}),
         )
     with engine.begin() as connection:
-        connection.execute(text("PRAGMA recursive_triggers=ON"))
         connection.execute(text("UPDATE catalog_objects SET label='Changed' WHERE id='recursive'"))
         assert (
             connection.scalar(text("SELECT revision FROM catalog_objects WHERE id='recursive'"))

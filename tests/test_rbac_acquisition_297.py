@@ -35,9 +35,9 @@ from blockwart.services.project_management import apply_action
 from blockwart.services.project_workspace import save_record
 
 
-@pytest.fixture(params=["sqlite", "postgresql"])
+@pytest.fixture(params=["graph", "postgresql"])
 def acquisition_factory(request):
-    if request.param == "sqlite":
+    if request.param == "graph":
         return request.getfixturevalue("alembic_session_factory")
     return sessionmaker(bind=request.getfixturevalue("migrated_pg_engine"), autoflush=False)
 

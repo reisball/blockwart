@@ -127,13 +127,13 @@ def test_failed_audit_commit_recovers_even_after_later_version(safe_client, monk
     assert len(versions) == 2
 
 
-def test_additive_migration_has_no_value_columns_or_credential_rewrites(tmp_path):
+def test_additive_migration_has_no_value_columns_or_credential_rewrites(pg_url_factory):
     from alembic import command
     from sqlalchemy import inspect
 
     from blockwart.db.migrations import build_alembic_config
     from blockwart.db.session import build_engine
-    url = "sqlite:///" + str(tmp_path / "migration.db")
+    url = pg_url_factory()
     config = build_alembic_config(url)
     command.upgrade(config, "20261028_0032")
     engine = build_engine(url)

@@ -142,11 +142,14 @@ def test_stored_vocabulary_matches_the_registry(alembic_session_factory) -> None
     )
     with alembic_session_factory() as session:
         migrated = session.execute(
-            text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'relationships'")
+            text("SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                 "WHERE conrelid='relationships'::regclass "
+                 "AND conname='ck_relationships_known_type'")
         ).scalar_one()
 
     assert _constrained_types(str(constraint.sqltext)) == set(RELATIONSHIP_TYPES)
-    assert _constrained_types(migrated) == set(RELATIONSHIP_TYPES)
+    assert "relation_type" in migrated and "ANY" in migrated
+    assert set(re.findall(r"'([^']+)'", migrated)) == set(RELATIONSHIP_TYPES)
 
 
 def _constrained_types(sql: str) -> set[str]:

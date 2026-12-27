@@ -21,9 +21,9 @@ from blockwart.services.access import create_object_grant
 from blockwart.services.catalog import create_relationship, upsert_object
 
 
-@pytest.fixture(params=["sqlite", pytest.param("postgresql", marks=PG_SKIP)])
+@pytest.fixture(params=["graph", pytest.param("postgresql", marks=PG_SKIP)])
 def alembic_session_factory(request):
-    if request.param == "sqlite":
+    if request.param == "graph":
         return request.getfixturevalue("alembic_database").sessions
     return sessionmaker(bind=request.getfixturevalue("migrated_pg_engine"), autoflush=False)
 

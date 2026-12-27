@@ -1,7 +1,7 @@
 """Follow-up regression tests for 2nd review on PR #162.
 
 Covers:
-- SQLite ``Base.metadata.create_all`` (review follow-up #3)
+- PostgreSQL ``Base.metadata.create_all`` (review follow-up #3)
 - FK ``object_grants.object_id -> catalog_objects.id`` after 0013 rebuild (#4)
 - ``relationships.id`` auto-increment on PostgreSQL (#4)
 - Token-bucket ``LEAST`` on-conflict clamp path (#5)
@@ -14,7 +14,6 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Iterator
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -119,26 +118,20 @@ def migrated_pg_engine(pg_database_name: str) -> Iterator[Engine]:
     engine.dispose()
 
 
-# --- SQLite metadata.create_all (review follow-up #3) ---
+# --- PostgreSQL metadata.create_all (review follow-up #3) ---
 
 
-def test_sqlite_metadata_create_all_works(tmp_path: Path) -> None:
-    """Base.metadata.create_all on SQLite must not raise.
+def test_postgres_metadata_create_all_works(pg_url_factory) -> None:
+    """The ORM schema supports PostgreSQL constraints and generated identity DDL."""
+    from sqlalchemy import inspect
 
-    The after_create DDL listener for CatalogObject.instance_id must
-    skip the SQLite ALTER TABLE ... ALTER COLUMN path.
-    """
-    engine = create_engine(f"sqlite:///{tmp_path / 'meta.sqlite3'}")
+    engine = create_engine(pg_url_factory())
     try:
         Base.metadata.create_all(engine)
-        with engine.connect() as conn:
-            principal_ddl = conn.execute(
-                text(
-                    "SELECT sql FROM sqlite_master "
-                    "WHERE type = 'table' AND name = 'principals'"
-                )
-            ).scalar_one()
-        assert 'COLLATE "NOCASE"' in principal_ddl
+        assert any(
+            key["column_names"] == ["login"]
+            for key in inspect(engine).get_unique_constraints("principals")
+        )
         with engine.begin() as conn:
             conn.execute(
                 text(

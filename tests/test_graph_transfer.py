@@ -2,6 +2,7 @@
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 from test_postgresql_compat_regressions import (
     PG_SKIP,
     migrated_pg_engine,  # noqa: F401
@@ -9,10 +10,9 @@ from test_postgresql_compat_regressions import (
 )
 
 from blockwart.db.base import Base
-from blockwart.db.graph_storage import install_graph_storage
+from blockwart.db.graph_storage import SOURCE_REVISION, install_graph_storage
 from blockwart.db.graph_transfer import assert_empty_target, copy_rows
-from blockwart.db.migrations import upgrade_database
-from blockwart.db.session import build_engine
+from blockwart.db.migrations import build_alembic_config
 
 pytestmark = PG_SKIP
 
@@ -89,8 +89,8 @@ VALUES (199, 'snap', 123, 'gone', 'primary', hex(zeroblob(32)))
 @pytest.fixture
 def source(tmp_path):
     url = f"sqlite:///{tmp_path / 'source.sqlite'}"
-    upgrade_database(url)
-    engine = build_engine(url)
+    command.upgrade(build_alembic_config(url), SOURCE_REVISION)
+    engine = sa.create_engine(url)
     try:
         with engine.begin() as conn:
             for statement in _ROWS.split(";"):
