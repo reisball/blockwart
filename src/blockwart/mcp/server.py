@@ -2536,7 +2536,7 @@ def call_tool(
         "content": [
             {
                 "type": "text",
-                "text": json.dumps(payload, indent=2, sort_keys=True),
+                "text": json.dumps(payload, sort_keys=True, separators=(",", ":")),
             }
         ],
         "isError": False,
