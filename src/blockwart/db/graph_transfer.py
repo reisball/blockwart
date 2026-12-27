@@ -76,7 +76,7 @@ def assert_empty_target(target: Connection) -> None:
     _preflight(target)
 
 
-def _value(column: sa.Column, value: object) -> object:
+def sqlite_value(column: sa.Column, value: object) -> object:
     # SQLite's normal Boolean result processor treats any nonzero value as
     # True, and fromisoformat silently truncates sub-microsecond precision.
     kind = column.type
@@ -112,7 +112,7 @@ def _copy_table(source: Connection, target: Connection, table: sa.Table) -> None
         for batch in rows.mappings().partitions(256):
             target.execute(
                 table.insert(),
-                [{c.name: _value(c, row[c.name]) for c in table.c} for row in batch],
+                [{c.name: sqlite_value(c, row[c.name]) for c in table.c} for row in batch],
             )
 
 

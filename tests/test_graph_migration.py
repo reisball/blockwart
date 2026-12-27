@@ -164,3 +164,66 @@ def test_invalid_provenance_never_reaches_target(sqlite_inputs):
     with pytest.raises(migration.MigrationError, match="invalid_json") as exc:
         migration.migrate_graph(*sqlite_inputs, apply=True)
     assert exc.value.tables == ("catalog_objects",)
+
+
+@pytest.mark.parametrize("invalid", [0, 1])
+def test_raw_boolean_checked_on_both_sqlite_inputs(sqlite_inputs, invalid):
+    for i, url in enumerate(sqlite_inputs[:2]):
+        db = create_engine(url)
+        with db.begin() as conn:
+            conn.execute(
+                text("""
+                INSERT INTO principals(id, principal_type, login, display_name, catalog_role,
+                                       active, project_creator)
+                VALUES ('u','human','ada','Ada','catalog_owner',1,:flag)
+            """),
+                {"flag": 2 if invalid == i else 1},
+            )
+        db.dispose()
+    for apply in (False, True):
+        with pytest.raises(migration.MigrationError, match="^invalid_sqlite_value$") as exc:
+            migration.migrate_graph(*sqlite_inputs, apply=apply)
+        assert exc.value.tables == ("principals",)
+    db = create_engine(sqlite_inputs[2])
+    try:
+        assert "graph_types" not in inspect(db).get_table_names()
+    finally:
+        db.dispose()
+
+
+def test_unbound_audit_reconciled_without_public_id_inference(sqlite_inputs):
+    import json
+
+    for url in sqlite_inputs[:2]:
+        db = create_engine(url)
+        with db.begin() as conn:
+            for owner, action, details in (
+                ("h", "update", {"object_ref": "host:h"}),
+                ("gone", "delete", {}),
+                (
+                    "s",
+                    "relationship_create",
+                    {
+                        "relation_type": "routes_via",
+                        "from_ref": "service:s",
+                        "to_ref": "host:h",
+                        "path_instances": {"service:s": "s1", "host:h": "h1"},
+                    },
+                ),
+            ):
+                conn.execute(
+                    text("""
+                    INSERT INTO audit_events(object_id, action, actor, summary, details_json)
+                    VALUES (:owner,:action,'u','synthetic',:data)
+                """),
+                    {
+                        "owner": owner,
+                        "action": action,
+                        "data": json.dumps({"event": action, "version": 1, **details}),
+                    },
+                )
+        db.dispose()
+    for apply in (False, True, True):
+        report = migration.migrate_graph(*sqlite_inputs, apply=apply)
+        assert report["counts"]["audit_events"] == 3
+        assert report["counts"]["unbound_legacy_audit"] == 2

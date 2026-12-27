@@ -48,7 +48,21 @@ a downgrade. See the [graph contract](graph-contract.md). Do not point the
 ## Verify and apply
 
 Run `blockwart-db migrate-graph` first. The default is read-only. Check the
-reported source backend, per-table counts and readiness. Treat every error as
+reported source backend, per-table counts and readiness. The additional
+`counts.unbound_legacy_audit` is a **subset** of `audit_events`, not another
+table. It counts events lacking verifiable instance evidence. Only matching
+network endpoint instance pairs or a project record UUID with its owning
+project instance count as evidence. A public ID alone is insufficient, even
+if it currently exists. Compare this number before and after the migration.
+The command checks the subset against the backup and the populated target,
+as well as comparing every original event in full. It never rewrites history.
+
+SQLite source and backup values must both pass the same lossless transfer
+checks before the target is changed. In legacy knowledge lists free-form
+prose is retained, not resolved as an object. Typed links are checked; a bare
+object ID in a list is ambiguous and must be clarified before proceeding.
+An empty optional workspace credential reference means no link, as in 0.2.
+Treat every error as
 a stop condition. This check is not a reservation or proof that DDL, available
 space and all PostgreSQL conversions will succeed.
 

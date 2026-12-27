@@ -1,6 +1,7 @@
 """Offline one-time 0034 -> graph cutover. No changes to the source or backup."""
 
 import json
+from collections.abc import Mapping
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from itertools import zip_longest
@@ -17,8 +18,10 @@ from blockwart.db.graph_storage import (
     check_graph_types,
     install_graph_storage,
 )
-from blockwart.db.graph_transfer import assert_empty_target, copy_rows
+from blockwart.db.graph_transfer import assert_empty_target, copy_rows, sqlite_value
 from blockwart.db.session import build_engine, build_read_only_engine, sqlite_database_path
+from blockwart.domain.network_routes import PATH_RELATION_TYPES
+from blockwart.services.audit import AUDIT_DETAILS_VERSION
 
 _TABLES = Base.metadata.tables
 _GRAPH_COLUMNS = {"graph_domain", "graph_type", "graph_version", "graph_properties"}
@@ -91,7 +94,18 @@ def _rows(conn, table):
     # Explicit binary order avoids mismatches between system and SQLite collations.
     collation = "C" if conn.dialect.name == "postgresql" else "BINARY"
     order = [c.collate(collation) if isinstance(c.type, String) else c for c in table.primary_key]
-    with conn.execute(select(table).order_by(*order).execution_options(yield_per=256)) as result:
+    query = select(table).order_by(*order)
+    if conn.dialect.name == "sqlite":
+        # Read both SQLite inputs without SQLAlchemy result coercion. In
+        # particular, 2 and 1 would otherwise compare equal as booleans.
+        with conn.exec_driver_sql(str(query.compile(dialect=conn.dialect))) as result:
+            for row in result:
+                try:
+                    yield tuple(sqlite_value(c, v) for c, v in zip(table.c, row, strict=True))
+                except ValueError:
+                    raise MigrationError("invalid_sqlite_value", table.name) from None
+        return
+    with conn.execute(query.execution_options(yield_per=256)) as result:
         for row in result:
             yield tuple(map(_utc, row))
 
@@ -135,6 +149,66 @@ def _compare(source, other, code, *, check_json=False):
     return counts
 
 
+def _unbound_audit(conn: Connection) -> int:
+    """Count unmatched evidence only. Never assign events based on a reused public ID."""
+    objects = _TABLES["catalog_objects"].c
+    instances = {
+        f"{kind}:{key}": instance
+        for kind, key, instance in conn.execute(
+            select(objects.kind, objects.id, objects.instance_id)
+        )
+    }
+    records = _TABLES["project_records"].c
+    owners = dict(conn.execute(select(records.id, records.project_instance_id)).all())
+    events = _TABLES["audit_events"].c
+    query = select(events.object_id, events.action, events.details_json)
+    unbound = 0
+    with conn.execute(query.execution_options(yield_per=256)) as rows:
+        for key, action, raw in rows:
+            details = json.loads(raw)
+            if not _has_instance_evidence(key, action, details, instances, owners):
+                unbound += 1
+    return unbound
+
+
+def _has_instance_evidence(key, action, details, instances, owners):
+    if (
+        not key
+        or not isinstance(details, Mapping)
+        or details.get("version") != AUDIT_DETAILS_VERSION
+        or details.get("event") != action
+    ):
+        return False
+    if action == "project_record_save":
+        record = details.get("record_id")
+        return (
+            isinstance(record, str)
+            and record in owners
+            and owners[record] == instances.get(f"project:{key}")
+        )
+    relation = details.get("relation_type")
+    if (
+        action
+        not in {
+            "relationship_create",
+            "relationship_metadata_replace",
+            "relationship_delete",
+            "seed_relationship_create",
+        }
+        or not isinstance(relation, str)
+        or relation not in PATH_RELATION_TYPES
+    ):
+        return False
+    recorded = details.get("path_instances")
+    if not isinstance(recorded, Mapping):
+        return False
+    refs = (details.get("from_ref"), details.get("to_ref"))
+    return all(
+        isinstance(ref, str) and ref in instances and recorded.get(ref) == instances[ref]
+        for ref in refs
+    ) and any(ref.partition(":")[2] == key for ref in refs)
+
+
 def _run(source, backup, target, *, apply):
     backend = source.dialect.name
     pg_names = [
@@ -151,6 +225,9 @@ def _run(source, backup, target, *, apply):
         validate_input(source)
     except ValueError:
         raise MigrationError("invalid_source") from None
+    counts["unbound_legacy_audit"] = _unbound_audit(source)
+    if _unbound_audit(backup) != counts["unbound_legacy_audit"]:
+        raise MigrationError("backup_mismatch", "audit_events")
     if apply:
         # Acquire all target write locks before inspecting its contents. No
         # concurrent insert can race the emptiness or restored-copy check.
@@ -176,6 +253,10 @@ def _run(source, backup, target, *, apply):
         target.exec_driver_sql("SET CONSTRAINTS ALL IMMEDIATE")
         _compare(source, target, "verification_failed")
         status = "migrated"
+    if (installed or backend == "postgresql" or apply) and (
+        _unbound_audit(target) != counts["unbound_legacy_audit"]
+    ):
+        raise MigrationError("verification_failed", "audit_events")
     return {"status": status, "source": backend, "counts": counts}
 
 

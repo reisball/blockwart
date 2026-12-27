@@ -297,3 +297,57 @@ def test_evidence_keeps_requirement_revision_distinct_from_current_shape(source)
     _record(source, str(uuid4()), evidence)
     with pytest.raises(ValueError, match="Invalid graph source: project"):
         validate_input(source)
+
+
+@pytest.mark.parametrize("source", ["sqlite_source", "migrated_pg_engine"], indirect=True)
+@pytest.mark.parametrize("identity,field", [("p", "related_assets"), ("r", "applies_to")])
+def test_legacy_mixed_list_validates_only_typed_links(source, identity, field):
+    data = {field: ["entire fleet", "host:h"]}
+    _object_data(source, identity, data)
+    validate_input(source)
+    assert source.scalar(
+        text("SELECT data_json FROM catalog_objects WHERE id=:id"), {"id": identity}
+    ) == json.dumps(data)
+    for invalid in ("host:missing", "project:q"):
+        _object_data(source, identity, {field: ["entire fleet", invalid]})
+        with pytest.raises(ValueError, match="Invalid graph source"):
+            validate_input(source)
+
+
+@pytest.mark.parametrize("source", ["sqlite_source", "migrated_pg_engine"], indirect=True)
+@pytest.mark.parametrize("kind", ["access", "repository"])
+def test_empty_optional_workspace_credential_is_absent(source, kind):
+    data = {"kind": kind, "title": "Access", "credential_reference": ""}
+    if kind == "repository":
+        data.update(owner="example", name="repo")
+    _record(source, str(uuid4()), data)
+    validate_input(source)
+    _record(source, str(uuid4()), {**data, "credential_reference": "credential_reference:missing"})
+    with pytest.raises(ValueError, match="Invalid graph source: project"):
+        validate_input(source)
+
+
+@pytest.mark.parametrize("source", ["sqlite_source", "migrated_pg_engine"], indirect=True)
+def test_audit_record_uuid_is_not_evidence_for_replacement_project(source):
+    from blockwart.db.graph_migration import _unbound_audit
+
+    key = str(uuid4())
+    _record(source, key, {"kind": "item", "title": "Original task"})
+    source.execute(
+        text("""
+        INSERT INTO audit_events(object_id, action, actor, summary, details_json)
+        VALUES ('p','project_record_save','u','saved',:data)
+    """),
+        {"data": json.dumps({"event": "project_record_save", "version": 1, "record_id": key})},
+    )
+    assert _unbound_audit(source) == 0
+    source.execute(text("DELETE FROM catalog_objects WHERE id='p'"))
+    assert _unbound_audit(source) == 1
+    source.execute(
+        text("""
+        INSERT INTO catalog_objects(id,instance_id,kind,label,status,provenance_json,data_json)
+        VALUES ('p','p2','project','Replacement','active','{"source_type":"unknown"}','{}')
+    """)
+    )
+    assert _unbound_audit(source) == 1
+    assert source.scalar(text("SELECT project_instance_id FROM project_records")) == "p1"

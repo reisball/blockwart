@@ -1,6 +1,7 @@
 """Read-only domain checks for a frozen, structurally verified 0034 source."""
 
 import json
+import re
 from collections import defaultdict
 from graphlib import TopologicalSorter
 from uuid import UUID
@@ -20,6 +21,7 @@ from blockwart.domain.relationships import (
 )
 from blockwart.models import CatalogObject, ProjectRecord
 from blockwart.schemas.project_workspace import RECORD_ADAPTER
+from blockwart.schemas.v1 import OBJECT_ID_PATTERN
 from blockwart.services.commands import CommandError
 from blockwart.services.project_management import RELATION_TYPES, _requirement_at_revision
 from blockwart.services.record_integrity import read_catalog_record_data
@@ -104,7 +106,9 @@ def _references(endpoint, path, legacy):
             yield from iter_typed_reference_strings(raw)
             return
     for _, value in _resolve_values(endpoint.data, path):
-        if loose and not isinstance(value, str):
+        # A bare public ID in a list is ambiguous; never guess its kind.
+        # Legacy prose and structured entries may contain real typed links.
+        if loose and not (isinstance(value, str) and re.fullmatch(OBJECT_ID_PATTERN, value)):
             yield from iter_typed_reference_strings(value)
         else:
             yield value
@@ -173,7 +177,7 @@ def _workspace(session, graph, records, endpoints):
         for value in data.get("related_objects", []):
             resolve_reference(value, endpoints, location="related_objects")
         credential = data.get("credential_reference")
-        if credential is not None:
+        if credential:
             ref = resolve_reference(credential, endpoints, location="credential_reference")
             if ref.kind != "credential_reference":
                 raise ValueError
