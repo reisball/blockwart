@@ -9,9 +9,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.cli import auth as auth_cli
 from blockwart.config import Settings
-from blockwart.db.migrations import upgrade_database
 from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
-from blockwart.db.session import build_engine
 from blockwart.models import (
     CatalogObject,
     ObjectGrant,
@@ -25,10 +23,9 @@ from blockwart.services.identity import authenticate_service_token
 PASSWORD = "correct horse battery staple"
 
 
-def _database(tmp_path: Path) -> tuple[str, object]:
-    database_url = f"sqlite:///{tmp_path / 'auth-cli.sqlite3'}"
-    upgrade_database(database_url)
-    engine = build_engine(database_url)
+@pytest.fixture
+def auth_database(alembic_database):
+    engine = alembic_database.engine
     with Session(engine) as session:
         session.add(
             CatalogObject(
@@ -44,15 +41,15 @@ def _database(tmp_path: Path) -> tuple[str, object]:
             )
         )
         session.commit()
-    return database_url, engine
+    return alembic_database.database_url, engine
 
 
 def test_bootstrap_owner_is_atomic_idempotent_and_secret_free(
-    tmp_path: Path,
+    auth_database,
     monkeypatch,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
 
     result = auth_cli.main(
@@ -119,11 +116,11 @@ def test_bootstrap_owner_is_atomic_idempotent_and_secret_free(
 
 
 def test_existing_human_can_be_explicitly_promoted_to_platform_admin(
-    tmp_path: Path,
+    auth_database,
     monkeypatch,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
     assert auth_cli.main(
         [
@@ -158,11 +155,11 @@ def test_existing_human_can_be_explicitly_promoted_to_platform_admin(
 
 
 def test_bootstrap_refuses_conflicting_existing_identity(
-    tmp_path: Path,
+    auth_database,
     monkeypatch,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     with Session(engine) as session:
         session.add(
             Principal(
@@ -203,11 +200,11 @@ def test_bootstrap_refuses_conflicting_existing_identity(
 
 
 def test_multi_anchor_bootstrap_rolls_back_incomplete_coverage_and_is_idempotent(
-    tmp_path: Path,
+    auth_database,
     monkeypatch,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     with Session(engine) as session:
         session.add(
             CatalogObject(
@@ -271,9 +268,10 @@ def test_multi_anchor_bootstrap_rolls_back_incomplete_coverage_and_is_idempotent
 
 def test_service_token_is_written_once_to_new_mode_0600_file(
     tmp_path: Path,
+    auth_database,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     create = auth_cli.main(
         [
             "--database-url",
@@ -393,11 +391,11 @@ def test_service_token_is_written_once_to_new_mode_0600_file(
 
 
 def test_bootstrap_owner_assigns_the_catalog_role_in_the_same_transaction(
-    tmp_path: Path,
+    auth_database,
     monkeypatch,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
 
     arguments = [
@@ -438,11 +436,11 @@ def test_bootstrap_owner_assigns_the_catalog_role_in_the_same_transaction(
 
 
 def test_bootstrap_owner_without_the_flag_leaves_the_catalog_role_unset(
-    tmp_path: Path,
+    auth_database,
     monkeypatch,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
 
     assert auth_cli.main(
@@ -472,11 +470,11 @@ def test_bootstrap_owner_without_the_flag_leaves_the_catalog_role_unset(
 
 
 def test_catalog_owner_recovery_is_protected_idempotent_and_grant_free(
-    tmp_path: Path,
+    auth_database,
     monkeypatch,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
     assert auth_cli.main(
         [
@@ -577,11 +575,11 @@ def test_catalog_owner_recovery_is_protected_idempotent_and_grant_free(
 
 
 def test_catalog_owner_recovery_rejects_unknown_and_inactive_principals(
-    tmp_path: Path,
+    auth_database,
     monkeypatch,
     capsys,
 ) -> None:
-    database_url, engine = _database(tmp_path)
+    database_url, engine = auth_database
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n"))
     assert auth_cli.main(
         [

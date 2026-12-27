@@ -618,11 +618,12 @@ def test_legacy_docs_are_blocked_without_guessing_and_require_explicit_mapping(
         assert json.loads(session.get(CatalogObject, "legacy-docs").data_json) == before
 
 
-def test_decision_migration_cli_dry_run_does_not_modify_sqlite(
+def test_decision_migration_cli_dry_run_does_not_modify_postgresql(
+    pg_url_factory,
     tmp_path,
     capsys,
 ) -> None:
-    database_url = f"sqlite:///{tmp_path / 'decisions.sqlite3'}"
+    database_url = pg_url_factory()
     assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
     capsys.readouterr()
     from sqlalchemy import create_engine

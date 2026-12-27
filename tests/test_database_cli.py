@@ -4,25 +4,25 @@ import asyncio
 import importlib
 import json
 import os
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 
 import pytest
+from alembic import command
 from click.testing import CliRunner
 from ownership_support import prepare_cli_owner
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, make_url, text
 
 from blockwart.cli import database as database_cli
 from blockwart.cli import import_markdown as import_markdown_cli
 from blockwart.cli import seed as seed_cli
 from blockwart.cli import start as start_cli
-from blockwart.db.migrations import DatabaseMigrationError
+from blockwart.db.graph_storage import SOURCE_REVISION
+from blockwart.db.migrations import DatabaseMigrationError, build_alembic_config
 from blockwart.db.readiness import DatabaseReadinessError
 
 
-def test_database_cli_upgrades_then_checks_database(tmp_path: Path, capsys) -> None:
-    database_url = f"sqlite:///{tmp_path / 'cli.sqlite3'}"
+def test_database_cli_upgrades_then_checks_database(pg_url_factory, capsys) -> None:
+    database_url = pg_url_factory()
 
     assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
     assert "database_upgrade_ok revision=20261223_0034" in capsys.readouterr().out
@@ -45,40 +45,60 @@ def test_database_cli_upgrades_then_checks_database(tmp_path: Path, capsys) -> N
 
 
 @pytest.mark.parametrize("action", ["check", "integrity", "interfaces", "placements"])
-def test_database_inspection_never_creates_missing_sqlite_file(
-    tmp_path: Path, capsys, action: str
+def test_database_inspection_never_creates_missing_database(
+    alembic_database, capsys, action: str
 ) -> None:
-    url = f"sqlite:///{tmp_path / 'missing.sqlite3'}"
+    url = make_url(alembic_database.database_url)
+    name = f"{url.database}_missing"
+    missing = url.set(database=name).render_as_string(hide_password=False)
+    exists = text("SELECT 1 FROM pg_database WHERE datname=:name")
+    with alembic_database.engine.connect() as connection:
+        assert connection.scalar(exists, {"name": name}) is None
+        assert database_cli.main(["--database-url", missing, action]) == 1
+        assert capsys.readouterr().err.strip() == f"database_{action}_error=failed"
+        assert connection.scalar(exists, {"name": name}) is None
 
-    assert database_cli.main(["--database-url", url, action]) == 1
-    assert capsys.readouterr().err.strip() == f"database_{action}_error=failed"
-    assert not list(tmp_path.iterdir())
+
+def _source_state(engine):
+    """Include tuple versions to catch rewrites, not just changed values."""
+    with engine.connect() as connection:
+        quote = connection.dialect.identifier_preparer.quote_identifier
+        relations = connection.execute(text(
+            "SELECT oid, relfilenode, relname, relkind, reloptions FROM pg_class "
+            "WHERE relnamespace='public'::regnamespace ORDER BY oid"
+        )).all()
+        contents = {
+            name: connection.execute(text(
+                f"SELECT xmin::text, * FROM public.{quote(name)} ORDER BY ctid"
+            )).all()
+            for _, _, name, kind, _ in relations if kind == "r"
+        }
+        sequences = connection.execute(text(
+            "SELECT sequencename, last_value FROM pg_sequences "
+            "WHERE schemaname='public' ORDER BY sequencename"
+        )).all()
+        return relations, contents, sequences
 
 
 @pytest.mark.parametrize("action", ["check", "integrity", "interfaces", "placements"])
-def test_database_inspection_leaves_sqlite_sources_unchanged(
-    tmp_path: Path, capsys, action: str
+def test_database_inspection_leaves_postgresql_sources_unchanged(
+    alembic_database, capsys, action: str
 ) -> None:
-    path = tmp_path / "source.sqlite3"
-    database_url = f"sqlite:///{path}"
-    assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
-    # A writable engine would switch this source to WAL, even without SQL mutations.
-    with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
-    before = path.read_bytes()
-    capsys.readouterr()
-
-    for url in (f"sqlite:///{path.as_uri()}?mode=ro&uri=true", database_url):
-        path.chmod(0o444 if url != database_url else 0o600)
-        assert database_cli.main(["--database-url", url, action]) == 0
+    url = make_url(alembic_database.database_url)
+    read_only = url.update_query_dict({"options": "-c default_transaction_read_only=on"})
+    before = _source_state(alembic_database.engine)
+    for target in (read_only, url):
+        assert database_cli.main(
+            ["--database-url", target.render_as_string(hide_password=False), action]
+        ) == 0
         assert f"database_{action}_ok" in capsys.readouterr().out
-        assert path.read_bytes() == before
-        assert list(tmp_path.iterdir()) == [path]
+        assert _source_state(alembic_database.engine) == before
 
 
-def test_database_integrity_cli_reports_stable_codes(tmp_path: Path, capsys) -> None:
-    database_url = f"sqlite:///{tmp_path / 'invalid-integrity.sqlite3'}"
-    assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
+def test_database_integrity_cli_reports_stable_codes(pg_url_factory, capsys) -> None:
+    database_url = pg_url_factory()
+    # Invalid directions are only representable before graph endpoint enforcement.
+    command.upgrade(build_alembic_config(database_url), SOURCE_REVISION)
     capsys.readouterr()
     engine = create_engine(database_url)
     try:
@@ -109,10 +129,10 @@ def test_database_integrity_cli_reports_stable_codes(tmp_path: Path, capsys) -> 
 
 
 def test_database_interfaces_defaults_to_dry_run_and_requires_apply(
-    tmp_path: Path,
+    pg_url_factory,
     capsys,
 ) -> None:
-    database_url = f"sqlite:///{tmp_path / 'interfaces.sqlite3'}"
+    database_url = pg_url_factory()
     assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
     capsys.readouterr()
     engine = create_engine(database_url)
@@ -156,10 +176,10 @@ def test_database_interfaces_defaults_to_dry_run_and_requires_apply(
 
 
 def test_database_placements_defaults_to_dry_run_and_requires_apply(
-    tmp_path: Path,
+    pg_url_factory,
     capsys,
 ) -> None:
-    database_url = f"sqlite:///{tmp_path / 'placements.sqlite3'}"
+    database_url = pg_url_factory()
     assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
     capsys.readouterr()
     engine = create_engine(database_url)
@@ -227,6 +247,7 @@ def test_database_cli_redacts_migration_failure(
 
 
 def test_markdown_create_schema_uses_alembic(
+    pg_url_factory,
     tmp_path: Path,
     capsys,
 ) -> None:
@@ -241,7 +262,7 @@ def test_markdown_create_schema_uses_alembic(
         ),
         encoding="utf-8",
     )
-    database_url = f"sqlite:///{tmp_path / 'markdown.sqlite3'}"
+    database_url = pg_url_factory()
     owner_login = prepare_cli_owner(database_url)
 
     assert (
@@ -272,6 +293,7 @@ def test_markdown_create_schema_uses_alembic(
 
 
 def test_markdown_network_mapping_fails_before_schema_write_then_applies(
+    pg_url_factory,
     tmp_path: Path,
     capsys,
 ) -> None:
@@ -302,8 +324,7 @@ def test_markdown_network_mapping_fails_before_schema_write_then_applies(
         ),
         encoding="utf-8",
     )
-    database_path = tmp_path / "network-import.sqlite3"
-    database_url = f"sqlite:///{database_path}"
+    database_url = pg_url_factory()
     base_args = [
         "--database-url",
         database_url,
@@ -317,7 +338,11 @@ def test_markdown_network_mapping_fails_before_schema_write_then_applies(
 
     assert import_markdown_cli.main(base_args) == 1
     captured = capsys.readouterr()
-    assert not database_path.exists()
+    engine = create_engine(database_url)
+    try:
+        assert inspect(engine).get_table_names() == []
+    finally:
+        engine.dispose()
     assert (
         "markdown_import_network_diagnostic "
         "code=missing_category_evidence:network:edge-router"
@@ -545,48 +570,39 @@ def test_startup_aborts_before_exec_on_owner_invariant_failure(
     assert capsys.readouterr().err.strip() == f"startup_error={error_code}"
 
 
-def test_inspection_follows_database_symlink_to_live_wal(tmp_path: Path) -> None:
+def test_inspection_sees_live_commits_via_alternate_url(alembic_database) -> None:
     from blockwart.db.session import build_read_only_engine
 
-    path = tmp_path / "source.sqlite3"
-    alias = tmp_path / "alias.sqlite3"
-    alias.symlink_to(path)
-    with closing(sqlite3.connect(path)) as writer:
-        writer.execute("CREATE TABLE example (value INTEGER)")
-        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
-        writer.execute("PRAGMA wal_autocheckpoint=0")
-        writer.execute("INSERT INTO example VALUES (42)")
+    url = make_url(alembic_database.database_url)
+    alias = url.update_query_dict({"application_name": "inspection alias"})
+    with alembic_database.engine.connect() as writer:
+        writer.execute(text("CREATE TABLE example (value INTEGER)"))
+        writer.execute(text("INSERT INTO example VALUES (42)"))
         writer.commit()
-        wal = tmp_path / "source.sqlite3-wal"
-        before = (path.read_bytes(), wal.read_bytes())
-        engine = build_read_only_engine(f"sqlite:///{alias}")
+        before = _source_state(alembic_database.engine)
+        engine = build_read_only_engine(alias.render_as_string(hide_password=False))
         try:
             with engine.connect() as reader:
                 assert reader.scalar(text("SELECT value FROM example")) == 42
         finally:
             engine.dispose()
-        assert (path.read_bytes(), wal.read_bytes()) == before
+        assert _source_state(alembic_database.engine) == before
 
 
-def test_snapshot_uri_escapes_literal_percent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tempfile
-
+def test_inspection_url_preserves_literal_percent(alembic_database) -> None:
     from blockwart.db.session import build_read_only_engine
 
-    directory = tmp_path / "temporary%20directory"
-    directory.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(directory))
-    path = tmp_path / "source.sqlite3"
-    with closing(sqlite3.connect(path)) as writer:
-        writer.execute("CREATE TABLE example (value INTEGER)")
-        writer.execute("INSERT INTO example VALUES (42)")
-        writer.commit()
-    engine = build_read_only_engine(f"sqlite:///{path}")
+    url = make_url(alembic_database.database_url)
+    alias = url.update_query_dict({"application_name": "temporary%20directory"})
+    before = _source_state(alembic_database.engine)
+    engine = build_read_only_engine(alias.render_as_string(hide_password=False))
     try:
         with engine.connect() as reader:
-            assert reader.scalar(text("SELECT value FROM example")) == 42
+            assert reader.scalar(text("SHOW application_name")) == "temporary%20directory"
+            assert reader.scalar(text("SELECT current_database()")) == url.database
+            assert reader.scalar(text("SELECT version_num FROM alembic_version")) == (
+                SOURCE_REVISION
+            )
     finally:
         engine.dispose()
-    assert not list(directory.iterdir())
+    assert _source_state(alembic_database.engine) == before

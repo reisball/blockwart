@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import threading
 import uuid
 from collections.abc import Generator, Iterable
@@ -20,8 +19,8 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select, text, update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
 from blockwart.api.errors import CodedHTTPException
@@ -1243,8 +1242,8 @@ def test_seed_owner_grant_failure_rolls_back_every_seeded_object(
         assert session.scalar(select(func.count(AuditEvent.id))) == 0
 
 
-def test_seed_cli_requires_an_explicit_active_owner(tmp_path: Path, capsys) -> None:
-    url = f"sqlite:///{tmp_path / 'seed-owner.sqlite3'}"
+def test_seed_cli_requires_an_explicit_active_owner(pg_url_factory, capsys) -> None:
+    url = pg_url_factory()
     base = ["--database-url", url, "--seed", str(SEED_PATH), "--create-schema"]
 
     assert seed_cli.main(base) == 2
@@ -1261,11 +1260,11 @@ def test_seed_cli_requires_an_explicit_active_owner(tmp_path: Path, capsys) -> N
 
 
 def test_anchor_free_bootstrap_then_owner_seed_satisfies_the_startup_invariant(
-    tmp_path: Path,
+    pg_url_factory,
     capsys,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    url = f"sqlite:///{tmp_path / 'first-install.sqlite3'}"
+    url = pg_url_factory()
     upgrade_database(url)
     bootstrap = [
         "--database-url",
@@ -1306,7 +1305,7 @@ def test_anchor_free_bootstrap_then_owner_seed_satisfies_the_startup_invariant(
     assert "database_owners_ok" in capsys.readouterr().out
 
     # An anchor-free bootstrap never applies to a catalog that already exists.
-    populated = f"sqlite:///{tmp_path / 'populated.sqlite3'}"
+    populated = pg_url_factory()
     upgrade_database(populated)
     engine = build_engine(populated)
     try:
@@ -1359,10 +1358,10 @@ def test_markdown_import_requires_an_explicit_owner_and_owns_created_objects(
         assert ownerless_object_ids(session) == set()
 
 
-def test_markdown_cli_apply_requires_an_owner_login(tmp_path: Path, capsys) -> None:
+def test_markdown_cli_apply_requires_an_owner_login(tmp_path: Path, pg_url_factory, capsys) -> None:
     tools_path = tmp_path / "TOOLS.md"
     tools_path.write_text(TOOLS_MARKDOWN, encoding="utf-8")
-    url = f"sqlite:///{tmp_path / 'markdown-owner.sqlite3'}"
+    url = pg_url_factory()
 
     exit_code = import_markdown_cli.main(
         [
@@ -1579,1041 +1578,969 @@ def test_mcp_exposes_the_same_adoption_semantics_and_reasons(
 
 # --- PostgreSQL concurrency ----------------------------------------------------
 
-PG_TEST_URL = os.environ.get(
-    "BLOCKWART_TEST_PG_URL",
-    "postgresql+psycopg2://postgres:test@127.0.0.1:5432/blockwart_test",
-)
-
-
-def _pg_url(database: str) -> str:
-    return PG_TEST_URL.rsplit("/", 1)[0] + f"/{database}"
-
-
-def _pg_available() -> bool:
-    try:
-        engine = create_engine(_pg_url("postgres"))
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-        engine.dispose()
-    except Exception:  # noqa: BLE001 - any connection failure means "skip"
-        return False
-    return True
-
-
 @pytest.mark.parametrize(
     "operation",
     ["adoption", "adoption_actor", "command_creation", "managed_grant_target"],
 )
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
 def test_postgresql_owner_assignment_rechecks_a_concurrently_deactivated_target(
+    alembic_database,
     operation: str,
 ) -> None:
-    name = f"bw_owner_target_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        with factory() as session:
-            with transaction(session):
-                actor_id = create_service_account(
-                    session,
-                    login=f"pg.{operation}.actor",
-                    display_name="PG Catalog Owner",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                target_id = create_service_account(
-                    session,
-                    login=f"pg.{operation}.target",
-                    display_name="PG Owner Target",
-                    catalog_role=(
-                        CatalogRole.CATALOG_OWNER
-                        if operation == "command_creation"
-                        else None
-                    ),
-                ).id
-                if operation.startswith("adoption"):
-                    upsert_object(session, _legacy_project())
-                elif operation == "managed_grant_target":
-                    upsert_object(session, _asset("managed-grant-race"))
-                    create_object_grant(
-                        session,
-                        principal_id=actor_id,
-                        object_id="managed-grant-race",
-                        role=Role.OWNER,
-                        scope=GrantScope.SELF,
-                    )
-                if operation == "adoption_actor":
-                    create_service_account(
-                        session,
-                        login="pg.adoption.standby",
-                        display_name="PG Standby Catalog Owner",
-                        catalog_role=CatalogRole.CATALOG_OWNER,
-                    )
-                managed_revision = (
-                    _revision(session, "managed-grant-race")
-                    if operation == "managed_grant_target"
+    factory = alembic_database.sessions
+    with factory() as session:
+        with transaction(session):
+            actor_id = create_service_account(
+                session,
+                login=f"pg.{operation}.actor",
+                display_name="PG Catalog Owner",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            target_id = create_service_account(
+                session,
+                login=f"pg.{operation}.target",
+                display_name="PG Owner Target",
+                catalog_role=(
+                    CatalogRole.CATALOG_OWNER
+                    if operation == "command_creation"
                     else None
-                )
-                managed_audits = (
-                    session.scalar(
-                        select(func.count(AuditEvent.id)).where(
-                            AuditEvent.object_id == "managed-grant-race",
-                            AuditEvent.action == "grant_create",
-                        )
-                    )
-                    if operation == "managed_grant_target"
-                    else None
-                )
-
-        deactivated_id = actor_id if operation == "adoption_actor" else target_id
-        deactivation_holds_lock = threading.Event()
-        operation_context_ready = threading.Event()
-
-        def deactivate_target() -> str:
-            with factory() as session:
-                with transaction(session):
-                    assert deactivate_principal(session, principal_id=deactivated_id)
-                    deactivation_holds_lock.set()
-                    assert operation_context_ready.wait(timeout=10)
-            return "deactivated"
-
-        def assign_owner() -> str:
-            try:
-                with factory() as session:
-                    with transaction(session):
-                        assert deactivation_holds_lock.wait(timeout=10)
-                        context = _write_context(
-                            session,
-                            target_id if operation == "command_creation" else actor_id,
-                        )
-                        operation_context_ready.set()
-                        if operation.startswith("adoption"):
-                            adopt_ownerless_object(
-                                session,
-                                context,
-                                object_id=LEGACY_ID,
-                                principal_id=target_id,
-                                expected_revision='"rev-1"',
-                            )
-                        elif operation == "managed_grant_target":
-                            create_managed_grant(
-                                session,
-                                context,
-                                object_id="managed-grant-race",
-                                principal_id=target_id,
-                                role=Role.VIEWER,
-                                scope=GrantScope.SELF,
-                                expected_revision=managed_revision,
-                            )
-                        else:
-                            create_catalog_root(
-                                session,
-                                context,
-                                payload=_asset("deactivation-race-root"),
-                                idempotency_key="deactivation-race-root-01",
-                                idempotency_ttl_seconds=3600,
-                            )
-            except CommandNotFound:
-                return "not_found"
-            except CommandAuthorizationDenied as exc:
-                return exc.code or "forbidden"
-            except CommandConflict as exc:
-                return exc.code or "conflict"
-            return "unexpected_success"
-
-        expected_error = {
-            "adoption": "owner_principal_inactive",
-            "adoption_actor": "adoption_requires_catalog_owner",
-            "command_creation": "forbidden",
-            "managed_grant_target": "conflict",
-        }[operation]
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            deactivation = pool.submit(deactivate_target)
-            assignment = pool.submit(assign_owner)
-            assert deactivation.result(timeout=20) == "deactivated"
-            assert assignment.result(timeout=20) == expected_error
-
-        with factory() as session:
-            deactivated = session.get(Principal, deactivated_id)
-            assert deactivated is not None
-            assert deactivated.active is False
+                ),
+            ).id
             if operation.startswith("adoption"):
-                assert _revision(session, LEGACY_ID) == 1
-                assert _owner_grants(session, LEGACY_ID) == []
-                assert _adoption_audits(session, LEGACY_ID) == []
+                upsert_object(session, _legacy_project())
             elif operation == "managed_grant_target":
-                assert _revision(session, "managed-grant-race") == managed_revision
-                assert session.scalar(
-                    select(func.count(ObjectGrant.id)).where(
-                        ObjectGrant.object_id == "managed-grant-race",
-                        ObjectGrant.principal_id == target_id,
-                    )
-                ) == 0
-                assert session.scalar(
+                upsert_object(session, _asset("managed-grant-race"))
+                create_object_grant(
+                    session,
+                    principal_id=actor_id,
+                    object_id="managed-grant-race",
+                    role=Role.OWNER,
+                    scope=GrantScope.SELF,
+                )
+            if operation == "adoption_actor":
+                create_service_account(
+                    session,
+                    login="pg.adoption.standby",
+                    display_name="PG Standby Catalog Owner",
+                    catalog_role=CatalogRole.CATALOG_OWNER,
+                )
+            managed_revision = (
+                _revision(session, "managed-grant-race")
+                if operation == "managed_grant_target"
+                else None
+            )
+            managed_audits = (
+                session.scalar(
                     select(func.count(AuditEvent.id)).where(
                         AuditEvent.object_id == "managed-grant-race",
                         AuditEvent.action == "grant_create",
                     )
-                ) == managed_audits
-            else:
-                assert session.get(CatalogObject, "deactivation-race-root") is None
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
+                )
+                if operation == "managed_grant_target"
+                else None
             )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
 
+    deactivated_id = actor_id if operation == "adoption_actor" else target_id
+    deactivation_holds_lock = threading.Event()
+    operation_context_ready = threading.Event()
 
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
-def test_postgresql_adoption_then_deactivation_uses_one_principal_lock_order(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    name = f"bw_owner_order_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    def deactivate_target() -> str:
         with factory() as session:
             with transaction(session):
-                actor_id = create_service_account(
-                    session,
-                    login="pg.lock.order.actor",
-                    display_name="PG Lock Order Actor",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                target_id = create_service_account(
-                    session,
-                    login="pg.lock.order.target",
-                    display_name="PG Lock Order Target",
-                ).id
-                upsert_object(session, _legacy_project())
-                upsert_object(session, _asset("lock-order-owned"))
-                create_object_grant(
-                    session,
-                    principal_id=actor_id,
-                    object_id="lock-order-owned",
-                    role=Role.OWNER,
-                    scope=GrantScope.SELF,
-                )
+                assert deactivate_principal(session, principal_id=deactivated_id)
+                deactivation_holds_lock.set()
+                assert operation_context_ready.wait(timeout=10)
+        return "deactivated"
 
-        target_locked = threading.Event()
-        deactivation_lock_started = threading.Event()
-        original_resolve = grant_management_module.resolve_owner_principal
-        original_lock = identity_module.lock_owner_coverage_state
-
-        def pause_after_target_lock(
-            session: Session,
-            principal_id: str,
-        ) -> Principal:
-            principal = original_resolve(session, principal_id)
-            target_locked.set()
-            assert deactivation_lock_started.wait(timeout=10)
-            return principal
-
-        def observe_deactivation_lock(
-            session: Session,
-            *,
-            extra_principal_ids: Iterable[str] = (),
-        ) -> None:
-            deactivation_lock_started.set()
-            original_lock(
-                session,
-                extra_principal_ids=extra_principal_ids,
-            )
-
-        monkeypatch.setattr(
-            grant_management_module,
-            "resolve_owner_principal",
-            pause_after_target_lock,
-        )
-        monkeypatch.setattr(
-            identity_module,
-            "lock_owner_coverage_state",
-            observe_deactivation_lock,
-        )
-
-        def adopt() -> str:
+    def assign_owner() -> str:
+        try:
             with factory() as session:
                 with transaction(session):
-                    context = _write_context(session, actor_id)
-                    adopt_ownerless_object(
+                    assert deactivation_holds_lock.wait(timeout=10)
+                    context = _write_context(
                         session,
-                        context,
-                        object_id=LEGACY_ID,
-                        principal_id=target_id,
-                        expected_revision='"rev-1"',
+                        target_id if operation == "command_creation" else actor_id,
                     )
-            return "adopted"
+                    operation_context_ready.set()
+                    if operation.startswith("adoption"):
+                        adopt_ownerless_object(
+                            session,
+                            context,
+                            object_id=LEGACY_ID,
+                            principal_id=target_id,
+                            expected_revision='"rev-1"',
+                        )
+                    elif operation == "managed_grant_target":
+                        create_managed_grant(
+                            session,
+                            context,
+                            object_id="managed-grant-race",
+                            principal_id=target_id,
+                            role=Role.VIEWER,
+                            scope=GrantScope.SELF,
+                            expected_revision=managed_revision,
+                        )
+                    else:
+                        create_catalog_root(
+                            session,
+                            context,
+                            payload=_asset("deactivation-race-root"),
+                            idempotency_key="deactivation-race-root-01",
+                            idempotency_ttl_seconds=3600,
+                        )
+        except CommandNotFound:
+            return "not_found"
+        except CommandAuthorizationDenied as exc:
+            return exc.code or "forbidden"
+        except CommandConflict as exc:
+            return exc.code or "conflict"
+        return "unexpected_success"
 
-        def deactivate_target() -> str:
-            assert target_locked.wait(timeout=10)
-            try:
-                with factory() as session:
-                    with transaction(session):
-                        deactivate_principal(session, principal_id=target_id)
-            except LastOwnerError:
-                return "blocked"
-            return "deactivated"
+    expected_error = {
+        "adoption": "owner_principal_inactive",
+        "adoption_actor": "adoption_requires_catalog_owner",
+        "command_creation": "forbidden",
+        "managed_grant_target": "conflict",
+    }[operation]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deactivation = pool.submit(deactivate_target)
+        assignment = pool.submit(assign_owner)
+        assert deactivation.result(timeout=20) == "deactivated"
+        assert assignment.result(timeout=20) == expected_error
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            adoption = pool.submit(adopt)
-            deactivation = pool.submit(deactivate_target)
-            assert adoption.result(timeout=20) == "adopted"
-            assert deactivation.result(timeout=20) == "blocked"
+    with factory() as session:
+        deactivated = session.get(Principal, deactivated_id)
+        assert deactivated is not None
+        assert deactivated.active is False
+        if operation.startswith("adoption"):
+            assert _revision(session, LEGACY_ID) == 1
+            assert _owner_grants(session, LEGACY_ID) == []
+            assert _adoption_audits(session, LEGACY_ID) == []
+        elif operation == "managed_grant_target":
+            assert _revision(session, "managed-grant-race") == managed_revision
+            assert session.scalar(
+                select(func.count(ObjectGrant.id)).where(
+                    ObjectGrant.object_id == "managed-grant-race",
+                    ObjectGrant.principal_id == target_id,
+                )
+            ) == 0
+            assert session.scalar(
+                select(func.count(AuditEvent.id)).where(
+                    AuditEvent.object_id == "managed-grant-race",
+                    AuditEvent.action == "grant_create",
+                )
+            ) == managed_audits
+        else:
+            assert session.get(CatalogObject, "deactivation-race-root") is None
 
-        with factory() as session:
-            target = session.get(Principal, target_id)
-            assert target is not None
-            assert target.active is True
-            assert [grant.principal_id for grant in _owner_grants(session, LEGACY_ID)] == [
-                target_id
-            ]
-            assert len(_adoption_audits(session, LEGACY_ID)) == 1
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
+
+def test_postgresql_adoption_then_deactivation_uses_one_principal_lock_order(
+    alembic_database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = alembic_database.sessions
+    with factory() as session:
+        with transaction(session):
+            actor_id = create_service_account(
+                session,
+                login="pg.lock.order.actor",
+                display_name="PG Lock Order Actor",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            target_id = create_service_account(
+                session,
+                login="pg.lock.order.target",
+                display_name="PG Lock Order Target",
+            ).id
+            upsert_object(session, _legacy_project())
+            upsert_object(session, _asset("lock-order-owned"))
+            create_object_grant(
+                session,
+                principal_id=actor_id,
+                object_id="lock-order-owned",
+                role=Role.OWNER,
+                scope=GrantScope.SELF,
             )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
+
+    target_locked = threading.Event()
+    deactivation_lock_started = threading.Event()
+    original_resolve = grant_management_module.resolve_owner_principal
+    original_lock = identity_module.lock_owner_coverage_state
+
+    def pause_after_target_lock(
+        session: Session,
+        principal_id: str,
+    ) -> Principal:
+        principal = original_resolve(session, principal_id)
+        target_locked.set()
+        assert deactivation_lock_started.wait(timeout=10)
+        return principal
+
+    def observe_deactivation_lock(
+        session: Session,
+        *,
+        extra_principal_ids: Iterable[str] = (),
+    ) -> None:
+        deactivation_lock_started.set()
+        original_lock(
+            session,
+            extra_principal_ids=extra_principal_ids,
+        )
+
+    monkeypatch.setattr(
+        grant_management_module,
+        "resolve_owner_principal",
+        pause_after_target_lock,
+    )
+    monkeypatch.setattr(
+        identity_module,
+        "lock_owner_coverage_state",
+        observe_deactivation_lock,
+    )
+
+    def adopt() -> str:
+        with factory() as session:
+            with transaction(session):
+                context = _write_context(session, actor_id)
+                adopt_ownerless_object(
+                    session,
+                    context,
+                    object_id=LEGACY_ID,
+                    principal_id=target_id,
+                    expected_revision='"rev-1"',
+                )
+        return "adopted"
+
+    def deactivate_target() -> str:
+        assert target_locked.wait(timeout=10)
+        try:
+            with factory() as session:
+                with transaction(session):
+                    deactivate_principal(session, principal_id=target_id)
+        except LastOwnerError:
+            return "blocked"
+        return "deactivated"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        adoption = pool.submit(adopt)
+        deactivation = pool.submit(deactivate_target)
+        assert adoption.result(timeout=20) == "adopted"
+        assert deactivation.result(timeout=20) == "blocked"
+
+    with factory() as session:
+        target = session.get(Principal, target_id)
+        assert target is not None
+        assert target.active is True
+        assert [grant.principal_id for grant in _owner_grants(session, LEGACY_ID)] == [
+            target_id
+        ]
+        assert len(_adoption_audits(session, LEGACY_ID)) == 1
 
 
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
 def test_postgresql_markdown_import_and_deactivation_share_principal_lock_order(
+    alembic_database,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    name = f"bw_import_order_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        catalog_owner_id = "00000000-0000-0000-0000-000000000001"
-        import_owner_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    factory = alembic_database.sessions
+    catalog_owner_id = "00000000-0000-0000-0000-000000000001"
+    import_owner_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    with factory() as session:
+        with transaction(session):
+            session.add_all(
+                [
+                    Principal(
+                        id=catalog_owner_id,
+                        principal_type="service_account",
+                        login="pg.import.catalog.owner",
+                        display_name="PG Import Catalog Owner",
+                        active=True,
+                        catalog_role=CatalogRole.CATALOG_OWNER,
+                    ),
+                    Principal(
+                        id=import_owner_id,
+                        principal_type="service_account",
+                        login="pg.import.object.owner",
+                        display_name="PG Import Object Owner",
+                        active=True,
+                    ),
+                ]
+            )
+
+    tools_path = tmp_path / "TOOLS.md"
+    tools_path.write_text(TOOLS_MARKDOWN, encoding="utf-8")
+    owner_locked = threading.Event()
+    deactivation_lock_started = threading.Event()
+    original_resolve = markdown_import_module.resolve_owner_principal
+    original_lock = identity_module.lock_owner_coverage_state
+
+    def pause_after_import_locks(
+        session: Session,
+        principal_id: str | None,
+        *,
+        include_owner_coverage_locks: bool = False,
+    ) -> Principal:
+        principal = original_resolve(
+            session,
+            principal_id,
+            include_owner_coverage_locks=include_owner_coverage_locks,
+        )
+        owner_locked.set()
+        assert deactivation_lock_started.wait(timeout=10)
+        return principal
+
+    def observe_deactivation_lock(
+        session: Session,
+        *,
+        extra_principal_ids: Iterable[str] = (),
+    ) -> None:
+        deactivation_lock_started.set()
+        original_lock(
+            session,
+            extra_principal_ids=extra_principal_ids,
+        )
+
+    monkeypatch.setattr(
+        markdown_import_module,
+        "resolve_owner_principal",
+        pause_after_import_locks,
+    )
+    monkeypatch.setattr(
+        identity_module,
+        "lock_owner_coverage_state",
+        observe_deactivation_lock,
+    )
+
+    def run_import() -> str:
         with factory() as session:
             with transaction(session):
-                session.add_all(
-                    [
-                        Principal(
-                            id=catalog_owner_id,
-                            principal_type="service_account",
-                            login="pg.import.catalog.owner",
-                            display_name="PG Import Catalog Owner",
-                            active=True,
-                            catalog_role=CatalogRole.CATALOG_OWNER,
-                        ),
-                        Principal(
-                            id=import_owner_id,
-                            principal_type="service_account",
-                            login="pg.import.object.owner",
-                            display_name="PG Import Object Owner",
-                            active=True,
-                        ),
-                    ]
+                import_tools_markdown(
+                    session,
+                    tools_path,
+                    owner_principal_id=import_owner_id,
                 )
+        return "imported"
 
-        tools_path = tmp_path / "TOOLS.md"
-        tools_path.write_text(TOOLS_MARKDOWN, encoding="utf-8")
-        owner_locked = threading.Event()
-        deactivation_lock_started = threading.Event()
-        original_resolve = markdown_import_module.resolve_owner_principal
-        original_lock = identity_module.lock_owner_coverage_state
-
-        def pause_after_import_locks(
-            session: Session,
-            principal_id: str | None,
-            *,
-            include_owner_coverage_locks: bool = False,
-        ) -> Principal:
-            principal = original_resolve(
-                session,
-                principal_id,
-                include_owner_coverage_locks=include_owner_coverage_locks,
-            )
-            owner_locked.set()
-            assert deactivation_lock_started.wait(timeout=10)
-            return principal
-
-        def observe_deactivation_lock(
-            session: Session,
-            *,
-            extra_principal_ids: Iterable[str] = (),
-        ) -> None:
-            deactivation_lock_started.set()
-            original_lock(
-                session,
-                extra_principal_ids=extra_principal_ids,
-            )
-
-        monkeypatch.setattr(
-            markdown_import_module,
-            "resolve_owner_principal",
-            pause_after_import_locks,
-        )
-        monkeypatch.setattr(
-            identity_module,
-            "lock_owner_coverage_state",
-            observe_deactivation_lock,
-        )
-
-        def run_import() -> str:
+    def deactivate_target() -> str:
+        assert owner_locked.wait(timeout=10)
+        try:
             with factory() as session:
                 with transaction(session):
-                    import_tools_markdown(
+                    deactivate_principal(
                         session,
-                        tools_path,
-                        owner_principal_id=import_owner_id,
+                        principal_id=import_owner_id,
                     )
-            return "imported"
+        except LastOwnerError:
+            return "blocked"
+        return "deactivated"
 
-        def deactivate_target() -> str:
-            assert owner_locked.wait(timeout=10)
-            try:
-                with factory() as session:
-                    with transaction(session):
-                        deactivate_principal(
-                            session,
-                            principal_id=import_owner_id,
-                        )
-            except LastOwnerError:
-                return "blocked"
-            return "deactivated"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        imported = pool.submit(run_import)
+        deactivated = pool.submit(deactivate_target)
+        assert imported.result(timeout=20) == "imported"
+        assert deactivated.result(timeout=20) == "blocked"
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            imported = pool.submit(run_import)
-            deactivated = pool.submit(deactivate_target)
-            assert imported.result(timeout=20) == "imported"
-            assert deactivated.result(timeout=20) == "blocked"
-
-        with factory() as session:
-            owner = session.get(Principal, import_owner_id)
-            assert owner is not None
-            assert owner.active is True
-            imported_objects = session.scalars(select(CatalogObject)).all()
-            assert len(imported_objects) == 1
-            assert [
-                grant.principal_id
-                for grant in _owner_grants(session, imported_objects[0].id)
-            ] == [import_owner_id]
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
-            )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
+    with factory() as session:
+        owner = session.get(Principal, import_owner_id)
+        assert owner is not None
+        assert owner.active is True
+        imported_objects = session.scalars(select(CatalogObject)).all()
+        assert len(imported_objects) == 1
+        assert [
+            grant.principal_id
+            for grant in _owner_grants(session, imported_objects[0].id)
+        ] == [import_owner_id]
 
 
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
 def test_postgresql_owner_scope_update_and_deactivation_share_coverage_lock_order(
+    alembic_database,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    name = f"bw_scope_order_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        actor_id = "00000000-0000-0000-0000-000000000001"
-        target_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    factory = alembic_database.sessions
+    actor_id = "00000000-0000-0000-0000-000000000001"
+    target_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    with factory() as session:
+        with transaction(session):
+            session.add_all(
+                [
+                    Principal(
+                        id=actor_id,
+                        principal_type="service_account",
+                        login="pg.scope.actor",
+                        display_name="PG Scope Actor",
+                        active=True,
+                        catalog_role=CatalogRole.CATALOG_OWNER,
+                    ),
+                    Principal(
+                        id=target_id,
+                        principal_type="service_account",
+                        login="pg.scope.target",
+                        display_name="PG Scope Target",
+                        active=True,
+                    ),
+                ]
+            )
+            upsert_object(session, _asset("scope-order-root"))
+            create_object_grant(
+                session,
+                principal_id=actor_id,
+                object_id="scope-order-root",
+                role=Role.OWNER,
+                scope=GrantScope.SELF,
+            )
+            target_grant = create_object_grant(
+                session,
+                principal_id=target_id,
+                object_id="scope-order-root",
+                role=Role.OWNER,
+                scope=GrantScope.SELF,
+            )
+            expected_revision = _revision(session, "scope-order-root")
+            target_grant_id = target_grant.id
+
+    grant_updated = threading.Event()
+    deactivation_lock_started = threading.Event()
+    original_coverage_check = (
+        grant_management_module.ensure_owner_coverage_preserved
+    )
+    original_deactivation_lock = identity_module.lock_owner_coverage_state
+
+    def pause_after_grant_update(
+        session: Session,
+        *,
+        previously_covered_ids: Iterable[str],
+    ) -> None:
+        grant_updated.set()
+        assert deactivation_lock_started.wait(timeout=10)
+        original_coverage_check(
+            session,
+            previously_covered_ids=previously_covered_ids,
+        )
+
+    def observe_deactivation_lock(
+        session: Session,
+        *,
+        extra_principal_ids: Iterable[str] = (),
+    ) -> None:
+        deactivation_lock_started.set()
+        original_deactivation_lock(
+            session,
+            extra_principal_ids=extra_principal_ids,
+        )
+
+    monkeypatch.setattr(
+        grant_management_module,
+        "ensure_owner_coverage_preserved",
+        pause_after_grant_update,
+    )
+    monkeypatch.setattr(
+        identity_module,
+        "lock_owner_coverage_state",
+        observe_deactivation_lock,
+    )
+
+    def update_scope() -> str:
         with factory() as session:
             with transaction(session):
-                session.add_all(
-                    [
-                        Principal(
-                            id=actor_id,
-                            principal_type="service_account",
-                            login="pg.scope.actor",
-                            display_name="PG Scope Actor",
-                            active=True,
-                            catalog_role=CatalogRole.CATALOG_OWNER,
-                        ),
-                        Principal(
-                            id=target_id,
-                            principal_type="service_account",
-                            login="pg.scope.target",
-                            display_name="PG Scope Target",
-                            active=True,
-                        ),
-                    ]
-                )
-                upsert_object(session, _asset("scope-order-root"))
-                create_object_grant(
+                result = update_managed_grant(
                     session,
-                    principal_id=actor_id,
+                    _write_context(session, actor_id),
                     object_id="scope-order-root",
+                    grant_id=target_grant_id,
                     role=Role.OWNER,
-                    scope=GrantScope.SELF,
+                    scope=GrantScope.SUBTREE,
+                    expected_revision=expected_revision,
                 )
-                target_grant = create_object_grant(
+                assert result.changed
+        return "updated"
+
+    def deactivate_target() -> str:
+        assert grant_updated.wait(timeout=10)
+        with factory() as session:
+            with transaction(session):
+                assert deactivate_principal(session, principal_id=target_id)
+        return "deactivated"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        updated = pool.submit(update_scope)
+        deactivated = pool.submit(deactivate_target)
+        assert updated.result(timeout=20) == "updated"
+        assert deactivated.result(timeout=20) == "deactivated"
+
+    with factory() as session:
+        target = session.get(Principal, target_id)
+        grant = session.get(ObjectGrant, target_grant_id)
+        assert target is not None
+        assert target.active is False
+        assert grant is not None
+        assert grant.scope == GrantScope.SUBTREE
+        assert _revision(session, "scope-order-root") == expected_revision + 1
+        assert session.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.object_id == "scope-order-root",
+                AuditEvent.action == "grant_update",
+            )
+        ) == 1
+
+
+def test_postgresql_placement_delete_and_owner_update_share_coverage_lock_order(
+    alembic_database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = alembic_database.sessions
+    actor_id = "00000000-0000-0000-0000-000000000001"
+    target_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    with factory() as session:
+        with transaction(session):
+            session.add_all(
+                [
+                    Principal(
+                        id=actor_id,
+                        principal_type="service_account",
+                        login="pg.placement.actor",
+                        display_name="PG Placement Actor",
+                        active=True,
+                    ),
+                    Principal(
+                        id=target_id,
+                        principal_type="service_account",
+                        login="pg.placement.target",
+                        display_name="PG Placement Target",
+                        active=True,
+                    ),
+                ]
+            )
+            upsert_object(session, _asset("placement-order-parent"))
+            upsert_object(
+                session,
+                _asset("placement-order-child", kind="service"),
+            )
+            create_relationship(
+                session,
+                from_ref="host:placement-order-parent",
+                relation_type="hosts",
+                to_ref="service:placement-order-child",
+            )
+            create_object_grant(
+                session,
+                principal_id=actor_id,
+                object_id="placement-order-parent",
+                role=Role.EDITOR,
+                scope=GrantScope.SELF,
+            )
+            create_object_grant(
+                session,
+                principal_id=actor_id,
+                object_id="placement-order-child",
+                role=Role.OWNER,
+                scope=GrantScope.SELF,
+            )
+            target_grant = create_object_grant(
+                session,
+                principal_id=target_id,
+                object_id="placement-order-child",
+                role=Role.OWNER,
+                scope=GrantScope.SELF,
+            )
+            expected_revision = _revision(session, "placement-order-child")
+            target_grant_id = target_grant.id
+
+    delete_coverage_locked = threading.Event()
+    grant_update_started = threading.Event()
+    original_lock = commands_module.lock_owner_coverage_state
+
+    def pause_after_delete_coverage_lock(
+        session: Session,
+        *,
+        extra_principal_ids: Iterable[str] = (),
+    ) -> None:
+        original_lock(
+            session,
+            extra_principal_ids=extra_principal_ids,
+        )
+        delete_coverage_locked.set()
+        assert grant_update_started.wait(timeout=10)
+
+    monkeypatch.setattr(
+        commands_module,
+        "lock_owner_coverage_state",
+        pause_after_delete_coverage_lock,
+    )
+
+    def delete_placement() -> str:
+        with factory() as session:
+            with transaction(session):
+                result = commands_module.delete_object_relationship(
                     session,
-                    principal_id=target_id,
-                    object_id="scope-order-root",
-                    role=Role.OWNER,
-                    scope=GrantScope.SELF,
+                    _write_context(session, actor_id),
+                    object_id="placement-order-child",
+                    from_ref="host:placement-order-parent",
+                    relation_type="hosts",
+                    to_ref="service:placement-order-child",
+                    expected_revision=expected_revision,
                 )
-                expected_revision = _revision(session, "scope-order-root")
-                target_grant_id = target_grant.id
+                assert result.changed
+        return "deleted"
 
-        grant_updated = threading.Event()
-        deactivation_lock_started = threading.Event()
-        original_coverage_check = (
-            grant_management_module.ensure_owner_coverage_preserved
-        )
-        original_deactivation_lock = identity_module.lock_owner_coverage_state
-
-        def pause_after_grant_update(
-            session: Session,
-            *,
-            previously_covered_ids: Iterable[str],
-        ) -> None:
-            grant_updated.set()
-            assert deactivation_lock_started.wait(timeout=10)
-            original_coverage_check(
-                session,
-                previously_covered_ids=previously_covered_ids,
-            )
-
-        def observe_deactivation_lock(
-            session: Session,
-            *,
-            extra_principal_ids: Iterable[str] = (),
-        ) -> None:
-            deactivation_lock_started.set()
-            original_deactivation_lock(
-                session,
-                extra_principal_ids=extra_principal_ids,
-            )
-
-        monkeypatch.setattr(
-            grant_management_module,
-            "ensure_owner_coverage_preserved",
-            pause_after_grant_update,
-        )
-        monkeypatch.setattr(
-            identity_module,
-            "lock_owner_coverage_state",
-            observe_deactivation_lock,
-        )
-
-        def update_scope() -> str:
+    def update_owner_scope() -> str:
+        assert delete_coverage_locked.wait(timeout=10)
+        try:
             with factory() as session:
                 with transaction(session):
-                    result = update_managed_grant(
+                    context = _write_context(session, actor_id)
+                    grant_update_started.set()
+                    update_managed_grant(
                         session,
-                        _write_context(session, actor_id),
-                        object_id="scope-order-root",
+                        context,
+                        object_id="placement-order-child",
                         grant_id=target_grant_id,
                         role=Role.OWNER,
                         scope=GrantScope.SUBTREE,
                         expected_revision=expected_revision,
                     )
-                    assert result.changed
-            return "updated"
+        except CommandPreconditionFailed:
+            return "stale"
+        return "updated"
 
-        def deactivate_target() -> str:
-            assert grant_updated.wait(timeout=10)
-            with factory() as session:
-                with transaction(session):
-                    assert deactivate_principal(session, principal_id=target_id)
-            return "deactivated"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deleted = pool.submit(delete_placement)
+        updated = pool.submit(update_owner_scope)
+        assert deleted.result(timeout=20) == "deleted"
+        assert updated.result(timeout=20) == "stale"
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            updated = pool.submit(update_scope)
-            deactivated = pool.submit(deactivate_target)
-            assert updated.result(timeout=20) == "updated"
-            assert deactivated.result(timeout=20) == "deactivated"
-
-        with factory() as session:
-            target = session.get(Principal, target_id)
-            grant = session.get(ObjectGrant, target_grant_id)
-            assert target is not None
-            assert target.active is False
-            assert grant is not None
-            assert grant.scope == GrantScope.SUBTREE
-            assert _revision(session, "scope-order-root") == expected_revision + 1
-            assert session.scalar(
-                select(func.count(AuditEvent.id)).where(
-                    AuditEvent.object_id == "scope-order-root",
-                    AuditEvent.action == "grant_update",
-                )
-            ) == 1
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
+    with factory() as session:
+        assert session.scalar(
+            select(func.count(Relationship.id)).where(
+                Relationship.from_ref == "host:placement-order-parent",
+                Relationship.relation_type == "hosts",
+                Relationship.to_ref == "service:placement-order-child",
             )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
-
-
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
-def test_postgresql_placement_delete_and_owner_update_share_coverage_lock_order(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    name = f"bw_placement_order_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        actor_id = "00000000-0000-0000-0000-000000000001"
-        target_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
-        with factory() as session:
-            with transaction(session):
-                session.add_all(
-                    [
-                        Principal(
-                            id=actor_id,
-                            principal_type="service_account",
-                            login="pg.placement.actor",
-                            display_name="PG Placement Actor",
-                            active=True,
-                        ),
-                        Principal(
-                            id=target_id,
-                            principal_type="service_account",
-                            login="pg.placement.target",
-                            display_name="PG Placement Target",
-                            active=True,
-                        ),
-                    ]
-                )
-                upsert_object(session, _asset("placement-order-parent"))
-                upsert_object(
-                    session,
-                    _asset("placement-order-child", kind="service"),
-                )
-                create_relationship(
-                    session,
-                    from_ref="host:placement-order-parent",
-                    relation_type="hosts",
-                    to_ref="service:placement-order-child",
-                )
-                create_object_grant(
-                    session,
-                    principal_id=actor_id,
-                    object_id="placement-order-parent",
-                    role=Role.EDITOR,
-                    scope=GrantScope.SELF,
-                )
-                create_object_grant(
-                    session,
-                    principal_id=actor_id,
-                    object_id="placement-order-child",
-                    role=Role.OWNER,
-                    scope=GrantScope.SELF,
-                )
-                target_grant = create_object_grant(
-                    session,
-                    principal_id=target_id,
-                    object_id="placement-order-child",
-                    role=Role.OWNER,
-                    scope=GrantScope.SELF,
-                )
-                expected_revision = _revision(session, "placement-order-child")
-                target_grant_id = target_grant.id
-
-        delete_coverage_locked = threading.Event()
-        grant_update_started = threading.Event()
-        original_lock = commands_module.lock_owner_coverage_state
-
-        def pause_after_delete_coverage_lock(
-            session: Session,
-            *,
-            extra_principal_ids: Iterable[str] = (),
-        ) -> None:
-            original_lock(
-                session,
-                extra_principal_ids=extra_principal_ids,
+        ) == 0
+        grant = session.get(ObjectGrant, target_grant_id)
+        assert grant is not None
+        assert grant.scope == GrantScope.SELF
+        assert _revision(session, "placement-order-child") == expected_revision + 1
+        assert session.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.object_id == "placement-order-child",
+                AuditEvent.action == "relationship_delete",
             )
-            delete_coverage_locked.set()
-            assert grant_update_started.wait(timeout=10)
-
-        monkeypatch.setattr(
-            commands_module,
-            "lock_owner_coverage_state",
-            pause_after_delete_coverage_lock,
-        )
-
-        def delete_placement() -> str:
-            with factory() as session:
-                with transaction(session):
-                    result = commands_module.delete_object_relationship(
-                        session,
-                        _write_context(session, actor_id),
-                        object_id="placement-order-child",
-                        from_ref="host:placement-order-parent",
-                        relation_type="hosts",
-                        to_ref="service:placement-order-child",
-                        expected_revision=expected_revision,
-                    )
-                    assert result.changed
-            return "deleted"
-
-        def update_owner_scope() -> str:
-            assert delete_coverage_locked.wait(timeout=10)
-            try:
-                with factory() as session:
-                    with transaction(session):
-                        context = _write_context(session, actor_id)
-                        grant_update_started.set()
-                        update_managed_grant(
-                            session,
-                            context,
-                            object_id="placement-order-child",
-                            grant_id=target_grant_id,
-                            role=Role.OWNER,
-                            scope=GrantScope.SUBTREE,
-                            expected_revision=expected_revision,
-                        )
-            except CommandPreconditionFailed:
-                return "stale"
-            return "updated"
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            deleted = pool.submit(delete_placement)
-            updated = pool.submit(update_owner_scope)
-            assert deleted.result(timeout=20) == "deleted"
-            assert updated.result(timeout=20) == "stale"
-
-        with factory() as session:
-            assert session.scalar(
-                select(func.count(Relationship.id)).where(
-                    Relationship.from_ref == "host:placement-order-parent",
-                    Relationship.relation_type == "hosts",
-                    Relationship.to_ref == "service:placement-order-child",
-                )
-            ) == 0
-            grant = session.get(ObjectGrant, target_grant_id)
-            assert grant is not None
-            assert grant.scope == GrantScope.SELF
-            assert _revision(session, "placement-order-child") == expected_revision + 1
-            assert session.scalar(
-                select(func.count(AuditEvent.id)).where(
-                    AuditEvent.object_id == "placement-order-child",
-                    AuditEvent.action == "relationship_delete",
-                )
-            ) == 1
-            assert session.scalar(
-                select(func.count(AuditEvent.id)).where(
-                    AuditEvent.object_id == "placement-order-child",
-                    AuditEvent.action == "grant_update",
-                )
-            ) == 0
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
+        ) == 1
+        assert session.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.object_id == "placement-order-child",
+                AuditEvent.action == "grant_update",
             )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
+        ) == 0
 
 
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
 def test_postgresql_adoption_and_owner_grant_create_share_coverage_lock(
+    alembic_database,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    name = f"bw_adopt_grant_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    factory = alembic_database.sessions
+    with factory() as session:
+        with transaction(session):
+            actor_id = create_service_account(
+                session,
+                login="pg.adopt.grant.actor",
+                display_name="PG Adoption Grant Actor",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            adoption_target_id = create_service_account(
+                session,
+                login="pg.adopt.grant.target",
+                display_name="PG Adoption Target",
+            ).id
+            grant_target_id = create_service_account(
+                session,
+                login="pg.concurrent.grant.target",
+                display_name="PG Concurrent Grant Target",
+            ).id
+            upsert_object(session, _asset("adopt-grant-parent"))
+            upsert_object(session, _legacy_project())
+            create_object_grant(
+                session,
+                principal_id=actor_id,
+                object_id="adopt-grant-parent",
+                role=Role.OWNER,
+                scope=GrantScope.SELF,
+            )
+            parent_revision = _revision(session, "adopt-grant-parent")
+
+    adoption_locked = threading.Event()
+    grant_create_started = threading.Event()
+    original_owner_lock = grant_management_module.lock_owner_coverage_state
+    original_grant_lock = grant_management_module.lock_grant_command_state
+
+    def coordinate_adoption_lock(
+        session: Session,
+        *,
+        extra_principal_ids: Iterable[str] = (),
+    ) -> None:
+        principal_ids = tuple(extra_principal_ids)
+        assert adoption_target_id in principal_ids
+        original_owner_lock(
+            session,
+            extra_principal_ids=principal_ids,
+        )
+        adoption_locked.set()
+        assert grant_create_started.wait(timeout=10)
+
+    def coordinate_grant_lock(
+        session: Session,
+        *,
+        actor_principal_id: str | None,
+        object_id: str,
+        extra_principal_ids: Iterable[str] = (),
+    ) -> dict[str, Principal]:
+        principal_ids = tuple(extra_principal_ids)
+        assert actor_principal_id == actor_id
+        assert object_id == "adopt-grant-parent"
+        assert grant_target_id in principal_ids
+        assert adoption_locked.wait(timeout=10)
+        grant_create_started.set()
+        return original_grant_lock(
+            session,
+            actor_principal_id=actor_principal_id,
+            object_id=object_id,
+            extra_principal_ids=principal_ids,
+        )
+
+    monkeypatch.setattr(
+        grant_management_module,
+        "lock_owner_coverage_state",
+        coordinate_adoption_lock,
+    )
+    monkeypatch.setattr(
+        grant_management_module,
+        "lock_grant_command_state",
+        coordinate_grant_lock,
+    )
+
+    def adopt() -> int:
         with factory() as session:
             with transaction(session):
-                actor_id = create_service_account(
+                result = adopt_ownerless_object(
                     session,
-                    login="pg.adopt.grant.actor",
-                    display_name="PG Adoption Grant Actor",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                adoption_target_id = create_service_account(
+                    _write_context(session, actor_id),
+                    object_id=LEGACY_ID,
+                    principal_id=adoption_target_id,
+                    expected_revision='"rev-1"',
+                )
+                return result.previous_owner_count
+
+    def create_owner_grant() -> str:
+        with factory() as session:
+            with transaction(session):
+                result = create_managed_grant(
                     session,
-                    login="pg.adopt.grant.target",
-                    display_name="PG Adoption Target",
-                ).id
-                grant_target_id = create_service_account(
-                    session,
-                    login="pg.concurrent.grant.target",
-                    display_name="PG Concurrent Grant Target",
-                ).id
-                upsert_object(session, _asset("adopt-grant-parent"))
-                upsert_object(session, _legacy_project())
-                create_object_grant(
-                    session,
-                    principal_id=actor_id,
+                    _write_context(session, actor_id),
                     object_id="adopt-grant-parent",
-                    role=Role.OWNER,
-                    scope=GrantScope.SELF,
-                )
-                parent_revision = _revision(session, "adopt-grant-parent")
-
-        adoption_locked = threading.Event()
-        grant_create_started = threading.Event()
-        original_owner_lock = grant_management_module.lock_owner_coverage_state
-        original_grant_lock = grant_management_module.lock_grant_command_state
-
-        def coordinate_adoption_lock(
-            session: Session,
-            *,
-            extra_principal_ids: Iterable[str] = (),
-        ) -> None:
-            principal_ids = tuple(extra_principal_ids)
-            assert adoption_target_id in principal_ids
-            original_owner_lock(
-                session,
-                extra_principal_ids=principal_ids,
-            )
-            adoption_locked.set()
-            assert grant_create_started.wait(timeout=10)
-
-        def coordinate_grant_lock(
-            session: Session,
-            *,
-            actor_principal_id: str | None,
-            object_id: str,
-            extra_principal_ids: Iterable[str] = (),
-        ) -> dict[str, Principal]:
-            principal_ids = tuple(extra_principal_ids)
-            assert actor_principal_id == actor_id
-            assert object_id == "adopt-grant-parent"
-            assert grant_target_id in principal_ids
-            assert adoption_locked.wait(timeout=10)
-            grant_create_started.set()
-            return original_grant_lock(
-                session,
-                actor_principal_id=actor_principal_id,
-                object_id=object_id,
-                extra_principal_ids=principal_ids,
-            )
-
-        monkeypatch.setattr(
-            grant_management_module,
-            "lock_owner_coverage_state",
-            coordinate_adoption_lock,
-        )
-        monkeypatch.setattr(
-            grant_management_module,
-            "lock_grant_command_state",
-            coordinate_grant_lock,
-        )
-
-        def adopt() -> int:
-            with factory() as session:
-                with transaction(session):
-                    result = adopt_ownerless_object(
-                        session,
-                        _write_context(session, actor_id),
-                        object_id=LEGACY_ID,
-                        principal_id=adoption_target_id,
-                        expected_revision='"rev-1"',
-                    )
-                    return result.previous_owner_count
-
-        def create_owner_grant() -> str:
-            with factory() as session:
-                with transaction(session):
-                    result = create_managed_grant(
-                        session,
-                        _write_context(session, actor_id),
-                        object_id="adopt-grant-parent",
-                        principal_id=grant_target_id,
-                        role=Role.OWNER,
-                        scope=GrantScope.SUBTREE,
-                        expected_revision=parent_revision,
-                    )
-                    assert result.changed
-            return "created"
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            adopted = pool.submit(adopt)
-            created = pool.submit(create_owner_grant)
-            assert adopted.result(timeout=20) == 0
-            assert created.result(timeout=20) == "created"
-
-        with factory() as session:
-            assert [grant.principal_id for grant in _owner_grants(session, LEGACY_ID)] == [
-                adoption_target_id
-            ]
-            assert session.scalar(
-                select(func.count(ObjectGrant.id)).where(
-                    ObjectGrant.object_id == "adopt-grant-parent",
-                    ObjectGrant.principal_id == grant_target_id,
-                    ObjectGrant.role == Role.OWNER,
-                    ObjectGrant.scope == GrantScope.SUBTREE,
-                )
-            ) == 1
-            assert len(_adoption_audits(session, LEGACY_ID)) == 1
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
-            )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
-
-
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
-def test_postgresql_adoption_and_placement_create_share_coverage_lock(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    name = f"bw_adopt_place_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        parent_id = "adopt-placement-parent"
-        child_id = "adopt-placement-child"
-        with factory() as session:
-            with transaction(session):
-                actor_id = create_service_account(
-                    session,
-                    login="pg.adopt.placement.actor",
-                    display_name="PG Adoption Placement Actor",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                adoption_target_id = create_service_account(
-                    session,
-                    login="pg.adopt.placement.target",
-                    display_name="PG Adoption Placement Target",
-                ).id
-                upsert_object(session, _asset(parent_id))
-                upsert_object(session, _asset(child_id, kind="service"))
-                create_object_grant(
-                    session,
-                    principal_id=actor_id,
-                    object_id=parent_id,
+                    principal_id=grant_target_id,
                     role=Role.OWNER,
                     scope=GrantScope.SUBTREE,
+                    expected_revision=parent_revision,
                 )
-                parent_revision = _revision(session, parent_id)
+                assert result.changed
+        return "created"
 
-        adoption_locked = threading.Event()
-        placement_create_started = threading.Event()
-        original_lock = grant_management_module.lock_owner_coverage_state
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        adopted = pool.submit(adopt)
+        created = pool.submit(create_owner_grant)
+        assert adopted.result(timeout=20) == 0
+        assert created.result(timeout=20) == "created"
 
-        def pause_adoption(
-            session: Session,
-            *,
-            extra_principal_ids: Iterable[str] = (),
-        ) -> None:
-            original_lock(
-                session,
-                extra_principal_ids=extra_principal_ids,
+    with factory() as session:
+        assert [grant.principal_id for grant in _owner_grants(session, LEGACY_ID)] == [
+            adoption_target_id
+        ]
+        assert session.scalar(
+            select(func.count(ObjectGrant.id)).where(
+                ObjectGrant.object_id == "adopt-grant-parent",
+                ObjectGrant.principal_id == grant_target_id,
+                ObjectGrant.role == Role.OWNER,
+                ObjectGrant.scope == GrantScope.SUBTREE,
             )
-            adoption_locked.set()
-            assert placement_create_started.wait(timeout=10)
+        ) == 1
+        assert len(_adoption_audits(session, LEGACY_ID)) == 1
 
-        original_context = commands_module.refresh_write_context
 
-        def coordinate_placement(
-            session: Session,
-            context: WriteContext,
-            *,
-            object_id: str,
-        ) -> WriteContext:
-            assert adoption_locked.wait(timeout=10)
-            placement_create_started.set()
-            return original_context(session, context, object_id=object_id)
+def test_postgresql_adoption_and_placement_create_share_coverage_lock(
+    alembic_database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = alembic_database.sessions
+    parent_id = "adopt-placement-parent"
+    child_id = "adopt-placement-child"
+    with factory() as session:
+        with transaction(session):
+            actor_id = create_service_account(
+                session,
+                login="pg.adopt.placement.actor",
+                display_name="PG Adoption Placement Actor",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            adoption_target_id = create_service_account(
+                session,
+                login="pg.adopt.placement.target",
+                display_name="PG Adoption Placement Target",
+            ).id
+            upsert_object(session, _asset(parent_id))
+            upsert_object(session, _asset(child_id, kind="service"))
+            create_object_grant(
+                session,
+                principal_id=actor_id,
+                object_id=parent_id,
+                role=Role.OWNER,
+                scope=GrantScope.SUBTREE,
+            )
+            parent_revision = _revision(session, parent_id)
 
-        monkeypatch.setattr(
-            grant_management_module,
-            "lock_owner_coverage_state",
-            pause_adoption,
+    adoption_locked = threading.Event()
+    placement_create_started = threading.Event()
+    original_lock = grant_management_module.lock_owner_coverage_state
+
+    def pause_adoption(
+        session: Session,
+        *,
+        extra_principal_ids: Iterable[str] = (),
+    ) -> None:
+        original_lock(
+            session,
+            extra_principal_ids=extra_principal_ids,
         )
-        monkeypatch.setattr(
-            commands_module,
-            "refresh_write_context",
-            coordinate_placement,
-        )
+        adoption_locked.set()
+        assert placement_create_started.wait(timeout=10)
 
-        def adopt() -> int:
+    original_context = commands_module.refresh_write_context
+
+    def coordinate_placement(
+        session: Session,
+        context: WriteContext,
+        *,
+        object_id: str,
+    ) -> WriteContext:
+        assert adoption_locked.wait(timeout=10)
+        placement_create_started.set()
+        return original_context(session, context, object_id=object_id)
+
+    monkeypatch.setattr(
+        grant_management_module,
+        "lock_owner_coverage_state",
+        pause_adoption,
+    )
+    monkeypatch.setattr(
+        commands_module,
+        "refresh_write_context",
+        coordinate_placement,
+    )
+
+    def adopt() -> int:
+        with factory() as session:
+            with transaction(session):
+                result = adopt_ownerless_object(
+                    session,
+                    _write_context(session, actor_id),
+                    object_id=child_id,
+                    principal_id=adoption_target_id,
+                    expected_revision='"rev-1"',
+                )
+                return result.previous_owner_count
+
+    def create_placement() -> str:
+        with factory() as session:
+            with transaction(session):
+                result = commands_module.create_object_relationship(
+                    session,
+                    _write_context(session, actor_id),
+                    object_id=parent_id,
+                    from_ref=f"host:{parent_id}",
+                    relation_type="hosts",
+                    to_ref=f"service:{child_id}",
+                    expected_revision=parent_revision,
+                )
+                assert result.changed
+        return "created"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        adopted = pool.submit(adopt)
+        placed = pool.submit(create_placement)
+        assert adopted.result(timeout=20) == 0
+        assert placed.result(timeout=20) == "created"
+
+    with factory() as session:
+        assert [grant.principal_id for grant in _owner_grants(session, child_id)] == [
+            adoption_target_id
+        ]
+        assert session.scalar(
+            select(func.count(Relationship.id)).where(
+                Relationship.from_ref == f"host:{parent_id}",
+                Relationship.relation_type == "hosts",
+                Relationship.to_ref == f"service:{child_id}",
+            )
+        ) == 1
+        assert len(_adoption_audits(session, child_id)) == 1
+
+
+def test_postgresql_placement_create_reauthorizes_after_actor_deactivation(
+    alembic_database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = alembic_database.sessions
+    parent_id = "placement-reauth-parent"
+    child_id = "placement-reauth-child"
+    with factory() as session:
+        with transaction(session):
+            actor_id = create_service_account(
+                session,
+                login="pg.placement.reauth.actor",
+                display_name="PG Placement Reauth Actor",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            standby_id = create_service_account(
+                session,
+                login="pg.placement.reauth.standby",
+                display_name="PG Placement Reauth Standby",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            upsert_object(session, _asset(parent_id))
+            upsert_object(session, _asset(child_id, kind="service"))
+            for object_id in (parent_id, child_id):
+                create_object_grant(
+                    session,
+                    principal_id=standby_id,
+                    object_id=object_id,
+                    role=Role.OWNER,
+                    scope=GrantScope.SELF,
+                )
+            parent_revision = _revision(session, parent_id)
+            child_revision = _revision(session, child_id)
+
+    placement_preflight_complete = threading.Event()
+    actor_deactivated = threading.Event()
+    original_lock = commands_module.refresh_write_context
+
+    def pause_before_placement_lock(
+        session: Session,
+        context: WriteContext,
+        *,
+        object_id: str,
+    ) -> WriteContext:
+        placement_preflight_complete.set()
+        assert actor_deactivated.wait(timeout=10)
+        return original_lock(session, context, object_id=object_id)
+
+    monkeypatch.setattr(
+        commands_module,
+        "refresh_write_context",
+        pause_before_placement_lock,
+    )
+
+    def create_placement() -> str:
+        try:
             with factory() as session:
                 with transaction(session):
-                    result = adopt_ownerless_object(
-                        session,
-                        _write_context(session, actor_id),
-                        object_id=child_id,
-                        principal_id=adoption_target_id,
-                        expected_revision='"rev-1"',
-                    )
-                    return result.previous_owner_count
-
-        def create_placement() -> str:
-            with factory() as session:
-                with transaction(session):
-                    result = commands_module.create_object_relationship(
+                    commands_module.create_object_relationship(
                         session,
                         _write_context(session, actor_id),
                         object_id=parent_id,
@@ -2622,723 +2549,510 @@ def test_postgresql_adoption_and_placement_create_share_coverage_lock(
                         to_ref=f"service:{child_id}",
                         expected_revision=parent_revision,
                     )
-                    assert result.changed
-            return "created"
+        except (CommandAuthorizationDenied, commands_module.CommandNotFound):
+            return "denied"
+        return "unexpected_success"
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            adopted = pool.submit(adopt)
-            placed = pool.submit(create_placement)
-            assert adopted.result(timeout=20) == 0
-            assert placed.result(timeout=20) == "created"
-
-        with factory() as session:
-            assert [grant.principal_id for grant in _owner_grants(session, child_id)] == [
-                adoption_target_id
-            ]
-            assert session.scalar(
-                select(func.count(Relationship.id)).where(
-                    Relationship.from_ref == f"host:{parent_id}",
-                    Relationship.relation_type == "hosts",
-                    Relationship.to_ref == f"service:{child_id}",
-                )
-            ) == 1
-            assert len(_adoption_audits(session, child_id)) == 1
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
-            )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
-
-
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
-def test_postgresql_placement_create_reauthorizes_after_actor_deactivation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    name = f"bw_place_actor_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        parent_id = "placement-reauth-parent"
-        child_id = "placement-reauth-child"
+    def deactivate_actor() -> str:
+        assert placement_preflight_complete.wait(timeout=10)
         with factory() as session:
             with transaction(session):
-                actor_id = create_service_account(
-                    session,
-                    login="pg.placement.reauth.actor",
-                    display_name="PG Placement Reauth Actor",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                standby_id = create_service_account(
-                    session,
-                    login="pg.placement.reauth.standby",
-                    display_name="PG Placement Reauth Standby",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                upsert_object(session, _asset(parent_id))
-                upsert_object(session, _asset(child_id, kind="service"))
-                for object_id in (parent_id, child_id):
-                    create_object_grant(
-                        session,
-                        principal_id=standby_id,
-                        object_id=object_id,
-                        role=Role.OWNER,
-                        scope=GrantScope.SELF,
-                    )
-                parent_revision = _revision(session, parent_id)
-                child_revision = _revision(session, child_id)
+                assert deactivate_principal(session, principal_id=actor_id)
+        actor_deactivated.set()
+        return "deactivated"
 
-        placement_preflight_complete = threading.Event()
-        actor_deactivated = threading.Event()
-        original_lock = commands_module.refresh_write_context
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        created = pool.submit(create_placement)
+        deactivated = pool.submit(deactivate_actor)
+        assert deactivated.result(timeout=20) == "deactivated"
+        assert created.result(timeout=20) == "denied"
 
-        def pause_before_placement_lock(
-            session: Session,
-            context: WriteContext,
-            *,
-            object_id: str,
-        ) -> WriteContext:
-            placement_preflight_complete.set()
-            assert actor_deactivated.wait(timeout=10)
-            return original_lock(session, context, object_id=object_id)
-
-        monkeypatch.setattr(
-            commands_module,
-            "refresh_write_context",
-            pause_before_placement_lock,
-        )
-
-        def create_placement() -> str:
-            try:
-                with factory() as session:
-                    with transaction(session):
-                        commands_module.create_object_relationship(
-                            session,
-                            _write_context(session, actor_id),
-                            object_id=parent_id,
-                            from_ref=f"host:{parent_id}",
-                            relation_type="hosts",
-                            to_ref=f"service:{child_id}",
-                            expected_revision=parent_revision,
-                        )
-            except (CommandAuthorizationDenied, commands_module.CommandNotFound):
-                return "denied"
-            return "unexpected_success"
-
-        def deactivate_actor() -> str:
-            assert placement_preflight_complete.wait(timeout=10)
-            with factory() as session:
-                with transaction(session):
-                    assert deactivate_principal(session, principal_id=actor_id)
-            actor_deactivated.set()
-            return "deactivated"
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            created = pool.submit(create_placement)
-            deactivated = pool.submit(deactivate_actor)
-            assert deactivated.result(timeout=20) == "deactivated"
-            assert created.result(timeout=20) == "denied"
-
-        with factory() as session:
-            actor = session.get(Principal, actor_id)
-            assert actor is not None
-            assert actor.active is False
-            assert session.scalar(
-                select(func.count(Relationship.id)).where(
-                    Relationship.from_ref == f"host:{parent_id}",
-                    Relationship.relation_type == "hosts",
-                    Relationship.to_ref == f"service:{child_id}",
-                )
-            ) == 0
-            assert _revision(session, parent_id) == parent_revision
-            assert _revision(session, child_id) == child_revision
-            assert session.scalar(
-                select(func.count(AuditEvent.id)).where(
-                    AuditEvent.object_id == parent_id,
-                    AuditEvent.action == "relationship_create",
-                )
-            ) == 0
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
+    with factory() as session:
+        actor = session.get(Principal, actor_id)
+        assert actor is not None
+        assert actor.active is False
+        assert session.scalar(
+            select(func.count(Relationship.id)).where(
+                Relationship.from_ref == f"host:{parent_id}",
+                Relationship.relation_type == "hosts",
+                Relationship.to_ref == f"service:{child_id}",
             )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
+        ) == 0
+        assert _revision(session, parent_id) == parent_revision
+        assert _revision(session, child_id) == child_revision
+        assert session.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.object_id == parent_id,
+                AuditEvent.action == "relationship_create",
+            )
+        ) == 0
 
 
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
 def test_postgresql_placement_delete_reauthorizes_after_actor_deactivation(
+    alembic_database,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    name = f"bw_delete_actor_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        parent_id = "placement-delete-reauth-parent"
-        child_id = "placement-delete-reauth-child"
-        with factory() as session:
-            with transaction(session):
-                actor_id = create_service_account(
-                    session,
-                    login="pg.placement.delete.actor",
-                    display_name="PG Placement Delete Actor",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                standby_id = create_service_account(
-                    session,
-                    login="pg.placement.delete.standby",
-                    display_name="PG Placement Delete Standby",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                upsert_object(session, _asset(parent_id))
-                upsert_object(session, _asset(child_id, kind="service"))
-                create_relationship(
-                    session,
-                    from_ref=f"host:{parent_id}",
-                    relation_type="hosts",
-                    to_ref=f"service:{child_id}",
-                )
-                for object_id in (parent_id, child_id):
-                    create_object_grant(
-                        session,
-                        principal_id=standby_id,
-                        object_id=object_id,
-                        role=Role.OWNER,
-                        scope=GrantScope.SELF,
-                    )
-                parent_revision = _revision(session, parent_id)
-                child_revision = _revision(session, child_id)
-
-        deletion_preflight_complete = threading.Event()
-        actor_deactivated = threading.Event()
-        original_lock = commands_module.refresh_write_context
-
-        def pause_before_deletion_lock(
-            session: Session,
-            context: WriteContext,
-            *,
-            object_id: str,
-        ) -> WriteContext:
-            deletion_preflight_complete.set()
-            assert actor_deactivated.wait(timeout=10)
-            return original_lock(session, context, object_id=object_id)
-
-        monkeypatch.setattr(
-            commands_module,
-            "refresh_write_context",
-            pause_before_deletion_lock,
-        )
-
-        def delete_placement() -> str:
-            try:
-                with factory() as session:
-                    with transaction(session):
-                        commands_module.delete_object_relationship(
-                            session,
-                            _write_context(session, actor_id),
-                            object_id=parent_id,
-                            from_ref=f"host:{parent_id}",
-                            relation_type="hosts",
-                            to_ref=f"service:{child_id}",
-                            expected_revision=parent_revision,
-                        )
-            except (CommandAuthorizationDenied, commands_module.CommandNotFound):
-                return "denied"
-            return "unexpected_success"
-
-        def deactivate_actor() -> str:
-            assert deletion_preflight_complete.wait(timeout=10)
-            with factory() as session:
-                with transaction(session):
-                    assert deactivate_principal(session, principal_id=actor_id)
-            actor_deactivated.set()
-            return "deactivated"
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            deleted = pool.submit(delete_placement)
-            deactivated = pool.submit(deactivate_actor)
-            assert deactivated.result(timeout=20) == "deactivated"
-            assert deleted.result(timeout=20) == "denied"
-
-        with factory() as session:
-            actor = session.get(Principal, actor_id)
-            assert actor is not None
-            assert actor.active is False
-            assert session.scalar(
-                select(func.count(Relationship.id)).where(
-                    Relationship.from_ref == f"host:{parent_id}",
-                    Relationship.relation_type == "hosts",
-                    Relationship.to_ref == f"service:{child_id}",
-                )
-            ) == 1
-            assert _revision(session, parent_id) == parent_revision
-            assert _revision(session, child_id) == child_revision
-            assert session.scalar(
-                select(func.count(AuditEvent.id)).where(
-                    AuditEvent.object_id == parent_id,
-                    AuditEvent.action == "relationship_delete",
-                )
-            ) == 0
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
+    factory = alembic_database.sessions
+    parent_id = "placement-delete-reauth-parent"
+    child_id = "placement-delete-reauth-child"
+    with factory() as session:
+        with transaction(session):
+            actor_id = create_service_account(
+                session,
+                login="pg.placement.delete.actor",
+                display_name="PG Placement Delete Actor",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            standby_id = create_service_account(
+                session,
+                login="pg.placement.delete.standby",
+                display_name="PG Placement Delete Standby",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            upsert_object(session, _asset(parent_id))
+            upsert_object(session, _asset(child_id, kind="service"))
+            create_relationship(
+                session,
+                from_ref=f"host:{parent_id}",
+                relation_type="hosts",
+                to_ref=f"service:{child_id}",
             )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
-
-
-@pytest.mark.parametrize("operation", ["create", "update", "revoke"])
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
-def test_postgresql_grant_commands_reauthorize_after_actor_grant_revocation(
-    operation: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    name = f"bw_grant_reauth_{operation}_{uuid.uuid4().hex[:8]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        parent_id = f"grant-reauth-{operation}-parent"
-        child_id = f"grant-reauth-{operation}-child"
-        with factory() as session:
-            with transaction(session):
-                actor_id = create_service_account(
-                    session,
-                    login=f"pg.grant.reauth.{operation}.actor",
-                    display_name="PG Grant Reauth Actor",
-                ).id
-                standby_id = create_service_account(
-                    session,
-                    login=f"pg.grant.reauth.{operation}.standby",
-                    display_name="PG Grant Reauth Standby",
-                ).id
-                target_id = create_service_account(
-                    session,
-                    login=f"pg.grant.reauth.{operation}.target",
-                    display_name="PG Grant Reauth Target",
-                ).id
-                upsert_object(session, _asset(parent_id))
-                upsert_object(session, _asset(child_id, kind="service"))
-                create_relationship(
-                    session,
-                    from_ref=f"host:{parent_id}",
-                    relation_type="hosts",
-                    to_ref=f"service:{child_id}",
-                )
-                actor_grant = create_object_grant(
-                    session,
-                    principal_id=actor_id,
-                    object_id=parent_id,
-                    role=Role.OWNER,
-                    scope=GrantScope.SUBTREE,
-                )
+            for object_id in (parent_id, child_id):
                 create_object_grant(
                     session,
                     principal_id=standby_id,
-                    object_id=parent_id,
+                    object_id=object_id,
                     role=Role.OWNER,
-                    scope=GrantScope.SUBTREE,
+                    scope=GrantScope.SELF,
                 )
-                target_grant = (
-                    create_object_grant(
-                        session,
-                        principal_id=target_id,
-                        object_id=child_id,
-                        role=Role.VIEWER,
-                        scope=GrantScope.SELF,
-                    )
-                    if operation != "create"
-                    else None
-                )
-                actor_grant_id = actor_grant.id
-                target_grant_id = (
-                    target_grant.id if target_grant is not None else None
-                )
-                child_revision = _revision(session, child_id)
+            parent_revision = _revision(session, parent_id)
+            child_revision = _revision(session, child_id)
 
-        authorization_checked = threading.Event()
-        actor_grant_revoked = threading.Event()
-        original_require = grant_management_module._require_manage_access
-        first_actor_check = True
+    deletion_preflight_complete = threading.Event()
+    actor_deactivated = threading.Event()
+    original_lock = commands_module.refresh_write_context
 
-        def pause_after_initial_authorization(
-            session: Session,
-            context: WriteContext,
-            *,
-            object_id: str,
-            refresh_policy: bool = False,
-        ) -> CatalogObject:
-            nonlocal first_actor_check
-            row = original_require(
-                session,
-                context,
-                object_id=object_id,
-                refresh_policy=refresh_policy,
-            )
-            if context.principal.id == actor_id and first_actor_check:
-                first_actor_check = False
-                authorization_checked.set()
-                assert actor_grant_revoked.wait(timeout=10)
-            return row
+    def pause_before_deletion_lock(
+        session: Session,
+        context: WriteContext,
+        *,
+        object_id: str,
+    ) -> WriteContext:
+        deletion_preflight_complete.set()
+        assert actor_deactivated.wait(timeout=10)
+        return original_lock(session, context, object_id=object_id)
 
-        monkeypatch.setattr(
-            grant_management_module,
-            "_require_manage_access",
-            pause_after_initial_authorization,
-        )
+    monkeypatch.setattr(
+        commands_module,
+        "refresh_write_context",
+        pause_before_deletion_lock,
+    )
 
-        def mutate_grant() -> str:
-            try:
-                with factory() as session:
-                    with transaction(session):
-                        context = _write_context(session, actor_id)
-                        if operation == "create":
-                            create_managed_grant(
-                                session,
-                                context,
-                                object_id=child_id,
-                                principal_id=target_id,
-                                role=Role.VIEWER,
-                                scope=GrantScope.SELF,
-                                expected_revision=child_revision,
-                            )
-                        elif operation == "update":
-                            assert target_grant_id is not None
-                            update_managed_grant(
-                                session,
-                                context,
-                                object_id=child_id,
-                                grant_id=target_grant_id,
-                                role=Role.EDITOR,
-                                scope=GrantScope.SELF,
-                                expected_revision=child_revision,
-                            )
-                        else:
-                            assert target_grant_id is not None
-                            revoke_managed_grant(
-                                session,
-                                context,
-                                object_id=child_id,
-                                grant_id=target_grant_id,
-                                expected_revision=child_revision,
-                            )
-            except (CommandAuthorizationDenied, commands_module.CommandNotFound):
-                return "denied"
-            return "unexpected_success"
-
-        def revoke_actor_authority() -> str:
-            assert authorization_checked.wait(timeout=10)
+    def delete_placement() -> str:
+        try:
             with factory() as session:
                 with transaction(session):
-                    assert revoke_object_grant(
+                    commands_module.delete_object_relationship(
                         session,
-                        grant_id=actor_grant_id,
+                        _write_context(session, actor_id),
+                        object_id=parent_id,
+                        from_ref=f"host:{parent_id}",
+                        relation_type="hosts",
+                        to_ref=f"service:{child_id}",
+                        expected_revision=parent_revision,
                     )
-            actor_grant_revoked.set()
-            return "revoked"
+        except (CommandAuthorizationDenied, commands_module.CommandNotFound):
+            return "denied"
+        return "unexpected_success"
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            mutated = pool.submit(mutate_grant)
-            revoked = pool.submit(revoke_actor_authority)
-            assert revoked.result(timeout=20) == "revoked"
-            assert mutated.result(timeout=20) == "denied"
-
+    def deactivate_actor() -> str:
+        assert deletion_preflight_complete.wait(timeout=10)
         with factory() as session:
-            assert session.get(ObjectGrant, actor_grant_id) is None
-            stored_target_grants = list(
-                session.scalars(
-                    select(ObjectGrant).where(
-                        ObjectGrant.object_id == child_id,
-                        ObjectGrant.principal_id == target_id,
-                    )
-                )
+            with transaction(session):
+                assert deactivate_principal(session, principal_id=actor_id)
+        actor_deactivated.set()
+        return "deactivated"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deleted = pool.submit(delete_placement)
+        deactivated = pool.submit(deactivate_actor)
+        assert deactivated.result(timeout=20) == "deactivated"
+        assert deleted.result(timeout=20) == "denied"
+
+    with factory() as session:
+        actor = session.get(Principal, actor_id)
+        assert actor is not None
+        assert actor.active is False
+        assert session.scalar(
+            select(func.count(Relationship.id)).where(
+                Relationship.from_ref == f"host:{parent_id}",
+                Relationship.relation_type == "hosts",
+                Relationship.to_ref == f"service:{child_id}",
             )
-            if operation == "create":
-                assert stored_target_grants == []
-            else:
-                assert len(stored_target_grants) == 1
-                assert stored_target_grants[0].id == target_grant_id
-                assert stored_target_grants[0].role == Role.VIEWER
-            assert _revision(session, child_id) == child_revision
-            assert session.scalar(
-                select(func.count(AuditEvent.id)).where(
-                    AuditEvent.object_id == child_id,
-                    AuditEvent.actor == actor_id,
-                    AuditEvent.action
-                    == {
-                        "create": "grant_create",
-                        "update": "grant_update",
-                        "revoke": "grant_revoke",
-                    }[operation],
-                )
-            ) == 0
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
+        ) == 1
+        assert _revision(session, parent_id) == parent_revision
+        assert _revision(session, child_id) == child_revision
+        assert session.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.object_id == parent_id,
+                AuditEvent.action == "relationship_delete",
             )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
+        ) == 0
 
 
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
+@pytest.mark.parametrize("operation", ["create", "update", "revoke"])
+def test_postgresql_grant_commands_reauthorize_after_actor_grant_revocation(
+    alembic_database,
+    operation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = alembic_database.sessions
+    parent_id = f"grant-reauth-{operation}-parent"
+    child_id = f"grant-reauth-{operation}-child"
+    with factory() as session:
+        with transaction(session):
+            actor_id = create_service_account(
+                session,
+                login=f"pg.grant.reauth.{operation}.actor",
+                display_name="PG Grant Reauth Actor",
+            ).id
+            standby_id = create_service_account(
+                session,
+                login=f"pg.grant.reauth.{operation}.standby",
+                display_name="PG Grant Reauth Standby",
+            ).id
+            target_id = create_service_account(
+                session,
+                login=f"pg.grant.reauth.{operation}.target",
+                display_name="PG Grant Reauth Target",
+            ).id
+            upsert_object(session, _asset(parent_id))
+            upsert_object(session, _asset(child_id, kind="service"))
+            create_relationship(
+                session,
+                from_ref=f"host:{parent_id}",
+                relation_type="hosts",
+                to_ref=f"service:{child_id}",
+            )
+            actor_grant = create_object_grant(
+                session,
+                principal_id=actor_id,
+                object_id=parent_id,
+                role=Role.OWNER,
+                scope=GrantScope.SUBTREE,
+            )
+            create_object_grant(
+                session,
+                principal_id=standby_id,
+                object_id=parent_id,
+                role=Role.OWNER,
+                scope=GrantScope.SUBTREE,
+            )
+            target_grant = (
+                create_object_grant(
+                    session,
+                    principal_id=target_id,
+                    object_id=child_id,
+                    role=Role.VIEWER,
+                    scope=GrantScope.SELF,
+                )
+                if operation != "create"
+                else None
+            )
+            actor_grant_id = actor_grant.id
+            target_grant_id = (
+                target_grant.id if target_grant is not None else None
+            )
+            child_revision = _revision(session, child_id)
+
+    authorization_checked = threading.Event()
+    actor_grant_revoked = threading.Event()
+    original_require = grant_management_module._require_manage_access
+    first_actor_check = True
+
+    def pause_after_initial_authorization(
+        session: Session,
+        context: WriteContext,
+        *,
+        object_id: str,
+        refresh_policy: bool = False,
+    ) -> CatalogObject:
+        nonlocal first_actor_check
+        row = original_require(
+            session,
+            context,
+            object_id=object_id,
+            refresh_policy=refresh_policy,
+        )
+        if context.principal.id == actor_id and first_actor_check:
+            first_actor_check = False
+            authorization_checked.set()
+            assert actor_grant_revoked.wait(timeout=10)
+        return row
+
+    monkeypatch.setattr(
+        grant_management_module,
+        "_require_manage_access",
+        pause_after_initial_authorization,
+    )
+
+    def mutate_grant() -> str:
+        try:
+            with factory() as session:
+                with transaction(session):
+                    context = _write_context(session, actor_id)
+                    if operation == "create":
+                        create_managed_grant(
+                            session,
+                            context,
+                            object_id=child_id,
+                            principal_id=target_id,
+                            role=Role.VIEWER,
+                            scope=GrantScope.SELF,
+                            expected_revision=child_revision,
+                        )
+                    elif operation == "update":
+                        assert target_grant_id is not None
+                        update_managed_grant(
+                            session,
+                            context,
+                            object_id=child_id,
+                            grant_id=target_grant_id,
+                            role=Role.EDITOR,
+                            scope=GrantScope.SELF,
+                            expected_revision=child_revision,
+                        )
+                    else:
+                        assert target_grant_id is not None
+                        revoke_managed_grant(
+                            session,
+                            context,
+                            object_id=child_id,
+                            grant_id=target_grant_id,
+                            expected_revision=child_revision,
+                        )
+        except (CommandAuthorizationDenied, commands_module.CommandNotFound):
+            return "denied"
+        return "unexpected_success"
+
+    def revoke_actor_authority() -> str:
+        assert authorization_checked.wait(timeout=10)
+        with factory() as session:
+            with transaction(session):
+                assert revoke_object_grant(
+                    session,
+                    grant_id=actor_grant_id,
+                )
+        actor_grant_revoked.set()
+        return "revoked"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        mutated = pool.submit(mutate_grant)
+        revoked = pool.submit(revoke_actor_authority)
+        assert revoked.result(timeout=20) == "revoked"
+        assert mutated.result(timeout=20) == "denied"
+
+    with factory() as session:
+        assert session.get(ObjectGrant, actor_grant_id) is None
+        stored_target_grants = list(
+            session.scalars(
+                select(ObjectGrant).where(
+                    ObjectGrant.object_id == child_id,
+                    ObjectGrant.principal_id == target_id,
+                )
+            )
+        )
+        if operation == "create":
+            assert stored_target_grants == []
+        else:
+            assert len(stored_target_grants) == 1
+            assert stored_target_grants[0].id == target_grant_id
+            assert stored_target_grants[0].role == Role.VIEWER
+        assert _revision(session, child_id) == child_revision
+        assert session.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.object_id == child_id,
+                AuditEvent.actor == actor_id,
+                AuditEvent.action
+                == {
+                    "create": "grant_create",
+                    "update": "grant_update",
+                    "revoke": "grant_revoke",
+                }[operation],
+            )
+        ) == 0
+
+
 def test_postgresql_markdown_cli_and_deactivation_share_coverage_lock_order(
+    alembic_database,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    name = f"bw_cli_order_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        catalog_owner_id = "00000000-0000-0000-0000-000000000001"
-        import_owner_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
-        import_owner_login = "pg.cli.import.owner"
-        with factory() as session:
-            with transaction(session):
-                session.add_all(
-                    [
-                        Principal(
-                            id=catalog_owner_id,
-                            principal_type="service_account",
-                            login="pg.cli.catalog.owner",
-                            display_name="PG CLI Catalog Owner",
-                            active=True,
-                            catalog_role=CatalogRole.CATALOG_OWNER,
-                        ),
-                        Principal(
-                            id=import_owner_id,
-                            principal_type="service_account",
-                            login=import_owner_login,
-                            display_name="PG CLI Import Owner",
-                            active=True,
-                        ),
-                    ]
-                )
-
-        tools_path = tmp_path / "TOOLS.md"
-        tools_path.write_text(TOOLS_MARKDOWN, encoding="utf-8")
-        owner_locked = threading.Event()
-        deactivation_lock_started = threading.Event()
-        original_resolve = import_markdown_cli.resolve_owner_login
-        original_lock = identity_module.lock_owner_coverage_state
-
-        def pause_after_cli_locks(
-            session: Session,
-            login: str | None,
-            *,
-            include_owner_coverage_locks: bool = False,
-        ) -> Principal:
-            principal = (
-                original_resolve(
-                    session,
-                    login,
-                    include_owner_coverage_locks=True,
-                )
-                if include_owner_coverage_locks
-                else original_resolve(session, login)
-            )
-            owner_locked.set()
-            assert deactivation_lock_started.wait(timeout=10)
-            return principal
-
-        def observe_deactivation_lock(
-            session: Session,
-            *,
-            extra_principal_ids: Iterable[str] = (),
-        ) -> None:
-            deactivation_lock_started.set()
-            original_lock(
-                session,
-                extra_principal_ids=extra_principal_ids,
-            )
-
-        monkeypatch.setattr(
-            import_markdown_cli,
-            "resolve_owner_login",
-            pause_after_cli_locks,
-        )
-        monkeypatch.setattr(
-            identity_module,
-            "lock_owner_coverage_state",
-            observe_deactivation_lock,
-        )
-
-        def run_import() -> int:
-            return import_markdown_cli.main(
+    url = alembic_database.database_url
+    factory = alembic_database.sessions
+    catalog_owner_id = "00000000-0000-0000-0000-000000000001"
+    import_owner_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    import_owner_login = "pg.cli.import.owner"
+    with factory() as session:
+        with transaction(session):
+            session.add_all(
                 [
-                    "--database-url",
-                    url,
-                    "--tools",
-                    str(tools_path),
-                    "--references-root",
-                    str(tmp_path),
-                    "--apply",
-                    "--owner-login",
-                    import_owner_login,
+                    Principal(
+                        id=catalog_owner_id,
+                        principal_type="service_account",
+                        login="pg.cli.catalog.owner",
+                        display_name="PG CLI Catalog Owner",
+                        active=True,
+                        catalog_role=CatalogRole.CATALOG_OWNER,
+                    ),
+                    Principal(
+                        id=import_owner_id,
+                        principal_type="service_account",
+                        login=import_owner_login,
+                        display_name="PG CLI Import Owner",
+                        active=True,
+                    ),
                 ]
             )
 
-        def deactivate_target() -> str:
-            assert owner_locked.wait(timeout=10)
-            try:
-                with factory() as session:
-                    with transaction(session):
-                        deactivate_principal(
-                            session,
-                            principal_id=import_owner_id,
-                        )
-            except LastOwnerError:
-                return "blocked"
-            return "deactivated"
+    tools_path = tmp_path / "TOOLS.md"
+    tools_path.write_text(TOOLS_MARKDOWN, encoding="utf-8")
+    owner_locked = threading.Event()
+    deactivation_lock_started = threading.Event()
+    original_resolve = import_markdown_cli.resolve_owner_login
+    original_lock = identity_module.lock_owner_coverage_state
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            imported = pool.submit(run_import)
-            deactivated = pool.submit(deactivate_target)
-            assert imported.result(timeout=20) == 0
-            assert deactivated.result(timeout=20) == "blocked"
-
-        with factory() as session:
-            owner = session.get(Principal, import_owner_id)
-            assert owner is not None
-            assert owner.active is True
-            imported_objects = session.scalars(select(CatalogObject)).all()
-            assert len(imported_objects) == 1
-            assert [
-                grant.principal_id
-                for grant in _owner_grants(session, imported_objects[0].id)
-            ] == [import_owner_id]
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
+    def pause_after_cli_locks(
+        session: Session,
+        login: str | None,
+        *,
+        include_owner_coverage_locks: bool = False,
+    ) -> Principal:
+        principal = (
+            original_resolve(
+                session,
+                login,
+                include_owner_coverage_locks=True,
             )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
+            if include_owner_coverage_locks
+            else original_resolve(session, login)
+        )
+        owner_locked.set()
+        assert deactivation_lock_started.wait(timeout=10)
+        return principal
 
+    def observe_deactivation_lock(
+        session: Session,
+        *,
+        extra_principal_ids: Iterable[str] = (),
+    ) -> None:
+        deactivation_lock_started.set()
+        original_lock(
+            session,
+            extra_principal_ids=extra_principal_ids,
+        )
 
-@pytest.mark.skipif(not _pg_available(), reason="PostgreSQL test database unreachable")
-def test_postgresql_concurrent_adoptions_have_exactly_one_winner() -> None:
-    name = f"bw_ownerless_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    engine = None
-    try:
-        url = _pg_url(name)
-        upgrade_database(url)
-        engine = build_engine(url)
-        factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        with factory() as session:
-            with transaction(session):
-                zoe_id = create_service_account(
-                    session,
-                    login="pg.catalog.owner",
-                    display_name="PG Catalog Owner",
-                    catalog_role=CatalogRole.CATALOG_OWNER,
-                ).id
-                targets = [
-                    create_service_account(
-                        session,
-                        login=f"pg.target.{index}",
-                        display_name=f"PG Target {index}",
-                    ).id
-                    for index in range(2)
-                ]
-                upsert_object(session, _legacy_project())
+    monkeypatch.setattr(
+        import_markdown_cli,
+        "resolve_owner_login",
+        pause_after_cli_locks,
+    )
+    monkeypatch.setattr(
+        identity_module,
+        "lock_owner_coverage_state",
+        observe_deactivation_lock,
+    )
 
-        barrier = threading.Barrier(2)
+    def run_import() -> int:
+        return import_markdown_cli.main(
+            [
+                "--database-url",
+                url,
+                "--tools",
+                str(tools_path),
+                "--references-root",
+                str(tmp_path),
+                "--apply",
+                "--owner-login",
+                import_owner_login,
+            ]
+        )
 
-        def attempt(target_id: str) -> str:
+    def deactivate_target() -> str:
+        assert owner_locked.wait(timeout=10)
+        try:
             with factory() as session:
-                try:
-                    with transaction(session):
-                        context = _write_context(session, zoe_id)
-                        barrier.wait(timeout=10)
-                        adopt_ownerless_object(
-                            session,
-                            context,
-                            object_id=LEGACY_ID,
-                            principal_id=target_id,
-                            expected_revision='"rev-1"',
-                        )
-                except CommandPreconditionFailed:
-                    return "precondition_failed"
-            return "adopted"
+                with transaction(session):
+                    deactivate_principal(
+                        session,
+                        principal_id=import_owner_id,
+                    )
+        except LastOwnerError:
+            return "blocked"
+        return "deactivated"
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            outcomes = sorted(pool.map(attempt, targets))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        imported = pool.submit(run_import)
+        deactivated = pool.submit(deactivate_target)
+        assert imported.result(timeout=20) == 0
+        assert deactivated.result(timeout=20) == "blocked"
 
-        assert outcomes == ["adopted", "precondition_failed"]
+    with factory() as session:
+        owner = session.get(Principal, import_owner_id)
+        assert owner is not None
+        assert owner.active is True
+        imported_objects = session.scalars(select(CatalogObject)).all()
+        assert len(imported_objects) == 1
+        assert [
+            grant.principal_id
+            for grant in _owner_grants(session, imported_objects[0].id)
+        ] == [import_owner_id]
+
+
+def test_postgresql_concurrent_adoptions_have_exactly_one_winner(alembic_database) -> None:
+    factory = alembic_database.sessions
+    with factory() as session:
+        with transaction(session):
+            zoe_id = create_service_account(
+                session,
+                login="pg.catalog.owner",
+                display_name="PG Catalog Owner",
+                catalog_role=CatalogRole.CATALOG_OWNER,
+            ).id
+            targets = [
+                create_service_account(
+                    session,
+                    login=f"pg.target.{index}",
+                    display_name=f"PG Target {index}",
+                ).id
+                for index in range(2)
+            ]
+            upsert_object(session, _legacy_project())
+
+    barrier = threading.Barrier(2)
+
+    def attempt(target_id: str) -> str:
         with factory() as session:
-            assert len(_owner_grants(session, LEGACY_ID)) == 1
-            assert _revision(session, LEGACY_ID) == 2
-            assert len(_adoption_audits(session, LEGACY_ID)) == 1
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
-            )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
+            try:
+                with transaction(session):
+                    context = _write_context(session, zoe_id)
+                    barrier.wait(timeout=10)
+                    adopt_ownerless_object(
+                        session,
+                        context,
+                        object_id=LEGACY_ID,
+                        principal_id=target_id,
+                        expected_revision='"rev-1"',
+                    )
+            except CommandPreconditionFailed:
+                return "precondition_failed"
+        return "adopted"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = sorted(pool.map(attempt, targets))
+
+    assert outcomes == ["adopted", "precondition_failed"]
+    with factory() as session:
+        assert len(_owner_grants(session, LEGACY_ID)) == 1
+        assert _revision(session, LEGACY_ID) == 2
+        assert len(_adoption_audits(session, LEGACY_ID)) == 1
