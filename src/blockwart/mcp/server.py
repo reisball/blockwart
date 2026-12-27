@@ -126,6 +126,7 @@ from blockwart.schemas.project_workspace import (
     ItemType,
     ProjectActionIn,
     RecordKind,
+    RelationIn,
 )
 from blockwart.schemas.projects import ProjectChronologyKind
 
@@ -390,6 +391,48 @@ ATTACHED_DEVICE_METADATA_SCHEMA: JSON = {
         "Metadata of the created attached_to edge. It publishes exactly the "
         f"attached_to fields; see {SCHEMA_TOOL_NAME}."
     ),
+}
+# Only forward edge keys are filters, including the derived reference and
+# record links. The direction argument controls reverse traversal.
+GRAPH_RELATIONS = sorted(
+    [
+        *(f"catalog.{name}" for name in RELATIONSHIP_TYPES),
+        *(f"project.{name}" for name in get_args(RelationIn.model_fields["relation"].annotation)),
+        "catalog.references",
+        "project.references",
+        "project.contains",
+        "project.evidence_binding",
+        "project.parent",
+    ]
+)
+GRAPH_QUERY_PROPERTIES: JSON = {
+    "start_ref": {
+        "type": "string",
+        "pattern": RELATED_OBJECT_PATTERN,
+        "maxLength": RELATED_OBJECT_MAX_LENGTH,
+        "description": "Exact authorized catalog kind:id, for example host:abc.",
+    },
+    "record_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 36,
+        "description": "Start at this record ID within the specified project.",
+    },
+    "direction": {
+        "type": "string",
+        "enum": ["outgoing", "incoming", "both", "impact"],
+        "default": "outgoing",
+    },
+    "relations": {
+        "type": "array",
+        "items": {"type": "string", "enum": GRAPH_RELATIONS},
+        "maxItems": 32,
+        "description": "Canonical namespaced relation keys, even for incoming steps. Omit for all.",
+    },
+    "depth": {"type": "integer", "minimum": 1, "maximum": 4, "default": 2},
+    "max_paths": {"type": "integer", "minimum": 1, "maximum": 256, "default": 256},
+    "max_nodes": {"type": "integer", "minimum": 2, "maximum": 512, "default": 512},
+    "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 2000},
 }
 DEVICE_GRAPH_PROPERTIES: JSON = {
     "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -1268,6 +1311,22 @@ TOOLS: list[JSON] = [
             "additionalProperties": False,
         },
         "annotations": WRITE_ANNOTATIONS,
+    },
+    {
+        "name": "blockwart.query_graph",
+        "description": (
+            "Trace bounded paths through authorized catalog and project links. Use "
+            "direction=impact for potential impact from documented dependencies, not "
+            "observed faults or live reachability. Check truncated for incomplete results. "
+            "For IP routing use get_network_path."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": GRAPH_QUERY_PROPERTIES,
+            "required": ["start_ref"],
+            "additionalProperties": False,
+        },
+        "annotations": READ_ONLY_ANNOTATIONS,
     },
     {
         "name": "blockwart.get_device_graph",
