@@ -65,8 +65,7 @@ def boundary_state(alembic_session_factory):
 
 @pytest.fixture
 def legacy_boundary(legacy_database):
-    # Only the pre-graph PostgreSQL schema allows in-place kind changes
-    # and non-object data_json. Keep the actual command/repair tests there.
+    # Only pre-graph PostgreSQL allows raw kind changes and non-object data_json.
     return legacy_database.sessions, _seed_boundary(legacy_database.sessions)
 
 
@@ -444,8 +443,13 @@ def test_historical_reference_kind_is_protected_after_conversion(legacy_boundary
 
 
 
-def test_owner_conversion_discards_locator_but_keeps_history_protected(legacy_boundary):
-    alembic_session_factory, boundary_state = legacy_boundary
+@pytest.mark.parametrize("schema", ["legacy_boundary", "graph"])
+def test_owner_conversion_discards_locator_but_keeps_history_protected(request, schema):
+    if schema == "graph":
+        alembic_session_factory = request.getfixturevalue("alembic_session_factory")
+        boundary_state = request.getfixturevalue("boundary_state")
+    else:
+        alembic_session_factory, boundary_state = request.getfixturevalue(schema)
     with alembic_session_factory() as session, transaction(session):
         revision = session.get(CatalogObject, REF_ID).revision
         result = update_catalog_object(
@@ -455,6 +459,11 @@ def test_owner_conversion_discards_locator_but_keeps_history_protected(legacy_bo
             expected_revision=revision,
         )
         assert result.catalog_object.kind == "service"
+        if schema == "graph":
+            from sqlalchemy import text
+            assert session.scalar(text(
+                "SELECT graph_type FROM catalog_objects WHERE id=:id"
+            ), {"id": REF_ID}) == "catalog.service"
         assert "reference" not in result.catalog_object.data
         viewer = access_for(session, boundary_state, "viewer")
         assert LOCATOR not in json.dumps(query_catalog_detail(session, REF_ID, viewer).audit_events)

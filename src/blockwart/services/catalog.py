@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
 
-from sqlalchemy import inspect, select, update
+from sqlalchemy import Column, MetaData, String, inspect, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
@@ -675,6 +675,63 @@ def plan_object_upsert(
     )
 
 
+# The offline source mapping intentionally has no graph columns.
+_GRAPH_OBJECT = CatalogObject.__table__.to_metadata(MetaData())
+_GRAPH_OBJECT.append_column(Column("graph_type", String))
+
+
+def convert_graph_object(
+    session: Session,
+    row: CatalogObject,
+    payload: CatalogObjectIn,
+    *,
+    data_json: str,
+    provenance_json: str,
+    status: str,
+    state: AssetState | None,
+    changed_at: datetime,
+    expected_revision: int | None = None,
+) -> bool:
+    """Apply a validated conversion in one revision- and instance-bound write."""
+    from blockwart.db.graph_types import node_type_key
+
+    if row.kind == payload.kind and row.data_json == data_json:
+        return False
+    if not graph_installed(session):
+        return False
+    table = _GRAPH_OBJECT
+    if row.kind == payload.kind:
+        # Trust the stored declaration, not a second decode of a document
+        # that the owning command may be explicitly repairing.
+        pin = session.connection().scalar(
+            select(table.c.graph_type).where(table.c.instance_id == row.instance_id)
+        )
+        if pin != f"legacy.v02.{row.kind}":
+            return False
+    key = node_type_key(payload.kind, json.loads(data_json))
+    if key != f"catalog.{payload.kind}":
+        raise ValueError("A conversion requires a current catalog document")
+    revision = row.revision if expected_revision is None else expected_revision
+    result = session.execute(
+        table.update()
+        .where(
+            table.c.id == payload.id,
+            table.c.instance_id == row.instance_id,
+            table.c.revision == revision,
+        )
+        .values(
+            kind=payload.kind, graph_type=key, label=payload.label, status=status,
+            lifecycle=state.lifecycle if state else None, health=state.health if state else None,
+            summary=payload.summary, data_json=data_json, provenance_json=provenance_json,
+            revision=table.c.revision + 1, updated_at=changed_at,
+        )
+    )
+    if result.rowcount != 1:
+        raise RevisionConflict("catalog object revision does not match")
+    session.expire(row)
+    return True
+
+
 def apply_object_upsert(
     session: Session,
     plan: ObjectUpsertPlan,
@@ -714,6 +771,12 @@ def apply_object_upsert(
             updated_at=changed_at,
         )
         session.add(row)
+    elif convert_graph_object(
+        session, row, payload, data_json=plan.data_json, provenance_json=plan.provenance_json,
+        status=plan.target_status, state=target_state, changed_at=changed_at,
+        expected_revision=plan.expected_revision,
+    ):
+        pass  # The conversion already applied the entire plan.
     elif plan.expected_revision is None:
         row.kind = payload.kind
         row.label = payload.label

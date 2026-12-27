@@ -76,11 +76,20 @@ BEGIN
         IF NEW.graph_type LIKE 'legacy.v02.%' THEN
             RAISE EXCEPTION 'legacy pin is import-only' USING ERRCODE = '23514';
         END IF;
-    ELSIF (NEW.id, NEW.instance_id, NEW.kind, NEW.graph_type, NEW.graph_version)
-          IS DISTINCT FROM
-          (OLD.id, OLD.instance_id, OLD.kind, OLD.graph_type, OLD.graph_version)
+    ELSIF (NEW.id, NEW.instance_id, NEW.graph_version)
+          IS DISTINCT FROM (OLD.id, OLD.instance_id, OLD.graph_version) THEN
+        RAISE EXCEPTION 'immutable graph identity or version' USING ERRCODE = '23514';
+    ELSIF (NEW.kind, NEW.graph_type) IS DISTINCT FROM (OLD.kind, OLD.graph_type)
           OR (OLD.graph_type LIKE 'legacy.v02.%'
               AND NEW.data_json IS DISTINCT FROM OLD.data_json) THEN
+        -- A validated write must submit the matching current declaration in
+        -- the same UPDATE. Never infer a conversion from a raw kind change.
+        IF NEW.graph_type = 'catalog.' || NEW.kind
+           AND (NEW.kind IS DISTINCT FROM OLD.kind OR
+                (OLD.graph_type LIKE 'legacy.v02.%'
+                 AND NEW.data_json IS DISTINCT FROM OLD.data_json)) THEN
+            RETURN NEW;
+        END IF;
         RAISE EXCEPTION 'explicit graph conversion required' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;

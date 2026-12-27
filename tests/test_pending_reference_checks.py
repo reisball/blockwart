@@ -74,9 +74,9 @@ def test_check_tracks_each_pending_change(request, source):
 @pytest.mark.parametrize("source, target", [(REF, "service:peer"), ("service:peer", REF)])
 @pytest.mark.parametrize("write", ["upsert", "seed"])
 def test_kind_change_after_pending_relationship_deletion(
-    legacy_database, source, target, write,
+    alembic_session_factory, source, target, write,
 ):
-    with legacy_database.sessions(autoflush=False) as session:
+    with alembic_session_factory(autoflush=False) as session:
         owner = ensure_seed_owner(session)
         obj = {"id": "target", "kind": "service", "label": "Target", "data": {"schema_version": 1}}
         peer = {**obj, "id": "peer", "label": "Peer"}
@@ -163,8 +163,8 @@ def test_scan_suppresses_implicit_flush(alembic_session_factory):
         assert typed_reference_holders(session, REF) == ["project_record:entry"]
 
 
-def test_seed_removes_old_reference_before_kind_change(legacy_database):
-    with legacy_database.sessions() as session:
+def test_seed_removes_old_reference_before_kind_change(alembic_session_factory):
+    with alembic_session_factory() as session:
         owner = ensure_seed_owner(session)
         holder = {
             "id": "holder", "kind": "service", "label": "Holder",
