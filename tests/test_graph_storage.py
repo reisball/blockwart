@@ -270,3 +270,117 @@ def test_runbook_single_target_and_record_identity(database):
         ).one() == ("project.item", 1, "Plan")
         with pytest.raises(IntegrityError), conn.begin_nested():
             conn.execute(text("UPDATE project_records SET project_instance_id='p2' WHERE id='a'"))
+
+
+def test_storage_installation_preserves_revision_clocks(database):
+    def revisions(conn):
+        return conn.execute(
+            text("""
+            SELECT id, c.revision, r.revision
+            FROM catalog_objects c JOIN object_revision_clocks r ON c.id=r.object_id
+            ORDER BY id
+        """)
+        ).all()
+
+    with database.begin() as conn:
+        conn.execute(text(_ASSETS))
+        conn.execute(text("UPDATE catalog_objects SET label='Renamed' WHERE id='h'"))
+        before = revisions(conn)
+        assert before == [("h", 2, 2), ("h2", 1, 1), ("s", 1, 1)]
+        install_graph_storage(conn)
+        assert revisions(conn) == before
+        conn.execute(text("UPDATE catalog_objects SET label='Changed' WHERE id='h'"))
+        assert revisions(conn) == [("h", 3, 3), *before[1:]]
+
+
+@pytest.mark.parametrize("side", ["source", "target"])
+def test_insert_rejects_stale_instance_binding_after_reuse(database, side):
+    with database.begin() as conn:
+        install_graph_storage(conn)
+        conn.execute(text(_ASSETS))
+        key = "h" if side == "source" else "s"
+        kind = "host" if side == "source" else "service"
+        conn.execute(text("DELETE FROM catalog_objects WHERE id=:key"), {"key": key})
+        conn.execute(
+            text("""
+            INSERT INTO catalog_objects(id, instance_id, kind, label, status,
+                                        lifecycle, health, data_json)
+            VALUES (:key, 'replacement', :kind, 'Replacement', 'active', 'active','healthy', '{}')
+        """),
+            {"key": key, "kind": kind},
+        )
+        stmt = text("""
+            INSERT INTO relationships(from_ref,relation_type,to_ref,
+                                       source_instance_id,target_instance_id)
+            VALUES ('host:h','hosts','service:s',:source,:target)
+        """)
+        bindings = {"source": "h1", "target": "s1"}
+        with pytest.raises(IntegrityError), conn.begin_nested():
+            conn.execute(stmt, bindings)
+        bindings[side] = "replacement"
+        conn.execute(stmt, bindings)
+        assert conn.execute(
+            text("SELECT source_instance_id, target_instance_id FROM relationships")
+        ).one() == (bindings["source"], bindings["target"])
+
+
+def test_upgrade_preserves_legacy_endpoint_aliases(database):
+    from sqlalchemy.orm import Session
+
+    from blockwart.domain.asset_state import is_asset_kind
+    from blockwart.domain.object_schema import BUILTIN_SCHEMAS
+    from blockwart.domain.schema_projection import minimal_object_data
+    from blockwart.models import CatalogObject
+    from blockwart.services.record_integrity import read_catalog_record_data
+
+    originals = {}
+    with database.begin() as conn:
+        for i, kind in enumerate(sorted(BUILTIN_SCHEMAS)):
+            raw = json.dumps(
+                {
+                    **minimal_object_data(kind),
+                    "endpoints": [
+                        {"id": "console", "type": "Web", "url": "https://new.example"},
+                        {"id": "other", "type": "Web", "url": "https://old.example"},
+                    ],
+                    "access_methods": [
+                        {
+                            "id": "login",
+                            "type": "admin_web",
+                            "endpoint_id": "console",
+                            "endpoint": "https://old.example",
+                            "auth_mode": "password",
+                        }
+                    ],
+                }
+            )
+            originals[kind] = raw
+            conn.execute(
+                text("""
+                INSERT INTO catalog_objects(id, instance_id, kind, label, status,
+                                           lifecycle,health,provenance_json,data_json)
+                VALUES (:kind, :instance, :kind, 'Example', 'active',
+                        :lifecycle,:health,'{}',:raw)
+            """),
+                {
+                    "kind": kind,
+                    "instance": str(i),
+                    "raw": raw,
+                    "lifecycle": "active" if is_asset_kind(kind) else None,
+                    "health": "healthy" if is_asset_kind(kind) else None,
+                },
+            )
+        install_graph_storage(conn)
+    with Session(database) as session:
+        for kind, raw in originals.items():
+            row = session.get(CatalogObject, kind)
+            stored = read_catalog_record_data(row)
+            assert stored.record_state == "valid"
+            assert stored.data["access_methods"][0]["endpoint"] == "https://new.example"
+            assert row.data_json == raw
+            assert (
+                session.scalar(
+                    text("SELECT graph_type FROM catalog_objects WHERE id=:kind"), {"kind": kind}
+                )
+                == "legacy.v02." + kind
+            )

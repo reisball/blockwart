@@ -31,7 +31,8 @@ def test_complete_deterministic_registry():
     assert rows == json.loads(json.dumps(rows, allow_nan=False)) == builtin_types()
     expected = {
         ("node", "catalog"): set(INVENTORY["catalog_references"]),
-        ("node", "legacy.v02"): LEGACY,
+        ("node", "legacy.v02"): LEGACY
+        | {"host", "system", "service", "device", "credential_reference"},
         ("edge", "catalog"): set(INVENTORY["catalog_edges"]),
         ("record", "project"): set(get_args(RecordKind)),
         ("project_edge", "project"): set(INVENTORY["project_edges"]),

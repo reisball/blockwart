@@ -31,7 +31,19 @@ from blockwart.schemas.project_workspace import (
     RelationIn,
 )
 
-_LEGACY_KINDS = ("decision", "network", "project", "runbook")
+# The 0.2 reader can resolve old access aliases on any built-in kind.
+# Keep the historical inventory explicit rather than extending it to new types.
+_LEGACY_KINDS = (
+    "credential_reference",
+    "decision",
+    "device",
+    "host",
+    "network",
+    "project",
+    "runbook",
+    "service",
+    "system",
+)
 
 # Query directions defined by docs/graph-contract.md, not wire aliases.
 _CATALOG_INVERSE = {
@@ -96,11 +108,12 @@ def _node(kind: str, *, legacy: bool = False) -> dict:
         fields = tuple(
             replace(f, required=False) if f.path == "network.category" else f for f in fields
         )
-    elif legacy:
+    elif legacy and kind in ("decision", "project", "runbook"):
         fields = tuple(f for f in fields if f.path in LEGACY_KNOWLEDGE_READ_FIELD_PATHS)
         rules = ()
     return {
         "read_only": legacy,
+        **({"allow_stale_access_aliases": True} if legacy else {}),
         "asset": is_asset_kind(kind),
         "unknown_properties": schema.extra,
         "secret_policy": schema.secret_policy,

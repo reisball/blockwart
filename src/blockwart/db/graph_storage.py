@@ -97,6 +97,8 @@ CREATE FUNCTION graph_bind_edge() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     source_kind text;
     target_kind text;
+    source_instance text;
+    target_instance text;
 BEGIN
     IF TG_OP = 'UPDATE' AND OLD.graph_type IS NOT NULL THEN
         IF (NEW.from_ref, NEW.to_ref, NEW.relation_type, NEW.graph_type, NEW.graph_version,
@@ -108,10 +110,15 @@ BEGIN
         RETURN NEW;
     END IF;
     NEW.graph_type := coalesce(NEW.graph_type, 'catalog.' || NEW.relation_type);
-    SELECT kind, instance_id INTO STRICT source_kind, NEW.source_instance_id
+    SELECT kind, instance_id INTO STRICT source_kind, source_instance
       FROM catalog_objects WHERE graph_ref = NEW.from_ref;
-    SELECT kind, instance_id INTO STRICT target_kind, NEW.target_instance_id
+    SELECT kind, instance_id INTO STRICT target_kind, target_instance
       FROM catalog_objects WHERE graph_ref = NEW.to_ref;
+    IF NEW.source_instance_id <> source_instance OR NEW.target_instance_id <> target_instance THEN
+        RAISE EXCEPTION 'stale edge instance binding' USING ERRCODE = '23503';
+    END IF;
+    NEW.source_instance_id := source_instance;
+    NEW.target_instance_id := target_instance;
     IF NOT EXISTS (
         SELECT 1 FROM graph_types
         WHERE type_key = NEW.graph_type AND version = NEW.graph_version
@@ -216,7 +223,12 @@ def install_graph_storage(conn: Connection) -> None:
     conn.exec_driver_sql(_pin("project_records", "record", "kind", "data_json"))
     conn.exec_driver_sql(_pin("relationships", "edge", "relation_type", "metadata_json"))
     if pins:
+        # The 0028 trigger treats any changed column as a domain edit. Only
+        # backfill the storage pin under the transaction's exclusive lock;
+        # rolling back the migration also rolls back the trigger state.
+        conn.exec_driver_sql("ALTER TABLE catalog_objects DISABLE TRIGGER catalog_revision_advance")
         conn.execute(text("UPDATE catalog_objects SET graph_type=:key WHERE id=:id"), pins)
+        conn.exec_driver_sql("ALTER TABLE catalog_objects ENABLE TRIGGER catalog_revision_advance")
     conn.exec_driver_sql("ALTER TABLE catalog_objects ALTER COLUMN graph_type SET NOT NULL")
     conn.execute(text(_NODES))
     conn.exec_driver_sql(_EDGES)

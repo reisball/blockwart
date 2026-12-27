@@ -221,6 +221,12 @@ publication and version handoff; SQLite never executes this DDL.
   every installed version. A new declaration does not reinterpret existing
   rows. Legacy-only payloads have explicit read-only pins. Converting one
   requires a validated migration, not an ordinary property update.
+  All nine 0.2 catalog kinds can have stale access aliases: when a stored
+  endpoint ID still resolves, the reader uses its current URL without
+  rewriting the original JSON. This does not relax validation on new writes.
+  Under the target's exclusive lock, only the storage-pin backfill runs
+  without the catalog revision-advance trigger. Object revisions and their
+  per-ID clocks stay unchanged. Subsequent edits advance both as usual.
 - Catalog objects, relationships and current project records carry their
   type and version. The original JSON text is the single writable source;
   stored generated JSONB columns provide typed access without changing
@@ -230,6 +236,8 @@ publication and version handoff; SQLite never executes this DDL.
 - The relationship registry replaces the fixed name list. Ordered endpoint
   pairs are checked by equality (JSONB containment ignores array order).
   Composite foreign keys bind each typed reference to its original instance.
+  Inserts resolve omitted instance IDs but reject supplied IDs that no
+  longer match, including after reuse of an object ID.
   The two traversal indexes start with the source or target instance followed
   by the type and the opposite instance. Placement, runbook, primary-link and
   triplet uniqueness remain database constraints. Route lists remain ordered
