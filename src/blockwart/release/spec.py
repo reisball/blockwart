@@ -14,6 +14,7 @@ from blockwart.release.canonical import (
     safe_absolute_path,
 )
 from blockwart.release.errors import ReleaseError
+from blockwart.release.postgres import connection_environment
 
 SPEC_VERSION = 1
 MANIFEST_VERSION = 1
@@ -84,12 +85,11 @@ class ServiceSpec(_StrictModel):
 
     container_name: str
     data_directory: str
-    database_filename: str = "blockwart.sqlite3"
     publish: str = Field(
         default="127.0.0.1:8000:8000",
         pattern=r"^127\.0\.0\.1:[0-9]+:8000$",
     )
-    environment_file: str | None = None
+    environment_file: str
     container_data_path: str = "/data"
 
     @field_validator("container_name")
@@ -97,13 +97,6 @@ class ServiceSpec(_StrictModel):
     def _container_name(cls, value: str) -> str:
         if not value or len(value) > 63 or set(value) - _NAME_CHARACTERS:
             raise ValueError("container name must be lowercase alphanumeric, dot, dash, underscore")
-        return value
-
-    @field_validator("database_filename")
-    @classmethod
-    def _database_filename(cls, value: str) -> str:
-        if not value or set(value) - _NAME_CHARACTERS or value in {".", ".."}:
-            raise ValueError("database filename must be a bare file name")
         return value
 
     @field_validator("publish")
@@ -224,7 +217,6 @@ class ResolvedPaths:
         "state_root",
         "backup_root",
         "data_directory",
-        "database_path",
         "environment_file",
         "containerfile",
     )
@@ -238,18 +230,12 @@ class ResolvedPaths:
         self.data_directory = safe_absolute_path(
             spec.service.data_directory, code="unsafe_data_directory"
         )
-        self.database_path = self.data_directory / spec.service.database_filename
         self.containerfile = safe_absolute_path(
             str(self.repository_root / spec.image.containerfile),
             code="unsafe_containerfile",
         )
-        self.environment_file = (
-            safe_absolute_path(
-                spec.service.environment_file,
-                code="unsafe_environment_file",
-            )
-            if spec.service.environment_file is not None
-            else None
+        self.environment_file = safe_absolute_path(
+            spec.service.environment_file, code="unsafe_environment_file"
         )
 
 
@@ -295,34 +281,33 @@ def runtime_environment(spec: ReleaseSpec, *, build_revision: str) -> dict[str, 
     include it in reports, manifests, logs, or exceptions.
     """
     values: dict[str, str] = {}
-    if spec.service.environment_file is not None:
-        path = safe_absolute_path(
-            spec.service.environment_file, code="unsafe_environment_file"
-        )
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeError) as exc:
-            raise ReleaseError("unsafe_environment_file") from exc
-        for line in lines:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            if "=" not in stripped:
-                raise ReleaseError("invalid_environment_file")
-            key, value = stripped.split("=", 1)
-            if (
-                not key
-                or key != key.strip()
-                or "\x00" in key
-                or "\x00" in value
-                or any(character.isspace() for character in key)
-            ):
-                raise ReleaseError("invalid_environment_file")
-            values[key] = value
-    values["BLOCKWART_DATABASE_URL"] = (
-        f"sqlite:///{spec.service.container_data_path}/"
-        f"{spec.service.database_filename}"
+    path = safe_absolute_path(
+        spec.service.environment_file, code="unsafe_environment_file"
     )
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise ReleaseError("unsafe_environment_file") from exc
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "=" not in stripped:
+            raise ReleaseError("invalid_environment_file")
+        key, value = stripped.split("=", 1)
+        if (
+            not key
+            or (key.casefold() == "blockwart_database_url" and (
+                key != "BLOCKWART_DATABASE_URL" or key in values or stripped != line
+            ))
+            or key != key.strip()
+            or "\x00" in key
+            or "\x00" in value
+            or any(character.isspace() for character in key)
+        ):
+            raise ReleaseError("invalid_environment_file")
+        values[key] = value
+    connection_environment(values.get("BLOCKWART_DATABASE_URL", ""))
     values["BLOCKWART_BUILD_REVISION"] = build_revision
     return values
 
@@ -378,6 +363,11 @@ def parse_spec(document: Any) -> ReleaseSpec:
         raise ReleaseError("invalid_spec_document")
     if document.get("spec_version") != SPEC_VERSION:
         raise ReleaseError("unsupported_spec_version")
+    service = document.get("service")
+    if isinstance(service, dict) and (
+        "database_filename" in service or not service.get("environment_file")
+    ):
+        raise ReleaseError("postgresql_environment_file_required")
     try:
         spec = ReleaseSpec.model_validate(document)
     except ValidationError as exc:

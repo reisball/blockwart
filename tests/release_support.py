@@ -2,21 +2,25 @@
 
 Docker, git, and process execution are injected boundaries, so the complete
 release state machine, including every post-cutover failure path, runs without
-a container runtime. SQLite is deliberately real.
+a container runtime. PostgreSQL and its archive tools are deliberately real.
 """
 
 from __future__ import annotations
 
 import json
-import sqlite3
 import sys
 import tarfile
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pg_template import database
+from sqlalchemy import create_engine
+
+from blockwart.release.postgres import run
 from blockwart.release.runtime import (
     PACKAGED_SCHEMA_PROBE,
     READINESS_PROBE,
@@ -26,7 +30,7 @@ from blockwart.release.spec import ReleaseSpec, parse_spec
 
 COMMIT = "a" * 40
 TREE = "b" * 40
-SCHEMA_REVISION = "20261022_0029"
+SCHEMA_REVISION = "20261223_0034"
 NEW_IMAGE = "sha256:" + "1" * 64
 OLD_IMAGE = "sha256:" + "2" * 64
 STALE_PROBE_END = datetime(2020, 1, 1, tzinfo=UTC)
@@ -144,12 +148,11 @@ class FakeHost:
     def start_container(self, name: str, image: str) -> None:
         metadata = self.images[image]
         environment = {
-            item.split("=", 1)[0]: item.split("=", 1)[1]
-            for item in metadata.environment()
+            item.split("=", 1)[0]: item.split("=", 1)[1] for item in metadata.environment()
         }
         environment.update(
             {
-                "BLOCKWART_DATABASE_URL": "sqlite:////data/blockwart.sqlite3",
+                "BLOCKWART_DATABASE_URL": "postgresql+psycopg2://example.invalid/unmanaged",
                 "BLOCKWART_BUILD_REVISION": metadata.build_revision,
             }
         )
@@ -261,11 +264,7 @@ class FakeHost:
         tag = arguments[arguments.index("--tag") + 1]
         context = Path(arguments[-1])
         self.build_context_entries = tuple(
-            sorted(
-                str(path.relative_to(context))
-                for path in context.rglob("*")
-                if path.is_file()
-            )
+            sorted(str(path.relative_to(context)) for path in context.rglob("*") if path.is_file())
         )
         image = self.images[self.built_digest]
         self.images[tag] = image
@@ -393,14 +392,9 @@ class FakeHost:
             return _ok(command, json.dumps([image.packaged_head]))
         return _result(command, 1, "", "unsupported run command")
 
-    def _start_from_argv(
-        self, name: str, reference: str, arguments: list[str]
-    ) -> None:
+    def _start_from_argv(self, name: str, reference: str, arguments: list[str]) -> None:
         image = self.images[reference]
-        environment = {
-            item.split("=", 1)[0]: item.split("=", 1)[1]
-            for item in image.environment()
-        }
+        environment = {item.split("=", 1)[0]: item.split("=", 1)[1] for item in image.environment()}
         if "--env-file" in arguments:
             env_path = Path(arguments[arguments.index("--env-file") + 1])
             for line in env_path.read_text(encoding="utf-8").splitlines():
@@ -414,22 +408,16 @@ class FakeHost:
         mounts: list[tuple[str, str, str, bool]] = []
         for index, item in enumerate(arguments[:-1]):
             if item == "--volume":
-                source, destination = arguments[index + 1].split(":", 1)
-                mounts.append(("bind", source, destination, True))
+                source, destination, *flags = arguments[index + 1].split(":")
+                mounts.append(("bind", source, destination, "ro" not in flags))
         ports: list[tuple[str, str, str]] = []
         for index, item in enumerate(arguments[:-1]):
             if item == "--publish":
                 host_ip, host_port, container_port = arguments[index + 1].split(":")
                 ports.append((f"{container_port}/tcp", host_ip, host_port))
-        restart = (
-            arguments[arguments.index("--restart") + 1]
-            if "--restart" in arguments
-            else "no"
-        )
+        restart = arguments[arguments.index("--restart") + 1] if "--restart" in arguments else "no"
         network = (
-            arguments[arguments.index("--network") + 1]
-            if "--network" in arguments
-            else "default"
+            arguments[arguments.index("--network") + 1] if "--network" in arguments else "default"
         )
         self.containers[name] = FakeContainer(
             name=name,
@@ -491,16 +479,14 @@ def _ok(command: tuple[str, ...], stdout: str) -> CommandResult:
     return CommandResult(command, 0, stdout, "")
 
 
-def _result(
-    command: tuple[str, ...], returncode: int, stdout: str, stderr: str
-) -> CommandResult:
+def _result(command: tuple[str, ...], returncode: int, stdout: str, stderr: str) -> CommandResult:
     return CommandResult(command, returncode, stdout, stderr)
 
 
 # ----------------------------------------------------------------------
 # installation fixtures
 # ----------------------------------------------------------------------
-def build_installation(tmp_path: Path) -> dict[str, Path]:
+def build_installation(tmp_path: Path, database_url: str) -> dict[str, Path]:
     root = tmp_path.resolve()
     layout = {
         "repository": root / "repository",
@@ -515,30 +501,49 @@ def build_installation(tmp_path: Path) -> dict[str, Path]:
         path.mkdir(mode=0o750, parents=True, exist_ok=True)
         path.chmod(0o750)
     (layout["repository"] / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
-    create_live_database(layout["data"] / "blockwart.sqlite3")
+    environment = root / "runtime.env"
+    environment.write_text(f"BLOCKWART_DATABASE_URL={database_url}\n", encoding="utf-8")
+    environment.chmod(0o600)
+    layout["env"] = environment
     return layout
 
 
-def create_live_database(path: Path, *, rows: int = 3) -> None:
-    """A real SQLite database, so backup and integrity checks are genuine."""
-    connection = sqlite3.connect(path)
+@contextmanager
+def connect(url: str):
+    engine = create_engine(url)
     try:
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("CREATE TABLE IF NOT EXISTS catalog_objects (id TEXT PRIMARY KEY)")
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS alembic_version (version_num TEXT PRIMARY KEY)"
-        )
-        connection.execute(
-            "INSERT OR REPLACE INTO alembic_version VALUES (?)", (SCHEMA_REVISION,)
-        )
-        for index in range(rows):
-            connection.execute(
-                "INSERT OR REPLACE INTO catalog_objects VALUES (?)", (f"object-{index}",)
-            )
-        connection.commit()
+        with engine.begin() as connection:
+            yield connection
     finally:
-        connection.close()
-    path.chmod(0o640)
+        engine.dispose()
+
+
+@contextmanager
+def restored_archive(archive: Path):
+    with database() as url:
+        from sqlalchemy import make_url
+
+        run(
+            "pg_restore",
+            "--single-transaction",
+            "--dbname",
+            make_url(url).database,
+            str(archive),
+            url=url,
+            gate="restore_test",
+            timeout=30,
+        )
+        with connect(url) as connection:
+            yield connection
+
+
+def insert_object(url: str, key: str) -> None:
+    with connect(url) as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO catalog_objects(id, kind, label, status, lifecycle, health, data_json) "
+            "VALUES (%s, 'host', 'Synthetic', 'active', 'active', 'healthy', '{}')",
+            (key,),
+        )
 
 
 def spec_document(layout: Mapping[str, Path], **overrides: Any) -> dict[str, Any]:
@@ -555,7 +560,7 @@ def spec_document(layout: Mapping[str, Path], **overrides: Any) -> dict[str, Any
         "service": {
             "container_name": "blockwart",
             "data_directory": str(layout["data"]),
-            "database_filename": "blockwart.sqlite3",
+            "environment_file": str(layout["env"]),
             "publish": "127.0.0.1:8000:8000",
         },
         "state": {"root": str(layout["state"]), "retention": 3},
