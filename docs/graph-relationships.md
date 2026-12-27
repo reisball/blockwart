@@ -21,8 +21,10 @@ existing policy rules, never from walking this projection.
   positions before visibility filtering and must not be sent to a client.
   Only declared reference fields are interpreted. A legacy read pin is a
   minimal validation contract; use the corresponding catalog version's paths
-  for links. Skip free text in place of a list and keep the original position
-  of each typed link in a mixed list. A canonical dependency wins
+  for links. For legacy projects, decisions and runbooks, a top-level
+  reference field can contain a single typed link or a nested structure.
+  Keep each link's actual path, including list indices and quoted object
+  keys. Ignore free text and do not search undeclared fields. A canonical dependency wins
   over its obsolete upstream/downstream form.
 - A membership or route edge identifies the **whole** ordered relationship,
   not individual interfaces or prefixes. This view does not resolve network

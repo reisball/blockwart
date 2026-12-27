@@ -1,5 +1,6 @@
 """One request-local projection. No inferred grants, writes or credential contents."""
 
+import json
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -9,7 +10,10 @@ from sqlalchemy.orm import Session
 from blockwart.db.graph_types import builtin_types
 from blockwart.domain.auth import Permission, PrincipalContext
 from blockwart.domain.object_schema import ObjectSchemaError, _resolve_values
-from blockwart.domain.relationships import dependency_relationships_from_data
+from blockwart.domain.relationships import (
+    dependency_relationships_from_data,
+    iter_typed_reference_strings,
+)
 from blockwart.services.read_access import read_access_for_principal
 
 
@@ -53,17 +57,37 @@ def _definitions():
     return {(r["type_key"], r["version"]): r["definition"] for r in builtin_types()}
 
 
+def _legacy_links(value, path):
+    """Retain the concrete location of each typed leaf, not arbitrary prose."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from _legacy_links(child, f"{path}[{json.dumps(key)}]")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from _legacy_links(child, f"{path}[{index}]")
+    else:
+        for ref in iter_typed_reference_strings(value):
+            yield path, ref
+
+
 def _embedded(owner, fields, data, catalog, *, legacy):
+    loose = legacy and owner.ref.startswith(("decision:", "project:", "runbook:"))
     for field in fields:
         if field["type"] != "reference":
             continue
-        try:
-            values = _resolve_values(data, field["path"])
-        except ObjectSchemaError:
-            if not legacy:
-                raise
-            # An old free-text field may share a name with a typed list.
-            continue
+        declared = field["path"]
+        if loose and "." not in declared:
+            # 0.2 knowledge links can be scalars or structured entries even
+            # when the catalog schema declares a list (same as preflight).
+            key = declared.removesuffix("[]")
+            values = _legacy_links(data.get(key), f"data.{key}")
+        else:
+            try:
+                values = _resolve_values(data, declared)
+            except ObjectSchemaError:
+                if not legacy:
+                    raise
+                continue
         for path, ref in values:
             if (
                 isinstance(ref, str)

@@ -357,3 +357,57 @@ def test_legacy_references_use_catalog_paths_and_readable_targets(migrated_pg_en
     for edge in incoming:
         assert graph.incident(edge.source) == (edge,)
         assert edge.inverse == "catalog.referenced_by" and edge.origin == edge.source
+
+
+def test_legacy_scalar_and_nested_backlinks_keep_paths_and_permissions(migrated_pg_engine):
+    import json
+
+    from blockwart.db.graph_storage import install_graph_storage
+    from blockwart.models import CatalogObject
+
+    db = migrated_pg_engine
+    owner = _seed(db, _asset("svc"), _asset("other")).principal
+    expected = set()
+    with Session(db, expire_on_commit=False) as session, session.begin():
+        viewer = create_service_account(session, login="legacy.forms", display_name="Reader")
+        sources = []
+        for kind, field in (
+            ("project", "related_assets"),
+            ("decision", "applies_to"),
+            ("runbook", "applies_to"),
+        ):
+            for shape, value, suffix in (
+                ("single", "service:svc", ""),
+                ("concealed", "service:other", ""),
+                (
+                    "nested",
+                    ["prose", {"legacy": ["service:other", "service:svc"]}],
+                    '[1]["legacy"][1]',
+                ),
+            ):
+                key = f"{kind}-{shape}"
+                sources.append(key)
+                if shape != "concealed":
+                    expected.add((f"{kind}:{key}", f"data.{field}{suffix}"))
+                data = {"schema_version": 1, field: value, "extra": {"text": "service:svc"}}
+                session.add(CatalogObject(id=key, kind=kind, label=key, data_json=json.dumps(data)))
+        session.flush()
+        for key in [*sources, "svc"]:
+            create_object_grant(
+                session,
+                principal_id=viewer.id,
+                object_id=key,
+                role=Role.VIEWER,
+                scope=GrantScope.SELF,
+            )
+    with db.begin() as conn:
+        install_graph_storage(conn)
+    limited = authorized_graph(db, viewer)
+    target = next(n for n in limited.nodes if n.ref == "service:svc")
+    incoming = limited.incident(target, incoming=True)
+    assert {(e.source.ref, e.field) for e in incoming} == expected
+    assert len(limited.edges) == len(expected) == 6
+    assert all(e in limited.incident(e.source) for e in incoming)
+    full = authorized_graph(db, owner)
+    assert len(full.edges) == 12
+    assert full.incident(target, incoming=True) == incoming
