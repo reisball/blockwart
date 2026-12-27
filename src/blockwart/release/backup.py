@@ -256,7 +256,10 @@ _STOPPED = """
 DO $$ BEGIN
     IF EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
                AND pid <> pg_backend_pid()
-               AND coalesce(backend_type, 'client backend') = 'client backend')
+               -- PG17 hides other roles' backend types but not their session user OIDs.
+               -- Autovacuum workers have no session user.
+               AND (backend_type = 'client backend'
+                    OR (backend_type IS NULL AND usesysid IS NOT NULL)))
     THEN RAISE EXCEPTION 'expected exclusive maintenance window'; END IF;
 END $$;
 """
