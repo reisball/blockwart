@@ -97,12 +97,21 @@ family and longest prefix with ties; never use graph distance for #419.
 Inherited attachment is not an explicit route. Physical and logical links
 are distinct. Only canonical placement carries placement semantics.
 
-Only two relations extend an object grant (see grant_reach). SELF never
+Only two relations extend Owner reach (see grant_reach). SELF never
 expands. SUBTREE and RESPONSIBILITY follow hosts forward from host to system
 or service and system to service. RESPONSIBILITY alone also follows
 operations_runbook_for in reverse from a reached host, system or service
-to its operations runbook. That runbook is terminal. No credential, project,
-embedded reference or other edge extends these grants.
+to its operations runbook. Owner reach stops there. No other edge or
+embedded reference extends Owner reach.
+
+Preserve the [credential exception](auth-rbac.md#credential-exception).
+RESPONSIBILITY alone adds effective Viewer (discover/read) on existing
+credential references listed in `data.credential_references`,
+`data.auth.credential_references` or `data.access_methods[].credential_references`
+of covered objects, including the operations runbook. This metadata access
+is non-recursive and retains the original grant ID, anchor and scope.
+It grants no ownership, write, access management, delegation or protected
+content rights. SELF and SUBTREE do not confer this metadata access.
 
 ## Embedded and project links
 
