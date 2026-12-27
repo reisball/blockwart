@@ -18,6 +18,7 @@ from blockwart.domain.placement import (
 from blockwart.domain.relationships import diagnose_relationship_integrity
 from blockwart.models import CatalogObject, Relationship
 from blockwart.services.audit import add_audit_event
+from blockwart.services.catalog import has_legacy_pin
 
 DEFAULT_UNASSIGNED_REASON = "No canonical placement parent has been assigned."
 
@@ -36,6 +37,8 @@ class PlacementStateDiagnostic:
 @dataclass(frozen=True)
 class PlacementObjectChange:
     object_id: str
+    instance_id: str
+    revision: int
     kind: str
     before: dict[str, Any]
     after: dict[str, Any]
@@ -124,6 +127,8 @@ def build_placement_migration_plan(session: Session) -> PlacementMigrationPlan:
             changes.append(
                 PlacementObjectChange(
                     object_id=row.id,
+                    instance_id=row.instance_id,
+                    revision=row.revision,
                     kind=row.kind,
                     before=before,
                     after=after,
@@ -141,6 +146,8 @@ def build_placement_migration_plan(session: Session) -> PlacementMigrationPlan:
         changes.append(
             PlacementObjectChange(
                 object_id=row.id,
+                instance_id=row.instance_id,
+                revision=row.revision,
                 kind=row.kind,
                 before=before,
                 after=after,
@@ -149,6 +156,18 @@ def build_placement_migration_plan(session: Session) -> PlacementMigrationPlan:
             )
         )
 
+    # For services and systems the only legacy pin is a stale endpoint alias.
+    # A placement change must not also silently rewrite an access method.
+    by_id = {row.id: row for row in rows}
+    for change in changes:
+        if has_legacy_pin(session, by_id[change.object_id]):
+            diagnostics.append(
+                PlacementStateDiagnostic(
+                    "interface_normalization_required",
+                    f"catalog_objects[{change.object_id}].data.placement",
+                    "Review and apply blockwart-db interfaces before changing placement",
+                )
+            )
     return PlacementMigrationPlan(
         scanned_assets=scanned_assets,
         changes=tuple(changes),
@@ -169,7 +188,7 @@ def apply_placement_migration_plan(
     current_parent_refs = _parent_refs_by_child(session)
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
-        row = session.get(CatalogObject, change.object_id)
+        row = session.get(CatalogObject, change.object_id, with_for_update=True)
         if row is None:
             raise PlacementMigrationError(
                 f"catalog object {change.object_id} disappeared after planning"
@@ -180,6 +199,8 @@ def apply_placement_migration_plan(
         current_parent_ref = parents[0] if len(parents) == 1 else None
         if (
             row.kind != change.kind
+            or row.instance_id != change.instance_id
+            or row.revision != change.revision
             or current != change.before
             or current_parent_ref != change.parent_ref
             or len(parents) > 1

@@ -1,7 +1,7 @@
 """Transactional PostgreSQL storage step for the offline 0.3 migration.
 
-Do not invoke from the 0.2 startup/upgrade path: source backup, verification and
-publication of the converted target belong to the migration coordinator.
+Install only on an explicitly initialized empty target or via the migration
+coordinator after backup verification. Server startup never installs storage.
 """
 
 import json

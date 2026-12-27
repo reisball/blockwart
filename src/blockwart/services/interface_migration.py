@@ -15,6 +15,7 @@ from blockwart.domain.interfaces import (
 )
 from blockwart.models import CatalogObject
 from blockwart.services.audit import add_audit_event
+from blockwart.services.catalog import normalize_catalog_document
 
 
 class InterfaceMigrationError(RuntimeError):
@@ -24,6 +25,8 @@ class InterfaceMigrationError(RuntimeError):
 @dataclass(frozen=True)
 class InterfaceObjectChange:
     object_id: str
+    instance_id: str
+    revision: int
     kind: str
     before: dict[str, Any]
     after: dict[str, Any]
@@ -76,6 +79,8 @@ def build_interface_migration_plan(session: Session) -> InterfaceMigrationPlan:
         changes.append(
             InterfaceObjectChange(
                 object_id=row.id,
+                instance_id=row.instance_id,
+                revision=row.revision,
                 kind=row.kind,
                 before=before,
                 after=result.data,
@@ -95,7 +100,7 @@ def apply_interface_migration_plan(
 ) -> int:
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
-        row = session.get(CatalogObject, change.object_id)
+        row = session.get(CatalogObject, change.object_id, with_for_update=True)
         if row is None:
             raise InterfaceMigrationError(
                 f"catalog object {change.object_id} disappeared after planning"
@@ -106,18 +111,22 @@ def apply_interface_migration_plan(
             raise InterfaceMigrationError(
                 f"catalog object {change.object_id} changed after planning"
             ) from exc
-        if row.kind != change.kind or current != change.before:
+        if (
+            row.kind != change.kind
+            or row.instance_id != change.instance_id
+            or row.revision != change.revision
+            or current != change.before
+        ):
             raise InterfaceMigrationError(
                 f"catalog object {change.object_id} changed after planning"
             )
-        row.data_json = json.dumps(
+        document = json.dumps(
             change.after,
             ensure_ascii=False,
             separators=(",", ":"),
             sort_keys=True,
         )
-        row.revision += 1
-        row.updated_at = changed_at
+        normalize_catalog_document(session, row, document, changed_at)
         add_audit_event(
             session,
             object_id=row.id,
