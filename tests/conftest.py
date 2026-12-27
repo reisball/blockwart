@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Annotated, Protocol
 
 import pytest
 from fastapi import Depends, FastAPI, Request
-from sqlalchemy import select
+from pg_template import database as pg_database
+from sqlalchemy import make_url, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlite_template import FRESH_CASES, TEMPLATE_MODULES, clone_template
 
 from blockwart.api.deps import get_session
 from blockwart.api.security import require_api_read_access
@@ -36,7 +36,7 @@ class AlembicTestDatabase:
 class AlembicDatabaseFactory(Protocol):
     def __call__(
         self,
-        name: str = "blockwart.sqlite3",
+        name: str = "blockwart",
         *,
         session_class: type[Session] = Session,
     ) -> AlembicTestDatabase: ...
@@ -60,62 +60,47 @@ def _open_database(
 
 
 @pytest.fixture
-def alembic_database_factory(tmp_path: Path) -> Iterator[AlembicDatabaseFactory]:
-    databases: list[AlembicTestDatabase] = []
-
-    def create_database(
-        name: str = "blockwart.sqlite3",
-        *,
-        session_class: type[Session] = Session,
-    ) -> AlembicTestDatabase:
-        database_path = tmp_path / name
-        database_path.parent.mkdir(parents=True, exist_ok=True)
-        database_url = f"sqlite:///{database_path}"
-        upgrade_database(database_url)
-        database = _open_database(database_url, session_class)
-        databases.append(database)
-        return database
-
-    yield create_database
-
-    for database in reversed(databases):
-        database.engine.dispose()
-
-
-@pytest.fixture(scope="session")
-def _sqlite_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    path = tmp_path_factory.mktemp("sqlite-template") / "empty.sqlite3"
-    upgrade_database(f"sqlite:///{path}")
-    return path
-
-
-@pytest.fixture(scope="module")
-def _module_template(request: pytest.FixtureRequest) -> Path | None:
-    # Resolve before function-scoped monkeypatches and seeds, and only for
-    # opted-in modules that actually request the standard database fixture.
-    if request.path.parent == Path(__file__).parent and request.path.name in TEMPLATE_MODULES:
-        return request.getfixturevalue("_sqlite_template")
-    return None
+def pg_url_factory():
+    with ExitStack() as stack:
+        yield lambda: stack.enter_context(pg_database())
 
 
 @pytest.fixture
-def alembic_database(
-    request: pytest.FixtureRequest,
-    tmp_path: Path,
-    _module_template: Path | None,
-    alembic_database_factory: AlembicDatabaseFactory,
-) -> Iterator[AlembicTestDatabase]:
-    if _module_template is None or request.function.__name__ in FRESH_CASES:
-        yield alembic_database_factory()
-        return
+def alembic_database_factory(pg_url_factory) -> Iterator[AlembicDatabaseFactory]:
+    with ExitStack() as stack:
 
-    path = tmp_path / "blockwart.sqlite3"
-    clone_template(_module_template, path)
-    database = _open_database(f"sqlite:///{path}")
-    try:
-        yield database
-    finally:
-        database.engine.dispose()
+        def create_database(
+            name: str = "blockwart",
+            *,
+            session_class: type[Session] = Session,
+        ) -> AlembicTestDatabase:
+            # A caller's descriptive name must never select an existing database.
+            url = pg_url_factory()
+            upgrade_database(url)
+            db = _open_database(url, session_class)
+            stack.callback(db.engine.dispose)
+            return db
+
+        yield create_database
+
+
+@pytest.fixture(scope="session")
+def pg_template_name() -> Iterator[str]:
+    with pg_database() as url:
+        upgrade_database(url)
+        name = make_url(url).database
+        assert name
+        yield name
+
+
+@pytest.fixture
+def alembic_database(pg_template_name: str) -> Iterator[AlembicTestDatabase]:
+    with pg_database(pg_template_name) as url:
+        db = _open_database(url)
+        try:
+            yield db
+        finally:
+            db.engine.dispose()
 
 
 @pytest.fixture
@@ -148,10 +133,7 @@ def _unrestricted_read_access(session: Session) -> ReadAccess:
         ),
         policy=PolicySnapshot(
             principal_id="test-unrestricted-principal",
-            _permissions={
-                object_id: frozenset(Permission)
-                for object_id in object_ids
-            },
+            _permissions={object_id: frozenset(Permission) for object_id in object_ids},
             _grants={},
         ),
     )
