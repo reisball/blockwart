@@ -10,7 +10,7 @@ from sqlalchemy.engine import make_url
 
 import blockwart.models  # noqa: F401 - register every mapped table
 from blockwart.db.base import Base
-from blockwart.db.graph_history import count_unbound_audit
+from blockwart.db.graph_history import count_unbound_audit as _unbound_audit
 from blockwart.db.graph_preflight import validate_input
 from blockwart.db.graph_storage import (
     SOURCE_REVISION,
@@ -164,8 +164,8 @@ def _run(source, backup, target, *, apply):
         validate_input(source)
     except ValueError:
         raise MigrationError("invalid_source") from None
-    counts["unbound_legacy_audit"] = count_unbound_audit(source)
-    if count_unbound_audit(backup) != counts["unbound_legacy_audit"]:
+    counts["unbound_legacy_audit"] = _unbound_audit(source)
+    if _unbound_audit(backup) != counts["unbound_legacy_audit"]:
         raise MigrationError("backup_mismatch", "audit_events")
     if apply:
         # Acquire all target write locks before inspecting its contents. No
@@ -193,7 +193,7 @@ def _run(source, backup, target, *, apply):
         _compare(source, target, "verification_failed")
         status = "migrated"
     if (installed or backend == "postgresql" or apply) and (
-        count_unbound_audit(target) != counts["unbound_legacy_audit"]
+        _unbound_audit(target) != counts["unbound_legacy_audit"]
     ):
         raise MigrationError("verification_failed", "audit_events")
     return {"status": status, "source": backend, "counts": counts}
