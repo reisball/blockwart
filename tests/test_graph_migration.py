@@ -227,3 +227,41 @@ def test_unbound_audit_reconciled_without_public_id_inference(sqlite_inputs):
         report = migration.migrate_graph(*sqlite_inputs, apply=apply)
         assert report["counts"]["audit_events"] == 3
         assert report["counts"]["unbound_legacy_audit"] == 2
+
+
+def test_comment_binding_agrees_across_dry_run_apply_and_retry(sqlite_inputs):
+    from dataclasses import replace
+
+    from sqlalchemy.orm import Session
+    from test_graph_transactions import _seed
+
+    from blockwart.services.comments import add_object_comment
+
+    source, backup, target = map(create_engine, sqlite_inputs)
+    try:
+        context = _seed(source)
+        context = replace(
+            context, principal=replace(context.principal, service_token_audience="api")
+        )
+        with Session(source) as session, session.begin():
+            add_object_comment(
+                session,
+                context,
+                object_id="h",
+                body="Synthetic migration fixture",
+                idempotency_key="graph-migration-comment",
+                idempotency_ttl_seconds=900,
+            )
+        with source.connect() as src, backup.connect() as dst:
+            src.connection.driver_connection.backup(dst.connection.driver_connection)
+        for apply in (False, True, True):
+            report = migration.migrate_graph(*sqlite_inputs, apply=apply)
+            assert report["counts"]["audit_events"] == 1
+            assert report["counts"]["unbound_legacy_audit"] == 0
+        with target.connect() as conn:
+            assert conn.execute(
+                text("SELECT object_instance_id,peer_instance_ids FROM audit_events")
+            ).one() == ("h1", [])
+    finally:
+        for engine in (source, backup, target):
+            engine.dispose()

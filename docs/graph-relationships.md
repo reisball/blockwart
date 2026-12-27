@@ -51,7 +51,8 @@ peers. For a change containing before/after snapshots, even an unchanged
 reference in either snapshot is a participant. Losing access to it or deleting
 it hides the whole event, including for a rename. The low-level catalog writer
 binds references before shortening display values. A missing participant is not an empty peer list. During installation
-only verifiable network events and project record events with a matching
-live project can be bound. Unattributed events stay in the audit table, not
+network and project record events require matching instance evidence.
+Comment and credential operation events require matching receipts from
+the same live object instance. The migration report uses these same rules. Unattributed events stay in the audit table, not
 in the activity of a later owner of the same public ID. No change to the
 0.2 source schema is required.
