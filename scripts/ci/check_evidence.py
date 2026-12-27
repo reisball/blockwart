@@ -10,6 +10,10 @@ import pytest
 Case = tuple[str, str]
 EXPORTER = "tests.test_gitea_migration_export"
 REQUIRED = {
+    *(("tests.test_graph_recovery", f"test_forward_recovery[{origin}]")
+      for origin in ("clean", "postgresql", "sqlite")),
+    ("tests.test_graph_recovery", "test_interrupted_clean_install_leaves_empty_database"),
+    ("tests.test_graph_recovery", "test_prepare_import_is_explicit_and_never_converts_legacy"),
     ("tests.test_postgresql_compat_regressions",
      "test_postgresql_fresh_migrations_match_model_schema"),
     ("tests.test_safe_postgresql", "test_pg_conditional_dispatch_has_one_winner"),

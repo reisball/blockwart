@@ -57,9 +57,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
+    env:
+      BLOCKWART_TEST_PG_URL: "postgresql+psycopg2://blockwart:blockwart@127.0.0.1:5432/blockwart"
+
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: blockwart
           POSTGRES_PASSWORD: blockwart
@@ -114,7 +117,7 @@ jobs:
           python -m compileall -q src tests scripts
 
       - name: Verify reviewed OpenAPI contract
-        run: python scripts/update_openapi_contract.py --check
+        run: BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" python scripts/update_openapi_contract.py --check
 
       - name: Check browser field ordering
         run: node tests/test_create_field_order.js
@@ -125,14 +128,19 @@ jobs:
         run: |
           proof=$(mktemp -d)
           trap 'rm -rf "$proof"' EXIT
-          PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
+          BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" \
+            PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
           export BLOCKWART_TEST_BAO_BINARY="$proof/bao"
-          export BLOCKWART_TEST_PG_URL="postgresql+psycopg2://blockwart:blockwart@localhost:5432/blockwart"
+          mkdir "$proof/bin" "$proof/tests"
+          export BLOCKWART_CI_PG_WORKDIR="$proof/tests"
+          export TMPDIR="$proof/tests" PATH="$proof/bin:$PATH"
+          for tool in pg_dump pg_restore; do
+            ln -s "$PWD/scripts/ci/pg-client.sh" "$proof/bin/$tool"
+            "$tool" --version
+          done
           bash scripts/ci/run-tests.sh
 
       - name: Smoke installed wheel outside repository
-        env:
-          BLOCKWART_TEST_PG_URL: "postgresql+psycopg2://blockwart:blockwart@localhost:5432/blockwart"
         run: ./scripts/ci/package-smoke.sh
 
       - name: Build container from locked dependencies

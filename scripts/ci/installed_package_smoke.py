@@ -27,7 +27,6 @@ from blockwart.domain.attention import (
     ATTENTION_SEVERITY_VALUES,
 )
 from blockwart.domain.auth import CatalogRole, GrantScope, PlatformRole, Role
-from blockwart.main import create_app
 from blockwart.mcp.server import TOOLS
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
@@ -249,6 +248,7 @@ async def check_mcp(
     *,
     token: str,
     grant_candidate_id: str,
+    expected_graph: dict,
 ) -> str:
     async with stdio_client(mcp_parameters(token)) as (read_stream, write_stream):
         async with ClientSession(
@@ -357,10 +357,10 @@ async def check_mcp(
                 )
                 for name, tool in tools.items()
             )
-            unavailable = await session.call_tool(
+            graph = await session.call_tool(
                 "blockwart.query_graph", {"start_ref": "service:n8n-web-ui", "direction": "impact"}
             )
-            assert unavailable.isError
+            assert _tool_payload(graph) == expected_graph
             schema_contract = _tool_payload(
                 await session.call_tool("blockwart.describe_schema", {})
             )
@@ -1080,6 +1080,8 @@ def prove_contract_drift_fail_fast(mcp_entrypoint: Path, api_token: str) -> None
 
 
 def main() -> None:
+    from blockwart.main import create_app
+
     assert version("blockwart") == __version__
     readiness = wait_until_ready()
     assert readiness["version"] == __version__
@@ -1115,13 +1117,13 @@ def main() -> None:
         token=api_token,
     )["objects"][0]
 
-    # The legacy SQLite smoke still exposes the tool, but cannot serve a graph.
-    try:
-        fetch_json("/api/agent/graph?start_ref=service:n8n-web-ui", token=api_token)
-    except HTTPError as error:
-        assert error.code == 503
-    else:
-        raise AssertionError("unmigrated SQLite graph unexpectedly available")
+    graph = fetch_json(
+        "/api/agent/graph?start_ref=service:n8n-web-ui&direction=impact", token=api_token
+    )
+    assert graph["start_ref"] == "service:n8n-web-ui"
+    assert graph["direction"] == "impact"
+    assert graph["observed"] is False
+    assert not graph["truncated"]
 
     assert readiness["revision"] == "20261223_0034"
     assert "Blockwart" in index
@@ -1146,6 +1148,7 @@ def main() -> None:
             search["results"][0]["id"],
             token=api_token,
             grant_candidate_id=grant_candidate_id,
+            expected_graph=graph,
         )
     )
     print(
