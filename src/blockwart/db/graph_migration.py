@@ -1,7 +1,6 @@
 """Offline one-time 0034 -> graph cutover. No changes to the source or backup."""
 
 import json
-from collections.abc import Mapping
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from itertools import zip_longest
@@ -11,6 +10,7 @@ from sqlalchemy.engine import make_url
 
 import blockwart.models  # noqa: F401 - register every mapped table
 from blockwart.db.base import Base
+from blockwart.db.graph_history import count_unbound_audit as _unbound_audit
 from blockwart.db.graph_preflight import validate_input
 from blockwart.db.graph_storage import (
     SOURCE_REVISION,
@@ -20,12 +20,11 @@ from blockwart.db.graph_storage import (
 )
 from blockwart.db.graph_transfer import assert_empty_target, copy_rows, sqlite_value
 from blockwart.db.session import build_engine, build_read_only_engine, sqlite_database_path
-from blockwart.domain.network_routes import PATH_RELATION_TYPES
-from blockwart.services.audit import AUDIT_DETAILS_VERSION
 
 _TABLES = Base.metadata.tables
 _GRAPH_COLUMNS = {"graph_domain", "graph_type", "graph_version", "graph_properties"}
 _EXTRA = {
+    "audit_events": {"object_instance_id", "peer_instance_ids"},
     "catalog_objects": _GRAPH_COLUMNS | {"graph_ref"},
     "project_records": _GRAPH_COLUMNS,
     "relationships": _GRAPH_COLUMNS | {"source_instance_id", "target_instance_id"},
@@ -147,64 +146,6 @@ def _compare(source, other, code, *, check_json=False):
     if invalid:
         raise MigrationError("invalid_json", *invalid)
     return counts
-
-
-def _unbound_audit(conn: Connection) -> int:
-    """Count unmatched evidence only. Never assign events based on a reused public ID."""
-    objects = _TABLES["catalog_objects"].c
-    instances = {
-        f"{kind}:{key}": instance
-        for kind, key, instance in conn.execute(
-            select(objects.kind, objects.id, objects.instance_id)
-        )
-    }
-    records = _TABLES["project_records"].c
-    owners = dict(conn.execute(select(records.id, records.project_instance_id)).all())
-    events = _TABLES["audit_events"].c
-    query = select(events.object_id, events.action, events.details_json)
-    unbound = 0
-    with conn.execute(query.execution_options(yield_per=256)) as rows:
-        for key, action, raw in rows:
-            details = json.loads(raw)
-            if not _has_instance_evidence(key, action, details, instances, owners):
-                unbound += 1
-    return unbound
-
-
-def _has_instance_evidence(key, action, details, instances, owners):
-    if not key or not isinstance(details, Mapping) or details.get("event") != action:
-        return False
-    if action == "project_record_save":
-        # In 0.2 record saves, version is the record revision, not the audit format.
-        record = details.get("record_id")
-        return (
-            isinstance(record, str)
-            and record in owners
-            and owners[record] == instances.get(f"project:{key}")
-        )
-    if details.get("version") != AUDIT_DETAILS_VERSION:
-        return False
-    relation = details.get("relation_type")
-    if (
-        action
-        not in {
-            "relationship_create",
-            "relationship_metadata_replace",
-            "relationship_delete",
-            "seed_relationship_create",
-        }
-        or not isinstance(relation, str)
-        or relation not in PATH_RELATION_TYPES
-    ):
-        return False
-    recorded = details.get("path_instances")
-    if not isinstance(recorded, Mapping):
-        return False
-    refs = (details.get("from_ref"), details.get("to_ref"))
-    return all(
-        isinstance(ref, str) and ref in instances and recorded.get(ref) == instances[ref]
-        for ref in refs
-    ) and any(ref.partition(":")[2] == key for ref in refs)
 
 
 def _run(source, backup, target, *, apply):

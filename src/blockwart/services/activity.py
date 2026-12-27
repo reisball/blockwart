@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from sqlalchemy import and_, bindparam, or_, select, text
 from sqlalchemy.orm import Session
 
+from blockwart.db.graph_history import graph_installed
 from blockwart.domain.activity import (
     ACTIVITY_EVENT_TYPES,
     COMMENT_CREATE_AUDIT_ACTIONS,
@@ -47,7 +48,11 @@ from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE
 from blockwart.domain.search import SEARCH_LIMIT_MAX, SEARCH_LIMIT_MIN
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import AuditEvent, CatalogObject
-from blockwart.services.audit import load_audit_details, render_audit_summary_english
+from blockwart.services.audit import (
+    graph_history_filter,
+    load_audit_details,
+    render_audit_summary_english,
+)
 from blockwart.services.pagination import (
     InvalidCursor,
     SortDirection,
@@ -132,13 +137,17 @@ def query_activity_page(
     )
 
     conditions = _filter_conditions(
-        access=access,
         subtree_ids=subtree_ids,
         since_dt=since_dt,
         object_id=object_id,
         event_type=event_type,
         kind=kind,
     )
+    graph = graph_installed(session)
+    if graph:
+        conditions.append(graph_history_filter(access.policy))
+    elif not _global_read(access):
+        conditions.append(AuditEvent.object_id.in_(access.policy.authorized_ids(Permission.READ)))
     base = (
         select(AuditEvent)
         .join(CatalogObject, AuditEvent.object_id == CatalogObject.id)
@@ -168,6 +177,7 @@ def query_activity_page(
     for row in rows[:limit]:
         item = _project_event(
             row,
+            graph=graph,
             access=access,
             readable=readable,
             event_type=event_type,
@@ -218,21 +228,18 @@ def query_activity_page(
 
 def _filter_conditions(
     *,
-    access: ReadAccess,
     subtree_ids: set[str] | None,
     since_dt: datetime | None,
     object_id: str | None,
     event_type: str | None,
     kind: str | None,
 ) -> list:
-    """Authorize before ordering, cursors, counts, and page limits."""
+    """Apply the requested facets to the authorized set."""
     conditions = []
     if since_dt is not None:
         conditions.append(AuditEvent.created_at >= since_dt)
     if object_id is not None:
         conditions.append(AuditEvent.object_id == object_id)
-    if not _global_read(access):
-        conditions.append(AuditEvent.object_id.in_(access.policy.authorized_ids(Permission.READ)))
     if kind is not None:
         conditions.append(CatalogObject.kind == kind)
     if subtree_ids is not None:
@@ -342,7 +349,9 @@ def _readable_objects(
     if include_reference_history:
         # Only page candidates need history; placement traversal and exact
         # counts must not add a history scan over the whole readable catalog.
-        readable.historical_reference_ids = historical_reference_object_ids(session, readable.ids)
+        readable.historical_reference_ids = historical_reference_object_ids(
+            session, readable.ids, policy=access.policy,
+        )
     return readable
 
 
@@ -442,6 +451,7 @@ def _is_visible(
 def _project_event(
     row: AuditEvent,
     *,
+    graph: bool,
     access: ReadAccess,
     readable: _ReadableCatalog,
     event_type: str | None,
@@ -459,7 +469,7 @@ def _project_event(
     occurred_at = format_rfc3339_utc(row.created_at)
     if occurred_at is None:
         return None
-    details = load_audit_details(row)
+    details = load_audit_details(row, graph=graph)
     # REST activity intentionally keeps global permissions nonmaterialized;
     # generic per-object policy checks alone cannot recognize Catalog Owners.
     if reference_audit_requires_projection(
@@ -478,8 +488,8 @@ def _project_event(
         legacy_summary=row.summary,
     )
     if details.get("relation_type") in PATH_RELATION_TYPES:
-        # Feed authorization covers the anchor, not its historical peer. Keep
-        # pagination stable and leave endpoint detail to the filtered audit.
+        # Keep the existing neutral network summary even when graph visibility
+        # already verified the historical peer.
         summary = "Network documentation changed"
     return ActivityItem(
         key=(occurred_at, f"{row.id:020d}"),

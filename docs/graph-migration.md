@@ -50,9 +50,10 @@ a downgrade. See the [graph contract](graph-contract.md). Do not point the
 Run `blockwart-db migrate-graph` first. The default is read-only. Check the
 reported source backend, per-table counts and readiness. The additional
 `counts.unbound_legacy_audit` is a **subset** of `audit_events`, not another
-table. It counts events lacking verifiable instance evidence. Only matching
-network endpoint instance pairs or a project record UUID with its owning
-live project instance count as evidence. For record saves, `version` is the
+table. It counts events lacking verifiable instance evidence. Evidence can be a matching
+network endpoint instance pair, a project record UUID with its owning
+live project instance, or a comment or credential operation receipt matching
+the original object instance and event metadata. For record saves, `version` is the
 record revision, so edits count just like the initial save.
 A public ID alone is insufficient, even
 if it currently exists. Compare this number before and after the migration.

@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy import Connection, text
 
+from blockwart.db.graph_history import install_graph_history
 from blockwart.db.graph_types import builtin_types, node_type_key
 from blockwart.domain.relationships import EndpointDescriptor, validate_relationship_collection
 
@@ -201,7 +202,7 @@ def install_graph_storage(conn: Connection) -> None:
     if conn.dialect.name != "postgresql" or not conn.in_transaction():
         raise ValueError("graph migration requires a PostgreSQL transaction")
     conn.exec_driver_sql(
-        "LOCK TABLE alembic_version, catalog_objects, relationships, project_records "
+        "LOCK TABLE alembic_version, catalog_objects, relationships, project_records, audit_events "
         "IN ACCESS EXCLUSIVE MODE"
     )
     if (
@@ -232,3 +233,4 @@ def install_graph_storage(conn: Connection) -> None:
     conn.exec_driver_sql("ALTER TABLE catalog_objects ALTER COLUMN graph_type SET NOT NULL")
     conn.execute(text(_NODES))
     conn.exec_driver_sql(_EDGES)
+    install_graph_history(conn)
