@@ -93,7 +93,7 @@ def require_api_read_access(
                     session,
                     principal,
                     materialize_global_permissions=request.scope["path"]
-                    not in {"/api/v1/activity", "/mcp"},
+                    not in {"/api/v1/activity", "/api/v1/graph", "/api/agent/graph", "/mcp"},
                 )
     if principal is None:
         raise HTTPException(

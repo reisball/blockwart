@@ -1646,25 +1646,10 @@ def _list_relationships(
     session: Session,
     access: ReadAccess,
 ) -> list[RelationshipReadModel]:
-    rows = session.scalars(
-        select(Relationship).order_by(
-            Relationship.relation_type,
-            Relationship.from_ref,
-            Relationship.to_ref,
-        )
-    ).all()
+    from blockwart.services.graph import visible_relationships
+
     relationships: list[RelationshipReadModel] = []
-    for row in rows:
-        from_id = object_id_from_ref(row.from_ref)
-        to_id = object_id_from_ref(row.to_ref)
-        required_permission = (
-            Permission.DISCOVER if row.relation_type == "hosts" else Permission.READ
-        )
-        if not (
-            access.policy.can(required_permission, from_id)
-            and access.policy.can(required_permission, to_id)
-        ):
-            continue
+    for row in visible_relationships(session, access):
         relationships.append(
             {
                 "from_ref": row.from_ref,

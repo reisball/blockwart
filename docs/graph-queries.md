@@ -37,7 +37,46 @@ unexplored successor.
   after the deadline; this is not a hard end-to-end response-time guarantee.
 - `time` or `work` signals incomplete execution, never a definitive negative.
   Each SQL batch accepts up to 4,096 candidates. An overflow discards the
-  partial read rather than ranking an arbitrary SQL prefix.
+  incomplete batch, retaining proofs from completed levels. Direction filters
+  avoid loading contained records on a reverse-only project lookup.
+
+## REST, agent and MCP reads
+
+Use authenticated GET requests to `/api/v1/graph` or `/api/agent/graph`,
+or the read-only MCP tool `blockwart.query_graph` with the same keys.
+For example:
+
+```text
+GET /api/v1/graph?start_ref=host:machine&direction=impact&depth=3&relations=catalog.hosts&relations=catalog.depends_on
+```
+
+```json
+{
+  "start_ref": "host:machine",
+  "direction": "impact",
+  "depth": 3,
+  "relations": ["catalog.hosts", "catalog.depends_on"]
+}
+```
+
+Use a typed `start_ref` and optionally a `record_id` inside that project.
+Send up to 32 canonical forward keys in `relations` (repeat the HTTP
+parameter, use an array in MCP). Omit it for all applicable relations.
+Pass `depth`, `max_paths`, `max_nodes` and `timeout_ms` within the bounds
+above. The server resolves permissions anew. No raw query language, write
+commands or caller-supplied grants are accepted.
+
+The response contains `start_ref`, `direction`, `nodes`, `paths`,
+`truncated` and `observed: false`. Every node includes `ref` and `revision`;
+records also include `record_id` and `record_kind`. A path is an array of
+steps with `source`, `target`, `relation`, `origin`, `incoming` and, for
+pinned links, `target_version`. Internal instance identifiers are omitted.
+Check `truncated` even on success. A missing and a concealed start both
+return HTTP 404. Invalid options return 422. Until graph storage is
+installed, the new endpoints return 503 without creating a database or
+changing the existing catalog views. Existing topology and device views
+retain placement stubs, metadata, sorting and links. They do not inherit
+the new shortest-path limits.
 
 ## Read plan
 
@@ -51,7 +90,7 @@ determine the edges, not string matches. The knowledge projection drops
 partly concealed legacy entries before expansion. Only readable endpoints
 participate. No generic mutation or additional relationship store is involved.
 
-## Synthetic reference run
+## Synthetic reference run (initial #430 implementation)
 
 PostgreSQL 17, same runner, [workload 1](graph-contract.md), 21 catalog
 objects per component. Each row uses 3 warm-ups and 30 timed reads; Python

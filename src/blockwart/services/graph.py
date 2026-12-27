@@ -261,3 +261,50 @@ def authorized_graph(engine: Engine, principal: PrincipalContext) -> Graph:
             tuple(sorted(edges + links)),
             access.cursor_scope,
         )
+
+
+# Canonical instance-bound joins for the general graph and legacy views. The
+# latter still display placement stubs and preserve the original edge metadata.
+BOUND_EDGES = """
+    FROM relationships r
+    JOIN catalog_objects a ON a.instance_id=r.source_instance_id
+    JOIN catalog_objects b ON b.instance_id=r.target_instance_id
+"""
+
+
+def visible_relationships(session: Session, access):
+    """Select edges for the existing catalog views, preserving their order."""
+    from sqlalchemy import select
+
+    from blockwart.db.graph_history import graph_installed
+    from blockwart.models import Relationship
+
+    if graph_installed(session):
+        query = text(
+            "SELECT r.id, r.from_ref, r.to_ref, r.relation_type, r.metadata_json "
+            + BOUND_EDGES
+            + """
+            WHERE (r.relation_type='hosts' AND a.id=ANY(:discover) AND b.id=ANY(:discover))
+               OR (r.relation_type<>'hosts' AND a.id=ANY(:read) AND b.id=ANY(:read))
+            ORDER BY r.relation_type, r.from_ref, r.to_ref
+            """
+        )
+        yield from session.scalars(
+            select(Relationship).from_statement(query),
+            {
+                "discover": sorted(access.policy.authorized_ids(Permission.DISCOVER)),
+                "read": sorted(access.policy.authorized_ids(Permission.READ)),
+            },
+        )
+        return
+
+    for row in session.scalars(
+        select(Relationship).order_by(
+            Relationship.relation_type, Relationship.from_ref, Relationship.to_ref
+        )
+    ):
+        required = Permission.DISCOVER if row.relation_type == "hosts" else Permission.READ
+        if all(
+            access.policy.can(required, ref.split(":", 1)[-1]) for ref in (row.from_ref, row.to_ref)
+        ):
+            yield row

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from blockwart.domain.auth import Permission, PrincipalContext
 from blockwart.domain.relationships import iter_typed_reference_strings
 from blockwart.services.command_support import visible_knowledge_data
-from blockwart.services.graph import Edge, Node, _definitions, _embedded, _records
+from blockwart.services.graph import BOUND_EDGES, Edge, Node, _definitions, _embedded, _records
 from blockwart.services.graph_walk import Walk, _Exhausted, _follows, walk
 from blockwart.services.read_access import read_access_for_principal
 
@@ -89,9 +89,9 @@ class _Reader:
             SELECT a.instance_id AS src, a.graph_ref AS sref, a.revision AS srev,
                    b.instance_id AS dst, b.graph_ref AS tref, b.revision AS trev,
                    r.graph_type, r.graph_version
-            FROM relationships r
-            JOIN catalog_objects a ON a.instance_id=r.source_instance_id
-            JOIN catalog_objects b ON b.instance_id=r.target_instance_id
+            """
+            + BOUND_EDGES
+            + """
             WHERE ((r.source_instance_id=ANY(:instances) AND r.graph_type=ANY(:forward))
                 OR (r.target_instance_id=ANY(:instances) AND r.graph_type=ANY(:reverse)))
               AND (:unrestricted OR (a.id=ANY(:visible) AND b.id=ANY(:visible)))
