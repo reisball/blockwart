@@ -17,6 +17,8 @@ from test_project_records import (  # noqa: F401
 )
 
 from blockwart.models import AuditEvent, CatalogObject, ProjectRecord
+from blockwart.models.revision_clock import ObjectRevisionClock
+from blockwart.services.catalog import list_audit_events_for_object
 
 
 def test_catalog_and_workspace_writes_share_one_revision(project, root_client, root_state):
@@ -88,10 +90,17 @@ def test_reused_project_id_does_not_rebind_task_history(project, root_client, ro
     old = make(client, state, "Former task", related_objects=["host:existing-object"])
     with state["session_factory"]() as session:
         old_instance = session.get(CatalogObject, project).instance_id
+        old_revision = session.get(ObjectRevisionClock, project).revision
+        old_events = list_audit_events_for_object(session, project)
+        assert any(e["action"] == "project_record_save" for e in old_events)
     deleted = client.delete(
         f"/api/v1/objects/{project}", headers={**_auth(token), "If-Match": _etag(client, state)}
     )
     assert deleted.status_code == 200, deleted.text
+    with state["session_factory"]() as session:
+        assert session.get(ObjectRevisionClock, project).revision >= old_revision
+        deleted_events = list_audit_events_for_object(session, project)
+        assert len(deleted_events) > len(old_events)
     recreated = client.post(
         "/api/v1/roots",
         headers=_auth(token, key="graph-recreate-project"),
@@ -107,6 +116,12 @@ def test_reused_project_id_does_not_rebind_task_history(project, root_client, ro
         },
     )
     assert recreated.status_code == 201, recreated.text
+    with state["session_factory"]() as session:
+        assert session.get(CatalogObject, project).revision > old_revision
+        # Input hazard, not a 0.3 visibility rule: the legacy audit reader
+        # returns multiple lifetimes even though record history is isolated.
+        reused = list_audit_events_for_object(session, project)
+        assert {e["id"] for e in deleted_events} < {e["id"] for e in reused}
     new = make(client, state, "Replacement task")
     assert new["id"] != old["id"]
     with state["session_factory"]() as session:
@@ -122,3 +137,27 @@ def test_reused_project_id_does_not_rebind_task_history(project, root_client, ro
     items = client.get(f"{workspace}/item", headers=_auth(token)).json()["items"]
     assert [item["id"] for item in items] == [new["id"]]
     assert items[0]["data"]["related_objects"] == []
+
+
+def test_project_graph_relation_boundaries(project, root_client, root_state):
+    client, state = root_client, root_state
+    task = make(client, state, "Task")
+    blocker = make(client, state, "Blocker", item_type="blocker")
+    page = _save(client, state, {"kind": "page", "title": "Notes"}).json()["record"]
+    requirement = make(client, state, "Requirement", item_type="requirement")
+
+    def link(record, relation, target, **extra):
+        edge = {"relation": relation, "target_id": target["id"], **extra}
+        return act(client, state, record, changes={"relations": [edge]})
+
+    assert link(requirement, "supersedes", page).status_code == 422
+    assert link(task, "depends_on", blocker, target_version=blocker["version"]).status_code == 422
+    assert link(task, "blocked_by", blocker).status_code == 200
+    assert link(blocker, "depends_on", task).status_code == 409
+    assert link(blocker, "informed_by", page, target_version=page["version"]).status_code == 200
+
+    for relation, typ in (("precedes", "task"), ("supersedes", "requirement")):
+        first = make(client, state, "First", item_type=typ)
+        second = make(client, state, "Second", item_type=typ)
+        assert link(first, relation, second).status_code == 200
+        assert link(second, relation, first).status_code == 409

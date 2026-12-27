@@ -1,4 +1,5 @@
 {
+  "key": "example.software_license",
   "kind": "software_license",
   "version": 1,
   "fields": [
@@ -6,6 +7,10 @@
     {"path": "seats", "field_type": "integer", "minimum": 1}
   ],
   "edge": {
+    "key": "example.licenses",
+    "version": 1,
+    "metadata": [],
+    "multiplicity": "unique_source_type_target",
     "type": "licenses",
     "pairs": [["software_license", "service"], ["software_license", "system"]],
     "inverse": "licensed_by"
