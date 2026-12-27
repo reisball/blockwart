@@ -6,14 +6,19 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from reference_content_history import insert_reference_history
 from sqlalchemy import event, select
+from test_activity_feed import _assert_bounded_catalog_reads
 
 from blockwart.api.deps import get_session
 from blockwart.domain.auth import CatalogRole, Permission, Role
 from blockwart.main import create_app
-from blockwart.models import AuditEvent, CatalogObject, ObjectGrant
+from blockwart.models import CatalogObject, ObjectGrant
+from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
 from blockwart.services.activity import query_activity_page
+from blockwart.services.audit import add_audit_event
+from blockwart.services.catalog import upsert_object
 from blockwart.services.identity import create_service_account, issue_service_token
 from blockwart.services.read_access import read_access_for_principal
 
@@ -23,46 +28,51 @@ NEW_LOCATOR = "new-review-315.example.invalid"
 
 
 @pytest.fixture
-def activity_reference(alembic_session_factory):
+def activity_reference(alembic_session_factory, request):
+    # The graph pins kind at insertion. Model the post-conversion state with
+    # a former reference's structured and unclassified history on this instance.
+    kind = getattr(request, "param", "credential_reference")
     with alembic_session_factory() as session, session.begin():
         session.add(CatalogObject(
             id=REF_ID,
-            kind="credential_reference",
+            kind=kind,
             label="Review reference",
             status="active",
+            lifecycle=None if kind == "credential_reference" else "active",
+            health=None if kind == "credential_reference" else "healthy",
             data_json="{}",
             provenance_json="{}",
         ))
         session.flush()
-        session.add_all([
-            AuditEvent(
-                object_id=REF_ID,
-                action="update",
-                actor="review-fixture",
-                summary="Updated reference",
-                details_json=json.dumps({
-                    "event": "update",
-                    "version": 1,
-                    "object_ref": f"credential_reference:{REF_ID}",
-                    "changes": [{
-                        "field": "reference.name",
-                        "value_change": True,
-                        "old": OLD_LOCATOR,
-                        "new": NEW_LOCATOR,
-                    }],
-                }),
-            ),
-            AuditEvent(
-                object_id=REF_ID,
-                action="update",
-                actor="review-fixture",
-                summary=f"Legacy locator {OLD_LOCATOR}",
-                details_json=json.dumps({
-                    "event": "legacy",
-                    "legacy_summary": f"Legacy locator {OLD_LOCATOR}",
-                }),
-            ),
-        ])
+        insert_reference_history(
+            session,
+            object_id=REF_ID,
+            action="update",
+            actor="review-fixture",
+            summary="Updated reference",
+            details={
+                "event": "update",
+                "version": 1,
+                "object_ref": f"credential_reference:{REF_ID}",
+                "changes": [{
+                    "field": "reference.name",
+                    "value_change": True,
+                    "old": OLD_LOCATOR,
+                    "new": NEW_LOCATOR,
+                }],
+            },
+        )
+        insert_reference_history(
+            session,
+            object_id=REF_ID,
+            action="update",
+            actor="review-fixture",
+            summary=f"Legacy locator {OLD_LOCATOR}",
+            details={
+                "event": "legacy",
+                "legacy_summary": f"Legacy locator {OLD_LOCATOR}",
+            },
+        )
     return REF_ID
 
 
@@ -151,10 +161,7 @@ def test_activity_rest_preserves_independent_content_authority(
     assert page["next_cursor"] is None
     _assert_content([item["summary"] for item in page["items"]], has_content)
     # Fixing field authority must retain activity's bounded global-read path.
-    assert not any(
-        "FROM catalog_objects" in sql and "WHERE catalog_objects.id IN" not in sql
-        for sql in statements
-    )
+    _assert_bounded_catalog_reads(statements)
 
 
 @pytest.mark.parametrize("materialize_global_permissions", [False, True])
@@ -190,16 +197,11 @@ def test_activity_global_content_authority_is_independent_of_materialization(
     (None, Role.VIEWER, False),
     (None, Role.OWNER, True),
 ])
+@pytest.mark.parametrize("activity_reference", ["host"], indirect=True)
 def test_activity_unclassified_legacy_event_keeps_historical_reference_boundary(
     alembic_session_factory, activity_reference, catalog_role, local_role, has_content,
 ):
     with alembic_session_factory() as session, session.begin():
-        # Model an already authorized conversion: the other structured event
-        # retains reference history, but the legacy row has no kind of its own.
-        converted = session.get(CatalogObject, activity_reference)
-        converted.kind = "host"
-        converted.lifecycle = "active"
-        converted.health = "healthy"
         principal = _reader(session, catalog_role=catalog_role, local_role=local_role)
         access = read_access_for_principal(
             session, principal, materialize_global_permissions=False,
@@ -216,28 +218,39 @@ def test_activity_unclassified_legacy_event_keeps_historical_reference_boundary(
     (CatalogRole.CATALOG_VIEWER, None),
     (None, Role.VIEWER),
 ])
+@pytest.mark.parametrize("activity_reference", ["service"], indirect=True)
 def test_activity_historical_reference_preserves_ordinary_structured_events(
     alembic_session_factory, activity_reference, catalog_role, local_role,
 ):
     with alembic_session_factory() as session, session.begin():
-        converted = session.get(CatalogObject, activity_reference)
-        converted.kind = "service"
-        converted.lifecycle = "active"
-        converted.health = "healthy"
-        session.add(AuditEvent(
+        upsert_object(
+            session,
+            CatalogObjectIn(
+                id="ordinary-dependency", kind="service", label="Dependency",
+                data={"schema_version": 1},
+            ),
+            write_audit=False,
+        )
+        add_audit_event(
+            session,
             object_id=activity_reference,
             action="relationship_create",
             actor="review-fixture",
-            summary="Created ordinary service relationship",
-            details_json=json.dumps({
-                "event": "relationship_create",
-                "version": 1,
+            details={
                 "from_ref": f"service:{activity_reference}",
                 "relation_type": "depends_on",
                 "to_ref": "service:ordinary-dependency",
-            }),
-        ))
+            },
+        )
         principal = _reader(session, catalog_role=catalog_role, local_role=local_role)
+        if local_role is not None:
+            create_object_grant(
+                session,
+                principal_id=principal.id,
+                object_id="ordinary-dependency",
+                role=Role.VIEWER,
+                scope="self",
+            )
         access = read_access_for_principal(
             session, principal, materialize_global_permissions=False,
         )

@@ -5,7 +5,9 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from reference_content_history import insert_reference_history
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
@@ -18,6 +20,7 @@ from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
 from blockwart.services.activity import query_activity_page
 from blockwart.services.agent import get_agent_object_context, search_agent_objects
+from blockwart.services.audit import add_audit_event
 from blockwart.services.catalog import get_object, upsert_object
 from blockwart.services.commands import (
     CommandAuthorizationDenied,
@@ -57,14 +60,48 @@ def document(**updates):
 
 @pytest.fixture
 def boundary_state(alembic_session_factory):
+    return _seed_boundary(alembic_session_factory)
+
+
+@pytest.fixture
+def legacy_boundary(legacy_database):
+    # Only the pre-graph PostgreSQL schema allows in-place kind changes
+    # and non-object data_json. Keep the actual command/repair tests there.
+    return legacy_database.sessions, _seed_boundary(legacy_database.sessions)
+
+
+@pytest.fixture
+def history_boundary(request):
+    if request.param == "legacy-conversion":
+        sessions, actors = request.getfixturevalue("legacy_boundary")
+        return sessions, actors, True
+    sessions = request.getfixturevalue("alembic_session_factory")
+    actors = _seed_boundary(sessions, converted=request.param == "converted")
+    return sessions, actors, False
+
+
+def _seed_boundary(sessions, *, converted=False):
     actors = {}
-    with alembic_session_factory() as session, transaction(session):
-        upsert_object(session, document())
+    with sessions() as session, transaction(session):
+        if converted:
+            # Graph kinds are pinned. Seed the final kind and evidence of the
+            # old kind separately, without misattributing unbound import rows.
+            upsert_object(session, CatalogObjectIn(
+                id=REF_ID, kind="service", label="Converted", data={"schema_version": 1},
+            ))
+            add_audit_event(
+                session, object_id=REF_ID, action="update", actor="legacy",
+                details={"object_ref": f"credential_reference:{REF_ID}"},
+            )
+        else:
+            upsert_object(session, document())
         for name, role in {
             "discoverer": Role.DISCOVERER, "viewer": Role.VIEWER, "editor": Role.EDITOR,
             "reader": Role.REFERENCE_CONTENT_READER, "writer": Role.REFERENCE_CONTENT_EDITOR,
             "owner": Role.OWNER,
         }.items():
+            if converted and role in (Role.REFERENCE_CONTENT_READER, Role.REFERENCE_CONTENT_EDITOR):
+                continue
             principal = create_service_account(session, login=f"boundary.{name}", display_name=name)
             create_object_grant(session, principal_id=principal.id, object_id=REF_ID,
                                 role=role, scope=GrantScope.SELF)
@@ -223,12 +260,31 @@ def test_historical_legacy_summary_is_not_an_alternate_locator_channel(
     alembic_session_factory, boundary_state,
 ):
     with alembic_session_factory() as session, transaction(session):
-        session.add(AuditEvent(object_id=REF_ID, action="legacy_update", actor="legacy",
-                               summary=f"Old path {LOCATOR}", details_json="{}"))
+        # A public ID alone cannot bind an imported event to this instance.
+        unbound = AuditEvent(
+            object_id=REF_ID, action="legacy_update", actor="legacy",
+            summary=f"Unbound path {NEW_LOCATOR}", details_json="{}",
+        )
+        session.add(unbound)
         session.flush()
+        event_id = insert_reference_history(
+            session, object_id=REF_ID, action="legacy_update", actor="legacy",
+            summary=f"Old path {LOCATOR}", details={},
+        )
+        owner = access_for(session, boundary_state, "owner")
+        owner_history = query_catalog_detail(session, REF_ID, owner).audit_events
+        assert LOCATOR in json.dumps(next(item for item in owner_history if item["id"] == event_id))
+        assert all(item["id"] != unbound.id for item in owner_history)
+        owner_page = query_activity_page(session, owner, object_id=REF_ID)
+        assert LOCATOR in str(owner_page)
+        assert all(item.event_id != f"audit:{unbound.id:020d}" for item in owner_page.items)
         access = access_for(session, boundary_state, "viewer")
-        assert LOCATOR not in json.dumps(query_catalog_detail(session, REF_ID, access).audit_events)
-        assert LOCATOR not in str(query_activity_page(session, access))
+        history = query_catalog_detail(session, REF_ID, access).audit_events
+        activity = query_activity_page(session, access)
+        assert any(item["id"] == event_id for item in history)
+        assert any(item.event_id == f"audit:{event_id:020d}" for item in activity.items)
+        assert LOCATOR not in json.dumps(history)
+        assert LOCATOR not in str(activity)
 
 
 @pytest.fixture
@@ -332,17 +388,18 @@ def test_unclassified_historical_snapshot_data_is_not_disclosed(
     alembic_session_factory, boundary_state,
 ):
     with alembic_session_factory() as session, transaction(session):
-        session.add(AuditEvent(
-            object_id=REF_ID, action="update", actor="legacy", summary="update",
-            details_json=json.dumps({
+        event_id = insert_reference_history(
+            session, object_id=REF_ID, action="update", actor="legacy", summary="update",
+            details={
                 "event": "update", "version": 1,
                 "before": {"id": REF_ID, "data": LOCATOR},
                 "after": {"id": REF_ID, "data": {"reference": {"path": LOCATOR}}},
-            }),
-        ))
-        session.flush()
+            },
+        )
         access = access_for(session, boundary_state, "viewer")
-        assert LOCATOR not in json.dumps(query_catalog_detail(session, REF_ID, access).audit_events)
+        history = query_catalog_detail(session, REF_ID, access).audit_events
+        assert any(item["id"] == event_id for item in history)
+        assert LOCATOR not in json.dumps(history)
 
 
 def test_metadata_editor_cannot_declassify_reference_by_kind_conversion(
@@ -359,21 +416,20 @@ def test_metadata_editor_cannot_declassify_reference_by_kind_conversion(
             )
 
 
-def test_historical_reference_kind_is_protected_after_conversion(
-    alembic_session_factory, boundary_state,
-):
+def test_historical_reference_kind_is_protected_after_conversion(legacy_boundary):
+    alembic_session_factory, boundary_state = legacy_boundary
     with alembic_session_factory() as session, transaction(session):
-        session.add(AuditEvent(
-            object_id=REF_ID, action="update", actor="legacy", summary="update",
-            details_json=json.dumps({
+        event_id = insert_reference_history(
+            session, object_id=REF_ID, action="update", actor="legacy", summary="update",
+            details={
                 "event": "update", "version": 1,
                 "before": {"id": REF_ID, "kind": "credential_reference", "data": {
                     "reference": {"path": LOCATOR},
                 }},
                 "changes": [{"field": "reference.path", "old": LOCATOR, "new": "",
                              "value_change": True}],
-            }),
-        ))
+            },
+        )
         row = session.get(CatalogObject, REF_ID)
         row.kind = "service"
         row.lifecycle = "active"
@@ -381,14 +437,15 @@ def test_historical_reference_kind_is_protected_after_conversion(
         row.data_json = '{"schema_version": 1}'
         session.flush()
         access = access_for(session, boundary_state, "viewer")
-        assert LOCATOR not in json.dumps(query_catalog_detail(session, REF_ID, access).audit_events)
+        history = query_catalog_detail(session, REF_ID, access).audit_events
+        assert any(item["id"] == event_id for item in history)
+        assert LOCATOR not in json.dumps(history)
         assert LOCATOR not in str(query_activity_page(session, access))
 
 
 
-def test_owner_conversion_discards_locator_but_keeps_history_protected(
-    alembic_session_factory, boundary_state,
-):
+def test_owner_conversion_discards_locator_but_keeps_history_protected(legacy_boundary):
+    alembic_session_factory, boundary_state = legacy_boundary
     with alembic_session_factory() as session, transaction(session):
         revision = session.get(CatalogObject, REF_ID).revision
         result = update_catalog_object(
@@ -422,16 +479,10 @@ def test_kind_conversion_cannot_keep_locator_under_unprotected_kind(
         assert error.value.code == "reference_content_requires_reference_kind"
 
 
-def test_conversion_into_reference_requires_content_update_authority(
-    alembic_session_factory, boundary_state,
-):
+def test_conversion_into_reference_requires_content_update_authority(alembic_session_factory):
+    boundary_state = _seed_boundary(alembic_session_factory, converted=True)
     with alembic_session_factory() as session, transaction(session):
         row = session.get(CatalogObject, REF_ID)
-        row.kind = "service"
-        row.lifecycle = "active"
-        row.health = "healthy"
-        row.data_json = '{"schema_version":1}'
-        session.flush()
         with pytest.raises(CommandAuthorizationDenied):
             preview_catalog_object_update(
                 session, write_for(session, boundary_state, "editor"), object_id=REF_ID,
@@ -510,28 +561,34 @@ def test_content_only_writer_cannot_change_metadata_json_types(
 
 
 @pytest.mark.parametrize("legacy_details", [{}, {"version": 1, "event": "legacy"}])
+@pytest.mark.parametrize("history_boundary", ["legacy-conversion", "converted"], indirect=True)
 def test_unclassified_legacy_history_remains_protected_after_owner_conversion(
-    alembic_session_factory, boundary_state, legacy_details,
+    history_boundary, legacy_details,
 ):
-    with alembic_session_factory() as session, transaction(session):
-        session.add(AuditEvent(
-            object_id=REF_ID, action="legacy_update", actor="legacy",
-            summary=f"Old path {LOCATOR}", details_json=json.dumps(legacy_details),
-        ))
-        session.flush()
-        row = session.get(CatalogObject, REF_ID)
-        update_catalog_object(
-            session, write_for(session, boundary_state, "owner"), object_id=REF_ID,
-            payload=CatalogObjectIn(id=REF_ID, kind="service", label="Converted reference",
-                                    data={"schema_version": 1}), expected_revision=row.revision,
+    sessions, boundary_state, convert = history_boundary
+    with sessions() as session, transaction(session):
+        event_id = insert_reference_history(
+            session, object_id=REF_ID, action="legacy_update", actor="legacy",
+            summary=f"Old path {LOCATOR}", details=legacy_details,
         )
+        if convert:
+            row = session.get(CatalogObject, REF_ID)
+            update_catalog_object(
+                session, write_for(session, boundary_state, "owner"), object_id=REF_ID,
+                payload=CatalogObjectIn(id=REF_ID, kind="service", label="Converted reference",
+                                        data={"schema_version": 1}), expected_revision=row.revision,
+            )
         viewer = access_for(session, boundary_state, "viewer")
         assert LOCATOR not in json.dumps(query_catalog_detail(session, REF_ID, viewer).audit_events)
-        # The legacy row may be on a page without the later conversion event.
-        page = query_activity_page(session, viewer, object_id=REF_ID, limit=1, direction="asc")
+        first = query_activity_page(session, viewer, object_id=REF_ID, limit=1, direction="asc")
+        assert LOCATOR not in str(first)
+        # Select the actual legacy row on a page without the conversion event.
+        page = query_activity_page(session, viewer, object_id=REF_ID, event_type="audit", limit=1)
+        assert [item.event_id for item in page.items] == [f"audit:{event_id:020d}"]
         assert LOCATOR not in str(page)
         owner = access_for(session, boundary_state, "owner")
-        assert LOCATOR in json.dumps(query_catalog_detail(session, REF_ID, owner).audit_events)
+        history = query_catalog_detail(session, REF_ID, owner).audit_events
+        assert LOCATOR in json.dumps(next(item for item in history if item["id"] == event_id))
 
 
 @pytest.mark.parametrize("transport", ["rest", "mcp"])
@@ -608,9 +665,30 @@ def test_metadata_writer_with_content_read_cannot_change_protected_extension_typ
                         payload=payload, expected_revision=row.revision)
 
 
-def test_blind_preview_repair_does_not_expose_unclassifiable_stored_data(
+def test_graph_rejects_kind_rewrites_and_scalar_reference_data(
     alembic_session_factory, boundary_state,
 ):
+    with alembic_session_factory() as session, transaction(session):
+        row = session.get_one(CatalogObject, REF_ID)
+        original = row.data_json, row.revision
+        with pytest.raises(IntegrityError, match="explicit graph conversion required"):
+            with session.begin_nested():
+                row.kind = "service"
+                row.lifecycle = "active"
+                row.health = "healthy"
+                row.data_json = '{"schema_version":1}'
+                session.flush()
+        with pytest.raises(IntegrityError) as error:
+            with session.begin_nested():
+                row.data_json = json.dumps(LOCATOR)
+                session.flush()
+        assert error.value.orig.diag.constraint_name == "catalog_objects_graph_properties_check"
+        assert row.kind == "credential_reference"
+        assert (row.data_json, row.revision) == original
+
+
+def test_blind_preview_repair_does_not_expose_unclassifiable_stored_data(legacy_boundary):
+    alembic_session_factory, boundary_state = legacy_boundary
     with alembic_session_factory() as session, transaction(session):
         row = session.get(CatalogObject, REF_ID)
         row.data_json = json.dumps(LOCATOR)
