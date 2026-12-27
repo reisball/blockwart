@@ -282,3 +282,78 @@ def test_catalog_direction_and_route_metadata_stay_separate(graph_engine):
     assert incoming.inverse == "catalog.has_operations_runbook"
     assert incoming.source.ref == "runbook:ops"
     assert len(graph.edges) == 4 and "192.0.2." not in repr(graph)
+
+
+def test_legacy_references_use_catalog_paths_and_readable_targets(migrated_pg_engine):
+    import json
+
+    from sqlalchemy import text
+
+    from blockwart.db.graph_storage import install_graph_storage
+    from blockwart.domain.schema_projection import minimal_object_data
+    from blockwart.models import CatalogObject
+
+    db = migrated_pg_engine
+    owner = _seed(db, _asset("svc"), _asset("other")).principal
+    links = ["service:svc", "service:other"]
+    stale = {
+        **minimal_object_data("project"),
+        "related_assets": links,
+        "endpoints": [
+            {"id": "console", "type": "Web", "url": "https://new.example"},
+            {"id": "other", "type": "Web", "url": "https://old.example"},
+        ],
+        "access_methods": [
+            {
+                "id": "login",
+                "type": "admin_web",
+                "endpoint_id": "console",
+                "endpoint": "https://old.example",
+                "auth_mode": "password",
+            }
+        ],
+    }
+    sources = {
+        "work": ("project", {"related_assets": links}),
+        "choice": ("decision", {"applies_to": links}),
+        "guide": ("runbook", {"applies_to": links}),
+        "alias": ("project", stale),
+        "free": ("runbook", {"applies_to": "free text"}),
+    }
+    with Session(db, expire_on_commit=False) as session, session.begin():
+        viewer = create_service_account(session, login="legacy.reader", display_name="Reader")
+        for key, (kind, data) in sources.items():
+            session.add(
+                CatalogObject(
+                    id=key,
+                    kind=kind,
+                    label=key,
+                    data_json=json.dumps({"schema_version": 1, **data}),
+                )
+            )
+        session.flush()
+        for key in [*sources, "svc"]:
+            create_object_grant(
+                session,
+                principal_id=viewer.id,
+                object_id=key,
+                role=Role.VIEWER,
+                scope=GrantScope.SELF,
+            )
+    with db.begin() as conn:
+        install_graph_storage(conn)
+        pins = dict(conn.execute(text("SELECT id, graph_type FROM catalog_objects")).all())
+    assert all(pins[k] == f"legacy.v02.{kind}" for k, (kind, _) in sources.items())
+    graph = authorized_graph(db, viewer)
+    target = next(n for n in graph.nodes if n.ref == "service:svc")
+    incoming = graph.incident(target, incoming=True)
+    assert {(e.source.ref, e.field) for e in incoming} == {
+        ("project:work", "data.related_assets[0]"),
+        ("project:alias", "data.related_assets[0]"),
+        ("decision:choice", "data.applies_to[0]"),
+        ("runbook:guide", "data.applies_to[0]"),
+    }
+    assert len(graph.edges) == 4 and len(authorized_graph(db, owner).edges) == 8
+    for edge in incoming:
+        assert graph.incident(edge.source) == (edge,)
+        assert edge.inverse == "catalog.referenced_by" and edge.origin == edge.source

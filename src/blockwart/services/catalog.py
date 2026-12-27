@@ -751,7 +751,24 @@ def apply_object_upsert(
         if plan.action == "create" and graph_installed(session):
             # Assign the generated instance before auditing, even without autoflush.
             session.flush()
-        _write_audit(session, payload.id, plan.action, plan.audit_details)
+        # Bind full values, but persist only the existing bounded display form.
+        details = plan.audit_details
+        changes = details.get("changes")
+        if changes:
+            display = [
+                {
+                    **change,
+                    "old": _audit_display_value(change["old"]),
+                    "new": _audit_display_value(change["new"]),
+                }
+                if change.get("value_change") else change
+                for change in changes
+            ]
+            details = {**details, "changes": display}
+        add_audit_event(
+            session, object_id=payload.id, action=plan.action, actor="system",
+            details=details, binding_changes=changes,
+        )
     session.flush()
     session.refresh(row)
     return _to_schema(row)
@@ -987,8 +1004,8 @@ def _field_change(
 ) -> dict[str, object]:
     return {
         "field": field,
-        "old": _audit_display_value(old_value),
-        "new": _audit_display_value(new_value),
+        "old": (old_value or "").strip(),
+        "new": (new_value or "").strip(),
         "value_change": True,
     }
 

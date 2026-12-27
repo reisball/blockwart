@@ -304,3 +304,17 @@ def test_feed_uses_bounded_page_not_per_event_lookups(graph_engine):  # noqa: F8
         # Schema marker + keyset page + object labels + metadata guard + bounded total.
         assert len(queries) <= 5
         assert sum(" LIMIT " in statement for statement in queries) == 2
+
+
+def test_long_reference_keeps_full_private_peer_binding(graph_engine):  # noqa: F811
+    from test_decision_objects import _decision
+
+    peer = "replacement-" + "a" * 75
+    with Session(graph_engine) as session, session.begin():
+        upsert_object(session, _decision("first"), write_audit=False)
+        upsert_object(session, _decision(peer), write_audit=False)
+        upsert_object(session, _decision("first", "superseded", superseded_by=f"decision:{peer}"))
+        assert not _events(session, "first", _access(readable={"first"}))
+        events = _events(session, "first", _access(readable={"first", peer}))
+        assert len(events) == 1
+        assert peer not in repr(events)

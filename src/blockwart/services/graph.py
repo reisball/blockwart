@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.db.graph_types import builtin_types
 from blockwart.domain.auth import Permission, PrincipalContext
-from blockwart.domain.object_schema import _resolve_values
+from blockwart.domain.object_schema import ObjectSchemaError, _resolve_values
 from blockwart.domain.relationships import dependency_relationships_from_data
 from blockwart.services.read_access import read_access_for_principal
 
@@ -53,11 +53,18 @@ def _definitions():
     return {(r["type_key"], r["version"]): r["definition"] for r in builtin_types()}
 
 
-def _embedded(owner, fields, data, catalog):
+def _embedded(owner, fields, data, catalog, *, legacy):
     for field in fields:
         if field["type"] != "reference":
             continue
-        for path, ref in _resolve_values(data, field["path"]):
+        try:
+            values = _resolve_values(data, field["path"])
+        except ObjectSchemaError:
+            if not legacy:
+                raise
+            # An old free-text field may share a name with a typed list.
+            continue
+        for path, ref in values:
             if (
                 isinstance(ref, str)
                 and ref in catalog
@@ -192,8 +199,14 @@ def authorized_graph(engine: Engine, principal: PrincipalContext) -> Graph:
             )
         explicit = {(e.source, e.target) for e in edges if e.relation == "catalog.depends_on"}
         for row in rows:
-            fields = definitions[row.graph_type, row.graph_version]["fields"]
-            for edge in _embedded(catalog[row.graph_ref], fields, row.graph_properties, catalog):
+            # Legacy pins describe the minimum readable data, not every link
+            # in that data. Use the same version of the catalog path inventory.
+            legacy = row.graph_type.startswith("legacy.v02.")
+            key = row.graph_type.replace("legacy.v02.", "catalog.", 1) if legacy else row.graph_type
+            fields = definitions[key, row.graph_version]["fields"]
+            for edge in _embedded(
+                catalog[row.graph_ref], fields, row.graph_properties, catalog, legacy=legacy
+            ):
                 if (
                     edge.relation != "catalog.depends_on"
                     or (edge.source, edge.target) not in explicit

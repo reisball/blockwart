@@ -37,6 +37,7 @@ def add_audit_event(
     action: str,
     actor: str,
     details: Mapping[str, Any] | None = None,
+    binding_changes: list[dict[str, object]] | None = None,
 ) -> None:
     payload = {
         "event": action,
@@ -45,7 +46,7 @@ def add_audit_event(
     }
     graph = graph_installed(session)
     if graph:
-        anchor, peers = _bind_participants(session, object_id, action, payload)
+        anchor, peers = _bind_participants(session, object_id, action, payload, binding_changes)
     elif payload.get("relation_type") in PATH_RELATION_TYPES:
         refs = {str(payload.get(key)) for key in ("from_ref", "to_ref")}
         payload["path_instances"] = path_endpoint_instances(session, refs)
@@ -71,7 +72,8 @@ def add_audit_event(
 
 
 def _bind_participants(
-    session: Session, object_id: str | None, action: str, payload: dict[str, Any]
+    session: Session, object_id: str | None, action: str, payload: dict[str, Any],
+    binding_changes: list[dict[str, object]] | None,
 ) -> tuple[str | None, list[str] | None]:
     """Resolve the command's anchor and all published endpoints together.
 
@@ -89,7 +91,7 @@ def _bind_participants(
         snapshot = payload.get(key)
         if isinstance(snapshot, Mapping):
             refs.update(iter_typed_reference_strings(snapshot.get("data")))
-    for change in payload.get("changes") or ():
+    for change in binding_changes or payload.get("changes") or ():
         if isinstance(change, Mapping) and change.get("field") not in {"label", "summary"}:
             refs.update(iter_typed_reference_strings(change))
     ids = {ref.partition(":")[2] for ref in refs}

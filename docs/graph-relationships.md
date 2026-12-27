@@ -19,7 +19,10 @@ existing policy rules, never from walking this projection.
   source. For embedded links, the owner and concrete indexed field path are
   provenance, not additional grants. The path is internal: it can include
   positions before visibility filtering and must not be sent to a client.
-  Only declared reference fields are interpreted. A canonical dependency wins
+  Only declared reference fields are interpreted. A legacy read pin is a
+  minimal validation contract; use the corresponding catalog version's paths
+  for links. Skip free text in place of a list and keep the original position
+  of each typed link in a mixed list. A canonical dependency wins
   over its obsolete upstream/downstream form.
 - A membership or route edge identifies the **whole** ordered relationship,
   not individual interfaces or prefixes. This view does not resolve network
@@ -44,7 +47,10 @@ same visible edge set before exposing it through clients.
 On the installed graph, private audit columns bind the object and its peers
 to instance IDs. They are not fields of the public event. Before history
 pagination and activity counts, require matching live instances and readable
-peers. A missing participant is not an empty peer list. During installation
+peers. For a change containing before/after snapshots, even an unchanged
+reference in either snapshot is a participant. Losing access to it or deleting
+it hides the whole event, including for a rename. The low-level catalog writer
+binds references before shortening display values. A missing participant is not an empty peer list. During installation
 only verifiable network events and project record events with a matching
 live project can be bound. Unattributed events stay in the audit table, not
 in the activity of a later owner of the same public ID. No change to the
