@@ -8,6 +8,7 @@ from sqlalchemy import inspect, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
+from blockwart.db.graph_history import graph_installed
 from blockwart.domain.asset_state import (
     AssetHealth,
     AssetLifecycle,
@@ -57,10 +58,12 @@ from blockwart.services.access import (
 )
 from blockwart.services.audit import (
     add_audit_event,
+    graph_history_filter,
     load_audit_details,
     render_audit_summary_english,
 )
 from blockwart.services.grant_reach import AUTHORITY_RELATION_TYPES
+from blockwart.services.policy import PolicySnapshot
 from blockwart.services.record_integrity import read_catalog_record_data
 
 
@@ -210,15 +213,22 @@ def _write_audit(
 def list_audit_events_for_object(
     session: Session,
     object_id: str,
+    *,
+    policy: PolicySnapshot | None = None,
 ) -> list[dict[str, object]]:
     statement = (
         select(AuditEvent)
         .where(AuditEvent.object_id == object_id)
         .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
     )
+    graph = graph_installed(session)
+    if graph:
+        statement = statement.join(CatalogObject, CatalogObject.id == AuditEvent.object_id).where(
+            graph_history_filter(policy)
+        )
     events: list[dict[str, object]] = []
     for row in session.scalars(statement).all():
-        details = load_audit_details(row)
+        details = load_audit_details(row, graph=graph)
         events.append(
             {
                 "id": row.id,
@@ -738,6 +748,9 @@ def apply_object_upsert(
         session.expire(row)
 
     if write_audit:
+        if plan.action == "create" and graph_installed(session):
+            # Assign the generated instance before auditing, even without autoflush.
+            session.flush()
         _write_audit(session, payload.id, plan.action, plan.audit_details)
     session.flush()
     session.refresh(row)
@@ -1002,6 +1015,8 @@ def delete_object(
     _ensure_unreferenced(
         session, object_ref, "delete_referenced_object", f"cannot delete {object_ref}",
     )
+    if not write_audit and graph_installed(session):
+        session.info["graph_deleted_object"] = session.get_transaction(), object_id, row.instance_id
     session.delete(row)
     if write_audit:
         _write_audit(session, object_id, "delete", {"object_ref": object_ref})

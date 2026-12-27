@@ -4,11 +4,16 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import String, bindparam, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
+from blockwart.db.graph_history import EDGE_ACTIONS, GRAPH_AUDIT, graph_installed
+from blockwart.domain.auth import Permission
 from blockwart.domain.network_routes import PATH_RELATION_TYPES
-from blockwart.models import AuditEvent, CatalogObject
+from blockwart.domain.relationships import iter_typed_reference_strings
+from blockwart.models import AuditEvent, CatalogObject, SafeOperation
+from blockwart.services.policy import PolicySnapshot
 
 AUDIT_DETAILS_VERSION = 1
 
@@ -38,33 +43,151 @@ def add_audit_event(
         "version": AUDIT_DETAILS_VERSION,
         **dict(details or {}),
     }
-    if payload.get("relation_type") in PATH_RELATION_TYPES:
+    graph = graph_installed(session)
+    if graph:
+        anchor, peers = _bind_participants(session, object_id, action, payload)
+    elif payload.get("relation_type") in PATH_RELATION_TYPES:
         refs = {str(payload.get(key)) for key in ("from_ref", "to_ref")}
         payload["path_instances"] = path_endpoint_instances(session, refs)
-    session.add(
-        AuditEvent(
-            object_id=object_id,
-            action=action,
-            actor=actor,
-            summary=action,
-            details_json=json.dumps(
-                payload,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                sort_keys=True,
-            ),
+    fields = {
+        "object_id": object_id,
+        "action": action,
+        "actor": actor,
+        "summary": action,
+        "details_json": json.dumps(
+            payload,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ),
+    }
+    if graph:
+        session.connection().execute(
+            GRAPH_AUDIT.insert(),
+            dict(fields, object_instance_id=anchor, peer_instance_ids=peers),
         )
+    else:
+        session.add(AuditEvent(**fields))
+
+
+def _bind_participants(
+    session: Session, object_id: str | None, action: str, payload: dict[str, Any]
+) -> tuple[str | None, list[str] | None]:
+    """Resolve the command's anchor and all published endpoints together.
+
+    A null peer list marks incomplete evidence, never a peer-free event.
+    Preserve both endpoints even for seed edges with no public attribution.
+    """
+    refs = {
+        payload[key]
+        for key in ("from_ref", "to_ref", "parent_ref", "service_ref", "credential_reference_ref")
+        if isinstance(payload.get(key), str)
+    }
+    if action == "project_credential_reference_create":
+        refs.add(f"project:{payload['project_id']}")
+    for key in ("before", "after"):
+        snapshot = payload.get(key)
+        if isinstance(snapshot, Mapping):
+            refs.update(iter_typed_reference_strings(snapshot.get("data")))
+    for change in payload.get("changes") or ():
+        if isinstance(change, Mapping) and change.get("field") not in {"label", "summary"}:
+            refs.update(iter_typed_reference_strings(change))
+    ids = {ref.partition(":")[2] for ref in refs}
+    if object_id is not None:
+        ids.add(object_id)
+    conn = session.connection()
+    instances = {}
+    anchor = None
+    if ids:
+        rows = conn.execute(
+            select(CatalogObject.kind, CatalogObject.id, CatalogObject.instance_id).where(
+                CatalogObject.id.in_(ids)
+            )
+        )
+        for kind, key, instance in rows:
+            instances[f"{kind}:{key}"] = instance
+            if key == object_id:
+                anchor = instance
+    if action == "delete":
+        # The command writer runs after the low-level deletion has flushed.
+        deleted = session.info.pop("graph_deleted_object", None)
+        if anchor is None and deleted and deleted[:2] == (session.get_transaction(), object_id):
+            anchor = deleted[2]
+    if action.startswith("credential_safe_") and object_id and payload.get("operation_id"):
+        # A completion receipt can arrive after deletion or ID reuse.
+        operation = next(
+            (
+                row for row in session.new
+                if isinstance(row, SafeOperation) and row.id == payload["operation_id"]
+            ),
+            None,
+        ) or session.get(SafeOperation, payload["operation_id"])
+        if operation is not None and operation.object_id == object_id:
+            anchor = operation.instance_id
+    if action in EDGE_ACTIONS:
+        endpoints = {payload.get("from_ref"), payload.get("to_ref")}
+        if len(endpoints) != 2 or not endpoints <= instances.keys():
+            return anchor, None
+        if object_id and not any(ref.partition(":")[2] == object_id for ref in endpoints):
+            return anchor, None
+        if payload.get("relation_type") in PATH_RELATION_TYPES:
+            payload["path_instances"] = {ref: instances[ref] for ref in endpoints}
+    if not refs <= instances.keys():
+        return anchor, None
+    return anchor, sorted({instances[ref] for ref in refs} - {anchor})
+
+
+def graph_history_filter(policy: PolicySnapshot | None):
+    """For an audit_events → catalog_objects join; reject one missing or unreadable peer.
+
+    Match each participating instance by its unique index, including on global reads.
+    As for other low-level catalog reads, no policy means internal use only.
+    """
+    scoped = policy is not None and not any(
+        Permission.READ in authority.permissions for authority in policy.global_authorities
     )
+    anchor = "AND audit_events.object_id = ANY(:history_readable)" if scoped else ""
+    guard = "AND peer.id = ANY(:history_readable)" if scoped else ""
+    predicate = text(f"""
+        audit_events.object_instance_id = catalog_objects.instance_id {anchor}
+        AND audit_events.peer_instance_ids IS NOT NULL
+        AND (
+            cardinality(audit_events.peer_instance_ids) = 0 OR NOT EXISTS (
+                SELECT 1 FROM unnest(audit_events.peer_instance_ids) AS participant(instance_id)
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM catalog_objects AS peer
+                    WHERE peer.instance_id = participant.instance_id {guard}
+                )
+            )
+        )
+    """)
+    if scoped:
+        predicate = predicate.bindparams(
+            bindparam(
+                "history_readable",
+                list(policy.authorized_ids(Permission.READ)),
+                type_=ARRAY(String()),
+            )
+        )
+    return predicate
 
 
-def load_audit_details(row: AuditEvent) -> dict[str, Any]:
+def load_audit_details(row: AuditEvent, *, graph: bool = False) -> dict[str, Any]:
     try:
         details = json.loads(row.details_json)
     except (TypeError, json.JSONDecodeError):
         details = None
     if (
         isinstance(details, dict)
-        and details.get("version") == AUDIT_DETAILS_VERSION
+        and (
+            details.get("version") == AUDIT_DETAILS_VERSION
+            or (
+                graph
+                and row.action == details.get("event") == "project_record_save"
+                and type(details.get("version")) is int
+                and details["version"] > 0
+            )
+        )
         and isinstance(details.get("event"), str)
     ):
         return details

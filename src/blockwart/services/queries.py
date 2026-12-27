@@ -577,6 +577,7 @@ def query_catalog_detail(
         list_audit_events_for_object(
             session,
             catalog_object.id,
+            policy=access.policy,
         )
         if catalog_object.visibility == ObjectVisibility.DETAIL
         else []
