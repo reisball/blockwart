@@ -36,6 +36,7 @@ VENV_PYTHON="$TEMP_DIR/venv/bin/python"
 
 mkdir "$TEMP_DIR/outside-repository"
 cd "$TEMP_DIR/outside-repository"
+unset PYTHONPATH
 export BLOCKWART_DATABASE_URL="sqlite:///$TEMP_DIR/package-smoke.sqlite3"
 "$TEMP_DIR/venv/bin/blockwart-db" upgrade
 # A seed never creates an ownerless object, so the first identity is
@@ -158,4 +159,10 @@ fi
 "$TEMP_DIR/venv/bin/blockwart-release" --print-schema pointer >/dev/null
 "$TEMP_DIR/venv/bin/blockwart-release" --print-schema status >/dev/null
 "$TEMP_DIR/venv/bin/blockwart-release" --print-schema error >/dev/null
+# Only an explicitly provisioned disposable PostgreSQL fixture opts in.
+if [[ -v BLOCKWART_TEST_PG_URL ]]; then
+  "$VENV_PYTHON" "$SOURCE_DIR/scripts/ci/graph_smoke.py"
+else
+  echo "installed_graph=skipped reason=BLOCKWART_TEST_PG_URL_unset"
+fi
 echo "package_smoke=passed"
