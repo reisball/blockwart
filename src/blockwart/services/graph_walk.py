@@ -35,6 +35,16 @@ _IMPACT_INCOMING = {
 }
 
 
+class _Exhausted(Exception):
+    """The reader cannot supply a complete frontier within its budget."""
+
+
+def _follows(direction: str, relation: str, *, incoming: bool) -> bool:
+    if direction == "impact":
+        return relation in _IMPACT_INCOMING if incoming else relation == "catalog.hosts"
+    return direction == "both" or direction == ("incoming" if incoming else "outgoing")
+
+
 def _node_key(node: Node):
     return node.ref, node.instance, node.record_id, node.record_kind, node.revision
 
@@ -76,18 +86,12 @@ def _candidates(
         if relations and edge.relation not in relations:
             continue
         if edge.source in frontier and edge.target not in visited:
-            if direction == "incoming" or (
-                direction == "impact" and edge.relation != "catalog.hosts"
-            ):
-                continue
             incoming = False
         elif edge.target in frontier and edge.source not in visited:
-            if direction == "outgoing" or (
-                direction == "impact" and edge.relation not in _IMPACT_INCOMING
-            ):
-                continue
             incoming = True
         else:
+            continue
+        if not _follows(direction, edge.relation, incoming=incoming):
             continue
         step = Step(
             edge.source, edge.relation, edge.target, incoming, edge.origin, edge.target_version
@@ -172,6 +176,8 @@ def walk(
                     paths.append(path)
                     following[destination].append(path)
             frontier = following
+    except _Exhausted as exc:
+        return Walk(tuple(nodes), tuple(paths), (str(exc),))
     except TimeoutError:
         return Walk(tuple(nodes), tuple(paths), ("time",))
     return Walk(tuple(nodes), tuple(paths), ())
