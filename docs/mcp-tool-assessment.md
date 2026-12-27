@@ -105,9 +105,11 @@ Use the same idempotency key only for an identical retry.
 
 ### Reproducible MCP-only execution
 
-Run `python -m pytest -q tests/test_mcp_agent_workflows.py` with the test
-dependencies installed. The same scenarios ran against both revisions with
-synthetic fixtures, SDK discovery and calls over in-memory transport, an
+For the current checkout, run `python -m pytest -q tests/test_mcp_agent_workflows.py`
+with the [disposable PostgreSQL prerequisite](ci.md).
+
+**Historical results for #378:** the same scenarios ran against both revisions
+with synthetic fixtures, SDK discovery and calls over in-memory transport, an
 in-process API and temporary SQLite. These are scripted variants, not execution
 of the generated plans. Excludes one discovery request per scenario.
 

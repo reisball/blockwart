@@ -314,9 +314,7 @@ diagnostic becomes a snippet, and a discover-only stub never carries one.
 The resolver loads one bounded catalog/relationship snapshot, applies the
 principal's effective policy first, and then evaluates search and structured
 filters without per-object queries. Detail values are never used to prefilter
-discover-only or hidden rows. This is the measured-growth path for the current
-SQLite catalog; a separate authorization-aware index is not introduced
-without evidence that the bounded snapshot is the bottleneck.
+discover-only or hidden rows.
 
 ### `GET /api/v1/objects/{object_id}`
 

@@ -85,5 +85,5 @@ No further transit is assumed.
 
 Migration `20261223_0034` extends the relationship type constraint. It does
 not convert existing links or infer routes. Existing attachment-only catalogs
-retain their topology. Downgrade refuses to discard logical links: explicitly
-export and remove them before reverting to an older schema.
+retain their topology. The historical downgrade guard refused to discard
+logical links. Keep them intact during the [forward-only migration](graph-migration.md).

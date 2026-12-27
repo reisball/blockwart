@@ -53,15 +53,16 @@ is never guessed from free-form usage, auth, or reference text.
 
 `--record-coverage` records this dry-run snapshot in the database without
 creating, updating, or deleting any catalog object. It is intentionally
-incompatible with `--apply`:
+incompatible with `--apply`. Set `BLOCKWART_DATABASE_URL` for an
+[initialized PostgreSQL catalog](deployment.md#local-package-run) before
+recording or applying:
 
 ~~~bash
 blockwart-import-markdown \
-  --database-url "$BLOCKWART_DATABASE_URL" \
   --tools /path/to/workspace/TOOLS.md \
   --references-root /path/to/workspace \
   --source-uri workspace://TOOLS.md \
-  --create-schema --record-coverage
+  --record-coverage
 ~~~
 
 Only the stable source URI and entry ID, classification/intent/reason,
@@ -75,18 +76,18 @@ drift until the collector records a newer reviewed state.
 
 ## Apply
 
-Use blockwart-import-markdown with database-url, apply, tools,
-references-root, owner-login, and the exact mapping accepted in dry-run. The
-deployed SQLite database is under /opt/blockwart-data/blockwart.sqlite3.
+Use the reviewed PostgreSQL target and the exact mapping accepted in the
+dry run. Verify a [backup](deployment.md#backup-and-forward-recovery) first.
+For a legacy database follow the [offline migration](graph-migration.md);
+Markdown import is not a database conversion.
 
 ~~~bash
 blockwart-import-markdown \
-  --database-url "$BLOCKWART_DATABASE_URL" \
   --tools /path/to/workspace/TOOLS.md \
   --references-root /path/to/workspace \
   --network-mapping seeds/pilot_network_mapping.yaml \
-  --owner-login kai \
-  --create-schema --apply
+  --owner-login example-owner \
+  --apply
 ~~~
 
 `--owner-login` names the existing active principal that receives a direct

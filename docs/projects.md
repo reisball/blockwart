@@ -153,9 +153,9 @@ pre-0018 Project comments and comments appended through the unchanged generic co
 projected as `note`; its text and all immutable metadata remain untouched. Existing Project rows
 remain readable with absent optional workspace fields. Non-Project comments retain their existing
 schema, response, authorization, idempotency, and audit contracts and are never projected as
-Project chronology. SQLite rebuilds preserve and recreate the direct update/delete guards;
-PostgreSQL uses an additive column and check constraint. Downgrade refuses while typed chronology
-exists, preventing semantic data loss.
+Project chronology. PostgreSQL retains the direct update/delete guards.
+The historical downgrade guard refused to discard typed chronology; the
+[0.3 migration](graph-migration.md) is forward-only.
 
 ## Research example
 
@@ -384,7 +384,7 @@ Apply rejects every plan with a blocker and rejects a plan if any source row cha
 planning. The enclosing transaction makes a multi-row apply all-or-nothing. Successful changes
 preserve IDs and unknown fields, increment the existing revision exactly once, and add a minimal
 `project_normalize` audit event. There is no table-shape change, so #145 adds no Alembic revision;
-SQLite and PostgreSQL 16 use the same data-only workflow without changing unrelated rows,
+the PostgreSQL data-only workflow leaves unrelated rows unchanged, along with
 relationships, grants, comments, audit history, sequences, or foreign keys.
 
 

@@ -8,6 +8,23 @@ checkout, prerequisites, a four-object demo, executable local HTTPS and a browse
 tour. This reference covers operating decisions, existing databases and upgrades.
 The [README](../README.md#is-it-for-you) states the product boundaries.
 
+## Choose the database path first
+
+Blockwart 0.3 runs **only on PostgreSQL**. Provision a dedicated database
+and a role that can create and own the schema during initialization. The
+running application needs read/write access, including the readiness probe
+on `alembic_version`. Use a separate disposable server for [tests](ci.md).
+Never point test tooling at deployment data.
+
+- **New catalog:** select a known empty database. Initialize it explicitly
+  with `blockwart-db upgrade`, then bootstrap and seed as below.
+- **Existing 0.2 catalog (SQLite or PostgreSQL):** use the
+  [offline migration](graph-migration.md) and [cutover checks](#offline-cutover-from-02).
+  Do not initialize, stamp, seed or upgrade the original in place.
+- **Already converted:** provide the verified PostgreSQL target URL. Check
+  [readiness](#liveness-and-readiness); never initialize a replacement
+  database in response to a connection or schema failure.
+
 ## Deployment decisions
 
 Before a real deployment, decide and document:
@@ -16,7 +33,7 @@ Before a real deployment, decide and document:
 - localhost bind port and reverse-proxy address
 - backup location and retention
 - HTTPS certificate source, HSTS policy, and exact trusted-proxy network
-- fully covering Owner anchors already bootstrapped in the mounted database
+- PostgreSQL connection, credentials and full Owner coverage in the selected database
 - whether agents reach Blockwart through REST, MCP, or both
 - credential reference name for runtime configuration
 
@@ -40,26 +57,28 @@ python3.12 -m venv .venv
 python -m pip install --constraint requirements/runtime.txt .
 ```
 
-Initialize a database, bootstrap the first identity, and import the pilot seed
-with that identity as the explicit first Owner of every seeded object. Supply the
-password through a TTY or `--password-stdin`:
+For a new catalog, export the [PostgreSQL URL](config.md#application-database-lifetime)
+once for all commands. This local example assumes a dedicated empty database
+named `blockwart` and a role matching your OS user on the local socket. Check the target
+before proceeding. Initialize, bootstrap the first identity and import the
+pilot seed with that identity as the first Owner of every seeded object.
+Supply the password through a TTY or `--password-stdin`. Stop on any error:
 
 ```bash
-BLOCKWART_DATABASE_URL=sqlite:////tmp/blockwart.sqlite3 blockwart-db upgrade
-BLOCKWART_DATABASE_URL=sqlite:////tmp/blockwart.sqlite3 \
-  blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner
-BLOCKWART_DATABASE_URL=sqlite:////tmp/blockwart.sqlite3 \
-  blockwart-seed --seed seeds/pilot_objects.yaml --owner-login example-owner
+export BLOCKWART_DATABASE_URL='postgresql+psycopg2:///blockwart'
+blockwart-db upgrade
+blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner
+blockwart-seed --seed seeds/pilot_objects.yaml --owner-login example-owner
 ```
 
 A seed or Markdown import never creates an ownerless object: without a valid
-active `--owner-login` it fails before writing anything. For a catalog that
-already contains objects, bootstrap Owner anchors instead: repeat `--object-id`
-for every disconnected canonical component:
+active `--owner-login` it fails before writing anything. For an already
+converted catalog with objects **but no first identity**, bootstrap on the
+verified target instead: repeat `--object-id` for every disconnected canonical
+component:
 
 ```bash
-BLOCKWART_DATABASE_URL=sqlite:////tmp/blockwart.sqlite3 \
-  blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" \
+blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" \
   --object-id COMPONENT_ROOT_ID --scope subtree --catalog-owner
 ```
 
@@ -73,24 +92,23 @@ or later through the online audited adoption flow described in `auth-rbac.md`.
 scoped catalog access still comes only from the listed Owner anchors.
 `--catalog-owner` additionally assigns the independent global catalog-owner
 role in the same transaction; without it, startup and readiness fail with
-`catalog_owner_missing`. For an existing database upgraded from an earlier
-release, explicitly run `blockwart-auth promote-admin --login example-owner` and
+`catalog_owner_missing`. For an existing catalog, check current assignments
+first. Only if the respective role is missing, use the protected
+`blockwart-auth promote-admin --login example-owner` or
 `blockwart-auth bootstrap-catalog-owner --login example-owner`; migrations `0012`,
 `0015`, and `0019` never guess an admin, catalog-owner, or catalog-viewer
 identity.
 
-The packaged `blockwart-start` launcher runs migration/readiness checks and
+The packaged `blockwart-start` launcher checks readiness without migrating and
 then binds **`0.0.0.0:8000`**, not just localhost. It has no `--host` option.
 Use it only inside the loopback-published container below or an explicitly
 approved network boundary.
 
-For a loopback-only package run, keep the migration and readiness gates before
-starting Uvicorn (all commands below use the same database URL):
+For a loopback-only package run, check the schema and readiness before
+starting Uvicorn (all commands use the same database URL):
 
 ```bash
-export BLOCKWART_DATABASE_URL=sqlite:////tmp/blockwart.sqlite3
-blockwart-db upgrade &&
-  blockwart-db check &&
+blockwart-db check &&
   python -c 'from blockwart.config import get_settings; from blockwart.db.readiness import check_database_readiness; check_database_readiness(get_settings())' &&
   python -m uvicorn blockwart.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
@@ -101,7 +119,12 @@ reverse-proxy contract below.
 
 ## Container Example
 
-The example compose file binds only to localhost:
+The example publishes the application only on localhost. It does **not** run
+PostgreSQL or store the catalog in an application volume. Supply
+`BLOCKWART_DATABASE_URL` before invoking Compose, including for the build.
+Use a database endpoint reachable **from the container**; its loopback is
+not the host's. The following sequence is for a new empty database only.
+Stop on any error:
 
 ```bash
 BLOCKWART_BUILD_REVISION="$(git rev-parse HEAD)" \
@@ -119,44 +142,44 @@ This is an example only. It binds the published port to `127.0.0.1` and does not
 backups, monitoring, or service registration.
 For the optional internal OpenBao backend, see [credential-safe setup and operation](credential-safe.md).
 
-The image command is `blockwart-start`. It runs the packaged Alembic upgrade against the effective
-`BLOCKWART_DATABASE_URL`, verifies the packaged head, full active effective Owner coverage, and an
-active global catalog owner, and only then replaces itself with Uvicorn with Uvicorn's implicit
-proxy-header processing disabled. Migration errors use the redacted
-`startup_error=database_migration_failed`; authorization-invariant failures use
+The image command is `blockwart-start`. It validates the connection settings
+and runs the [readiness checks](#liveness-and-readiness) against the selected
+PostgreSQL database **without** running a migration. Only on success does it
+replace itself with Uvicorn with implicit proxy-header processing disabled.
+For `startup_error=configure_postgresql`, set a named PostgreSQL URL and remove
+both [obsolete SQLite settings](config.md#application-database-lifetime).
+Authorization-invariant failures use
 `startup_error=owner_catalog_empty`, `startup_error=owner_coverage_incomplete`, or
 `startup_error=catalog_owner_missing`. The last code means the catalog is fully owned but no
 active global catalog owner has been selected yet; see `auth-rbac.md` for the explicit
 `--catalog-owner` bootstrap choice and the `bootstrap-catalog-owner` recovery command. Nothing
 promotes an existing principal automatically.
 
+The image healthcheck calls `/api/health/ready`. An unhealthy process must
+not receive normal traffic.
+
+### Historical role migrations (before 0.3)
+
+These notes explain the permissions inherited from earlier schemas. The old
+downgrade guards are not a recovery path for 0.3.
+
 Revision `20260822_0019` only expands the catalog-role constraint for the
-explicit `catalog_viewer` value. It creates no role and no grant. Before a
-downgrade to `20260818_0018`, remove every viewer role through the protected
-catalog-role UI/REST lifecycle; downgrade fails closed otherwise. SQLite
-recreates the existing platform-admin and catalog-owner invariant triggers and
-counters during its table rebuild, while PostgreSQL retains those owner-specific
-objects unchanged. Back up and test the upgrade/downgrade against the normal
-restored candidate before changing traffic.
+explicit `catalog_viewer` value. It creates no role and no grant. Its downgrade
+guard refuses while any viewer role exists.
 
 Revision `20260909_0022` likewise only expands the object-grant role constraint
 for the new narrow `renamer` value. It writes no grant and rewrites no existing
 row: the `rename` permission that `editor`, `owner`, and `catalog_owner` gain is
 derived from the role each grant already stores, so existing assignments keep
-working without a data migration. Before a downgrade to `20260825_0021`, revoke
-every `renamer` grant; downgrade fails closed otherwise. `object_grants` carries
-no trigger, so the SQLite table rebuild restores its constraints and indexes
-only.
+working without a data migration. Its downgrade guard refuses while
+`renamer` grants exist.
 
 Revision `20260909_0023` again only expands the catalog-role constraint, for the
 new narrow `project_creator` value. It assigns no role and changes no existing
 `catalog_owner` or `catalog_viewer` row. The role carries no catalog-wide object
 permission and no last-active-holder invariant, so no counter row or trigger is
-added for it; SQLite recreates the existing platform-admin and catalog-owner
-guards and counters during its table rebuild, and PostgreSQL retains them
-unchanged. Before a downgrade to `20260909_0022`, remove every
-`project_creator` role through the protected catalog-role UI/REST lifecycle;
-downgrade fails closed otherwise.
+added for it. Its downgrade guard refuses while any `project_creator` role
+exists.
 
 Revision `20260925_0024` adds `principals.project_creator` as an independent
 boolean capability. Existing `catalog_role = project_creator` rows are backfilled
@@ -176,26 +199,25 @@ credential-reference creation explicitly by granting
 `credential_reference_creator` on each service an agent may record references
 for, then verify the agent sees `create_credential_reference` in that service's
 capabilities and receives only its own Owner/self grant on a reference it
-creates. Before a downgrade to `20260925_0024`, revoke every
-`credential_reference_creator` grant; downgrade fails closed otherwise.
-
-The image healthcheck calls `/api/health/ready`. An unhealthy result therefore means the process
-may still be alive but must not receive normal traffic.
+creates. The historical downgrade guard refuses while
+`credential_reference_creator` grants exist.
 
 ## Legacy Upgrade: Adopt Ownerless Objects Before Start
 
 A database written by a release before the ownership invariant can contain
-catalog objects that no active Owner grant reaches. It upgrades normally, but
+catalog objects that no active Owner grant reaches. Even after conversion,
 readiness and `blockwart-start` keep failing with `owner_coverage_incomplete`,
 so the online adoption command is unreachable. `blockwart-db adopt-owners` is the
-supported protected repair for exactly that state. It works on the stopped
-database directly and leaves readiness unchanged: there is no bypass flag, and
+supported protected repair for exactly that state. It works on the PostgreSQL
+target with the app stopped and leaves readiness unchanged: there is no bypass flag, and
 the application starts only once every object is owned.
 
 Run the complete sequence with the new release's package or image:
 
-1. Stop the service and take a verified backup of the database.
-2. Upgrade and verify the schema: `blockwart-db upgrade`, then `blockwart-db check`.
+1. Keep the service stopped. Complete the [offline migration](graph-migration.md)
+   for a legacy catalog and verify the result before changing any grants.
+2. Select the converted PostgreSQL target, take and verify a backup of it,
+   then run `blockwart-db check`.
 3. Inventory: `blockwart-db owners` prints one line per ownerless object and exits
    `1` while any exist.
 4. Choose the explicit target: any existing active principal. It needs no catalog
@@ -233,9 +255,8 @@ Run the complete sequence with the new release's package or image:
 With the example compose file, prefix each command with
 `docker compose -f compose.example.yaml run --rm blockwart`, for example
 `docker compose -f compose.example.yaml run --rm blockwart blockwart-db adopt-owners ...`.
-The atomic release workflow never adopts anything: a legacy catalog's candidate
-fails its readiness gate and the release stops before cutover. Repair the
-stopped database with this sequence first.
+Readiness never repairs grants. Complete any necessary repair on the
+verified PostgreSQL target before admitting traffic.
 
 The command's rules:
 
@@ -254,7 +275,7 @@ The command's rules:
   printed when absent.
 - The plan digest binds the target principal ID and every object's ID, kind, and
   revision. Apply without it fails with `adoption_plan_digest_required`. Apply
-  takes SQLite's writer lock, or on PostgreSQL the shared Owner-coverage row
+  takes the shared PostgreSQL Owner-coverage row
   locks (principals, Owner grants, canonical placements) followed by the object
   rows in ID order, then recomputes the ownerless set. Any difference from the
   reviewed digest, or any concurrent change to a planned object, fails with
@@ -282,19 +303,27 @@ The health endpoints have separate operational meanings:
 - `GET /api/health` and `GET /api/health/live` return `200` when the application process can
   answer HTTP. They deliberately do not touch the database.
 - `GET /api/health/ready` returns `200` only when `SELECT 1` succeeds, the current Alembic revision
-  exactly matches the packaged head, SQLite has the expected connection settings, every object in
+  exactly matches the packaged head, the graph type registry passes validation, every object in
   a nonempty catalog has an active effective Owner, at least one active catalog owner exists, and a
-  rolled-back write against the Alembic revision succeeds without changing data. The probe first
-  acquires a write lock, changes the revision only inside that transaction, and rolls it back.
+  rolled-back write against the Alembic revision succeeds. The probe temporarily changes the revision
+  inside its own transaction and rolls it back.
 
 Readiness failures return `503` with a stable `error_code`, check statuses, package version, build
 revision, and current schema revision where available. The public response never includes database
 paths, SQL text, driver exceptions, or credentials. Expected codes are
-`database_missing`, `database_unavailable`, `schema_revision_mismatch`,
-`sqlite_configuration_invalid`, `database_not_writable`, `owner_catalog_empty`,
+`database_unavailable`, `schema_revision_mismatch`, `graph_migration_required`,
+`database_not_writable`, `owner_catalog_empty`,
 `owner_coverage_incomplete`, and `catalog_owner_missing`. Scoped Owner coverage is evaluated
 before the catalog-owner gate, so a partially owned catalog still reports the precise
 `owner_coverage_incomplete` cause.
+
+The launcher reports readiness failures as `startup_error=<code>` and exits
+before binding HTTP. Check the URL, connectivity and privileges first. An
+empty database needs initialization **only for a deliberate new install**.
+Revision `20261223_0034` alone is not proof of graph storage: a legacy database
+or import staging target can have that marker and still fail the graph check.
+Keep a mismatched or damaged database offline; confirm its origin before
+choosing [migration](graph-migration.md) or [recovery](#backup-and-forward-recovery).
 
 Example:
 
@@ -308,9 +337,9 @@ observations. The separate opt-in, allowlisted service-check contract is
 documented in [Service monitoring](service-monitoring.md). Alerting, dashboards,
 and external service registration remain deployment concerns.
 
-The default SQLite lock wait is five seconds. The image's HTTP probe waits seven seconds and
-Docker allows eight seconds for the complete healthcheck, so readiness can return its stable
-`200`/`503` result before either client deadline expires.
+The write probe sets a two-second PostgreSQL lock timeout. The image's
+HTTP probe waits seven seconds and Docker allows eight seconds for the
+complete healthcheck. The lock timeout does not bound the whole request.
 
 ## HTTPS Reverse Proxy Contract
 
@@ -344,10 +373,11 @@ Perform the authorization transition against a restored candidate before changin
 1. Inventory and remove the retired `BLOCKWART_ADMIN_TOKEN`,
    `BLOCKWART_ADMIN_SESSION_TTL_SECONDS`, `BLOCKWART_ADMIN_COOKIE_SECURE`, and
    `BLOCKWART_AUTH_COOKIE_SECURE` settings from the deployment environment and secret injection.
-2. Upgrade the candidate, inventory every disconnected catalog component privately, and run one
-   atomic `bootstrap-owner` invocation with all required anchors and the explicit `--catalog-owner`
-   choice, or select the existing owner once with `bootstrap-catalog-owner` and repair any legacy
-   ownerless objects with the `blockwart-db adopt-owners` sequence above. Require readiness to
+2. Verify the converted candidate and inventory every disconnected catalog
+   component privately. Preserve existing roles and grants. Only if needed,
+   bootstrap the first owner with all required anchors and `--catalog-owner`,
+   select a missing catalog owner with `bootstrap-catalog-owner`, or repair
+   ownerless objects with `blockwart-db adopt-owners` above. Require readiness to
    report `authorization=ok` without exposing object identifiers.
 3. Verify the public HTTPS certificate, HSTS response, localhost-only application bind, and
    `Secure`, `HttpOnly`, and `SameSite=Strict` attributes on identity responses.
@@ -385,27 +415,76 @@ For an authentication-denial incident:
 4. Let fixed-window buckets expire and bounded pruning remove them. Do not truncate the live table
    or raise thresholds during an active incident. Any deliberate threshold change is a reviewed
    configuration rollout followed by load and denial tests.
-5. Treat sustained `503` responses or SQLite lock failures as an availability incident, not an
-   authentication hint. Remove traffic, preserve evidence, verify database integrity and lock
-   ownership, and use the matching verified backup/image recovery procedure below when needed.
+5. Treat sustained `503` responses or PostgreSQL lock failures as an availability incident, not an
+   authentication hint. Remove traffic, preserve evidence and check database integrity and lock
+   ownership. Follow the [recovery procedure](#backup-and-forward-recovery) when needed.
 
-## SQLite Migration And Rollback
+## Offline cutover from 0.2
 
-Treat application code and its database revision as one release. Before updating the live image:
+Follow [Preparing the 0.3 graph database](graph-migration.md) for the exact
+source revision, URL variables, independent backup requirements, comparison
+report and retry rules. Rehearse on isolated copies. Stop **all** writers,
+including background jobs. Keep the original unchanged and the target offline.
+Do not put connection strings on the command line.
 
-For a containerized self-hosted installation, the packaged
-[`blockwart-release`](release-workflow.md) controller implements this proof as
-a dry-run-first, single-writer state machine. It creates the SQLite online
-backup, migrates and checks only a restored candidate copy, separates internal
-readiness from fresh container health, and automatically restores the exact
-previous image/backup pair after any post-stop failure. It never uses database
-downgrade. The manual steps below remain the underlying recovery contract and
-apply to installations that have not adopted the managed release state.
+1. For **SQLite**, verify an independent SQLite backup and run
+   `blockwart-db prepare-import` once against a dedicated empty PostgreSQL
+   target. It creates staging tables, not a runnable catalog. For **PostgreSQL**,
+   restore the frozen source dump into *two* separate databases: the backup
+   for comparison and the working target. Skip `prepare-import`.
+2. Run `blockwart-db migrate-graph` with the three migration URLs. Stop on
+   any discrepancy. Review the report before `blockwart-db migrate-graph --apply`.
+   Never use `blockwart-db upgrade` to prepare or convert a legacy catalog.
+3. If the transfer is interrupted, repeat the read-only check with the same frozen
+   inputs **before any application writes**. A matching `already_migrated`
+   result means the commit succeeded. Retry apply only for a verified pending
+   transfer. Do not repeat `prepare-import` on a staged target. Never
+   reinitialize a partial or unexpected target.
+4. Verify the completed target against the backup. Rehearse the checks below
+   on an isolated restoration, not by opening the original to traffic.
+   Point `BLOCKWART_DATABASE_URL` at the verified target for startup. Require
+   successful readiness and client checks before opening traffic. Keep the
+   old source and backup protected. Once writes resume, do not switch back.
+
+## Backup and forward recovery
+
+1. Record the application revision, image identity, database revision and
+   recovery point. Pause writes for a coordinated snapshot. Take a consistent
+   PostgreSQL backup with `pg_dump` or a managed snapshot, including the full
+   schema, constraints, triggers, sequences, graph, revision clocks, grants,
+   histories and audit data. Preserve required roles and privileges separately
+   if the backup does not include them. Protect configuration, keys, files and
+   [credential-safe state](credential-safe-operations.md) separately.
+2. **Prove the backup before relying on it.** Restore into a separate isolated
+   database. Use the matching application build and direct the test environment
+   only at that restore. Keep polling, integrations and outside traffic off.
+   Run `blockwart-db check`, `blockwart-db integrity` and `blockwart-db owners`.
+   Resolve discrepancies before proceeding. Require readiness including
+   `graph=ok` and `authorization=ok`.
+3. Compare counts, object identities, revisions, representative graph paths,
+   grants, Project versions, comments and audit history with recorded evidence.
+   Verify permitted and denied reads through existing UI, API and MCP clients.
+   Authentication can write even during read tests. Use an isolated copy for
+   those checks. Reconcile external dependencies separately.
+4. For an incident, stop application writers and preserve the failed database
+   for diagnosis. Recover **forward on PostgreSQL** using the last verified
+   backup and available recovery logs under the platform's recovery procedure.
+   Reconcile any recovery gap, outstanding external operations and
+   [stale client revisions](object-concurrency.md) before resuming. Repeat
+   the checks above and require readiness on the chosen target. Do not run
+   Alembic downgrades, restore over the source, or convert back to SQLite.
+
+For host release tooling and its operational limits, use the separate
+[release workflow](release-workflow.md). A release is not a database conversion.
+
+### Historical schema notes (before 0.3)
+
+These are preservation expectations for older sources, **not** instructions
+to deploy intermediate revisions or downgrade a graph database.
 
 Revision `0013` deliberately keeps legacy Network rows without `data.network.category` readable
-while rejecting every write to them. It does not classify or mutate those rows. Do not deploy that
-transitional revision to production until the separately reviewed Network classification dry run,
-mapping/apply plan, backup, and production acceptance are complete.
+while rejecting every write to them. It does not classify or mutate those rows.
+Review the Network classification plan separately.
 
 Revision `0014` creates the append-only object-comment timeline, migrates each
 string `data.comment` losslessly as legacy plain text, and removes the old key.
@@ -424,10 +503,9 @@ restored candidate, run the Markdown collector with `--record-coverage`, review
 its digest and state counts, then query `/api/v1/source-coverage` using both an
 ordinary service account and the explicit platform-admin `scope=all` view. The
 collector is the only workspace filesystem trust boundary; application HTTP
-and MCP workers need no OpenClaw workspace mount. The same `0015` -> `0016`
-upgrade and `0016` -> `0015` downgrade contract applies to SQLite and
-PostgreSQL: downgrade removes only the three source-coverage tables. The entry
-and mapping integer keys retain native auto-increment/sequence behavior, while
+and MCP workers need no OpenClaw workspace mount. The historic downgrade
+removed only the three source-coverage tables. The entry and mapping integer
+keys retain native sequence behavior, while
 the composite entry/snapshot foreign key prevents mappings from crossing
 snapshot boundaries.
 
@@ -444,12 +522,13 @@ recovery remains the verified pre-upgrade backup plus matching image. See
 Revision `0018` adds the nullable Project chronology kind to the existing
 append-only `object_comments` table. Existing Project and non-Project rows are
 not rewritten; untyped Project comments project as `note` in the application.
-SQLite uses a batch rebuild and recreates the update/delete rejection triggers,
-while PostgreSQL adds the column and seven-value check constraint directly.
+PostgreSQL adds the column and seven-value check constraint directly.
 Downgrade refuses when typed chronology exists. Prove a restored candidate by
 checking migration parity, direct update/delete rejection, legacy comment text,
 and the focused Project API before rollout; normal recovery remains the paired
 pre-upgrade backup and image.
+
+## Data normalization on PostgreSQL
 
 For a fresh Markdown import, bind the reviewed mapping directly to both the
 dry-run and apply commands. The importer requires exact coverage of all Network
@@ -463,10 +542,11 @@ blockwart-import-markdown \
   --network-mapping seeds/pilot_network_mapping.yaml
 ```
 
-Run the classification gate against a restored candidate database:
+Run the classification gate with `BLOCKWART_DATABASE_URL` set to the
+restored candidate database:
 
 ```bash
-blockwart-db --database-url "$CANDIDATE_DATABASE_URL" \
+blockwart-db \
   --mapping reviewed-network-mapping.yaml networks
 ```
 
@@ -475,88 +555,23 @@ require `blocked=0 diagnostics=0`. The command never writes; `--apply networks`
 fails closed until the later reviewed import/apply slice implements the paired
 transaction, owner-coverage proof, backup, and rollback evidence.
 
-1. Record the current application commit and image ID.
-2. Create a SQLite online backup outside `/opt/blockwart-data`.
-3. Run `PRAGMA integrity_check` against the backup and record the catalog, relationship, and audit
-   counts.
-4. Keep the previous image under a release-specific rollback tag.
-5. Start the new image and require `blockwart-db check`, `blockwart-db integrity`, and the normal
-   application smoke tests.
-
 For a service-interface data rollout, run `blockwart-db interfaces` against the
 restored candidate first and review every diagnostic. `blockwart-db --apply
 interfaces` is a separate explicit step; application startup never performs
 that JSON normalization automatically. Re-run the dry run afterward and
 require zero changes before switching live traffic.
 
-Example host-side backup:
-
-```bash
-install -d -m 0750 /opt/blockwart-backups
-sqlite3 /opt/blockwart-data/blockwart.sqlite3 \
-  ".backup '/opt/blockwart-backups/blockwart-before-upgrade.sqlite3'"
-sqlite3 /opt/blockwart-backups/blockwart-before-upgrade.sqlite3 \
-  "PRAGMA integrity_check;"
-```
-
-Also run `blockwart-db upgrade` and `/api/health/ready` against a disposable restored copy before
-depending on a backup. This proves that the backup is readable, migratable, and compatible with
-the current image without mutating the live database.
-
-For rollback, stop Blockwart first, preserve the failed database for diagnosis, restore the
-verified pre-upgrade backup, select the matching previous image, and start the service again. Do
-not run an automatic Alembic downgrade on live data. The `0011` downgrade drops only the transient
-service-token failure-bucket table; the `0013` device/relationship foundation explicitly refuses a
-downgrade because its two SQLite rebuilds require the matching pre-migration backup. Revision
-`0014` likewise refuses downgrade while any comment exists, preventing silent timeline loss. Primary
-recovery remains the matching verified pre-upgrade database plus pinned old image. Never supply a
-retired global-bypass credential to an old image.
-
-The packaged `blockwart-release` workflow additionally compares the daemon's
-actual managed-container mounts, loopback publication, environment, network
-mode, and restart policy with the release contract before mutation and after
-both cutover and rollback start. A restored service that cannot pass those and
-the readiness/health/schema/integrity gates is stopped and removed; it is never
-left restart-enabled while rollback is reported failed.
-
-Revision `0018` similarly refuses downgrade while any typed Project chronology
-entry exists. Untyped legacy rows can remain object comments across downgrade;
-typed semantic metadata requires the matching pre-upgrade backup rather than a
-lossy rollback.
-
-Downgrading `0016` drops only recorded coverage snapshots and mappings; it does
-not change catalog objects or their `CatalogProvenance.source_ref`. Treat those
-snapshots as reproducible audit inventory: export or re-collect them if their
-history is needed after rollback.
-
-An existing unversioned Blockwart database is adopted only if Alembic finds no model/schema
-differences. The adopter stamps the known initial revision and then applies later revisions
-normally. Unknown JSON fields are data and remain untouched. Missing tables, columns or indexes,
-extra schema objects, an unknown revision, and unwritable targets all abort startup instead of
-being guessed or repaired.
-
 ## Runtime Configuration
 
 Use the [server configuration reference](config.md#server-settings) for all
 supported environment variables, defaults and validation bounds. Explicitly
-set `BLOCKWART_DATABASE_URL` for the intended instance; the development default
-is not a production database selection. Keep runtime secrets in protected
-files, not catalog documents or committed environment files.
+set `BLOCKWART_DATABASE_URL` for the intended PostgreSQL instance; there
+is no fallback database. Keep runtime secrets in protected files, not
+catalog documents or committed environment files. Do not give the running
+service migration credentials for the source or backup.
 
-Every SQLite connection enables foreign-key enforcement and applies the configured busy timeout.
-The five-second default absorbs short UI/import lock contention while still failing a stuck writer
-within a bounded interval. Persistent database files use WAL by default so readers can proceed
-during a write transaction. In-memory SQLite retains its compatible `memory` journal mode.
-Disabling WAL selects SQLite's `DELETE` journal for an explicitly incompatible filesystem, but
-reduces concurrency and must be documented in the deployment configuration.
-
-On SQLite, the application write context uses `BEGIN IMMEDIATE` before checking
-permissions and references. A competing writer waits up to the configured busy
-timeout before entering its own write phase. Commit or rollback releases the
-reservation; a multi-phase command reacquires it on its next database access.
-Read-only transaction scopes do not reserve the writer. Authentication can
-still use a write transaction even for a GET request (for example, bearer
-token accounting).
+Use a writable PostgreSQL connection. Authentication can use a write
+transaction even for a GET request (for example, bearer token accounting).
 
 For both monitoring features, `lease_seconds * 1000 >= total_timeout_ms + 1000`
 (the mandatory acquisition safety margin); connect timeout cannot exceed total

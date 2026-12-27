@@ -147,7 +147,7 @@ count. The browser keeps the active filters while following the exhaustive
 next-page link; REST and the read-only MCP wrapper forward the same cursor.
 
 Principal changes use their own positive revision and strong ETag. A service
-guard plus SQLite triggers prevents demotion, deactivation, or deletion of the
+guard and PostgreSQL triggers prevent demotion, deactivation, or deletion of the
 last active platform admin, including concurrent writers. Credential-creating
 browser actions require the current human admin password. REST may use an
 explicit admin service-account bearer credential as the equivalent protected
@@ -162,7 +162,7 @@ Password work is bounded before Argon2 verification by configurable global,
 per-source, and per-account-fingerprint limits plus a per-process concurrency
 cap. Challenge issuance has separate global and per-source limits so anonymous
 GET requests cannot grow the challenge table without bound. Failed service-token
-authentication is separately bounded in shared SQLite fixed-window buckets so API
+authentication is separately bounded in shared PostgreSQL fixed-window buckets so API
 and MCP processes observe the same global, source, and token-fingerprint limits.
 
 ## Roles and scope
@@ -284,10 +284,9 @@ implicit content visibility/update behavior becomes narrower: neither ordinary
 roles for callers that still need content access. Existing Owners and catalog
 owners retain full control through their all-permission mappings; catalog
 owners do not become per-object Owner sources. No other existing role is widened.
-Downgrade refuses if **either** new-role grant still exists, including grants
-to inactive principals. Explicitly revoke them first (or restore the paired
-pre-migration backup); downgrade never deletes grants or maps them to a broader
-role automatically.
+The historical downgrade guard refused to discard either new-role grant,
+including grants to inactive principals. Do not remove grants for a schema
+downgrade; the [0.3 migration](graph-migration.md) is forward-only.
 
 `subtree` follows only the canonical placement graph:
 
@@ -316,7 +315,7 @@ of both endpoints, or Global Catalog Owner, before the change. Ordinary write
 or access-manager permission is insufficient. Removal preserves per-object Owner
 coverage and refuses administrative self-lockout. Grant changes and both
 inheriting relationship types use the same ordered principal/Owner/edge locks.
-SQLite and PostgreSQL enforce single-target uniqueness in the database too.
+PostgreSQL enforces single-target uniqueness in the database too.
 
 The same graph reach drives policy, role-aware scope preview, Owner coverage,
 revocation protection and inherited-source reporting. Rights name the original
@@ -355,10 +354,9 @@ reference receives its explicit creator Owner/self atomically, not by inheritanc
 
 Revision `20261028_0032` changes only scope/type constraints and a partial unique
 index. Every existing grant, ID, timestamp, principal and descriptive link is
-preserved. Downgrade refuses while any responsibility grant or Operations link
-remains, including inactive grants; it never widens or silently reinterprets
-permissions. Explicitly revoke/reassign first or restore the paired pre-upgrade
-backup. Do not use downgrade as a lossy automatic rollback.
+preserved. The historical downgrade guard refused while any responsibility
+grant or Operations link remained, including inactive grants. Preserve these
+permissions during [forward recovery](deployment.md#backup-and-forward-recovery).
 
 ## Global catalog roles
 
@@ -474,7 +472,7 @@ resulting revision. Passwords, tokens, raw request bodies, and secrets are never
 recorded.
 
 Removing, replacing, or deactivating the last active catalog owner remains impossible at both
-service and SQLite-trigger levels, including concurrent writers. The command
+service and PostgreSQL trigger levels, including concurrent writers. The command
 cannot bypass the strict zero-owner bootstrap contract: if no active catalog
 owner exists, normal REST/UI administration cannot mint the first one, because
 the dual-role gate cannot be satisfied.
@@ -819,14 +817,14 @@ adoptions exactly one winner. See `api-v1.md` for the full contract.
 
 An upgraded legacy catalog that still contains ownerless objects cannot become
 ready, so it cannot reach that command. For this state, the protected pre-start
-form is `blockwart-db adopt-owners` against the stopped database. The trusted
+form is `blockwart-db adopt-owners` on PostgreSQL with the app stopped. The trusted
 operator running that protected CLI is the administrative authority. It requires
 an explicit existing active target principal, which needs no catalog role, and
 an audit reason, previews the exact
 set with a plan digest, and applies only that reviewed set in one transaction.
 It fails closed on drift, reruns as a no-op, and leaves the same `owner_adopt`
 audit evidence (channel `cli`, actor `protected_cli`). It never changes
-readiness. See `deployment.md` for the full upgrade sequence.
+readiness. See [the full repair sequence](deployment.md#legacy-upgrade-adopt-ownerless-objects-before-start).
 
 ACL-shaped keys such as `acl`, `access_grants`, or `permissions` are rejected
 recursively from catalog write and import data. Object grants can be changed
@@ -895,14 +893,15 @@ their existing trusted-channel requirements.
 
 ## Bootstrap and credential operations
 
-Run the schema upgrade before any auth command:
+Set `BLOCKWART_DATABASE_URL` to the intended PostgreSQL catalog. For a **new
+empty database** run `blockwart-db upgrade`, then follow the
+[first-owner and seed sequence](deployment.md#local-package-run). For an
+existing 0.2 installation, complete the [offline migration](graph-migration.md)
+instead. Use the verified target for these commands, never the source.
 
-```bash
-blockwart-db upgrade
-```
-
-Create the first human platform admin, its explicit Owner grant, and the global
-catalog owner atomically:
+On a populated target with no first identity, create the first human
+platform admin, its explicit Owner grant and the global catalog owner
+atomically. Substitute an existing component root:
 
 ```bash
 blockwart-auth bootstrap-owner \
@@ -946,8 +945,8 @@ blockwart-auth promote-admin --login kai
 
 The operation is idempotent and writes a redacted security event.
 
-The same rule applies to the global catalog owner. An upgraded installation
-reaches `catalog_owner_missing` until one existing active human or service
+The same rule applies to the global catalog owner. An installation missing
+this role reports `catalog_owner_missing` until one existing active human or service
 principal is selected locally:
 
 ```bash
@@ -963,35 +962,29 @@ every existing object grant untouched.
 
 Neither bootstrap path can remove the last active catalog owner afterwards:
 demotion, deactivation, and deletion fail with the repository's normal safe
-conflict, and concurrent writers hit the same invariant in SQLite triggers.
+conflict, and concurrent writers hit the same invariant in PostgreSQL triggers.
+
+### Historical role migrations (before 0.3)
+
+The following notes explain legacy assignments. They are not a downgrade
+procedure. The graph conversion is [forward-only](graph-migration.md).
 
 Alembic revision `20260806_0015` only adds the nullable, indexed
 `principals.catalog_role` column, its value constraint, and the two guard
-triggers. It promotes nobody and creates no grant. Because SQLite requires a
-batch table rebuild for the new constraint, the migration also recreates the
-existing last-platform-admin triggers verbatim. Downgrading past it drops the
-column and therefore every catalog-owner assignment while leaving principals,
-credentials, and object grants intact; reselect an owner after upgrading again.
+triggers. It promotes nobody and creates no grant.
 
 Alembic revision `20260822_0019` expands only the existing catalog-role check
 constraint to accept `catalog_viewer`. It changes no existing role, principal,
 credential, grant, or owner counter and assigns nobody. PostgreSQL replaces the
-constraint in place; SQLite rebuilds `principals` and recreates the established
-platform-admin and catalog-owner guard/counter triggers verbatim. Downgrade to
-`20260818_0018` is data-preserving when no viewer remains and fails closed while
-any principal still carries `catalog_viewer`; operators must explicitly remove
-those roles through the protected lifecycle before retrying. No grant is ever
-removed or rewritten.
+constraint in place. The historical downgrade guard refused while any
+principal still carried `catalog_viewer`.
 
 Alembic revision `20260909_0023` expands the same catalog-role check constraint
 once more, to accept `project_creator`. It changes no existing role, principal,
 credential, grant, or owner counter and assigns nobody. Because the role carries
-no last-active-holder invariant, it adds no counter row and no trigger; SQLite
-rebuilds `principals` and recreates the established platform-admin and
-catalog-owner guard/counter triggers verbatim, while PostgreSQL replaces the
-constraint in place. Downgrade to `20260909_0022` is data-preserving when no
-project creator remains and fails closed while any principal still carries
-`project_creator`.
+no last-active-holder invariant, it adds no counter row and no trigger.
+PostgreSQL replaces the constraint in place. The historical downgrade
+guard refused while any principal still carried `project_creator`.
 
 Alembic revision `20260925_0024` adds the independent non-null boolean
 `principals.project_creator`, defaulting to false. Existing principals whose
@@ -1005,11 +998,11 @@ Alembic revision `20260926_0025` expands only the object-grant role check
 constraint, to accept `credential_reference_creator`. It writes no grant and
 rewrites no existing row: `owner` and `catalog_owner` gain
 `create_credential_reference` from the role or catalog role they already store,
-and no other stored role gains it. PostgreSQL replaces the constraint in place;
-SQLite rebuilds `object_grants`, which carries no trigger. Downgrade to
-`20260925_0024` is data-preserving when no such grant remains and fails closed
-while any grant still carries `credential_reference_creator`; revoke those
-grants through the normal grant commands before retrying.
+and no other stored role gains it. PostgreSQL replaces the constraint in place.
+The historical downgrade guard refused while any grant still carried
+`credential_reference_creator`.
+
+### Service-account credentials
 
 Service-account tokens use a protected output file:
 
@@ -1144,7 +1137,7 @@ chronology then lock the current object instance before any idempotency
 reservation, append, revision bump or successful replay. Object, relationship,
 new-object, Project-record/action/sync and legacy-import commands use the same
 current-context gate. Read-only previews remain lock-free and give no later
-write guarantee. SQLite serializes writers; PostgreSQL row locks establish the
+write guarantee. PostgreSQL row locks establish the
 order with concurrent grant revocation, catalog-role changes and deactivation.
 A writer authorized first may commit before revocation; once revocation wins,
 a stale snapshot cannot write or return a successful replay. A Project synchronization denied at its initial current-authority gate must

@@ -2,7 +2,7 @@
 
 Go from a source checkout to a signed-in browser, then answer: **Where does this
 service run, and how do I inspect it?** This is a local evaluation, not a production
-deployment. It uses four fictional objects and does not contact any infrastructure.
+deployment. It uses four fictional objects and does not probe any catalog targets.
 For an existing instance, ask its operator for access and skip to [the tour](#4-take-the-tour).
 For an agent, continue with the [agent quickstart](agent-quickstart.md).
 
@@ -15,9 +15,13 @@ For an agent, continue with the [agent quickstart](agent-quickstart.md).
   local HTTPS. Browser identity cookies always require HTTPS; a running container
   alone is not a usable browser trial. The example uses ports **8000** and **8443**, plus Caddy's loopback admin
   endpoint on **2019**.
+- Both paths need **PostgreSQL**. For Python, have a local server running,
+  the `createdb` client and a matching local role allowed to create a database,
+  or ask the database operator to provision a dedicated empty database for you.
+  For Compose, have an empty database accessible **from the container**.
 - Allow dependency/image downloads, local disk for the checkout, environment and
-  SQLite data, and certificate trust setup. No external database, model, GPU,
-  cloud account, or paid service is required for this example.
+  PostgreSQL data, and certificate trust setup. No model, GPU, cloud account,
+  or paid service is required for this example.
 - This is an operator-level setup: install, migrate, bootstrap an owner, seed,
   start HTTPS, sign in. Installation time and minimum RAM/disk have **not been
   benchmarked**; they depend on the host and downloads, not just the application.
@@ -39,18 +43,22 @@ path below builds from source, not a promised prebuilt registry image.
 
 ## 1. Install and initialize (Python path)
 
-Run these commands from the repository root. Keep this terminal open; the database
-path is exported for subsequent commands. The directory is disposable evaluation
-data under your temporary directory, not a production backup location.
+Run these commands from the repository root. This example uses the local
+PostgreSQL socket with the current OS user's role and default connection
+settings. Check that they select your **test** server. If the database was
+provisioned for you, skip `createdb` and set [its URL](config.md#application-database-lifetime)
+instead. Stop on any error, including an existing database name. Keep the
+same environment for all steps. For a legacy catalog, use the
+[offline migration](graph-migration.md), **not** this demo.
 
 ```bash
-python3.12 -m venv .venv
-. .venv/bin/activate
-python -m pip install --constraint requirements/runtime.txt .
-export BLOCKWART_DEMO_DATA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/blockwart-demo.XXXXXX")"
-export BLOCKWART_DATABASE_URL="sqlite:///$BLOCKWART_DEMO_DATA_DIR/blockwart.sqlite3"
-blockwart-db upgrade
-blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner
+python3.12 -m venv .venv &&
+. .venv/bin/activate &&
+python -m pip install --constraint requirements/runtime.txt . &&
+createdb --template=template0 blockwart_demo &&
+export BLOCKWART_DATABASE_URL='postgresql+psycopg2:///blockwart_demo' &&
+blockwart-db upgrade &&
+blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner &&
 blockwart-seed --seed seeds/quickstart.yaml --owner-login example-owner
 ```
 
@@ -74,15 +82,24 @@ container alternative or another deliberately configured network boundary.
 
 ### Alternative: build and initialize a container
 
-Use this **instead of** the Python steps, in a fresh evaluation checkout with no
-existing Compose data. The named volume persists across `down` and is not deleted
-by the cleanup below. Keep the same checkout directory/project name for each command.
+Use this **instead of** the Python steps, in a fresh evaluation checkout.
+[Compose](../compose.example.yaml) runs the app, not PostgreSQL. Before
+building, export `BLOCKWART_DATABASE_URL` in this terminal for the dedicated
+empty demo database. For example, replace the reserved host below with a
+database server reachable from the Compose network and supply authentication
+via your protected deployment configuration. Container `localhost` and the
+host's default Unix socket do not identify a separate PostgreSQL server.
+Use the same URL and project directory throughout. Stop on any error.
 
 ```bash
-BLOCKWART_BUILD_REVISION="$(git rev-parse HEAD)" docker compose -f compose.example.yaml build
-docker compose -f compose.example.yaml run --rm blockwart blockwart-db upgrade
-docker compose -f compose.example.yaml run --rm blockwart blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner
-docker compose -f compose.example.yaml run --rm blockwart blockwart-seed --seed seeds/quickstart.yaml --owner-login example-owner
+export BLOCKWART_DATABASE_URL='postgresql+psycopg2://blockwart@db.example.invalid/blockwart_demo'
+```
+
+```bash
+BLOCKWART_BUILD_REVISION="$(git rev-parse HEAD)" docker compose -f compose.example.yaml build &&
+docker compose -f compose.example.yaml run --rm blockwart blockwart-db upgrade &&
+docker compose -f compose.example.yaml run --rm blockwart blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner &&
+docker compose -f compose.example.yaml run --rm blockwart blockwart-seed --seed seeds/quickstart.yaml --owner-login example-owner &&
 docker compose -f compose.example.yaml up
 ```
 
@@ -182,8 +199,13 @@ project**, not globally. Search is bounded and deterministic, not semantic RAG.
   the login URL to HTTP; Secure cookies are intentional.
 - **Login does not stick:** use `https://localhost:8443`, not a different host or
   direct HTTP; check both foreground process logs for startup errors.
+- **Database errors:** check the named PostgreSQL database, authentication,
+  network or socket access, and role permissions. The server does not
+  initialize a database. For `graph_migration_required`, check whether this
+  is a [legacy catalog](graph-migration.md) or a [recovery case](deployment.md#backup-and-forward-recovery).
+  Do not seed an existing database.
 - **`owner_catalog_empty` / `catalog_owner_missing`:** verify all commands used the
-  same database/Compose volume, that bootstrap included `--catalog-owner`, and
+  same PostgreSQL database, that bootstrap included `--catalog-owner`, and
   that the seed import succeeded. Never weaken the readiness gate.
 - **Seed input errors:** exit code 2 with `seed_error=unreadable_file`,
   `seed_error=invalid_yaml` or `seed_error=invalid_payload` means to check file
@@ -197,9 +219,9 @@ project**, not globally. Search is bounded and deterministic, not semantic RAG.
 
 Stop Uvicorn and Caddy with Ctrl-C; for containers run
 `docker compose -f compose.example.yaml down`. Preserve any data you want to keep.
-The Python demo database is in `$BLOCKWART_DEMO_DATA_DIR`; the container database
-is in the Compose named volume. Neither is removed automatically. See
+Neither stopping the host process nor Compose cleanup removes the PostgreSQL
+database. Keep it separate from a real catalog. See
 [Caddy local HTTPS](https://caddyserver.com/docs/automatic-https#local-https) for
 removing its evaluation CA trust when no longer needed. For production, continue
-with [deployment](deployment.md), [backups](config.md),
+with [deployment](deployment.md), [backups](deployment.md#backup-and-forward-recovery),
 [configuration](config.md) and [permissions](auth-rbac.md).
