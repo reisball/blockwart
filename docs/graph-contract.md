@@ -202,3 +202,54 @@ round trips. Report p95 over 30 warmed reads, total SQL count and peak memory
 on the same runner. Investigate >2x p95 growth on the disjoint set before
 cutover. These are design targets, not measurements. Existing stricter
 endpoint limits and performance checks still apply.
+
+## PostgreSQL storage step (#427)
+
+The internal `blockwart.db.graph_storage.install_graph_storage(connection)`
+step runs in a PostgreSQL transaction on an isolated target at revision
+`20261223_0034`. For a new store, first create that empty schema using
+Alembic. For an existing installation use a prepared copy, never the active
+source. This step takes exclusive locks. It is intentionally **not** an
+automatic 0.2 upgrade, a new public write API or a supported cutover procedure.
+The coordinator (#428) owns the backup, source validation, retry, target
+publication and version handoff; SQLite never executes this DDL.
+
+- `graph_types` contains immutable, namespaced declarations. The field,
+  predicate, metadata and cardinality descriptions come from the domain
+  schemas. The storage step checks them against the installed definitions;
+  use `check_graph_types` before accepting a target. A reader must understand
+  every installed version. A new declaration does not reinterpret existing
+  rows. Legacy-only payloads have explicit read-only pins. Converting one
+  requires a validated migration, not an ordinary property update.
+  All nine 0.2 catalog kinds can have stale access aliases: when a stored
+  endpoint ID still resolves, the reader uses its current URL without
+  rewriting the original JSON. This does not relax validation on new writes.
+  Under the target's exclusive lock, only the storage-pin backfill runs
+  without the catalog revision-advance trigger. Object revisions and their
+  per-ID clocks stay unchanged. Subsequent edits advance both as usual.
+- Catalog objects, relationships and current project records carry their
+  type and version. The original JSON text is the single writable source;
+  stored generated JSONB columns provide typed access without changing
+  canonical text comparisons or allowing separate writes. Like the source
+  tables, these columns are internal: do not expose raw rows as graph results.
+  Project links remain derived from the record under its pinned schema.
+- The relationship registry replaces the fixed name list. Ordered endpoint
+  pairs are checked by equality (JSONB containment ignores array order).
+  Composite foreign keys bind each typed reference to its original instance.
+  Inserts resolve omitted instance IDs but reject supplied IDs that no
+  longer match, including after reuse of an object ID.
+  The two traversal indexes start with the source or target instance followed
+  by the type and the opposite instance. Placement, runbook, primary-link and
+  triplet uniqueness remain database constraints. Route lists remain ordered
+  and atomic. Neither an inverse edge nor a second object table is needed.
+- Domain commands still enforce permissions, current write schemas, category
+  predicates, metadata, project semantics, cycle detection, revision checks
+  and atomic audit. Direct SQL is not a supported command interface. Never
+  grant access by following an unfiltered foreign key. Integrating authorized
+  projections and instance-aware history is the next service step (#429).
+
+The PostgreSQL storage tests upgrade populated and fresh schemas, check
+rollback on incompatible JSON and inspect both query plans on a 2,000-edge
+chain without disabling sequential scans. The transaction tests use separate
+sessions and the real catalog commands to exercise conflicting writers,
+replay and rollback after an audit failure.
