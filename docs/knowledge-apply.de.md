@@ -4,10 +4,12 @@
 schreibende Begleiter des schreibfreien Befehls
 [`blockwart-knowledge-plan`](knowledge-planning.md). Der Planner erhält keinen
 Apply-Schalter; HTTP, UI, MCP und der laufende Dienst stellen diese Funktion
-nicht bereit. Phase B unterstützt persistente SQLite-Kataloge, weil dafür das
-verlangte lokale Backup atomar erstellt und geprüft werden kann. Andere
-Datenbank-Backends werden vor dem Öffnen einer schreibfähigen Verbindung
-geschlossen abgewiesen.
+nicht bereit. Beide Befehle verlangen einen bereits migrierten PostgreSQL-Katalog.
+Vor dem [Umstieg](graph-migration.md) alte Wiederherstellungen abschließen.
+Alle Schreiber einschließlich Login und Hintergrunddiensten bis zur Abnahme
+anhalten. Der Datenbankbenutzer benötigt Eigentümerrechte an den Tabellen
+und das Recht, temporäre Tabellen anzulegen. Passwörter nicht in die
+Kommandozeile schreiben.
 
 Der Aufrufer muss die drei unabhängig aufbewahrten Digests eines
 `apply_ready=true`-Plans angeben: Klassifikation, Ziel-Snapshot und Plan. Apply
@@ -33,10 +35,11 @@ Quell-Zeitstempel und Kommentare werden niemals importiert. Die normalen
 kanonischen Objekt-, Provenienz-, Referenz- und Relationship-Prüfungen bleiben
 vollständig aktiv.
 
-Vor der Mutation erzeugt Apply ein SQLite-Online-Backup in einem vom Aufrufer
-geschützten Verzeichnis. Datenbank und Fremdschlüssel, vollständiger logischer
-Digest sowie das gepaarte Receipt werden geprüft; Backup und Receipt erhalten
-Modus `0400`. Unter der Schreibsperre werden Zustand und Berechtigung erneut
+Apply sperrt die Tabellen vor der Änderung und schreibt ein geschütztes
+COPY-Archiv. Es liest das Archiv in temporäre Tabellen zurück und vergleicht
+den logischen Zustand. Das Archiv enthält sensible Daten. Es sichert weder
+DDL noch Sequenzstände, externe Dateien oder Geheimnisspeicher und ersetzt
+kein PostgreSQL-Backup. Archiv und Receipt erhalten Modus `0400`. Unter der Schreibsperre werden Zustand und Berechtigung erneut
 validiert. Eine einzige Transaktion führt optimistische Änderungen aus, prüft
 die erwarteten Deltas, Owner-Abdeckung, Kommentar-Neutralität und Integrität
 und schreibt genau einen begrenzten Audit-Eintrag. Dieser enthält nur Digests,
@@ -46,7 +49,7 @@ der kanonischen Metadaten; Metadaten, Feldwerte und Dokumenttexte selbst
 werden nie aufgenommen.
 
 Ein identischer zweiter Apply prüft den dauerhaften Batch-Nachweis und den
-aktuellen Post-State-Digest und liefert ohne Backup, Transaktion oder Audit
+aktuellen Post-State-Digest und liefert ohne neues Backup oder neuen Audit-Eintrag
 `changed=false` und `replayed=true`. Klassifizierung, Zielstand, Quellpaket,
 Quellenzahl und Änderungsbilanz müssen mit dem geprüften Plan übereinstimmen.
 Unabhängige Aktivitäten wie eine Anmeldung verhindern die Wiederholung nicht.
@@ -58,17 +61,19 @@ Post-State-Digest und den von Apply gelieferten vollständigen
 Datenbank-Digest. Receipt, schreibgeschütztes Backup, Backup-Integrität,
 aktueller Catalog Owner, Apply-Nachweis und Live-Zustand werden erneut geprüft.
 Jede zwischenzeitliche Katalog- oder Audit-Änderung blockiert den Rollback.
-Die Wiederherstellung erfolgt niemals direkt in der aktiven Datei. Das
-geschützte Backup wird in eine private Kandidaten-Datenbank im selben
-Verzeichnis kopiert; dort werden Rollback-Audit, Integrität und alle logischen
-Digests geprüft und die Datei synchronisiert. Erst nach einer erneuten
-bytegenauen Drift-Prüfung ersetzt ein atomares Umbenennen die aktive
-Datenbank. Der Entwicklungs-Katalog wird vollständig ersetzt; spätere Daten
-werden weder zusammengeführt noch erhalten. Fehler vor diesem Austausch
-lassen die aktive Datei unverändert. CLI-Fehler melden die Grenze eindeutig
-als `database_replaced=false` beziehungsweise nach einem Austausch als
-`database_replaced=true`. Ein zweiter Rollback scheitert, weil im
-wiederhergestellten Zustand kein Apply-Nachweis mehr vorhanden ist.
+Die Wiederherstellung prüft das Archiv in temporären Tabellen, entfernt
+die Ergänzungen des Batches und stellt betroffene Katalogfelder und
+Revisionszähler in einer gesperrten Transaktion wieder her. Nur der Trigger
+`catalog_revision_advance` wird dabei vorübergehend ausgesetzt und wieder
+aktiviert. Sequenzen laufen weiter. Erst wenn der logische Zustand vor dem
+Import bestätigt ist, werden Rollback-Audit und Wiederherstellung gemeinsam
+festgeschrieben. Eine neue Verbindung prüft das Ergebnis. Ein erneuter
+Rollback scheitert, weil der Apply-Nachweis nicht mehr vorhanden ist.
+
+Das bestehende CLI-Feld `database_replaced=false` kennzeichnet einen Fehler
+vor dem Commit. Bei `true` oder unklarem Ausgang die Schreiber gestoppt lassen
+und Datenbank und Audit vor einem erneuten Versuch prüfen. Es findet kein
+Dateitausch statt.
 
 Die vollständigen Befehlsbeispiele und maschinenlesbaren Schema-Aufrufe stehen
 in der [englischen Vertragsdokumentation](knowledge-apply.md). Automatisches
