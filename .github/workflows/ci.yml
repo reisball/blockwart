@@ -131,13 +131,8 @@ jobs:
           BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" \
             PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
           export BLOCKWART_TEST_BAO_BINARY="$proof/bao"
-          mkdir "$proof/bin" "$proof/tests"
-          export BLOCKWART_CI_PG_WORKDIR="$proof/tests"
-          export TMPDIR="$proof/tests" PATH="$proof/bin:$PATH"
-          for tool in pg_dump pg_restore; do
-            ln -s "$PWD/scripts/ci/pg-client.sh" "$proof/bin/$tool"
-            "$tool" --version
-          done
+          pg_bin=$(./scripts/ci/pg-client.sh --provision)
+          export PATH="$pg_bin:$PATH"
           bash scripts/ci/run-tests.sh
 
       - name: Smoke installed wheel outside repository

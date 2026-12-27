@@ -68,10 +68,13 @@ focused pull request for a dependency with a known vulnerability.
 
 PostgreSQL is the only application backend. The test suite, including
 the installed-wheel proof, needs an explicit **disposable local server**.
-Never use a production URL. Use PostgreSQL 17 and put its matching
-`pg_dump` and `pg_restore` on your local PATH. The test role must be able to
+Never use a production URL. Run as a **non-root user**: the release
+rehearsal starts its own private PostgreSQL server with `initdb`.
+Install PostgreSQL 17 server and client tools locally, including
+`pg_dump` and `pg_restore` with `--restrict-key` support, `psql`, `initdb`
+and `postgres` in the same bin directory. The test role must be able to
 connect to `postgres` and create databases (`CREATEDB` or superuser).
-For example, with Docker and matching local client tools:
+For example, with Docker and matching local PostgreSQL tools:
 
 ```bash
 docker run --detach --rm --name blockwart-dev-postgres \
@@ -86,8 +89,8 @@ Wait until PostgreSQL accepts connections. The example password is disposable
 test data. Check the actual server, tools and role before running the proof:
 
 ```bash
-pg_dump --version
-pg_restore --version
+pg_bin=$(./scripts/ci/pg-client.sh) || exit 1
+export PATH="$pg_bin:$PATH"
 python - <<'PYTHON'
 import os
 from sqlalchemy import create_engine, make_url, text
@@ -103,12 +106,17 @@ PYTHON
 
 Keep `BLOCKWART_TEST_PG_URL` exported. The full launcher and wheel smoke
 refuse to run without it. It is not a fallback for the runtime setting
-`BLOCKWART_DATABASE_URL`. The two CI hosts use the same PostgreSQL 17
-service on port 5432 and run the matching archive clients from that image
-via `scripts/ci/pg-client.sh`. These short-lived client containers use Linux
-host networking to reach the service and mount only the job's temporary
-test directory at the same path for archives. The local equivalent below
-uses the installed clients directly. Remove only your example server after
+`BLOCKWART_DATABASE_URL`. On both CI hosts the PostgreSQL 17 service
+listens on port 5432. The tests run native programs, not client containers:
+the release subprocesses use a clean environment and private Unix sockets.
+`scripts/ci/pg-client.sh` checks the installation next to `initdb` on PATH
+and then `/usr/lib/postgresql/17/bin`. Without arguments it never installs
+anything. The full Actions job uses `--provision` on disposable Ubuntu
+runners only: if the tools are missing or outdated, it needs noninteractive
+`sudo` and APT access to install the PostgreSQL 17 packages (using the
+official PostgreSQL APT repository if needed) without creating a default
+cluster. Preinstall the tools on runners without that access.
+Remove only your example server after
 testing with `docker stop blockwart-dev-postgres`.
 
 ## Conservative Documentation Path

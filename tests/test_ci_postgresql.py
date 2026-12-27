@@ -2,6 +2,7 @@
 
 import os
 import runpy
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -37,3 +38,20 @@ def test_wheel_database_requires_local_postgresql(monkeypatch, url):
     with pytest.raises(ValueError, match="explicit local disposable PostgreSQL"):
         with disposable_database():
             pytest.fail("unexpected database created")
+
+
+def test_full_proof_uses_matching_native_postgresql(alembic_database):
+    with alembic_database.engine.connect() as connection:
+        assert connection.dialect.server_version_info[0] == 17
+
+    # Exercise the read-only path of the same preflight used by both CI hosts.
+    result = subprocess.run(
+        [str(CI / "pg-client.sh")], capture_output=True, text=True, timeout=15, check=True
+    )
+    native = Path(result.stdout.strip())
+    for tool in ("pg_dump", "pg_restore", "psql", "initdb", "postgres"):
+        assert shutil.which(tool) == str(native / tool)
+        assert f"{tool} (PostgreSQL) 17." in result.stderr
+    for tool in ("pg_dump", "pg_restore"):
+        help_text = subprocess.check_output([tool, "--help"], text=True, timeout=5)
+        assert "--restrict-key=" in help_text

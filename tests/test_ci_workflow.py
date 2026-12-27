@@ -60,10 +60,10 @@ def test_workflow_parity_and_proof_wiring() -> None:
     assert full.index("update_openapi_contract.py --check") < launch
     assert full.index("node tests/test_create_field_order.js") < launch
     assert 'BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL"' in proof["run"]
-    assert 'for tool in pg_dump pg_restore' in proof["run"]
-    assert full.index("scripts/ci/pg-client.sh") < full.index('"$tool" --version') < launch
-    client = (ROOT / "scripts/ci/pg-client.sh").read_text()
-    assert f'--entrypoint "$tool" {service["image"]} "$@"' in client
+    setup = full.index('pg_bin=$(./scripts/ci/pg-client.sh --provision)')
+    assert setup < full.index('export PATH="$pg_bin:$PATH"') < launch
+    assert "BLOCKWART_CI_PG_WORKDIR" not in full
+    assert "ln -s" not in proof["run"]
     assert launch < full.index("./scripts/ci/package-smoke.sh")
     assert launch < full.index("./scripts/ci/container-smoke.sh")
     assert '--export-bao "$proof/bao"' in proof["run"]
