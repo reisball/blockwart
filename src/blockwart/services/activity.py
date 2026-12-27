@@ -373,10 +373,9 @@ def _placement_subtree_ids(
 ) -> set[str]:
     """Resolve the readable placement subtree of one visible parent.
 
-    The traversal is a parent-anchored recursive CTE (SQLite + PostgreSQL
-    compatible) that only follows canonical ``hosts`` edges whose target is
-    currently readable. It never loads unrelated placement relationships into
-    Python, and the depth bound guards against a malformed cycle.
+    The parent-anchored recursive CTE only follows canonical ``hosts`` edges
+    whose target is currently readable. It never loads unrelated placement
+    relationships into Python, and the depth bound guards against a malformed cycle.
 
     An unknown or concealed parent resolves to an empty scope, which yields an
     empty page indistinguishable from a parent without activity.
@@ -402,7 +401,7 @@ def _placement_subtree_ids(
     statement = text(
         f"""
         WITH RECURSIVE subtree(ref, depth) AS (
-            SELECT :parent_ref, 0
+            SELECT CAST(:parent_ref AS varchar), 0
             UNION
             SELECT r.to_ref, s.depth + 1
             FROM relationships r
