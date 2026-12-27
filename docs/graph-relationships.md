@@ -38,3 +38,14 @@ This full snapshot is an internal correctness reference, **not** an endpoint
 or a per-hop search implementation. Bounded expansion, ranking, pagination
 and query budgets belong to #430. Compare that implementation against the
 same visible edge set before exposing it through clients.
+
+## History
+
+On the installed graph, private audit columns bind the object and its peers
+to instance IDs. They are not fields of the public event. Before history
+pagination and activity counts, require matching live instances and readable
+peers. A missing participant is not an empty peer list. During installation
+only verifiable network events and project record events with a matching
+live project can be bound. Unattributed events stay in the audit table, not
+in the activity of a later owner of the same public ID. No change to the
+0.2 source schema is required.
