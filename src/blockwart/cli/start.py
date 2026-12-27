@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import sys
 
+from sqlalchemy import make_url
+
 from blockwart.config import get_settings
 from blockwart.db.migrations import DatabaseMigrationError, upgrade_database
 from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
@@ -22,7 +24,9 @@ UVICORN_COMMAND = [
 
 def main() -> int:
     try:
-        upgrade_database()
+        settings = get_settings()
+        if make_url(settings.database_url).get_backend_name() != "postgresql":
+            upgrade_database()
     except DatabaseMigrationError:
         print("startup_error=database_migration_failed", file=sys.stderr)
         return 1

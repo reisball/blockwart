@@ -38,6 +38,13 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    # The fresh PostgreSQL bootstrap owns one transaction for Alembic + graph DDL.
+    if (connection := config.attributes.get("connection")) is not None:
+        context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+        with context.begin_transaction():
+            context.run_migrations()
+        return
+
     connectable = build_engine(_effective_database_url())
 
     try:

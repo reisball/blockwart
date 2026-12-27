@@ -287,3 +287,60 @@ def test_forward_recovery(origin, new_pg, tmp_path, monkeypatch):
         next_write = _comment(client, tokens[0], "After recovery")
         assert next_write["revision"] == receipt["revision"] + 1
         _snapshot(client, tokens, ["After recovery", *bodies])
+
+
+def test_interrupted_clean_install_leaves_empty_database(new_pg, monkeypatch):
+    from sqlalchemy import inspect
+
+    from blockwart.db import migrations
+
+    url = new_pg()
+    install = migrations.install_graph_storage
+
+    def interrupt(connection):
+        install(connection)
+        raise InterruptedError
+
+    with monkeypatch.context() as mp:
+        mp.setattr(migrations, "install_graph_storage", interrupt)
+        with pytest.raises(migrations.DatabaseMigrationError):
+            upgrade_database(url)
+    engine = create_engine(url)
+    try:
+        assert inspect(engine).get_table_names() == []
+        assert upgrade_database(url) == SOURCE_REVISION
+        assert upgrade_database(url) == SOURCE_REVISION
+        with engine.connect() as conn:
+            migration.check_graph_types(conn)
+    finally:
+        engine.dispose()
+
+
+def test_prepare_import_is_explicit_and_never_converts_legacy(new_pg, monkeypatch, capsys):
+    from sqlalchemy import inspect
+
+    from blockwart.cli.database import main
+    from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
+
+    url = new_pg()
+    monkeypatch.setenv("BLOCKWART_DATABASE_URL", url)
+    monkeypatch.delenv("BLOCKWART_MIGRATION_TARGET_URL", raising=False)
+    assert main(["prepare-import"]) == 1
+    assert main(["prepare-import", "--database-url", url]) == 1
+    engine = create_engine(url)
+    try:
+        assert inspect(engine).get_table_names() == []
+        monkeypatch.setenv("BLOCKWART_MIGRATION_TARGET_URL", url)
+        assert main(["prepare-import"]) == 0
+        assert main(["prepare-import"]) == 1
+        _seed(url, legacy=True)
+        assert main(["upgrade", "--database-url", url]) == 1
+        assert "use_migrate_graph_with_verified_backup" in capsys.readouterr().err
+        with pytest.raises(DatabaseReadinessError) as exc:
+            check_database_readiness(Settings(_env_file=None, database_url=url))
+        assert exc.value.code == "graph_migration_required"
+        assert not inspect(engine).has_table("graph_types")
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("SELECT count(*) FROM catalog_objects").scalar() == 4
+    finally:
+        engine.dispose()

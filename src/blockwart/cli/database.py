@@ -11,8 +11,10 @@ from sqlalchemy.orm import Session
 
 from blockwart.config import get_settings
 from blockwart.db.migrations import (
+    OfflineMigrationRequired,
     build_alembic_config,
     check_database_revision,
+    prepare_import_target,
     upgrade_database,
 )
 from blockwart.db.session import (
@@ -82,6 +84,8 @@ def build_parser() -> _DatabaseParser:
         prog="blockwart-db",
         description="Manage and verify the Blockwart database schema.",
         epilog=(
+            "prepare-import: initialize an empty PostgreSQL target for SQLite import using "
+            "BLOCKWART_MIGRATION_TARGET_URL only. "
             "migrate-graph [--apply]: offline migration to PostgreSQL. Requires "
             "BLOCKWART_MIGRATION_SOURCE_URL, BLOCKWART_MIGRATION_BACKUP_URL and "
             "BLOCKWART_MIGRATION_TARGET_URL in the environment. No --database-url "
@@ -124,6 +128,7 @@ def build_parser() -> _DatabaseParser:
         "action",
         choices=(
             "upgrade",
+            "prepare-import",
             "migrate-graph",
             "check",
             "integrity",
@@ -154,7 +159,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print("database_migrate_graph_error=invalid_arguments", file=sys.stderr)
                 return 1
             return _migrate_graph(apply=args.apply)
-        if args.action == "upgrade":
+        if args.action == "prepare-import":
+            if list(argv) != ["prepare-import"]:
+                print("database_prepare_import_error=invalid_arguments", file=sys.stderr)
+                return 1
+            revision = prepare_import_target(os.environ.get("BLOCKWART_MIGRATION_TARGET_URL", ""))
+        elif args.action == "upgrade":
             revision = upgrade_database(args.database_url)
         elif args.action == "integrity":
             revision = check_database_revision(args.database_url, read_only=True)
@@ -388,6 +398,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1 if failed else 0
         else:
             revision = check_database_revision(args.database_url, read_only=True)
+    except OfflineMigrationRequired:
+        print("database_error=use_migrate_graph_with_verified_backup", file=sys.stderr)
+        return 1
     except Exception:  # noqa: BLE001 - CLI boundary must redact database details
         print(f"database_{args.action.replace('-', '_')}_error=failed", file=sys.stderr)
         return 1

@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import make_url, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from blockwart.config import Settings
+from blockwart.db.graph_storage import check_graph_types
 from blockwart.db.migrations import build_alembic_config
 from blockwart.db.session import build_engine, sqlite_database_path
 from blockwart.services.access import OwnerCoverageError, ensure_complete_owner_coverage
@@ -67,6 +69,14 @@ def check_database_readiness(settings: Settings) -> DatabaseReadiness:
                     checks=checks,
                     revision=revision,
                 )
+            if connection.dialect.name == "postgresql":
+                try:
+                    check_graph_types(connection)
+                except (SQLAlchemyError, ValueError) as exc:
+                    checks["schema"] = "error"
+                    raise DatabaseReadinessError(
+                        "graph_migration_required", checks=checks, revision=revision
+                    ) from exc
             checks["schema"] = "ok"
 
             try:

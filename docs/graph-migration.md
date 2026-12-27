@@ -6,6 +6,20 @@ traffic, change the application configuration, move external data or provide
 a downgrade. See the [graph contract](graph-contract.md). Do not point the
 0.2 application at the converted database. Runtime cutover is a separate step.
 
+## Fresh installation versus import
+
+For a **new** catalog, point `BLOCKWART_DATABASE_URL` at a dedicated empty
+PostgreSQL database and explicitly run `blockwart-db upgrade`. The base schema
+and graph storage commit together. If installation fails, resolve the cause and
+retry on the still-empty database. An already converted database is checked,
+not reseeded. The server start command does not initialize PostgreSQL.
+Complete principal and owner setup before opening traffic.
+
+Do **not** use this command to convert an existing 0.2 database. The legacy
+revision marker alone does not establish that graph storage is present.
+Use the verified offline workflow below instead. A separately prepared import
+target is not a ready application database.
+
 ## Prepare independent copies
 
 1. Rehearse on disposable copies first. The input must be a dedicated Blockwart
@@ -33,8 +47,11 @@ a downgrade. See the [graph contract](graph-contract.md). Do not point the
 - `BLOCKWART_MIGRATION_BACKUP_URL`: an independent, complete SQLite backup
   made using the SQLite backup API. Never copy just the main file of a running
   WAL database. The source and backup must not refer to the same file.
-- `BLOCKWART_MIGRATION_TARGET_URL`: a fresh PostgreSQL database initialized
-  with the 0034 migrations, without user data or example content.
+- `BLOCKWART_MIGRATION_TARGET_URL`: a dedicated empty PostgreSQL database.
+  Run `blockwart-db prepare-import` once with this variable set. It creates
+  the 0034 staging schema without graph storage or user data. It refuses
+  nonempty schemas and never falls back to the application URL. If the
+  subsequent transfer fails, retry `migrate-graph`, not `prepare-import`.
 
 ### PostgreSQL source
 
