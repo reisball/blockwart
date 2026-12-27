@@ -11,7 +11,7 @@ from blockwart.api.security import require_api_read_access
 from blockwart.db.graph_history import graph_installed
 from blockwart.domain.projects import RELATED_OBJECT_MAX_LENGTH, RELATED_OBJECT_PATTERN
 from blockwart.services.graph import Node
-from blockwart.services.graph_query import query_graph
+from blockwart.services.graph_query import GraphStartNotFound, query_graph
 from blockwart.services.graph_walk import Step
 from blockwart.services.read_access import ReadAccess
 
@@ -111,7 +111,7 @@ def get_graph(
             max_nodes=params.max_nodes,
             timeout_ms=params.timeout_ms,
         )
-    except LookupError as exc:
+    except GraphStartNotFound as exc:
         raise HTTPException(404, "Catalog object not found") from exc
     except ValueError as exc:
         raise HTTPException(422, "Invalid graph query") from exc

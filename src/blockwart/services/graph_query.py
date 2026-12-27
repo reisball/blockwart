@@ -25,6 +25,10 @@ def _cancelled(exc: DBAPIError) -> bool:
     )
 
 
+class GraphStartNotFound(LookupError):
+    """The start object or record is missing or not readable."""
+
+
 class _Reader:
     def __init__(self, session, principal, deadline, direction, relations):
         self.session = session
@@ -71,7 +75,7 @@ class _Reader:
             record_id=record_id,
         )
         if not rows or (record_id and not rows[0].id):
-            raise LookupError("graph start not found")
+            raise GraphStartNotFound("graph start not found")
         row = rows[0]
         if record_id:
             return Node(row.instance_id, ref, row.version, row.id, row.kind)
@@ -201,27 +205,32 @@ class _Reader:
             if downstream:
                 requested.update(dependencies.get("downstream", []))
         record_ids = {n.record_id for n in frontier if n.record_id}
+
+        # A frontier record need not have been reloaded for this filter.
+        # Resolve only links traversable from or into the frontier.
+        def followed(forward, relation, target):
+            return relation in forward or (relation in self.reverse and target in record_ids)
+
         for row in records:
             data = row.graph_properties
             forward = self.forward if row.id in record_ids else set()
             if "project.references" in forward:
                 requested.update(iter_typed_reference_strings(data))
-            # Prune unrelated links from the request-local projection before
-            # _records resolves their endpoints. Reverse targets are known.
             if parent := data.get("parent_id"):
-                if "project.parent" in forward:
+                if followed(forward, "project.parent", parent):
                     targets.add(parent)
-                elif parent not in record_ids:
+                else:
                     data.pop("parent_id")
             if evidence := data.get("evidence"):
-                if "project.evidence_binding" in forward:
-                    targets.add(evidence["requirement_id"])
-                elif evidence["requirement_id"] not in record_ids:
+                requirement = evidence["requirement_id"]
+                if followed(forward, "project.evidence_binding", requirement):
+                    targets.add(requirement)
+                else:
                     data.pop("evidence")
             data["relations"] = [
                 link
                 for link in data["relations"]
-                if "project." + link["relation"] in forward or link["target_id"] in record_ids
+                if followed(forward, "project." + link["relation"], link["target_id"])
             ]
             targets.update(link["target_id"] for link in data["relations"])
         missing = requested - catalog.keys()
