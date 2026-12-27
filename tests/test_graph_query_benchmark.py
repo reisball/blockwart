@@ -196,7 +196,16 @@ def test_reference_neighborhood(workload):
             _seed_components(engine, 2, copies)
         for principal, consumers in zip(readers, (9, 8), strict=True):
             for depth in (1, 2):
-                read = partial(query_graph, engine, principal, _START, depth=depth)
+                read = partial(
+                    query_graph,
+                    engine,
+                    principal,
+                    _START,
+                    direction="incoming",
+                    relations=("catalog.depends_on", "catalog.references"),
+                    depth=depth,
+                    timeout_ms=5000,
+                )
                 if benchmark:
                     for _ in range(3):
                         _check(read(), consumers, depth)

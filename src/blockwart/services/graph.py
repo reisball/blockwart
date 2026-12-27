@@ -116,8 +116,8 @@ def _embedded(owner, fields, data, catalog, *, legacy):
                 )
 
 
-def _records(rows, projects, catalog, definitions):
-    records = {}
+def _records(rows, projects, catalog, definitions, *, peers=None):
+    records = dict(peers or {})
     for row in rows:
         instance = row.project_instance_id
         owner = projects[instance]
