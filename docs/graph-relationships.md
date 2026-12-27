@@ -1,0 +1,40 @@
+# Authorized relationships in 0.3
+
+The internal service `services.graph.authorized_graph(engine, principal)` is
+a reference projection for the [graph contract](graph-contract.md). It requires
+the installed PostgreSQL graph schema. The caller supplies the authenticated
+principal, never a set of IDs from a request. One read-only repeatable-read
+transaction resolves fresh permissions, current instances, relationships and
+project records together. Do not retain the result across requests or writes.
+A discovery stub cannot be an endpoint, even for placement. Revoking a grant
+removes both directions on the next read. Inheritance still comes only from
+existing policy rules, never from walking this projection.
+
+- A catalog node identifies an instance and its current catalog revision.
+  A record node identifies the owning project instance, record UUID and record
+  version. The public reference is a lookup hint, not identity. Old project
+  records remain stored but do not participate after project replacement.
+- Edges have one forward direction. Incoming lookup returns the same edge with
+  the inverse name available to the caller. A relationship originates at its
+  source. For embedded links, the owner and concrete indexed field path are
+  provenance, not additional grants. The path is internal: it can include
+  positions before visibility filtering and must not be sent to a client.
+  Only declared reference fields are interpreted. A canonical dependency wins
+  over its obsolete upstream/downstream form.
+- A membership or route edge identifies the **whole** ordered relationship,
+  not individual interfaces or prefixes. This view does not resolve network
+  destinations. Use the existing [network path service](network-paths.md).
+- Project records belong to one instance. Parentage and item relations resolve
+  inside it. A citation retains its target version, even if the current record
+  has changed. A documentation link is not evidence; an evidence binding carries
+  its own requirement revision and criterion IDs. Neither the binding nor an
+  explicit evidence link is an acceptance decision. The project service still
+  evaluates validity and reuse. No cross-project record citations are enabled.
+- No generic graph writes, protected locator fields, document bodies or
+  relationship payloads are returned. Existing commands own authorization,
+  validation, conflicts, revision checks and audit.
+
+This full snapshot is an internal correctness reference, **not** an endpoint
+or a per-hop search implementation. Bounded expansion, ranking, pagination
+and query budgets belong to #430. Compare that implementation against the
+same visible edge set before exposing it through clients.
