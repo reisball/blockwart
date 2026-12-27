@@ -59,29 +59,16 @@ def check_database_readiness(settings: Settings) -> DatabaseReadiness:
                     checks=checks,
                     revision=revision,
                 )
-            if connection.dialect.name == "postgresql":
-                checks["graph"] = "error"
-                try:
-                    check_graph_types(connection)
-                    checks["graph"] = "ok"
-                except (SQLAlchemyError, ValueError) as exc:
-                    checks["schema"] = "error"
-                    raise DatabaseReadinessError(
-                        "graph_migration_required", checks=checks, revision=revision
-                    ) from exc
-            checks["schema"] = "ok"
-
+            checks["graph"] = "error"
             try:
-                with Session(bind=connection) as session:
-                    ensure_complete_owner_coverage(session)
-            except OwnerCoverageError as exc:
-                checks["authorization"] = "error"
+                check_graph_types(connection)
+                checks["graph"] = "ok"
+            except (SQLAlchemyError, ValueError) as exc:
+                checks["schema"] = "error"
                 raise DatabaseReadinessError(
-                    exc.code,
-                    checks=checks,
-                    revision=revision,
+                    "graph_migration_required", checks=checks, revision=revision
                 ) from exc
-            checks["authorization"] = "ok"
+            checks["schema"] = "ok"
 
             connection.rollback()
             try:
@@ -109,6 +96,18 @@ def check_database_readiness(settings: Settings) -> DatabaseReadiness:
                     revision=revision,
                 ) from exc
             checks["writable"] = "ok"
+
+            try:
+                with Session(bind=connection) as session:
+                    ensure_complete_owner_coverage(session)
+            except OwnerCoverageError as exc:
+                checks["authorization"] = "error"
+                raise DatabaseReadinessError(
+                    exc.code,
+                    checks=checks,
+                    revision=revision,
+                ) from exc
+            checks["authorization"] = "ok"
     except DatabaseReadinessError:
         raise
     except Exception as exc:

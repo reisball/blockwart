@@ -898,7 +898,7 @@ def test_a_relationship_integrity_rejection_matches_the_real_update(
                 )
             )
     etag = _etag(preview_client, preview_state, object_id)
-    payload = _object(object_id, kind="device", data={"schema_version": 1}).model_dump(
+    payload = _object(object_id, kind="device", data=KIND_DATA["device"]).model_dump(
         mode="json"
     )
 
