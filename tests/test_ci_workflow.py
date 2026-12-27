@@ -29,7 +29,7 @@ def test_workflow_parity_and_proof_wiring() -> None:
     assert triggers == {"pull_request": None, "push": {"branches": ["main"]}}
     assert config["permissions"] == {"contents": "read"}
     jobs = config["jobs"]
-    assert set(jobs) == {"classify", "docs", "full", "verify"}
+    assert set(jobs) == {"classify", "docs", "full", "merge", "verify"}
     assert jobs["classify"]["steps"][0]["with"]["fetch-depth"] == 0
     assert jobs["classify"]["outputs"] == {
         "mode": "${{ steps.changes.outputs.mode }}",
@@ -38,6 +38,16 @@ def test_workflow_parity_and_proof_wiring() -> None:
     for name in ("docs", "full"):
         assert jobs[name]["needs"] == "classify"
         assert jobs[name]["if"] == f"needs.classify.outputs.mode == '{name}'"
+    merge = jobs["merge"]
+    assert merge["needs"] == "classify"
+    assert merge["if"] == (
+        "needs.classify.outputs.mode == 'merge' && github.event_name == 'push' "
+        "&& github.ref == 'refs/heads/main'"
+    )
+    assert "services" not in merge
+    export = merge["steps"][-1]
+    assert export["if"] == "needs.classify.outputs.run_export != 'false'"
+    assert "check_evidence.py --exporter-only" in export["run"]
     assert "services" not in jobs["docs"]
     service = jobs["full"]["services"]["postgres"]
     assert service["image"] == "postgres:17"
@@ -68,25 +78,33 @@ def test_workflow_parity_and_proof_wiring() -> None:
     assert launch < full.index("./scripts/ci/container-smoke.sh")
     assert '--export-bao "$proof/bao"' in proof["run"]
     assert 'BLOCKWART_TEST_BAO_BINARY="$proof/bao"' in proof["run"]
+    marker = steps[-1]
+    assert marker["if"] == "github.event_name == 'pull_request'"
+    assert marker["name"] == (
+        "PR proof #${{ github.event.number }} ${{ github.sha }} "
+        "export=${{ needs.classify.outputs.run_export }}"
+    )
+    assert 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"' in marker["run"]
     runner = (ROOT / "scripts/ci/run-tests.sh").read_text()
     assert "check_evidence.py" in runner
     assert 'if [[ "${RUN_EXPORT:-}" == false ]]; then' in runner
     gate = jobs["verify"]
     assert gate["if"] == "always()"
-    assert set(gate["needs"]) == {"classify", "docs", "full"}
+    assert set(gate["needs"]) == {"classify", "docs", "full", "merge"}
     assert gate["steps"][0]["env"] == {
         "CLASSIFY_RESULT": "${{ needs.classify.result }}",
         "MODE": "${{ needs.classify.outputs.mode }}",
         "DOCS_RESULT": "${{ needs.docs.result }}",
         "FULL_RESULT": "${{ needs.full.result }}",
+        "MERGE_RESULT": "${{ needs.merge.result }}",
     }
 
 
 def test_required_verify_fails_closed_for_every_job_outcome() -> None:
     shell = workflow()["jobs"]["verify"]["steps"][0]["run"]
     outcomes = ("success", "failure", "cancelled", "skipped", "")
-    for mode, classifier, docs, full in itertools.product(
-        ("docs", "full", "", "unknown"), outcomes, outcomes, outcomes
+    for mode, classifier, docs, full, merge in itertools.product(
+        ("docs", "full", "merge", "", "unknown"), outcomes, outcomes, outcomes, outcomes
     ):
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", shell],
@@ -96,14 +114,16 @@ def test_required_verify_fails_closed_for_every_job_outcome() -> None:
                 "CLASSIFY_RESULT": classifier,
                 "DOCS_RESULT": docs,
                 "FULL_RESULT": full,
+                "MERGE_RESULT": merge,
             },
             capture_output=True,
         )
-        expected = classifier == "success" and (
-            (mode == "docs" and docs == "success" and full == "skipped")
-            or (mode == "full" and full == "success" and docs == "skipped")
-        )
-        assert (result.returncode == 0) == expected, (mode, classifier, docs, full)
+        expected = classifier == "success" and (docs, full, merge) == {
+            "docs": ("success", "skipped", "skipped"),
+            "full": ("skipped", "success", "skipped"),
+            "merge": ("skipped", "skipped", "success"),
+        }.get(mode)
+        assert (result.returncode == 0) == expected, (mode, classifier, docs, full, merge)
 
 
 def test_real_prose_only_push_runs_the_actual_lightweight_commands(tmp_path: Path) -> None:

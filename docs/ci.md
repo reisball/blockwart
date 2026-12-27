@@ -123,7 +123,7 @@ testing with `docker stop blockwart-dev-postgres`.
 
 Both hosts keep the required check named **`verify`**. The workflow is always
 created for pull requests and pushes to `main`; it has no workflow-level path
-exclusions. A small `classify` job selects `docs` or `full`, then the final
+exclusions. A small `classify` job selects `docs`, `full` or `merge`, then the final
 `verify` job aggregates their results with `if: always()`.
 
 Eligibility is an **exact audited allowlist**, currently only these root files:
@@ -142,7 +142,8 @@ file or changing how an allowlisted file is consumed.
 and some pages are contract-test inputs. Therefore **every change under `docs/`
 (including this page), `README.md`, `CHANGELOG.md` (release evidence), examples,
 application code, migrations, dependencies, build/CI configuration, generated
-contracts, or any unknown path runs full verification**. Mixed changes do too.
+contracts, or any unknown path requires full verification**. Mixed changes do too.
+The merge path below can reuse that verification, not waive it.
 Only regular, non-executable allowlisted files qualify. Prose additions and
 deletions are eligible; renames examine both old and new paths, so renaming
 between prose and any unlisted path runs full verification.
@@ -158,6 +159,33 @@ explicit `run_export=false` selects this exception. Unknown paths or outputs,
 changes to Python, tests, dependencies or CI, and all full pushes to main
 retain the exporter. Reproduce independently with
 `python -m pytest -q tests/test_gitea_migration_export.py`.
+
+### Reusing a full PR proof on main
+
+An ordinary two-parent merge into a public GitHub repository can reuse the
+full test run without a second application build. The PR job records its
+number, checked-out test merge SHA and exporter selection in a successful
+final step. The PR head alone is **not** the tested revision. On a main
+push, `scripts/ci/merge_proof.py` checks the merged PR, the unique successful
+first-attempt pull request run of this workflow for that head, successful
+classify/full/verify jobs, and the proof step. It resolves the test merge
+commit and requires exactly the same ordered parents (previous main, PR head)
+and Git tree as the pushed merge. A different commit message or timestamp is OK.
+
+The main run links the original proof in the classification summary. Its
+`merge` job verifies the checkout SHA, workflow parity and routing tests.
+When the PR omitted the historical exporter, main runs its standalone suite
+and checks its JUnit report against collection via
+`python scripts/ci/check_evidence.py --exporter-only`. No new package or
+container is built for distribution. A passing merge check is not a release
+artifact or evidence that a container was rebuilt with the main SHA.
+
+The lookup reads public GitHub REST metadata without credentials or additional
+workflow permissions. If unavailable, rate limited, missing, ambiguous or
+inconsistent, it keeps the full run. This also applies to direct pushes,
+rebases, squashes, changed bases, older PRs without the marker, fork PRs,
+private repositories and Gitea. The existing audited prose path is unchanged.
+The required `verify` check still runs on the exact main commit.
 
 ### Reliable changed-file detection
 
@@ -198,7 +226,7 @@ push ranges, merged/diverged PRs, mixed changes, renames, deletions, file modes,
 missing/shallow history, malformed events and fallback behavior.
 
 `verify` succeeds only when classification succeeded, the selected job succeeded
-and the unselected job was skipped. A failed, cancelled, unexpectedly skipped or
+and both unselected jobs were skipped. A failed, cancelled, unexpectedly skipped or
 missing required job, or a missing/unknown mode, is never accepted. Expected
 heavy-job skipping on the docs path is distinguished from missing required
 proof. Whole-workflow cancellation likewise cannot supply a successful required
@@ -216,7 +244,7 @@ actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
 ```
 
 The workflow tests execute the actual required-gate shell across all combinations
-of classifier/docs/full outcomes, and execute the actual lightweight shell in a
+of classifier/docs/full/merge outcomes, and execute the actual lightweight shell in a
 disposable repository after a concrete prose-only push. This is local routing
 and command proof, not a claim that a hosted GitHub/Gitea run has completed.
 

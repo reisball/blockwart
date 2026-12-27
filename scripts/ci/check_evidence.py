@@ -2,6 +2,7 @@
 
 import os
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -57,6 +58,11 @@ def check(reports: list[str], collected: set[Case], *, run_export: bool) -> None
     if not run_export:
         expected -= exporter
 
+    _check_reports(reports, expected)
+    print(f"Full proof: {len(expected)} distinct tests including PostgreSQL, Node and OpenBao")
+
+
+def _check_reports(reports: list[str], expected: set[Case]) -> None:
     passed: set[Case] = set()
     for report in reports:
         for case in ET.parse(Path(report)).iter("testcase"):
@@ -71,7 +77,7 @@ def check(reports: list[str], collected: set[Case], *, run_export: bool) -> None
         raise SystemExit(f"Missing execution: {len(missing)} cases, e.g. {min(missing)}")
     if extra := passed - expected:
         raise SystemExit(f"Unexpected execution: {min(extra)}")
-    print(f"Full proof: {len(passed)} distinct tests including PostgreSQL, Node and OpenBao")
+
 
 
 def main(reports: list[str]) -> None:
@@ -83,5 +89,24 @@ def main(reports: list[str]) -> None:
     check(reports, inventory.cases, run_export=os.environ.get("RUN_EXPORT") != "false")
 
 
+def exporter_only() -> None:
+    """Complete an otherwise full proof from an exporter-unrelated pull request."""
+    os.environ.pop("PYTEST_ADDOPTS", None)
+    inventory = Inventory()
+    with tempfile.TemporaryDirectory() as directory:
+        report = str(Path(directory) / "exporter.xml")
+        if pytest.main(
+            ["-q", "-o", "addopts=", "--junitxml", report, "tests/test_gitea_migration_export.py"],
+            plugins=[inventory],
+        ):
+            raise SystemExit("Exporter test run failed")
+        if not inventory.cases or any(module != EXPORTER for module, _ in inventory.cases):
+            raise SystemExit("Expected standalone exporter tests")
+        _check_reports([report], inventory.cases)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    if sys.argv[1:] == ["--exporter-only"]:
+        exporter_only()
+    else:
+        main(sys.argv[1:])
