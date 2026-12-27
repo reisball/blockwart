@@ -40,7 +40,7 @@ def test_quickstart_seed_is_startable_with_connected_operating_knowledge(alembic
             ("runbook:demo-runbook", "documents", "service:demo-service"),
         }
 
-    # This also proves packaged-head migration, writable SQLite, complete active
+    # This also proves packaged-head migration, writable PostgreSQL, complete active
     # Owner coverage and the independent global catalog-owner startup invariant.
     readiness = check_database_readiness(Settings(database_url=alembic_database.database_url))
     assert all(result == "ok" for result in readiness.checks.values())

@@ -1,6 +1,6 @@
 """Dependency filters share REST, MCP and browser semantics (F13/#287)."""
 
-# ruff: noqa: F811 -- shared migrated SQLite/PostgreSQL fixture injection.
+# ruff: noqa: F811 -- shared migrated PostgreSQL fixture injection.
 import json
 import re
 from html import unescape

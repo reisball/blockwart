@@ -100,7 +100,7 @@ def test_plan_cannot_claim_replacement_instance(alembic_database, unchanged):
     with Session(engine) as reader:
         candidate = original if unchanged else original.model_copy(update={"label": "Delayed"})
         plan = plan_object_upsert(reader, candidate, expected_revision=old.revision)
-        # Release the SQLite read transaction while retaining the stale plan.
+        # Release the read transaction while retaining the stale plan.
         reader.commit()
         with Session(engine) as writer, transaction(writer):
             assert delete_object(writer, "reused")
@@ -133,12 +133,12 @@ def test_revision_history_survives_multiple_lifecycles_and_rollback(alembic_data
         assert session.get(ObjectRevisionClock, payload.id).revision == replacement.revision
 
 
-def test_downgrade_refuses_to_discard_revision_history(alembic_database):
+def test_downgrade_refuses_to_discard_revision_history(legacy_database):
     from alembic import command
 
     from blockwart.db.migrations import build_alembic_config
 
-    with alembic_database.sessions() as session, transaction(session):
+    with legacy_database.sessions() as session, transaction(session):
         upsert_object(
             session,
             CatalogObjectIn(
@@ -147,4 +147,4 @@ def test_downgrade_refuses_to_discard_revision_history(alembic_database):
         )
         assert delete_object(session, "retained")
     with pytest.raises(RuntimeError, match="Refusing to discard object revision history"):
-        command.downgrade(build_alembic_config(alembic_database.database_url), "20261022_0027")
+        command.downgrade(build_alembic_config(legacy_database.database_url), "20261022_0027")

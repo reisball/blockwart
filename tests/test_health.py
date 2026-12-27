@@ -119,7 +119,7 @@ def test_request_sessions_follow_each_apps_readiness_database(
 
 
 def test_liveness_endpoints_do_not_depend_on_database(tmp_path: Path, pg_url_factory) -> None:
-    missing_database = tmp_path / "missing" / "blockwart.sqlite3"
+    missing_database = tmp_path / "missing" / "blockwart.db"
     client = TestClient(
         create_app(
             settings=Settings(

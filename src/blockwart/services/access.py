@@ -378,7 +378,6 @@ def lock_owner_coverage_state(
     Principal rows are locked first in principal-ID order, then only Owner
     grant rows in grant-ID order, then canonical placement rows. Callers may
     include actors or targets that are not yet referenced by an Owner grant.
-    SQLite ignores ``FOR UPDATE``; its single writer serializes the transaction.
     """
     lock_principal_rows(
         session,

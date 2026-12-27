@@ -1,6 +1,6 @@
 """Completion rechecks credential access for all acquired references. Refs #297."""
 
-# ruff: noqa: F401, F811 -- imported SQLite/PostgreSQL pytest fixtures.
+# ruff: noqa: F401, F811 -- imported PostgreSQL pytest fixtures.
 import json
 from uuid import uuid4
 

@@ -1074,7 +1074,7 @@ def set_managed_catalog_role(
     control-plane action. A missing or stale principal ETag uses the established
     428/412 behavior. An unchanged role is a revision-preserving no-op without a
     success audit event. Removing the last active catalog owner fails closed at
-    the service and SQLite-trigger levels.
+    the service and database-trigger levels.
     """
     lock_owner_coverage_state(
         session, extra_principal_ids=(access.principal.id, principal_id),

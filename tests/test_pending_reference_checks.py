@@ -36,8 +36,10 @@ def page():
 
 
 @pytest.mark.parametrize("source", ["catalog_object", "project_record", "relationship"])
-def test_check_tracks_each_pending_change(alembic_session_factory, source):
-    with alembic_session_factory() as session:
+def test_check_tracks_each_pending_change(request, source):
+    # Rewriting a stored edge in place is possible only before graph conversion.
+    fixture = "legacy_database" if source == "relationship" else "alembic_database"
+    with request.getfixturevalue(fixture).sessions() as session:
         session.add(project())
         session.flush()
         if source == "relationship":
@@ -72,9 +74,9 @@ def test_check_tracks_each_pending_change(alembic_session_factory, source):
 @pytest.mark.parametrize("source, target", [(REF, "service:peer"), ("service:peer", REF)])
 @pytest.mark.parametrize("write", ["upsert", "seed"])
 def test_kind_change_after_pending_relationship_deletion(
-    alembic_session_factory, source, target, write,
+    legacy_database, source, target, write,
 ):
-    with alembic_session_factory(autoflush=False) as session:
+    with legacy_database.sessions(autoflush=False) as session:
         owner = ensure_seed_owner(session)
         obj = {"id": "target", "kind": "service", "label": "Target", "data": {"schema_version": 1}}
         peer = {**obj, "id": "peer", "label": "Peer"}
@@ -114,8 +116,8 @@ def test_pending_workspace_membership(alembic_session_factory):
         assert typed_reference_holders(session, REF) == []
 
 
-def test_pending_invalid_document_and_repair(alembic_session_factory):
-    with alembic_session_factory() as session:
+def test_pending_invalid_document_and_repair(legacy_database):
+    with legacy_database.sessions() as session:
         owner = project()
         session.add(owner)
         session.flush()
@@ -161,8 +163,8 @@ def test_scan_suppresses_implicit_flush(alembic_session_factory):
         assert typed_reference_holders(session, REF) == ["project_record:entry"]
 
 
-def test_seed_removes_old_reference_before_kind_change(alembic_session_factory):
-    with alembic_session_factory() as session:
+def test_seed_removes_old_reference_before_kind_change(legacy_database):
+    with legacy_database.sessions() as session:
         owner = ensure_seed_owner(session)
         holder = {
             "id": "holder", "kind": "service", "label": "Holder",
@@ -190,8 +192,8 @@ def test_seed_removes_old_reference_before_kind_change(alembic_session_factory):
     ],
     ids=["malformed", "non-object", "schema"],
 )
-def test_seed_cannot_repair_import_managed_row(alembic_session_factory, raw):
-    with alembic_session_factory() as session:
+def test_seed_cannot_repair_import_managed_row(legacy_database, raw):
+    with legacy_database.sessions() as session:
         owner = ensure_seed_owner(session)
         target = {
             "id": "target", "kind": "service", "label": "Target",
@@ -216,3 +218,19 @@ def test_seed_cannot_repair_import_managed_row(alembic_session_factory, raw):
         assert row.data_json == raw
         assert (row.revision, row.provenance_json, row.updated_at) == before
         assert session.scalars(audit).all() == history
+
+
+@pytest.mark.parametrize("field,value", [("kind", "host"), ("data_json", "broken"),
+                                          ("data_json", "[]")])
+def test_graph_rejects_legacy_mutations(alembic_session_factory, field, value):
+    from sqlalchemy.exc import DataError, IntegrityError
+
+    with alembic_session_factory() as session:
+        obj = project()
+        session.add(obj)
+        session.flush()
+        with pytest.raises((DataError, IntegrityError)), session.begin_nested():
+            setattr(obj, field, value)
+            session.flush()
+        session.refresh(obj)
+        assert obj.kind == "project" and obj.data_json == "{}"
