@@ -131,6 +131,8 @@ jobs:
           bash scripts/ci/run-tests.sh
 
       - name: Smoke installed wheel outside repository
+        env:
+          BLOCKWART_TEST_PG_URL: "postgresql+psycopg2://blockwart:blockwart@localhost:5432/blockwart"
         run: ./scripts/ci/package-smoke.sh
 
       - name: Build container from locked dependencies

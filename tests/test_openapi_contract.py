@@ -8,6 +8,7 @@ CONTRACT_PATH = Path(__file__).resolve().parent / "contracts" / "openapi.json"
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 EXPECTED_OPERATIONS = {
     "/api/agent/context": {"get"},
+    "/api/agent/graph": {"get"},
     "/api/agent/objects/{object_id}": {"get"},
     "/api/agent/objects/{object_id}/network-path": {"get"},
     "/api/agent/objects/{object_id}/network-topology": {"get"},
@@ -34,6 +35,7 @@ EXPECTED_OPERATIONS = {
     "/api/v1/admin/principals/{principal_id}/tokens/rotate": {"post"},
     "/api/v1/admin/principals/{principal_id}/tokens/{token_name}": {"delete"},
     "/api/v1/context": {"get"},
+    "/api/v1/graph": {"get"},
     "/api/v1/objects": {"get"},
     "/api/v1/objects/{parent_id}/children": {"post"},
     "/api/v1/objects/{object_id}": {"get", "put", "delete"},

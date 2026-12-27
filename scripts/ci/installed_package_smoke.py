@@ -233,21 +233,24 @@ def check_root_project_creator(token: str) -> None:
     assert [item["id"] for item in visible["items"]] == ["package-smoke-delegated-project"]
 
 
+def mcp_parameters(token: str, base_url: str = BASE_URL) -> StdioServerParameters:
+    scripts_dir = Path(sysconfig.get_path("scripts"))
+    entrypoint = scripts_dir / "blockwart-mcp"
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    env.pop("BLOCKWART_TEST_PG_URL", None)
+    env["BLOCKWART_API_BASE_URL"] = base_url
+    env["BLOCKWART_API_TOKEN"] = token
+    return StdioServerParameters(command=str(entrypoint), env=env)
+
+
 async def check_mcp(
     object_id: str,
     *,
     token: str,
     grant_candidate_id: str,
 ) -> str:
-    scripts_dir = Path(sysconfig.get_path("scripts"))
-    entrypoint = scripts_dir / "blockwart-mcp"
-    env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
-    env["BLOCKWART_API_BASE_URL"] = BASE_URL
-    env["BLOCKWART_API_TOKEN"] = token
-    params = StdioServerParameters(command=str(entrypoint), env=env)
-
-    async with stdio_client(params) as (read_stream, write_stream):
+    async with stdio_client(mcp_parameters(token)) as (read_stream, write_stream):
         async with ClientSession(
             read_stream,
             write_stream,
@@ -285,6 +288,7 @@ async def check_mcp(
                 "blockwart.delete_relationship",
                 "blockwart.create_attached_device",
                 "blockwart.create_service_credential_reference",
+                "blockwart.query_graph",
                 "blockwart.get_device_graph",
                 "blockwart.get_network_topology",
                 "blockwart.get_network_path",
@@ -342,6 +346,7 @@ async def check_mcp(
                         "blockwart.list_own_direct_grants",
                         "blockwart.list_admin_principal_assignments",
                         "blockwart.preview_grant_scope",
+                        "blockwart.query_graph",
                         "blockwart.get_device_graph",
                         "blockwart.get_network_topology",
                         "blockwart.get_network_path",
@@ -352,6 +357,10 @@ async def check_mcp(
                 )
                 for name, tool in tools.items()
             )
+            unavailable = await session.call_tool(
+                "blockwart.query_graph", {"start_ref": "service:n8n-web-ui", "direction": "impact"}
+            )
+            assert unavailable.isError
             schema_contract = _tool_payload(
                 await session.call_tool("blockwart.describe_schema", {})
             )
@@ -1106,6 +1115,14 @@ def main() -> None:
         token=api_token,
     )["objects"][0]
 
+    # The legacy SQLite smoke still exposes the tool, but cannot serve a graph.
+    try:
+        fetch_json("/api/agent/graph?start_ref=service:n8n-web-ui", token=api_token)
+    except HTTPError as error:
+        assert error.code == 503
+    else:
+        raise AssertionError("unmigrated SQLite graph unexpectedly available")
+
     assert readiness["revision"] == "20261223_0034"
     assert "Blockwart" in index
     assert static_content_type == "text/css"
@@ -1134,7 +1151,7 @@ def main() -> None:
     print(
         "installed_package=ok "
         f"cwd={Path.cwd()} revision={readiness['revision']} "
-        f"openapi_paths={len(openapi['paths'])} mcp_protocol={protocol} mcp_calls=49 "
+        f"openapi_paths={len(openapi['paths'])} mcp_protocol={protocol} mcp_calls=50 "
         "mcp_contract=compatible mcp_contract_drift=fail_fast"
     )
 

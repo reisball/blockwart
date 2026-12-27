@@ -21,14 +21,28 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
     assert metadata == {
         "build_revision": "issue-188-236-245-248-249-250-251",
         "contract_version": "1",
-        "manifest_digest": "1943b52e08b53bb65d6386aa6044912bea264d1ccd48309d6ab2704419b6fb2f",
-        "tool_count": 50,
+        "manifest_digest": "658984aa8ec54cc4faba9a17616836b2e26c5971a0d058cb7266b909686ddf27",
+        "tool_count": 51,
     }
+
+
+def _before_graph_queries() -> list[JSON]:
+    return [tool for tool in TOOLS if tool["name"] != "blockwart.query_graph"]
+
+
+def test_graph_query_is_the_only_addition_to_the_previous_manifest() -> None:
+    previous = contract_metadata(_before_graph_queries(), build_revision="base")
+    assert previous["tool_count"] == 50
+    assert previous["manifest_digest"] == (
+        "1943b52e08b53bb65d6386aa6044912bea264d1ccd48309d6ab2704419b6fb2f"
+    )
 
 
 def _before_documented_paths() -> list[JSON]:
     previous = [
-        copy.deepcopy(tool) for tool in TOOLS if tool["name"] != "blockwart.get_network_path"
+        copy.deepcopy(tool)
+        for tool in _before_graph_queries()
+        if tool["name"] != "blockwart.get_network_path"
     ]
     for tool in previous:
         props = tool["inputSchema"]["properties"]
@@ -257,7 +271,7 @@ def test_reduced_catalog_is_incompatible_before_normal_tool_use() -> None:
 
     diagnosis = diagnose_contract(local, api=reduced)
 
-    assert local["tool_count"] == 50
+    assert local["tool_count"] == 51
     assert reduced["tool_count"] == 22
     assert diagnosis["status"] == "incompatible"
     assert diagnosis["classification"] == "wrapper_drift"

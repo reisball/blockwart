@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from blockwart.domain.auth import Permission, PrincipalContext
 from blockwart.domain.relationships import iter_typed_reference_strings
 from blockwart.services.command_support import visible_knowledge_data
-from blockwart.services.graph import Edge, Node, _definitions, _embedded, _records
-from blockwart.services.graph_walk import Walk, walk
+from blockwart.services.graph import BOUND_EDGES, Edge, Node, _definitions, _embedded, _records
+from blockwart.services.graph_walk import Walk, _Exhausted, _follows, walk
 from blockwart.services.read_access import read_access_for_principal
 
 # Hard limit on intermediate authorized candidates per query, distinct from
@@ -18,15 +18,23 @@ from blockwart.services.read_access import read_access_for_principal
 _BATCH = 4096
 
 
-class _Exhausted(Exception):
-    pass
+def _cancelled(exc: DBAPIError) -> bool:
+    return (
+        getattr(exc.orig, "pgcode", None) == "57014"
+        or getattr(exc.orig, "sqlstate", None) == "57014"
+    )
+
+
+class GraphStartNotFound(LookupError):
+    """The start object or record is missing or not readable."""
 
 
 class _Reader:
-    def __init__(self, session, principal, deadline, relations):
+    def __init__(self, session, principal, deadline, direction, relations):
         self.session = session
         self.deadline = deadline
-        self.relations = relations
+        self.forward = {k for k in relations if _follows(direction, k, incoming=False)}
+        self.reverse = {k for k in relations if _follows(direction, k, incoming=True)}
         self.policy = read_access_for_principal(
             session, principal, materialize_global_permissions=False
         ).policy
@@ -41,10 +49,16 @@ class _Reader:
     def rows(self, sql, **params):
         if monotonic() >= self.deadline:
             raise _Exhausted("time")
-        result = self.session.execute(
-            text("/* graph-query */ " + sql + " LIMIT :cap"),
-            dict(params, visible=self.visible, unrestricted=self.global_read, cap=_BATCH + 1),
-        ).all()
+        try:
+            result = self.session.execute(
+                text("/* graph-query */ " + sql + " LIMIT :cap"),
+                dict(params, visible=self.visible, unrestricted=self.global_read, cap=_BATCH + 1),
+            ).all()
+        except DBAPIError as exc:
+            if not _cancelled(exc):
+                raise
+            self.session.rollback()
+            raise _Exhausted("time") from exc
         if len(result) > _BATCH:
             raise _Exhausted("work")
         return result
@@ -61,30 +75,34 @@ class _Reader:
             record_id=record_id,
         )
         if not rows or (record_id and not rows[0].id):
-            raise LookupError("graph start not found")
+            raise GraphStartNotFound("graph start not found")
         row = rows[0]
         if record_id:
             return Node(row.instance_id, ref, row.version, row.id, row.kind)
         return Node(row.instance_id, ref, row.revision)
 
     def explicit(self, instances):
-        if not instances:
+        def explicit_types(keys):
+            return sorted(k for k in keys if k.startswith("catalog.") and k != "catalog.references")
+
+        forward, reverse = explicit_types(self.forward), explicit_types(self.reverse)
+        if not instances or not (forward or reverse):
             return []
         rows = self.rows(
             """
             SELECT a.instance_id AS src, a.graph_ref AS sref, a.revision AS srev,
                    b.instance_id AS dst, b.graph_ref AS tref, b.revision AS trev,
                    r.graph_type, r.graph_version
-            FROM relationships r
-            JOIN catalog_objects a ON a.instance_id=r.source_instance_id
-            JOIN catalog_objects b ON b.instance_id=r.target_instance_id
-            WHERE (r.source_instance_id=ANY(:instances) OR r.target_instance_id=ANY(:instances))
+            """
+            + BOUND_EDGES
+            + """
+            WHERE ((r.source_instance_id=ANY(:instances) AND r.graph_type=ANY(:forward))
+                OR (r.target_instance_id=ANY(:instances) AND r.graph_type=ANY(:reverse)))
               AND (:unrestricted OR (a.id=ANY(:visible) AND b.id=ANY(:visible)))
-              AND (:all_types OR r.graph_type=ANY(:types))
         """,
             instances=instances,
-            all_types=not self.relations,
-            types=list(self.relations),
+            forward=forward,
+            reverse=reverse,
         )
         edges = []
         for r in rows:
@@ -95,10 +113,23 @@ class _Reader:
         return edges
 
     def records(self, frontier, refs):
-        if self.relations and not any(k.startswith("project.") for k in self.relations):
+        # Only forward containment enumerates a project's records. In reverse
+        # the frontier record itself identifies its containing project.
+        forward = {k for k in self.forward if k.startswith("project.")}
+        reverse = {k for k in self.reverse if k.startswith("project.")}
+        owners = []
+        if "project.contains" in forward:
+            owners = [
+                n.instance for n in frontier if not n.record_id and n.ref.startswith("project:")
+            ]
+        ids = []
+        if forward - {"project.contains"} or reverse - {"project.references"}:
+            ids = [n.record_id for n in frontier if n.record_id]
+        keys = refs.copy() if "project.references" in reverse else []
+        if reverse - {"project.contains", "project.references"}:
+            keys.extend(ids)
+        if not (owners or ids or keys):
             return []
-        ids = [n.record_id for n in frontier if n.record_id]
-        owners = [n.instance for n in frontier if not n.record_id and n.ref.startswith("project:")]
         return self.rows(
             """
             SELECT o.graph_ref, o.revision, r.project_instance_id, r.id, r.version, r.kind,
@@ -111,7 +142,7 @@ class _Reader:
         """,
             owners=owners,
             ids=ids,
-            keys=refs + ids,
+            keys=keys,
         )
 
     def expand(self, frontier):
@@ -121,20 +152,34 @@ class _Reader:
         explicit = {(e.source, e.target) for e in edges if e.relation == "catalog.depends_on"}
         catalog = roots.copy()
         owners = []
-        if refs and (
-            not self.relations
-            or {"catalog.references", "catalog.depends_on"}.intersection(self.relations)
-        ):
+        upstream = "catalog.depends_on" in self.forward
+        downstream = "catalog.depends_on" in self.reverse
+        local = "catalog.references" in self.forward or upstream or downstream
+        backlinks = "catalog.references" in self.reverse
+        # A dependency may also be documented at the opposite endpoint,
+        # where upstream and downstream swap roles.
+        if refs and (local or backlinks):
             owners = self.rows(
                 """
                 SELECT graph_ref, instance_id, revision, graph_type, graph_version,
                        graph_catalog_links(graph_properties) AS data
                 FROM catalog_objects
                 WHERE (:unrestricted OR id=ANY(:visible)) AND
-                  (graph_ref=ANY(:refs) OR
-                   graph_link_keys(graph_catalog_links(graph_properties)) && CAST(:refs AS text[]))
+                  ((:local AND graph_ref=ANY(:refs)) OR
+                   (graph_link_keys(graph_catalog_links(graph_properties)) && CAST(:refs AS text[])
+                    AND ((:backlinks AND (NOT (graph_properties ? 'dependencies') OR
+                          graph_link_keys(graph_catalog_links(graph_properties) - 'dependencies')
+                            && CAST(:refs AS text[]))) OR
+                      (:upstream AND graph_properties #> '{dependencies,downstream}'
+                        ?| CAST(:refs AS text[])) OR
+                      (:downstream AND graph_properties #> '{dependencies,upstream}'
+                        ?| CAST(:refs AS text[])))))
             """,
                 refs=refs,
+                local=local,
+                backlinks=backlinks,
+                upstream=upstream,
+                downstream=downstream,
             )
         for row in owners:
             catalog[row.graph_ref] = Node(row.instance_id, row.graph_ref, row.revision)
@@ -148,17 +193,46 @@ class _Reader:
         requested = set()
         targets = set()
         for row in owners:
-            if row.graph_ref in roots:
-                requested.update(iter_typed_reference_strings(row.data))
+            if row.graph_ref not in roots:
+                continue
+            if "catalog.references" in self.forward:
+                for key, value in row.data.items():
+                    if key != "dependencies":
+                        requested.update(iter_typed_reference_strings(value))
+            dependencies = row.data.get("dependencies") or {}
+            if upstream:
+                requested.update(dependencies.get("upstream", []))
+            if downstream:
+                requested.update(dependencies.get("downstream", []))
+        record_ids = {n.record_id for n in frontier if n.record_id}
+
+        # A frontier record need not have been reloaded for this filter.
+        # Resolve only links traversable from or into the frontier.
+        def followed(forward, relation, target):
+            return relation in forward or (relation in self.reverse and target in record_ids)
+
         for row in records:
-            if row.id in {n.record_id for n in frontier}:
-                requested.update(iter_typed_reference_strings(row.graph_properties))
             data = row.graph_properties
-            if data.get("parent_id"):
-                targets.add(data["parent_id"])
-            if data.get("evidence"):
-                targets.add(data["evidence"]["requirement_id"])
-            targets.update(link["target_id"] for link in data.get("relations", []))
+            forward = self.forward if row.id in record_ids else set()
+            if "project.references" in forward:
+                requested.update(iter_typed_reference_strings(data))
+            if parent := data.get("parent_id"):
+                if followed(forward, "project.parent", parent):
+                    targets.add(parent)
+                else:
+                    data.pop("parent_id")
+            if evidence := data.get("evidence"):
+                requirement = evidence["requirement_id"]
+                if followed(forward, "project.evidence_binding", requirement):
+                    targets.add(requirement)
+                else:
+                    data.pop("evidence")
+            data["relations"] = [
+                link
+                for link in data["relations"]
+                if followed(forward, "project." + link["relation"], link["target_id"])
+            ]
+            targets.update(link["target_id"] for link in data["relations"])
         missing = requested - catalog.keys()
         if missing:
             for row in self.rows(
@@ -246,7 +320,7 @@ def query_graph(
             session.execute(
                 text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(timeout_ms)}
             )
-            reader = _Reader(session, principal, deadline, relations)
+            reader = _Reader(session, principal, deadline, direction, relations or allowed)
             start = reader.start(start_ref, record_id)
             if (
                 expected_instance is not None
@@ -268,9 +342,6 @@ def query_graph(
     except _Exhausted as exc:
         return Walk(nodes=(), paths=(), truncated=(str(exc),))
     except DBAPIError as exc:
-        if (
-            getattr(exc.orig, "pgcode", None) != "57014"
-            and getattr(exc.orig, "sqlstate", None) != "57014"
-        ):
+        if not _cancelled(exc):
             raise
         return Walk(nodes=(), paths=(), truncated=("time",))
