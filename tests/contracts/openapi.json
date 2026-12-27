@@ -3880,6 +3880,144 @@
         "title": "GrantScope",
         "type": "string"
       },
+      "GraphNode": {
+        "properties": {
+          "record_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Id"
+          },
+          "record_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Kind"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ref",
+          "revision"
+        ],
+        "title": "GraphNode",
+        "type": "object"
+      },
+      "GraphResult": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "outgoing",
+              "incoming",
+              "both",
+              "impact"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "observed": {
+            "const": false,
+            "default": false,
+            "title": "Observed",
+            "type": "boolean"
+          },
+          "paths": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/GraphStep"
+              },
+              "type": "array"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "start_ref": {
+            "title": "Start Ref",
+            "type": "string"
+          },
+          "truncated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Truncated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "start_ref",
+          "direction",
+          "nodes",
+          "paths",
+          "truncated"
+        ],
+        "title": "GraphResult",
+        "type": "object"
+      },
+      "GraphStep": {
+        "properties": {
+          "incoming": {
+            "title": "Incoming",
+            "type": "boolean"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/GraphNode"
+          },
+          "relation": {
+            "title": "Relation",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/GraphNode"
+          },
+          "target": {
+            "$ref": "#/components/schemas/GraphNode"
+          },
+          "target_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Version"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "origin",
+          "relation",
+          "incoming"
+        ],
+        "title": "GraphStep",
+        "type": "object"
+      },
       "HealthOut": {
         "properties": {
           "build_revision": {
@@ -12853,6 +12991,246 @@
         ]
       }
     },
+    "/api/agent/graph": {
+      "get": {
+        "description": "Explain visible relationships and possible impact, never observed failure.\n\nDepth one returns neighbors. Incoming steps preserve the original endpoints.\nA nonempty truncated list means the result is incomplete.",
+        "operationId": "get_graph_api_agent_graph_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start_ref",
+            "required": true,
+            "schema": {
+              "maxLength": 192,
+              "minLength": 3,
+              "pattern": "^(host|system|network|device|service|credential_reference|runbook|decision|project):[^:]+$",
+              "title": "Start Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "record_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Record Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "outgoing",
+              "enum": [
+                "outgoing",
+                "incoming",
+                "both",
+                "impact"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Canonical relation keys. Repeat this parameter to select several.",
+            "in": "query",
+            "name": "relations",
+            "required": false,
+            "schema": {
+              "description": "Canonical relation keys. Repeat this parameter to select several.",
+              "items": {
+                "maxLength": 96,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 32,
+              "title": "Relations",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 1,
+              "title": "Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_paths",
+            "required": false,
+            "schema": {
+              "default": 256,
+              "maximum": 256,
+              "minimum": 1,
+              "title": "Max Paths",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 512,
+              "maximum": 512,
+              "minimum": 2,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeout_ms",
+            "required": false,
+            "schema": {
+              "default": 2000,
+              "maximum": 5000,
+              "minimum": 1,
+              "title": "Timeout Ms",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Graph",
+        "tags": [
+          "agent-readonly"
+        ]
+      }
+    },
     "/api/agent/objects/{object_id}": {
       "get": {
         "operationId": "agent_object_context_api_agent_objects__object_id__get",
@@ -18287,6 +18665,246 @@
           }
         ],
         "summary": "Get V1 Context",
+        "tags": [
+          "api-v1-readonly"
+        ]
+      }
+    },
+    "/api/v1/graph": {
+      "get": {
+        "description": "Explain visible relationships and possible impact, never observed failure.\n\nDepth one returns neighbors. Incoming steps preserve the original endpoints.\nA nonempty truncated list means the result is incomplete.",
+        "operationId": "get_graph_api_v1_graph_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start_ref",
+            "required": true,
+            "schema": {
+              "maxLength": 192,
+              "minLength": 3,
+              "pattern": "^(host|system|network|device|service|credential_reference|runbook|decision|project):[^:]+$",
+              "title": "Start Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "record_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Record Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "outgoing",
+              "enum": [
+                "outgoing",
+                "incoming",
+                "both",
+                "impact"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Canonical relation keys. Repeat this parameter to select several.",
+            "in": "query",
+            "name": "relations",
+            "required": false,
+            "schema": {
+              "description": "Canonical relation keys. Repeat this parameter to select several.",
+              "items": {
+                "maxLength": 96,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 32,
+              "title": "Relations",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 1,
+              "title": "Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_paths",
+            "required": false,
+            "schema": {
+              "default": 256,
+              "maximum": 256,
+              "minimum": 1,
+              "title": "Max Paths",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 512,
+              "maximum": 512,
+              "minimum": 2,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeout_ms",
+            "required": false,
+            "schema": {
+              "default": 2000,
+              "maximum": 5000,
+              "minimum": 1,
+              "title": "Timeout Ms",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Graph",
         "tags": [
           "api-v1-readonly"
         ]
