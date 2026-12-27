@@ -6,8 +6,9 @@ from ipaddress import ip_address
 
 import pytest
 from fastapi.testclient import TestClient
+from instance_support import replace_instance
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 
 import blockwart.services.release_github as github_provider
 import blockwart.services.release_monitoring as release_service
@@ -1190,11 +1191,7 @@ def _pin_jittered_instance(session, object_id: str, jitter_seconds: int) -> int:
             ).total_seconds()
         )
         if 600 <= offset <= 2000:
-            session.execute(
-                update(CatalogObject)
-                .where(CatalogObject.id == object_id)
-                .values(instance_id=candidate)
-            )
+            replace_instance(session, object_id, instance_id=candidate)
             session.commit()
             return offset
     raise AssertionError("no deterministic jitter candidate")

@@ -5,6 +5,7 @@ import json
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from instance_support import replace_instance
 from test_reference_content_boundary import (  # noqa: F401
     REF_ID,
     boundary_state,
@@ -190,7 +191,7 @@ def test_backend_gap_reauthorizes_before_return(
             elif change == "deactivate":
                 session.get(Principal, actors["reader"][0]).active = False
             elif change == "recreate":
-                session.get(CatalogObject, REF_ID).instance_id = "replacement-instance"
+                assert replace_instance(session, REF_ID)
             else:
                 session.get(CatalogObject, REF_ID).revision += 1
         return {"data": {"data": {"fields": {"token": VALUE}, "deleted": False},

@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from catalog_root_support import root_client, root_state  # noqa: F401
+from instance_support import replace_instance
 from sqlalchemy import select
 from test_project_records import _browser, _save
 from test_project_workspace import _auth, _create_project
@@ -307,8 +308,7 @@ def test_project_incarnation_and_chronology_entry_identity(root_client, root_sta
     entry_id = response.json()["entry"]["id"]
     with state["session_factory"]() as session, transaction(session):
         # Simulate a replacement catalog incarnation while old persisted rows remain.
-        project = session.get(CatalogObject, "work")
-        project.instance_id = uuid4().hex
+        replace_instance(session, "work")
     assert _find(client, state)["total"] == 0
     rejected = client.get(
         SEARCH,

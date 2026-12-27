@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from instance_support import replace_instance
 from sqlalchemy import event as sqlalchemy_event
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
@@ -665,15 +665,7 @@ def test_object_comment_pages_are_newest_first_bounded_and_instance_scoped(
         current = session.get(CatalogObject, "editable")
         assert current is not None
         with transaction(session):
-            session.execute(
-                update(CatalogObject)
-                .where(CatalogObject.id == "editable")
-                .values(
-                    instance_id=uuid4().hex,
-                    created_at=current.created_at,
-                    updated_at=CatalogObject.updated_at,
-                )
-            )
+            assert replace_instance(session, "editable")
 
     replacement_page = authorized_write_client.get(
         "/api/v1/objects/editable/comments?include_total=true",

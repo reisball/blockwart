@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from catalog_root_support import _asset, root_client, root_state  # noqa: F401
+from instance_support import replace_instance
 from sqlalchemy import text
 from test_project_records import (  # noqa: F401  # noqa: F401
     _auth,
@@ -494,21 +495,7 @@ def test_comments_pagination_access_and_new_instance_concealment(project, root_c
         json={"action": "comment", "body": "Denied"},
     ).status_code in {403, 404}
     with s["session_factory"]() as session:
-        obj = session.get(CatalogObject, "work")
-        # Graph identity is immutable. Recreate the same public ID, not its instance.
-        values = {c.name: getattr(obj, c.name) for c in CatalogObject.__table__.columns}
-        grants = session.execute(
-            text("DELETE FROM object_grants WHERE object_id='work' RETURNING *")
-        ).mappings().all()
-        session.delete(obj)
-        session.flush()
-        values["instance_id"] = uuid4().hex
-        session.add(CatalogObject(**values))
-        session.flush()
-        from blockwart.models import ObjectGrant
-
-        assert grants
-        session.execute(ObjectGrant.__table__.insert(), [dict(g) for g in grants])
+        assert replace_instance(session, "work")
         session.commit()
     assert c.get(base, headers=_auth(s["owner_token"])).status_code == 404
 
