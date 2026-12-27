@@ -188,7 +188,9 @@ def apply_placement_migration_plan(
     current_parent_refs = _parent_refs_by_child(session)
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
-        row = session.get(CatalogObject, change.object_id, with_for_update=True)
+        row = session.get(
+            CatalogObject, change.object_id, with_for_update=True, populate_existing=True
+        )
         if row is None:
             raise PlacementMigrationError(
                 f"catalog object {change.object_id} disappeared after planning"

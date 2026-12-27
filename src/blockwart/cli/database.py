@@ -220,13 +220,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"code={diagnostic.code} location={diagnostic.location}"
                 )
             mode = "apply" if args.apply else "dry-run"
+            blocked = plan.blocked_objects
+            result = "database_interfaces_attention" if blocked else "database_interfaces_ok"
             print(
-                "database_interfaces_ok "
-                f"revision={revision} mode={mode} "
+                f"{result} revision={revision} mode={mode} "
                 f"scanned={plan.scanned_objects} changed={plan.changed_objects} "
                 f"diagnostics={len(plan.diagnostics)}"
+                + (f" blocked={blocked}" if blocked else "")
             )
-            return 0
+            return 1 if blocked else 0
         elif args.action == "placements":
             revision = check_database_revision(args.database_url, read_only=not args.apply)
             plan = _placement_plan(args.database_url, apply=args.apply)

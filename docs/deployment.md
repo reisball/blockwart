@@ -555,15 +555,23 @@ require `blocked=0 diagnostics=0`. The command never writes; `--apply networks`
 fails closed until the later reviewed import/apply slice implements the paired
 transaction, owner-coverage proof, backup, and rollback evidence.
 
-For a service-interface data rollout, run `blockwart-db interfaces` against the
-restored candidate first and review every diagnostic. `blockwart-db --apply
-interfaces` is a separate explicit step; application startup never performs
-that JSON normalization automatically. Re-run the dry run afterward and
-require zero changes before switching live traffic. On a migrated catalog,
-normalize stale endpoint aliases before editing placement. If the placement
-plan reports `interface_normalization_required`, review and apply the interface
-plan first, then regenerate the placement plan. Assigning a parent does not
-implicitly modify an access method. Regenerate plans after concurrent edits.
+On a restored candidate, review and repair migrated records in this order:
+
+1. Classify uncategorized networks through a reviewed catalog edit (the
+   `networks` report is read-only). Normalize affected projects, decisions
+   and runbooks with their respective reviewed plans.
+2. Run `blockwart-db interfaces` and review every diagnostic. A
+   `canonical_record_required` location identifies a record that still
+   needs step 1. Both modes return 1 with `database_interfaces_attention`
+   while records are blocked. **An explicit `blockwart-db --apply interfaces`
+   still commits all eligible changes together**, leaving blocked records
+   untouched. Review the [normalization result](service-interfaces.md)
+   and rerun the dry run. Require exit 0 and zero changes before cutover.
+3. Regenerate the `placements` plan. For `interface_normalization_required`,
+   repair the service's stale endpoint alias in step 2 before assigning a
+   parent. Placement never silently edits an access method.
+
+Startup does not perform these repairs. Regenerate plans after concurrent edits.
 
 ## Runtime Configuration
 

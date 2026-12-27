@@ -124,3 +124,100 @@ def test_service_plan_rejects_later_revision(migrated_pg_engine, operation):  # 
             writer.execute(text("UPDATE catalog_objects SET label='Renamed' WHERE id='app'"))
         with pytest.raises(error, match="changed after planning"):
             apply(session, plan)
+
+
+@pytest.mark.parametrize("kind", ["network", "project", "decision", "runbook"])
+def test_interfaces_reports_nonpromotable_row_but_repairs_service(
+    migrated_pg_engine,  # noqa: F811
+    kind,
+    capsys,
+    monkeypatch,
+):
+    from blockwart.cli import database
+    from blockwart.models import CatalogObject
+
+    engine = migrated_pg_engine
+    with Session(engine) as session, session.begin():
+        session.add(
+            CatalogObject(
+                id="blocked",
+                label="Legacy",
+                kind=kind,
+                status="active",
+                lifecycle="active" if kind == "network" else None,
+                health="unknown" if kind == "network" else None,
+                data_json=json.dumps(
+                    {
+                        "schema_version": 1,
+                        "access_methods": [
+                            {"type": "admin_web", "endpoint": "https://router.example"}
+                        ],
+                    }
+                ),
+            )
+        )
+    instance, revision, _ = _migrate(engine)
+    monkeypatch.setenv("BLOCKWART_DATABASE_URL", engine.url.render_as_string(hide_password=False))
+
+    def snapshot():
+        with engine.connect() as conn:
+            return dict(
+                conn.execute(
+                    text("""
+                SELECT id, row_to_json(c) FROM catalog_objects c ORDER BY id
+            """)
+                ).all()
+            )
+
+    before = snapshot()
+    assert before["blocked"]["graph_type"] == f"legacy.v02.{kind}"
+    for args, changes in [([], 1), (["--apply"], 1), ([], 0)]:
+        result = database.main([*args, "interfaces"])
+        output = capsys.readouterr()
+        assert result == 1, output.out
+        assert "database_interfaces_ok" not in output.out
+        assert "database_interfaces_attention" in output.out
+        assert "code=canonical_record_required location=catalog_objects[blocked].data" in output.out
+        assert "router.example" not in output.out + output.err
+        assert f"changed={changes} " in output.out and "blocked=1" in output.out
+        if not args and changes:
+            assert snapshot() == before
+    after = snapshot()
+    assert after["blocked"] == before["blocked"]
+    assert after["app"]["instance_id"] == instance
+    assert after["app"]["revision"] == revision + 1
+    assert after["app"]["graph_type"] == "catalog.service"
+    assert (
+        after["app"]["graph_properties"]["access_methods"][0]["endpoint"] == "https://new.example"
+    )
+    with Session(engine) as session:
+        assert session.scalars(
+            text("SELECT object_id FROM audit_events WHERE action='interface_normalize'")
+        ).all() == ["app"]
+        assert not build_placement_migration_plan(session).diagnostics
+
+
+@pytest.mark.parametrize("operation", ["interfaces", "placements"])
+def test_plan_rechecks_retained_objects_under_lock(alembic_database, operation):
+    from test_interface_migration import _legacy_service
+
+    from blockwart.models import CatalogObject
+    from blockwart.services.interface_migration import InterfaceMigrationError
+    from blockwart.services.placement_migration import PlacementMigrationError
+
+    with alembic_database.sessions() as session, session.begin():
+        session.add(_legacy_service())
+    with alembic_database.sessions() as session:
+        retained = session.get(CatalogObject, "legacy")
+        if operation == "interfaces":
+            plan = build_interface_migration_plan(session)
+            apply, error = apply_interface_migration_plan, InterfaceMigrationError
+        else:
+            plan = build_placement_migration_plan(session)
+            apply, error = apply_placement_migration_plan, PlacementMigrationError
+        assert len(plan.changes) == 1
+        with alembic_database.engine.begin() as writer:
+            writer.execute(text("UPDATE catalog_objects SET label='Renamed' WHERE id='legacy'"))
+        assert retained.label != "Renamed"
+        with pytest.raises(error, match="changed after planning"):
+            apply(session, plan)

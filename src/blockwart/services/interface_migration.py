@@ -9,13 +9,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from blockwart.db.graph_types import node_type_key
 from blockwart.domain.interfaces import (
     InterfaceDiagnostic,
     normalize_interface_data,
 )
 from blockwart.models import CatalogObject
 from blockwart.services.audit import add_audit_event
-from blockwart.services.catalog import normalize_catalog_document
+from blockwart.services.catalog import has_legacy_pin, normalize_catalog_document
+
+CANONICAL_RECORD_REQUIRED = "canonical_record_required"
 
 
 class InterfaceMigrationError(RuntimeError):
@@ -42,6 +45,10 @@ class InterfaceMigrationPlan:
     @property
     def changed_objects(self) -> int:
         return len(self.changes)
+
+    @property
+    def blocked_objects(self) -> int:
+        return sum(item.code == CANONICAL_RECORD_REQUIRED for item in self.diagnostics)
 
     @property
     def diagnostic_counts(self) -> dict[str, int]:
@@ -76,6 +83,20 @@ def build_interface_migration_plan(session: Session) -> InterfaceMigrationPlan:
         diagnostics.extend(result.diagnostics)
         if result.data == before:
             continue
+        # Fixing an alias cannot supply missing category or knowledge metadata.
+        # Only schedule a legacy conversion the graph writer can actually apply.
+        if (
+            has_legacy_pin(session, row)
+            and node_type_key(row.kind, result.data) != f"catalog.{row.kind}"
+        ):
+            diagnostics.append(
+                InterfaceDiagnostic(
+                    CANONICAL_RECORD_REQUIRED,
+                    f"catalog_objects[{row.id}].data",
+                    "Normalize this record before applying interface changes to it",
+                )
+            )
+            continue
         changes.append(
             InterfaceObjectChange(
                 object_id=row.id,
@@ -100,7 +121,9 @@ def apply_interface_migration_plan(
 ) -> int:
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
-        row = session.get(CatalogObject, change.object_id, with_for_update=True)
+        row = session.get(
+            CatalogObject, change.object_id, with_for_update=True, populate_existing=True
+        )
         if row is None:
             raise InterfaceMigrationError(
                 f"catalog object {change.object_id} disappeared after planning"

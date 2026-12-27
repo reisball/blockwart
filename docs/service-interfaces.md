@@ -122,10 +122,21 @@ creating a verified database backup:
 blockwart-db --apply interfaces
 ```
 
-Dry run and apply build the same plan. Apply rechecks every original JSON
-document, writes all changes and audit events in one transaction, and rolls
-back completely if an object changed after planning or any later write fails.
-Running the dry run again after a successful apply must report zero changes.
+Dry run and apply build the same plan. If a migrated object still needs a
+category or other required metadata after interface normalization, the plan
+reports `canonical_record_required` at that object's location. It excludes
+that object from `changed` and includes it in `blocked`. Both modes report
+`database_interfaces_attention` and exit 1 while any such objects remain,
+even with `changed=0`. No metadata is guessed.
+
+**An attention result does not mean rollback.** With `--apply`, eligible
+changes and their audit events commit together; blocked rows stay unchanged.
+Apply rechecks each planned object's identity, revision and original JSON.
+A stale plan or failed write rolls back the entire set of eligible changes.
+
+Classify affected networks and normalize legacy knowledge records first,
+then rerun `interfaces` before `placements`. After applying, require a clean
+dry run (exit 0 and `changed=0`). See the [operator steps](deployment.md).
 
 The live-data apply is a deployment operation and is deliberately not
 automatic during application startup.
