@@ -49,7 +49,22 @@ def _pin(table: str, domain: str, name: str, payload: str) -> str:
     """
 
 
+# In a BEFORE trigger PostgreSQL has not computed NEW's generated graph
+# columns. The 0028 whole-row comparison would advance every no-op. Restrict
+# invocation to changes to the persisted representation (including revision).
 _NODES = """
+DROP TRIGGER catalog_revision_advance ON catalog_objects;
+CREATE TRIGGER catalog_revision_advance BEFORE UPDATE ON catalog_objects
+FOR EACH ROW WHEN (
+    (NEW.id, NEW.instance_id, NEW.kind, NEW.label, NEW.status, NEW.lifecycle,
+     NEW.health, NEW.summary, NEW.data_json, NEW.provenance_json,
+     NEW.created_at, NEW.updated_at, NEW.revision)
+    IS DISTINCT FROM
+    (OLD.id, OLD.instance_id, OLD.kind, OLD.label, OLD.status, OLD.lifecycle,
+     OLD.health, OLD.summary, OLD.data_json, OLD.provenance_json,
+     OLD.created_at, OLD.updated_at, OLD.revision)
+) EXECUTE FUNCTION blockwart_catalog_revision();
+
 ALTER TABLE catalog_objects
     ADD COLUMN graph_ref text GENERATED ALWAYS AS (kind || ':' || id) STORED,
     ADD UNIQUE (graph_ref, instance_id);

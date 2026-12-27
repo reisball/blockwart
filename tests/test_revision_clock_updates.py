@@ -232,17 +232,22 @@ def test_ignored_insert_and_noop_upsert_do_not_reserve_revisions(db):
             )
             assert made.status_code == 201, made.text
         target = client.get("/api/v1/objects/target", headers=auth)
+        from blockwart.models import CatalogObject
+
+        columns = ", ".join(CatalogObject.__table__.c.keys())
         with engine.begin() as connection:
             for _ in range(2):
                 connection.execute(
                     text(
-                        "INSERT INTO catalog_objects SELECT * FROM catalog_objects "
+                        f"INSERT INTO catalog_objects ({columns}) "
+                        f"SELECT {columns} FROM catalog_objects "
                         "WHERE id='target' ON CONFLICT(id) DO NOTHING"
                     )
                 )
             connection.execute(
                 text(
-                    "INSERT INTO catalog_objects SELECT * FROM catalog_objects "
+                    f"INSERT INTO catalog_objects ({columns}) "
+                        f"SELECT {columns} FROM catalog_objects "
                     "WHERE id='target' ON CONFLICT(id) DO UPDATE SET label=excluded.label"
                 )
             )

@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from io import BytesIO
-from pathlib import Path
 from urllib.error import HTTPError
 
 import pytest
@@ -256,6 +255,16 @@ def _database_fingerprint(session: Session) -> dict[str, list[tuple[object, ...]
             key=repr,
         )
         for table in sorted(inspect(bind).get_table_names())
+    }
+
+
+def _tuple_versions(session):
+    """MVCC versions also detect a write that restores all logical values."""
+    return {
+        table: session.execute(
+            text(f'SELECT ctid, xmin FROM "{table}" ORDER BY ctid')
+        ).all()
+        for table in sorted(inspect(session.get_bind()).get_table_names())
     }
 
 
@@ -877,19 +886,19 @@ def test_a_relationship_integrity_rejection_matches_the_real_update(
 ) -> None:
     """A rejection only the surrounding edge set can decide stays a 409."""
     session_factory = preview_state["session_factory"]
-    object_id = _kind_object_id("device")
+    object_id = _kind_object_id("system")
     with session_factory() as session:
         with transaction(session):
             session.add(
                 Relationship(
                     from_ref=f"host:{_kind_object_id('host')}",
                     relation_type="hosts",
-                    to_ref=f"device:{object_id}",
+                    to_ref=f"system:{object_id}",
                     metadata_json="{}",
                 )
             )
     etag = _etag(preview_client, preview_state, object_id)
-    payload = _object(object_id, kind="service", data={"schema_version": 1}).model_dump(
+    payload = _object(object_id, kind="device", data={"schema_version": 1}).model_dump(
         mode="json"
     )
 
@@ -1613,8 +1622,7 @@ def test_previews_leave_the_catalog_byte_and_row_exact_on_graph_schema(
     with session_factory() as session:
         before = _database_fingerprint(session)
         before_sequences = _graph_sequences(session)
-        database_path = Path(str(session.get_bind().url.database))
-    before_database_bytes = database_path.read_bytes()
+        before_versions = _tuple_versions(session)
 
     responses = [
         _preview(
@@ -1680,10 +1688,11 @@ def test_previews_leave_the_catalog_byte_and_row_exact_on_graph_schema(
     with session_factory() as session:
         after = _database_fingerprint(session)
         after_sequences = _graph_sequences(session)
+        after_versions = _tuple_versions(session)
 
     assert after == before
     assert after_sequences == before_sequences
-    assert database_path.read_bytes() == before_database_bytes
+    assert after_versions == before_versions
 
 
 def test_a_read_only_command_that_staged_a_mutation_fails_closed(

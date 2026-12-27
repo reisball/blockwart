@@ -495,7 +495,12 @@ def test_comments_pagination_access_and_new_instance_concealment(project, root_c
     ).status_code in {403, 404}
     with s["session_factory"]() as session:
         obj = session.get(CatalogObject, "work")
-        obj.instance_id = uuid4().hex
+        # Graph identity is immutable. Recreate the same public ID, not its instance.
+        values = {c.name: getattr(obj, c.name) for c in CatalogObject.__table__.columns}
+        session.delete(obj)
+        session.flush()
+        values["instance_id"] = uuid4().hex
+        session.add(CatalogObject(**values))
         session.commit()
     assert c.get(base, headers=_auth(s["owner_token"])).status_code == 404
 

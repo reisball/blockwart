@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -24,6 +25,10 @@ from blockwart.ui.security import (
     require_browser_read_access,
     require_browser_write_csrf,
 )
+
+# Never route a default test client to an operator's application catalog.
+# Tests that use SQL bind their own disposable database via fixtures.
+os.environ["BLOCKWART_DATABASE_URL"] = "postgresql:///bw_unbound_test_client"
 
 
 @dataclass(frozen=True)

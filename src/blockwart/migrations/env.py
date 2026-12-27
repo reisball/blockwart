@@ -3,6 +3,7 @@ from logging.config import fileConfig
 from os import environ
 
 from alembic import context
+from sqlalchemy import create_engine, event, make_url
 
 from blockwart import models  # noqa: F401
 from blockwart.db.base import Base
@@ -45,7 +46,18 @@ def run_migrations_online() -> None:
             context.run_migrations()
         return
 
-    connectable = build_engine(_effective_database_url())
+    url = _effective_database_url()
+    if make_url(url).get_backend_name() == "sqlite":
+        # Explicit historical Alembic fixtures only, never a runtime connection.
+        if not config.attributes.get("database_url"):
+            raise ValueError("Use blockwart-db migrate-graph for SQLite sources")
+        connectable = create_engine(url)
+
+        @event.listens_for(connectable, "connect")
+        def _enable_foreign_keys(dbapi_connection, _):
+            dbapi_connection.execute("PRAGMA foreign_keys=ON")
+    else:
+        connectable = build_engine(url)
 
     try:
         with connectable.connect() as connection:

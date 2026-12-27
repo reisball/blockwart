@@ -815,7 +815,7 @@ def record_manifest_snapshot(
 
     engine = None
     try:
-        engine = build_engine(database_url, sqlite_configure_journal_mode=False)
+        engine = build_engine(database_url)
         with Session(engine, autoflush=False, expire_on_commit=False) as session:
             try:
                 _begin_record_transaction(session)
@@ -1042,9 +1042,6 @@ def _begin_record_transaction(session: Session) -> None:
     if session.bind is None:
         raise SourceCoverageManifestError("database_transaction_failed")
     dialect = session.bind.dialect.name
-    if dialect == "sqlite":
-        session.execute(text("BEGIN IMMEDIATE"))
-        return
     if dialect == "postgresql":
         session.connection(execution_options={"isolation_level": "SERIALIZABLE"})
         # Keep the exact target, authorization, and prior-snapshot evidence

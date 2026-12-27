@@ -13,7 +13,7 @@ CONTRACT_PATH = PROJECT_ROOT / "tests" / "contracts" / "openapi.json"
 
 def render_contract() -> str:
     return json.dumps(
-        create_app(settings=Settings()).openapi(),
+        create_app(settings=Settings(database_url="postgresql:///schema_only")).openapi(),
         indent=2,
         sort_keys=True,
     ) + "\n"

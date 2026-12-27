@@ -30,7 +30,6 @@ from typing import Any
 
 from sqlalchemy import case, delete, exists, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from blockwart.config import (
@@ -184,11 +183,7 @@ async def run_monitoring_poller(
         resolved = monitoring_settings(settings)
         if not resolved.poller_enabled:
             return
-        engine = build_engine(
-            settings.database_url,
-            sqlite_busy_timeout_ms=settings.sqlite_busy_timeout_ms,
-            sqlite_wal_enabled=settings.sqlite_wal_enabled,
-        )
+        engine = build_engine(settings.database_url)
     except Exception:  # noqa: BLE001 - never log database/config exception text
         logger.error("monitoring_poller_error code=initialization_failed")
         return
@@ -399,8 +394,7 @@ def record_service_observation(
         "updated_at": _naive(moment),
     }
     table = ServiceObservation.__table__
-    dialect = session.get_bind().dialect.name
-    insert = sqlite_insert(table) if dialect == "sqlite" else pg_insert(table)
+    insert = pg_insert(table)
     excluded = insert.excluded
     # Evidence and acquisition advance independently.
     #
@@ -636,8 +630,7 @@ def synchronize_check_schedule(
             "updated_at": _naive(moment),
         }
         table = ServiceCheckLease.__table__
-        dialect = session.get_bind().dialect.name
-        insert = sqlite_insert(table) if dialect == "sqlite" else pg_insert(table)
+        insert = pg_insert(table)
         result = session.execute(
             insert.values(**values).on_conflict_do_nothing(
                 index_elements=["object_id", "object_instance_id"]

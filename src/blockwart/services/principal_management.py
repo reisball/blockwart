@@ -9,7 +9,6 @@ from typing import Literal
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import (
@@ -1494,7 +1493,7 @@ def _reserve_secret_idempotency(
         existing = None
     if existing is None:
         inserted = session.execute(
-            (sqlite_insert if session.bind.dialect.name == "sqlite" else pg_insert)(IdempotencyRecord)  # noqa: E501
+            pg_insert(IdempotencyRecord)
             .values(
                 principal_id=access.principal.id,
                 key_hash=key_hash,
