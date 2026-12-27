@@ -3,7 +3,12 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from zipfile import BadZipFile
 
+from psycopg2 import Error as PostgresError
+from sqlalchemy.exc import SQLAlchemyError
+
+from blockwart.db.migrations import DatabaseMigrationError
 from blockwart.services.knowledge_apply import (
     KnowledgeApplyError,
     apply_knowledge,
@@ -18,7 +23,7 @@ from blockwart.services.knowledge_planning import canonical_json_text
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="blockwart-knowledge-apply",
-        description="Apply or roll back one digest-bound reviewed Knowledge plan.",
+        description="Apply or roll back one digest-bound reviewed Knowledge plan on PostgreSQL.",
     )
     parser.add_argument(
         "--print-schema",
@@ -27,7 +32,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="action")
     apply_parser = subparsers.add_parser("apply", help="Apply one exact Phase-A plan.")
-    apply_parser.add_argument("--database-url", required=True)
+    apply_parser.add_argument(
+        "--database-url",
+        required=True,
+        help="Explicit PostgreSQL catalog URL; use a protected passfile for authentication.",
+    )
     apply_parser.add_argument("--manifest", required=True)
     apply_parser.add_argument("--source-root", required=True)
     apply_parser.add_argument("--target-snapshot", required=True)
@@ -37,12 +46,18 @@ def build_parser() -> argparse.ArgumentParser:
     apply_parser.add_argument("--implementation-commit", required=True)
     apply_parser.add_argument("--implementation-tree", required=True)
     apply_parser.add_argument("--principal-id", required=True)
-    apply_parser.add_argument("--backup", required=True)
+    apply_parser.add_argument(
+        "--backup", required=True, help="New protected path for the PostgreSQL COPY archive."
+    )
 
     rollback_parser = subparsers.add_parser(
         "rollback", help="Restore one protected backup paired to an applied plan."
     )
-    rollback_parser.add_argument("--database-url", required=True)
+    rollback_parser.add_argument(
+        "--database-url",
+        required=True,
+        help="Explicit PostgreSQL catalog URL; use a protected passfile for authentication.",
+    )
     rollback_parser.add_argument("--receipt", required=True)
     rollback_parser.add_argument("--expected-receipt-digest", required=True)
     rollback_parser.add_argument("--expected-plan-digest", required=True)
@@ -96,6 +111,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"knowledge_apply_error={exc.code} database_replaced={replaced}",
             file=sys.stderr,
         )
+        return 1
+    except (DatabaseMigrationError, PostgresError, SQLAlchemyError, OSError, BadZipFile):
+        # Driver messages may include credentials, COPY rows or SQL parameters.
+        print("knowledge_apply_error=operation_failed database_replaced=unknown", file=sys.stderr)
         return 1
     print(canonical_json_text(result))
     return 0
