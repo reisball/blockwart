@@ -434,12 +434,8 @@ def test_import_clis_redact_migration_failure(
     assert "sensitive" not in captured.err
 
 
-def test_startup_upgrades_before_exec(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_startup_checks_readiness_before_exec(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, object]] = []
-
-    def record_upgrade() -> str:
-        calls.append(("upgrade", None))
-        return "20260724_0004"
 
     def record_exec(file: str, args: list[str]) -> None:
         calls.append(("exec", (file, args)))
@@ -448,7 +444,6 @@ def test_startup_upgrades_before_exec(monkeypatch: pytest.MonkeyPatch) -> None:
     def record_readiness(_settings) -> None:
         calls.append(("readiness", None))
 
-    monkeypatch.setattr(start_cli, "upgrade_database", record_upgrade)
     monkeypatch.setattr(start_cli, "check_database_readiness", record_readiness)
     monkeypatch.setattr(os, "execv", record_exec)
 
@@ -456,7 +451,6 @@ def test_startup_upgrades_before_exec(monkeypatch: pytest.MonkeyPatch) -> None:
         start_cli.main()
 
     assert calls == [
-        ("upgrade", None),
         ("readiness", None),
         ("exec", (start_cli.UVICORN_COMMAND[0], start_cli.UVICORN_COMMAND)),
     ]
@@ -523,23 +517,25 @@ def test_startup_launcher_preserves_raw_peer_across_uvicorn_boundary(
     assert observed_clients == [("127.0.0.1", 54321)]
 
 
-def test_startup_aborts_before_exec_on_migration_failure(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys,
+def test_startup_aborts_without_auto_migration(
+    monkeypatch: pytest.MonkeyPatch, pg_url_factory, capsys,
 ) -> None:
-    def fail_upgrade() -> str:
-        raise DatabaseMigrationError("sensitive database detail")
+    from blockwart.config import Settings
+
+    url = pg_url_factory()
+    monkeypatch.setattr(start_cli, "get_settings", lambda: Settings(database_url=url))
 
     def forbidden_exec(_file: str, _args: list[str]) -> None:
         raise AssertionError("uvicorn must not start")
 
-    monkeypatch.setattr(start_cli, "upgrade_database", fail_upgrade)
     monkeypatch.setattr(os, "execv", forbidden_exec)
-
     assert start_cli.main() == 1
-    captured = capsys.readouterr()
-    assert captured.err.strip() == "startup_error=database_migration_failed"
-    assert "sensitive" not in captured.err
+    assert capsys.readouterr().err.strip() == "startup_error=schema_revision_mismatch"
+    engine = create_engine(url)
+    try:
+        assert inspect(engine).get_table_names() == []
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.parametrize(
@@ -551,7 +547,6 @@ def test_startup_aborts_before_exec_on_owner_invariant_failure(
     capsys,
     error_code: str,
 ) -> None:
-    monkeypatch.setattr(start_cli, "upgrade_database", lambda: "20260731_0011")
 
     def fail_readiness(_settings) -> None:
         raise DatabaseReadinessError(

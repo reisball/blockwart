@@ -65,7 +65,7 @@ def _seed_fabrik(session):
             ),
             Relationship(
                 from_ref="host:fabrik",
-                relation_type="hosts",
+                relation_type="related_to",
                 to_ref="network:hidden-network",
             ),
         ]

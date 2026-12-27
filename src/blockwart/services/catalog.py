@@ -143,12 +143,15 @@ def _object_ref(row: CatalogObject) -> str:
 def _schemas_with_placement(
     session: Session,
     rows: list[CatalogObject],
+    *,
+    all_objects: list[CatalogObject] | None = None,
 ) -> list[CatalogObjectOut]:
-    all_objects = list(
-        session.scalars(
-            select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
-        ).all()
-    )
+    if all_objects is None:
+        all_objects = list(
+            session.scalars(
+                select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
+            ).all()
+        )
     relationships = list(
         session.scalars(
             select(Relationship).order_by(
@@ -254,8 +257,8 @@ def list_objects(
 ) -> list[CatalogObjectOut]:
     statement = select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
     rows = list(session.scalars(statement).all())
-    rows = _filter_asset_state(rows, lifecycle=lifecycle, health=health)
-    return _schemas_with_placement(session, rows)
+    filtered = _filter_asset_state(rows, lifecycle=lifecycle, health=health)
+    return _schemas_with_placement(session, filtered, all_objects=rows)
 
 
 def search_objects(
