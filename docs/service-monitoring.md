@@ -269,4 +269,7 @@ recovers normally without changing the catalog revision or audit trail.
 Lease rebinding is a conditional database update, guarded by the previously read
 provider/target and an expiry check evaluated at write time. A stale reconciler
 cannot clear a live claim committed by another worker after candidate selection.
-See `test_monitoring_target_races.py` for the PostgreSQL concurrency cases.
+Both health and release schedulers also check expiry in the cleanup
+`DELETE`: if a service is re-enabled and claimed during reconciliation,
+cleanup preserves the new owner's lease. See `test_monitoring_target_races.py`
+and `test_monitoring_leases.py` for the PostgreSQL concurrency cases.
