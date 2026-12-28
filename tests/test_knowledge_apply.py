@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from blockwart.cli import knowledge_apply as apply_cli
 from blockwart.db.session import build_engine
 from blockwart.domain.auth import CatalogRole, PrincipalType
+from blockwart.domain.provenance import dump_provenance, manual_provenance
 from blockwart.domain.relationships import validate_relationship_request
 from blockwart.models import (
     AuditEvent,
@@ -109,6 +110,46 @@ def _database(db, *, owner: bool = True) -> str:
         )
         session.commit()
     return db.database_url
+
+
+def _existing_runbook(session: Session, *, extension=None):
+    data = {"schema_version": 1, "runbook_status": "draft", "approval_required": False}
+    if extension is not None:
+        data["extension"] = extension
+    row = CatalogObject(
+        id="demo-diagnosis",
+        kind="runbook",
+        label="Diagnosis",
+        status="active",
+        data_json=json.dumps(data, sort_keys=True),
+        provenance_json=dump_provenance(manual_provenance()),
+    )
+    session.add(row)
+    session.flush()
+    session.add(
+        ObjectGrant(
+            principal_id=OWNER_ID,
+            object_id=row.id,
+            role="owner",
+            scope="self",
+            created_by_principal_id=OWNER_ID,
+        )
+    )
+    session.flush()
+    session.refresh(row)
+    return {
+        "ref": f"runbook:{row.id}",
+        "state": "present",
+        "revision": row.revision,
+        "object": {
+            "id": row.id,
+            "kind": row.kind,
+            "label": row.label,
+            "status": row.status,
+            "data": data,
+            "provenance": json.loads(row.provenance_json),
+        },
+    }
 
 
 def _snapshot(db):
@@ -450,9 +491,9 @@ def test_stale_revision_manual_override_and_relationship_evidence_fail_prewrite(
                 elif mutation == "manual":
                     runtime.provenance_json = runtime.provenance_json.replace("true", "false")
                 else:
-                    # A PostgreSQL edge cannot point to an absent endpoint.
-                    # Instead declare the missing edge as already present.
+                    # Both endpoints exist. Only the claimed edge is absent.
                     snapshot = json.loads(TARGET_PATH.read_text())
+                    snapshot["objects"][1] = _existing_runbook(session)
                     snapshot["relationships"][0]["present"] = True
                     snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
                     target = case / "target.json"
@@ -1237,3 +1278,192 @@ def test_recovery_holds_writer_lock_and_restores_clocks_and_history(
             ).scalar_one()
             == 8
         )
+
+
+def _runbook_update(db, tmp_path, stored, mapped, *, drift=False, preserve=True, scoped=False):
+    _database(db)
+    with db.sessions() as session, session.begin():
+        state = _existing_runbook(session, extension={"reviewed": stored, "rank": 3})
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    asset.update(
+        disposition="ignored", target=None, field_mappings=[], provenance_state="not_applicable"
+    )
+    runbook.update(
+        relations=[],
+        provenance_state="preserve_existing",
+        field_mappings=[
+            {
+                "source_locator": "fact",
+                "target_path": "data.extension.reviewed",
+                "evidence": "explicit",
+                "value": mapped,
+            },
+            {
+                "source_locator": "override",
+                "target_path": "provenance.manual_override",
+                "evidence": "explicit",
+                "value": preserve,
+            },
+        ],
+    )
+    snapshot = json.loads(TARGET_PATH.read_text())
+    if drift:
+        state["object"]["data"]["extension"]["reviewed"] = {"items": [False]}
+    if scoped:
+        runbook["field_mappings"].append(
+            {
+                "source_locator": "scope",
+                "target_path": "data.applies_to",
+                "evidence": "explicit",
+                "value": ["system:demo-runtime"],
+            }
+        )
+    snapshot["objects"] = [snapshot["objects"][0], state] if scoped else [state]
+    snapshot["relationships"] = []
+    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+    manifest_path = tmp_path / "manifest.json"
+    target_path = tmp_path / "target.json"
+    _write_json(manifest_path, manifest)
+    # Keep a different key order from the catalog's sorted JSON, even in nested objects.
+    target_path.write_text(json.dumps(snapshot))
+    protected = tmp_path / "protected"
+    protected.mkdir(mode=0o700)
+    args = _batch_args(db.database_url, protected / "before.zip", manifest_path, target_path)
+    plan = build_knowledge_plan(
+        load_manifest(manifest_path),
+        source_root=SOURCE_ROOT,
+        implementation_commit=COMMIT,
+        implementation_tree=TREE,
+        target_snapshot=load_target_snapshot(target_path),
+    )
+    return args, plan, state
+
+
+@pytest.mark.parametrize(
+    "stored,mapped",
+    [(1, True), (False, 0), ({"items": [0]}, {"items": [False]}), ([True], [1])],
+)
+def test_boolean_and_number_updates_persist_the_reviewed_type(
+    alembic_database, tmp_path: Path, stored, mapped
+) -> None:
+    db = alembic_database
+    args, plan, state = _runbook_update(db, tmp_path, stored, mapped)
+    assert plan["apply_ready"]
+    assert plan["summary"]["update_count"] == 1
+    assert apply_knowledge(**args)["summary"]["objects_changed"] == 1
+    with db.sessions() as session:
+        row = session.get(CatalogObject, "demo-diagnosis")
+        assert row.revision == state["revision"] + 1
+        extension = json.loads(row.data_json)["extension"]
+        assert canonical_json_bytes(extension) == canonical_json_bytes(
+            {"reviewed": mapped, "rank": 3}
+        )
+        assert json.loads(row.provenance_json) == state["object"]["provenance"]
+
+
+@pytest.mark.parametrize("drift", [True, False], ids=["boolean-drift", "reordered-keys"])
+def test_snapshot_comparison_respects_json_types_not_key_order(
+    alembic_database, tmp_path: Path, drift: bool
+) -> None:
+    db = alembic_database
+    args, plan, _ = _runbook_update(db, tmp_path, {"items": [0]}, 2, drift=drift)
+    assert plan["apply_ready"]
+    if drift:
+        before = _snapshot(db)
+        with pytest.raises(KnowledgeApplyError, match="target_state_drift"):
+            apply_knowledge(**args)
+        assert not list(Path(args["backup_path"]).parent.iterdir())
+        assert _snapshot(db) == before
+    else:
+        assert apply_knowledge(**args)["summary"]["objects_changed"] == 1
+
+
+def test_preserve_existing_rejects_provenance_changes_before_backup(
+    alembic_database, tmp_path: Path
+) -> None:
+    db = alembic_database
+    args, plan, _ = _runbook_update(db, tmp_path, 1, 2, preserve=False)
+    before = _snapshot(db)
+    with pytest.raises(KnowledgeApplyError, match="plan_not_apply_ready"):
+        apply_knowledge(**args)
+    assert not plan["apply_ready"]
+    assert not list(Path(args["backup_path"]).parent.iterdir())
+    assert _snapshot(db) == before
+
+
+def test_data_only_reference_and_sibling_mappings_apply_without_creating_edges(
+    alembic_database, tmp_path: Path
+) -> None:
+    db = alembic_database
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    asset.update(
+        disposition="ignored", target=None, field_mappings=[], provenance_state="not_applicable"
+    )
+    runbook["relations"] = []
+    for field in ("left", "right"):
+        runbook["field_mappings"].append(
+            {
+                "source_locator": field,
+                "target_path": f"data.extension.{field}",
+                "evidence": "explicit",
+                "value": field,
+            }
+        )
+    snapshot = json.loads(TARGET_PATH.read_text())
+    snapshot["relationships"] = []
+    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+    manifest_path = tmp_path / "manifest.json"
+    target_path = tmp_path / "target.json"
+    _write_json(manifest_path, manifest)
+    _write_json(target_path, snapshot)
+    args = _custom_args(tmp_path, db, manifest_path=manifest_path, target_path=target_path)
+
+    result = apply_knowledge(**args)
+    assert result["summary"]["objects_changed"] == 1
+    assert result["summary"]["relationships_changed"] == 0
+    with db.sessions() as session:
+        assert session.get(CatalogObject, "demo-runtime").revision == 7
+        assert session.scalar(select(func.count(Relationship.id))) == 0
+        row = session.get(CatalogObject, "demo-diagnosis")
+        data = json.loads(row.data_json)
+        assert data["applies_to"] == ["system:demo-runtime"]
+        assert data["extension"] == {"left": "left", "right": "right"}
+        assert json.loads(row.provenance_json)["source_type"] == "import"
+
+
+def test_data_only_evidence_requires_the_same_existing_object_permissions(
+    alembic_database, tmp_path: Path
+) -> None:
+    db = alembic_database
+    args, plan, _ = _runbook_update(db, tmp_path, 1, 2, scoped=True)
+    assert plan["apply_ready"]
+    # The applying principal may edit the Runbook but not the referenced system.
+    editor_id = "00000000-0000-0000-0000-000000000147"
+    with db.sessions() as session, session.begin():
+        session.add(
+            Principal(
+                id=editor_id,
+                principal_type=PrincipalType.HUMAN,
+                login="runbook-editor",
+                display_name="Runbook Editor",
+                active=True,
+            )
+        )
+        session.flush()
+        session.add(
+            ObjectGrant(
+                principal_id=editor_id,
+                object_id="demo-diagnosis",
+                role="editor",
+                scope="self",
+                created_by_principal_id=OWNER_ID,
+            )
+        )
+    before = _snapshot(db)
+    args["principal_id"] = editor_id
+    with pytest.raises(KnowledgeApplyError, match="authorization_failed"):
+        apply_knowledge(**args)
+    assert not list(Path(args["backup_path"]).parent.iterdir())
+    assert _snapshot(db) == before

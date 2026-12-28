@@ -599,7 +599,7 @@ def _transaction_preflight(
     plan: Mapping[str, Any],
     allow_replay: bool,
 ) -> dict[str, Any] | None:
-    _require_authorization(session, principal_id, contract)
+    _require_authorization(session, principal_id, target_snapshot)
     prior = _prior_apply_details(session, str(plan["plan_digest"]), contract)
     if prior is not None:
         if not allow_replay:
@@ -640,28 +640,20 @@ def _transaction_preflight(
 def _require_authorization(
     session: Session,
     principal_id: str,
-    contract: ApplyContract,
+    snapshot: TargetSnapshot,
 ) -> None:
     principal = session.get(Principal, principal_id)
     if principal is None or not principal.active:
         raise KnowledgeApplyError("authorization_failed")
     policy = policy_for_principal(session, principal_id)
-    new_object = any(target.expected_revision is None for target in contract.targets)
-    if new_object and principal.catalog_role != CatalogRole.CATALOG_OWNER:
-        raise KnowledgeApplyError("authorization_failed")
-    new_ids = {target.object_id for target in contract.targets if target.expected_revision is None}
-    required_ids = {
-        target.object_id for target in contract.targets if target.expected_revision is not None
-    }
-    for relation in contract.relations:
-        required_ids.update(
-            {
-                relation.from_ref.split(":", 1)[1],
-                relation.to_ref.split(":", 1)[1],
-            }
-            - new_ids
-        )
-    for object_id in required_ids:
+    # The ready snapshot covers exactly the targets, data references and
+    # edge endpoints. Every absent object is a creation by this batch.
+    for state in snapshot.objects:
+        if state.state == "absent":
+            if principal.catalog_role != CatalogRole.CATALOG_OWNER:
+                raise KnowledgeApplyError("authorization_failed")
+            continue
+        object_id = state.ref.split(":", 1)[1]
         if not policy.can(Permission.DISCOVER, object_id) or not policy.can(
             Permission.WRITE, object_id
         ):
@@ -679,7 +671,7 @@ def _validate_target_state(session: Session, snapshot: TargetSnapshot) -> None:
             raise KnowledgeApplyError("stale_target_revision")
         if row.revision != state.revision:
             raise KnowledgeApplyError("stale_target_revision")
-        if _catalog_payload(row) != state.object:
+        if canonical_json_bytes(_catalog_payload(row)) != canonical_json_bytes(state.object):
             raise KnowledgeApplyError("target_state_drift")
     for evidence in snapshot.relationships:
         row = session.scalar(

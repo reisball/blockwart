@@ -89,6 +89,44 @@ def test_complete_target_snapshot_produces_bound_plan_digest() -> None:
     assert result["blockers"] == []
 
 
+def _reviewed_plan(tmp_path: Path, manifest: dict, snapshot: dict) -> dict:
+    manifest_path = tmp_path / "manifest.json"
+    target_path = tmp_path / "target.json"
+    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+    _write_json(manifest_path, manifest)
+    _write_json(target_path, snapshot)
+    return build_knowledge_plan(
+        load_manifest(manifest_path),
+        source_root=SOURCE_ROOT,
+        implementation_commit=COMMIT,
+        implementation_tree=TREE,
+        target_snapshot=load_target_snapshot(target_path),
+    )
+
+
+def _field(path, value):
+    return {
+        "source_locator": "example",
+        "target_path": path,
+        "evidence": "explicit",
+        "value": value,
+    }
+
+
+def _existing_runbook():
+    return {
+        "ref": "runbook:demo-diagnosis",
+        "state": "present",
+        "revision": 1,
+        "object": {
+            "id": "demo-diagnosis",
+            "kind": "runbook",
+            "label": "Diagnosis",
+            "data": {"schema_version": 1, "runbook_status": "draft", "approval_required": False},
+        },
+    }
+
+
 @pytest.mark.parametrize("present", [False, True])
 def test_shared_edge_preserves_both_targets_but_counts_one_delta(
     tmp_path: Path, present: bool
@@ -96,21 +134,11 @@ def test_shared_edge_preserves_both_targets_but_counts_one_delta(
     manifest = json.loads(MANIFEST_PATH.read_text())
     asset, runbook = manifest["entries"]
     asset["relations"] = runbook["relations"]
-    manifest_path = tmp_path / "manifest.json"
-    _write_json(manifest_path, manifest)
     snapshot = json.loads(TARGET_PATH.read_text())
+    if present:
+        snapshot["objects"][1] = _existing_runbook()
     snapshot["relationships"][0]["present"] = present
-    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
-    target_path = tmp_path / "target.json"
-    _write_json(target_path, snapshot)
-
-    plan = build_knowledge_plan(
-        load_manifest(manifest_path),
-        source_root=SOURCE_ROOT,
-        implementation_commit=COMMIT,
-        implementation_tree=TREE,
-        target_snapshot=load_target_snapshot(target_path),
-    )
+    plan = _reviewed_plan(tmp_path, manifest, snapshot)
     assert plan["apply_ready"]
     assert [len(target["relations"]) for target in plan["targets"]] == [1, 1]
     assert plan["summary"]["relationship_deltas"] == {
@@ -347,3 +375,182 @@ def test_planner_source_has_no_network_database_subprocess_or_write_path() -> No
         'Path.open("w',
     ):
         assert forbidden not in source
+
+
+def _runbook_only():
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    asset.update(
+        disposition="ignored", target=None, field_mappings=[], provenance_state="not_applicable"
+    )
+    runbook["relations"] = []
+    snapshot = json.loads(TARGET_PATH.read_text())
+    snapshot["relationships"] = []
+    return manifest, snapshot
+
+
+@pytest.mark.parametrize("evidence", ["exact", "missing", "wrong-kind", "extra", "absent"])
+def test_data_only_references_require_exact_evidence(tmp_path: Path, evidence: str) -> None:
+    manifest, snapshot = _runbook_only()
+    objects = snapshot["objects"]
+    if evidence == "missing":
+        objects.pop(0)
+    elif evidence == "wrong-kind":
+        objects[0]["ref"] = "host:demo-runtime"
+        objects[0]["object"]["kind"] = "host"
+    elif evidence == "extra":
+        objects.append({"ref": "host:unrelated", "state": "absent"})
+    elif evidence == "absent":
+        objects[0] = {"ref": "system:demo-runtime", "state": "absent"}
+    plan = _reviewed_plan(tmp_path, manifest, snapshot)
+    assert plan["apply_ready"] is (evidence == "exact")
+    if evidence == "exact":
+        assert plan["targets"][0]["relations"] == []
+        assert plan["summary"]["relationship_deltas"] == {"new": 0, "unchanged": 0, "removed": 0}
+        assert plan["summary"]["new_count"] == 1
+        assert plan["summary"]["update_count"] == 0
+    else:
+        assert plan["blockers"]
+        assert plan["plan_digest"] is None
+
+
+def _new_knowledge_targets(decision_id: str):
+    manifest, snapshot = _runbook_only()
+    decision, runbook = manifest["entries"]
+    decision.update(
+        disposition="decision",
+        target={"kind": "decision", "object_id": decision_id},
+        field_mappings=[
+            _field("label", "A reviewed decision"),
+            _field("status", "active"),
+            _field("data.schema_version", 1),
+            _field("data.decision_status", "proposed"),
+            _field("provenance.source_type", "import"),
+        ],
+        provenance_state="explicit",
+    )
+    runbook["field_mappings"] = [
+        m for m in runbook["field_mappings"] if m["target_path"] != "data.applies_to"
+    ]
+    snapshot["objects"][0] = {"ref": f"decision:{decision_id}", "state": "absent"}
+    return manifest, snapshot
+
+
+def test_new_reference_target_is_resolved_in_either_order(tmp_path: Path) -> None:
+    manifest, snapshot = _new_knowledge_targets("demo-policy")
+    manifest["entries"][1]["field_mappings"].append(
+        _field("data.related_decisions", ["decision:demo-policy"])
+    )
+    plan = _reviewed_plan(tmp_path, manifest, snapshot)
+    assert plan["apply_ready"]
+    assert plan["summary"]["new_count"] == 2
+    assert all(not target["relations"] for target in plan["targets"])
+    manifest["entries"].reverse()
+    snapshot["objects"].reverse()
+    assert _reviewed_plan(tmp_path, manifest, snapshot) == plan
+
+
+def test_new_edge_can_point_to_another_creation(tmp_path: Path) -> None:
+    manifest, snapshot = _new_knowledge_targets("demo-policy")
+    edge = {
+        "from_ref": "runbook:demo-diagnosis",
+        "relation_type": "documents",
+        "to_ref": "decision:demo-policy",
+    }
+    manifest["entries"][1]["relations"] = [
+        {**edge, "source_locator": "policy", "evidence": "explicit"}
+    ]
+    snapshot["relationships"] = [{**edge, "present": False}]
+    plan = _reviewed_plan(tmp_path, manifest, snapshot)
+    assert plan["apply_ready"]
+    assert plan["summary"]["relationship_deltas"]["new"] == 1
+
+
+def test_cross_kind_bare_id_collision_blocks_plan(tmp_path: Path) -> None:
+    manifest, snapshot = _new_knowledge_targets("demo-diagnosis")
+    plan = _reviewed_plan(tmp_path, manifest, snapshot)
+    assert not plan["apply_ready"]
+    assert plan["plan_digest"] is None
+    assert plan["blockers"]
+
+
+@pytest.mark.parametrize("present,absent", [(True, "source"), (True, "target"), (False, "target")])
+def test_impossible_relationship_evidence_blocks_plan(
+    tmp_path: Path, present: bool, absent: str
+) -> None:
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    snapshot = json.loads(TARGET_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    # No data reference or asset update: only the edge requires the system.
+    asset.update(
+        disposition="ignored", target=None, field_mappings=[], provenance_state="not_applicable"
+    )
+    runbook["field_mappings"] = [
+        m for m in runbook["field_mappings"] if m["target_path"] != "data.applies_to"
+    ]
+    if absent == "target":
+        snapshot["objects"] = [
+            {"ref": "system:demo-runtime", "state": "absent"},
+            _existing_runbook(),
+        ]
+    snapshot["relationships"][0]["present"] = present
+    plan = _reviewed_plan(tmp_path, manifest, snapshot)
+    assert not plan["apply_ready"]
+    assert plan["plan_digest"] is None
+    assert plan["blockers"]
+
+
+@pytest.mark.parametrize("key", ["value", "count"])
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_conflicting_parent_and_child_fields_are_rejected(
+    tmp_path: Path, key: str, split: bool, reverse: bool
+) -> None:
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    runbook = manifest["entries"][1]
+    fields = [_field("data.extension", {key: 1}), _field(f"data.extension.{key}", 2)]
+    if reverse:
+        fields.reverse()
+    if split:
+        other = deepcopy(runbook)
+        other["entry_id"] = "second-entry"
+        other["field_mappings"].append(fields.pop())
+        manifest["entries"].append(other)
+        manifest["source_snapshot"]["documents"][1]["entry_ids"].append(other["entry_id"])
+        manifest["source_snapshot"]["expected_entry_count"] += 1
+    runbook["field_mappings"].extend(fields)
+    path = tmp_path / "conflict.json"
+    _write_json(path, manifest)
+    with pytest.raises(KnowledgePlanError, match="invalid_manifest"):
+        load_manifest(path)
+
+
+def test_disjoint_sibling_and_agreeing_parent_mappings_survive(tmp_path: Path) -> None:
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    manifest["entries"][1]["field_mappings"].extend(
+        [
+            _field("data.extension.left", {"count": 1}),
+            _field("data.extension.left.count", 1),
+            _field("data.extension.right", 2),
+        ]
+    )
+    plan = _reviewed_plan(tmp_path, manifest, json.loads(TARGET_PATH.read_text()))
+    assert plan["apply_ready"]
+    target = next(item for item in plan["targets"] if item["kind"] == "runbook")
+    fields = {m["target_path"]: m["value"] for m in target["field_mappings"]}
+    assert fields["data.extension.left"] == {"count": 1}
+    assert fields["data.extension.left.count"] == 1
+    assert fields["data.extension.right"] == 2
+
+
+@pytest.mark.parametrize("path", ["provenance.source_typ", "provenance.source_type.extra"])
+def test_unsupported_explicit_provenance_is_not_evidence(tmp_path: Path, path: str) -> None:
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    runbook = manifest["entries"][1]
+    runbook["field_mappings"] = [
+        m for m in runbook["field_mappings"] if not m["target_path"].startswith("provenance.")
+    ] + [_field(path, "import")]
+    manifest_path = tmp_path / "manifest.json"
+    _write_json(manifest_path, manifest)
+    with pytest.raises(KnowledgePlanError, match="invalid_manifest"):
+        load_manifest(manifest_path)

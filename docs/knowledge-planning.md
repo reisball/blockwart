@@ -35,6 +35,15 @@ target snapshot. Credential references remain typed references only; secret
 values are rejected at every nesting depth. Source command text is inert data
 and is never executed.
 
+Mappings to the same target must agree across the whole manifest, regardless
+of source or entry order. A mapping to an object fixes its entire value:
+a nested mapping must agree with the corresponding field in that object.
+Disjoint sibling fields can be mapped independently. Comparisons use canonical
+JSON, so object key order is immaterial but `true` and `1` are different.
+Explicit provenance must name supported catalog provenance fields.
+`preserve_existing` requires a present object and cannot change its canonical
+provenance, including `manual_override`.
+
 Print the reviewed machine contracts with:
 
 ```bash
@@ -45,8 +54,16 @@ blockwart-knowledge-plan --print-schema result
 
 The optional target snapshot also uses version 1. It contains only the exact
 relevant object IDs, kinds, positive revisions, sanitized canonical object
-state, and presence evidence for every proposed relation. Its embedded digest
-is recomputed with domain separation; a controller can additionally provide an
+state, and presence evidence for every proposed relation. Supply one object
+entry per bare ID across all targets, relationship endpoints and typed references
+in the final candidate data, including retained fields. For example, a Runbook
+that names a system only in `data.applies_to` needs the system's present state,
+not a new edge. References can point to other knowledge objects created in the
+same batch, in any declaration order. Both endpoints of an existing relation
+must already be present. Each endpoint of a new relation must be present or
+created by the batch.
+
+The snapshot digest is recomputed with domain separation; a controller can provide an
 independently retained digest with `--expected-target-digest`. Missing, extra,
 stale, or kind-mismatched evidence prevents a plan digest. Both endpoints may
 declare the same directed relation. The plan shows it under each target, but

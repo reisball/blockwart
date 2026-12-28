@@ -31,12 +31,14 @@ plan. A mismatch or `apply_ready=false` stops before backup or mutation.
 
 The read-only preflight compares every declared object kind, revision, and
 sanitized canonical field with the live catalog and verifies every declared
-relationship presence and metadata value. It rejects stale or invalid state,
+relationship presence and metadata value. This includes objects referenced
+only in candidate data. Comparisons ignore JSON object key order but distinguish
+booleans from numbers, including inside arrays. It rejects stale or invalid state,
 manual-override drift, missing relationship evidence, unsafe or ACL-shaped
 content, incomplete provenance, unresolved classification, source-entry
 idempotency conflicts, and relationship-integrity failures. Authorization is
-recomputed from the current principal and grant tables. Existing objects and
-both endpoints of a new relationship require `discover` and `write`; creating
+recomputed from the current principal and grant tables. All existing objects in the snapshot,
+including data-only references, require `discover` and `write`; creating
 a new Runbook, Decision, or Project additionally requires an active global
 Catalog Owner. Every denial has the same concealed error.
 

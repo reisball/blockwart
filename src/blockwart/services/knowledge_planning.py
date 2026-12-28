@@ -12,9 +12,11 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from blockwart.domain.provenance import CatalogProvenance
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
     RelationshipIntegrityError,
+    iter_typed_reference_strings,
     validate_data_references,
     validate_relationship_request,
 )
@@ -177,6 +179,10 @@ class FieldMapping(_ContractModel):
     def validate_target_path(cls, value: str) -> str:
         if _TARGET_PATH.fullmatch(value) is None:
             raise ValueError("field mapping target path is not allowed")
+        if value.startswith("provenance.") and (
+            value.removeprefix("provenance.") not in CatalogProvenance.model_fields
+        ):
+            raise ValueError("field mapping must name a supported provenance field")
         return value
 
 
@@ -340,16 +346,27 @@ class KnowledgeManifest(_ContractModel):
         for entry_id, source_id in declared.items():
             if entries_by_id[entry_id].source_id != source_id:
                 raise ValueError("classification source ID does not match its document")
-        target_mappings: dict[tuple[str, str], str] = {}
+        target_mappings: dict[tuple[str, str], Any] = {}
         for entry in self.entries:
             if entry.target is None:
                 continue
             for mapping in entry.field_mappings:
                 key = (entry.target.ref, mapping.target_path)
-                value = canonical_json_text(mapping.value)
-                previous = target_mappings.setdefault(key, value)
-                if previous != value:
+                previous = target_mappings.setdefault(key, mapping.value)
+                if canonical_json_bytes(previous) != canonical_json_bytes(mapping.value):
                     raise ValueError("conflicting target field mappings are forbidden")
+        # A parent mapping fixes its entire value. Check the nearest explicit
+        # ancestor after collecting all entries, independent of input order.
+        for (ref, path), value in target_mappings.items():
+            parent = path
+            while "." in parent:
+                parent = parent.rsplit(".", 1)[0]
+                if (ref, parent) not in target_mappings:
+                    continue
+                found, nested = _get_path(target_mappings[ref, parent], path[len(parent) + 1:])
+                if not found or canonical_json_bytes(nested) != canonical_json_bytes(value):
+                    raise ValueError("conflicting target field mappings are forbidden")
+                break
         return self
 
 
@@ -904,9 +921,26 @@ def _resolve_targets(
     object_states = {item.ref: item for item in snapshot.objects}
     relationship_states = {item.key: item for item in snapshot.relationships}
     required_refs = set(grouped)
-    for group in grouped.values():
+    candidates: dict[str, tuple[CatalogObjectIn, str]] = {}
+    for target_ref, group in grouped.items():
+        state = object_states.get(target_ref)
+        if state is None:
+            blockers.append({"code": "missing_target_evidence", "target_ref": target_ref})
+        elif group["blocked"]:
+            blockers.append({"code": "classification_blocked", "target_ref": target_ref})
+        elif state.state == "absent" and group["kind"] in ASSET_KINDS:
+            blockers.append({"code": "asset_fact_target_must_exist", "target_ref": target_ref})
+        else:
+            try:
+                candidate, action = _candidate_for_group(group, state)
+            except (ValidationError, ValueError, KeyError):
+                blockers.append({"code": "invalid_canonical_target", "target_ref": target_ref})
+            else:
+                candidates[target_ref] = candidate, action
+                required_refs.update(iter_typed_reference_strings(candidate.data))
         for relation in group["relations"].values():
             required_refs.update({relation.from_ref, relation.to_ref})
+
     complete = set(object_states) == required_refs
     if not complete:
         blockers.append({"code": "missing_target_evidence"})
@@ -915,42 +949,47 @@ def _resolve_targets(
         complete = False
         blockers.append({"code": "missing_target_evidence"})
 
-    # Each endpoint may declare the same edge. Keep both declarations for
-    # review, but compute deltas once per edge as apply does.
-    relation_actions_by_key = {
-        key: "unchanged" if evidence.present else "new"
-        for key, evidence in relationship_states.items()
-        if key in required_relation_keys
-    }
+    # Storage keys by bare ID. Resolve against every present object and
+    # every candidate creation, never just the targets processed so far.
+    typed = {ref: TypedReference.parse(ref) for ref in object_states}
+    if len({item.object_id for item in typed.values()}) != len(typed):
+        complete = False
+        blockers.append({"code": "conflicting_target_identity"})
+    present = {ref for ref, state in object_states.items() if state.state == "present"}
+    projected = present | candidates.keys()
+    kinds = {typed[ref].object_id: typed[ref].kind for ref in sorted(projected)}
+
+    # Each endpoint may declare the same edge. Count it only once and
+    # distinguish existing edges from those that rely on a new endpoint.
+    relation_actions_by_key = {}
+    for key, evidence in relationship_states.items():
+        if key not in required_relation_keys:
+            continue
+        endpoints = {evidence.from_ref, evidence.to_ref}
+        if not endpoints <= (present if evidence.present else projected):
+            complete = False
+            blockers.append(
+                {
+                    "code": "invalid_relationship_evidence",
+                    "from_ref": evidence.from_ref,
+                    "relation_type": evidence.relation_type,
+                    "to_ref": evidence.to_ref,
+                }
+            )
+            continue
+        relation_actions_by_key[key] = "unchanged" if evidence.present else "new"
     relationship_counts = Counter(relation_actions_by_key.values())
 
-    object_kinds: dict[str, str] = {}
-    for state in object_states.values():
-        typed = TypedReference.parse(state.ref)
-        if state.state == "present":
-            object_kinds[typed.object_id] = typed.kind
     for target_ref, group in grouped.items():
-        state = object_states.get(target_ref)
-        target_blockers: list[str] = []
         action = "blocked"
-        if state is None:
-            target_blockers.append("missing_target_evidence")
-        elif group["blocked"]:
-            target_blockers.append("classification_blocked")
-        else:
+        if target_ref in candidates:
+            candidate, action = candidates[target_ref]
             try:
-                candidate, action = _candidate_for_group(group, state)
-                candidate_kinds = dict(object_kinds)
-                candidate_kinds[candidate.id] = candidate.kind
-                validate_data_references(candidate.data, candidate_kinds, object_id=candidate.id)
-            except (ValidationError, ValueError, RelationshipIntegrityError, KeyError):
+                validate_data_references(candidate.data, kinds, object_id=candidate.id)
+            except RelationshipIntegrityError:
+                complete = False
                 action = "blocked"
-                target_blockers.append("invalid_canonical_target")
-        if group["kind"] in ASSET_KINDS and state is not None and state.state == "absent":
-            action = "blocked"
-            target_blockers.append("asset_fact_target_must_exist")
-        for code in sorted(set(target_blockers)):
-            blockers.append({"code": code, "target_ref": target_ref})
+                blockers.append({"code": "invalid_canonical_target", "target_ref": target_ref})
         relation_actions: list[dict[str, Any]] = []
         for key, relation in sorted(group["relations"].items()):
             relation_actions.append(
@@ -969,25 +1008,32 @@ def _resolve_targets(
 def _candidate_for_group(
     group: Mapping[str, Any], state: TargetObjectState
 ) -> tuple[CatalogObjectIn, str]:
-    if state.state == "present":
-        payload = deepcopy(state.object)
-        action = "unchanged"
-    else:
-        payload = {"id": group["object_id"], "kind": group["kind"]}
-        action = "new"
+    payload = (
+        deepcopy(state.object)
+        if state.object is not None
+        else {"id": group["object_id"], "kind": group["kind"]}
+    )
     for path, mapping in sorted(group["field_mappings"].items()):
-        if _get_path(payload, path) != (True, mapping.value):
-            if state.state == "present":
-                action = "update"
-            _set_path(payload, path, deepcopy(mapping.value))
+        _set_path(payload, path, deepcopy(mapping.value))
     if state.state == "absent":
         required = {"label", "status", "data", "provenance"}
         if not required <= set(payload):
             raise ValueError("new target is incomplete")
-    return CatalogObjectIn.model_validate(payload), action
+    candidate = CatalogObjectIn.model_validate(payload)
+    canonical = candidate.model_dump(mode="json")
+    if "preserve_existing" in group["provenance_states"] and (
+        state.object is None
+        or canonical_json_bytes(canonical["provenance"])
+        != canonical_json_bytes(state.object["provenance"])
+    ):
+        raise ValueError("preserved provenance must remain unchanged")
+    if state.object is None:
+        return candidate, "new"
+    unchanged = canonical_json_bytes(canonical) == canonical_json_bytes(state.object)
+    return candidate, "unchanged" if unchanged else "update"
 
 
-def _get_path(payload: Mapping[str, Any], path: str) -> tuple[bool, Any]:
+def _get_path(payload: Any, path: str) -> tuple[bool, Any]:
     current: Any = payload
     for part in path.split("."):
         if not isinstance(current, Mapping) or part not in current:
