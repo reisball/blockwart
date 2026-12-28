@@ -117,3 +117,27 @@ on small tables; with 1,000 components the relationship lookup used
 graph_forward and graph_reverse, and catalog candidates used the reference
 and graph_catalog_backlinks indexes or the limited reader's primary-key
 set. These are measurements, not guarantees on other datasets.
+
+## Maintenance planning in object details
+
+Open **Possible impact** to follow hosting forward and dependencies and
+references in reverse. For example, taking a host offline might affect a
+system and its provider service. A consumer on another host can depend on
+that provider. A project referencing the consumer appears as context, not
+as a failed service. Two hops reach the provider; choose **Check up to four
+hops** to include the consumer and project. Expand a result to inspect each
+shortest explanation. A linked record opens its project workspace entry.
+
+**Prerequisites** instead follows only explicit outgoing dependencies.
+Neither view diagnoses outages or selects network routes. An empty answer
+does not establish independence. Only paths visible to the current reader
+can appear. Reopen the analysis to refresh it. The default detail view
+does not run a graph query.
+
+For the same result with the same permissions, use the graph GET or
+`blockwart.query_graph` with the object's typed `start_ref` and depth 2
+(or 4 after expanding). Use `direction=impact` without a relation filter,
+or `direction=outgoing` with just `catalog.depends_on` in `relations`.
+Both views use the default node, path and time budgets above. Incomplete
+results name the limit. At maximum depth, continue from a visible linked
+object; this starts a new query, not a continuation of the old snapshot.

@@ -1,0 +1,63 @@
+{% macro node_link(node) -%}
+  {% set key = node.ref.split(':', 1)[1] %}
+  {% if node.record_id %}
+    <a href="/projects/{{ key }}/workspace/record/{{ node.record_id }}">{{ node.ref }} · {{ node.record_kind }} {{ node.record_id }}</a>
+  {% else %}
+    <a href="/objects/{{ key }}?{{ detail_query_string }}">{{ node.ref }}</a>
+  {% endif %}
+{%- endmacro %}
+<section class="panel" id="impact-analysis" aria-labelledby="impact-title">
+  <div class="panel-head">
+    <h2 class="section-title" id="impact-title">{{ t("impact.title") }}</h2>
+    {% if analysis %}<a href="{{ detail_href }}#impact-analysis">{{ t("impact.close") }}</a>{% endif %}
+  </div>
+  <div class="button-row">
+    {% for mode in ["impact", "prerequisites"] %}
+      <a class="button button-small{% if not analysis or analysis.mode != mode %} button-muted{% endif %}"
+         href="{{ detail_href }}&amp;analysis={{ mode }}#impact-analysis"
+         {% if analysis and analysis.mode == mode %}aria-current="true"{% endif %}>{{ t("impact." ~ mode) }}</a>
+    {% endfor %}
+  </div>
+  {% if analysis %}
+    <p>{{ t("impact.help_" ~ analysis.mode) }}</p>
+    <p class="meta">{{ t("impact.limits", depth=analysis.depth, nodes=analysis.max_nodes, paths=analysis.max_paths, ms=analysis.timeout_ms) }}</p>
+    {% if analysis.unavailable %}
+      <p class="error" role="alert">{{ t("impact.unavailable") }}</p>
+    {% elif analysis.truncated %}
+      <p role="status"><strong>{{ t("impact.partial") }}</strong>
+        {% for reason in analysis.truncated %}{{ t("impact.limit_" ~ reason) }}{% endfor %}
+        {% if "depth" in analysis.truncated and analysis.depth == 2 %}
+          <a href="{{ detail_href }}&amp;analysis={{ analysis.mode }}&amp;depth=4#impact-analysis">{{ t("impact.extend") }}</a>
+        {% else %}
+          {{ t("impact.next") }}
+        {% endif %}
+      </p>
+    {% elif not analysis.groups %}
+      <p>{{ t("impact.empty_" ~ analysis.mode) }}</p>
+    {% endif %}
+    {% for group, destinations in analysis.groups.items() %}
+      <h3>{{ t("impact.records" if group == "records" else "kind." ~ group) }} ({{ destinations|length }})</h3>
+      <ul class="plain-list">
+        {% for node, paths in destinations.items() %}
+          <li>
+            <strong>{{ node_link(node) }}</strong>
+            <span class="badge">{{ t("impact.direct" if paths[0]|length == 1 else "impact.indirect") }}</span>
+            <details{% if paths|length > 1 %} open{% endif %}>
+              <summary>{{ t("impact.proofs", count=paths|length, hops=paths[0]|length) }}</summary>
+              <ol>
+                {% for path in paths %}
+                  <li>{{ object.kind }}:{{ object.id }}
+                    {% for step in path %}
+                      <span class="meta">{{ t("impact." ~ step.relation ~ ("_reverse" if step.incoming else "")) }}</span>
+                      {{ node_link(step.source if step.incoming else step.target) }}
+                    {% endfor %}
+                  </li>
+                {% endfor %}
+              </ol>
+            </details>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endfor %}
+  {% endif %}
+</section>
