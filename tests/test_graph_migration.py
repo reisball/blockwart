@@ -273,3 +273,84 @@ def test_comment_binding_agrees_across_dry_run_apply_and_retry(sqlite_inputs):
     finally:
         for engine in (source, backup, target):
             engine.dispose()
+
+
+def test_cli_reports_ambiguous_reference_without_echo_and_allows_corrected_retry(
+    sqlite_inputs, monkeypatch, capsys,
+):
+    from blockwart.cli.database import main
+
+    for key, url in zip(("SOURCE", "BACKUP", "TARGET"), sqlite_inputs, strict=True):
+        monkeypatch.setenv(f"BLOCKWART_MIGRATION_{key}_URL", url)
+
+    source, backup, target = map(create_engine, sqlite_inputs)
+    try:
+        # Even an existing ID is ambiguous without its explicit kind.
+        with source.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO catalog_objects
+                    (id, instance_id, kind, label, status, provenance_json, data_json)
+                VALUES ('guide','g1','project','Private label','active','{"source_type":"unknown"}',
+                        '{"related_assets":["service:s","h"], "notes":"private notes"}')
+            """))
+        with source.connect() as src, backup.connect() as dst:
+            src.connection.driver_connection.backup(dst.connection.driver_connection)
+
+        for flags in ([], ["--apply"]):
+            assert main(["migrate-graph", *flags]) == 1
+            assert capsys.readouterr() == (
+                "",
+                "database_migrate_graph_error=invalid_source "
+                "stage=catalog_identity_and_references object_id=guide "
+                "field=data.related_assets[1]\n",
+            )
+            assert "graph_types" not in inspect(target).get_table_names()
+            with target.connect() as conn:
+                assert conn.scalar(text("SELECT count(*) FROM catalog_objects")) == 0
+                assert conn.scalar(text("SELECT count(*) FROM relationships")) == 0
+            with source.connect() as conn:
+                assert '"h"' in conn.scalar(
+                    text("SELECT data_json FROM catalog_objects WHERE id='guide'")
+                )
+
+        with source.begin() as conn:
+            conn.execute(
+                text("UPDATE catalog_objects SET data_json=:value WHERE id='guide'"),
+                {"value": '{"related_assets":["service:s","host:h"], "notes":"private notes"}'},
+            )
+        assert main(["migrate-graph", "--apply"]) == 1
+        assert capsys.readouterr().err.startswith("database_migrate_graph_error=backup_mismatch ")
+        with source.connect() as src, backup.connect() as dst:
+            src.connection.driver_connection.backup(dst.connection.driver_connection)
+        assert main(["migrate-graph"]) == 0
+        assert '"ready"' in capsys.readouterr().out
+        assert main(["migrate-graph", "--apply"]) == 0
+        assert '"migrated"' in capsys.readouterr().out
+        with target.connect() as conn:
+            assert '"host:h"' in conn.scalar(
+                text("SELECT data_json FROM catalog_objects WHERE id='guide'")
+            )
+    finally:
+        for engine in (source, backup, target):
+            engine.dispose()
+
+
+def test_cli_graph_collection_failure_has_stage_but_no_untrusted_location(
+    sqlite_inputs, monkeypatch, capsys,
+):
+    from blockwart.cli.database import main
+
+    for key, url in zip(("SOURCE", "BACKUP", "TARGET"), sqlite_inputs, strict=True):
+        monkeypatch.setenv(f"BLOCKWART_MIGRATION_{key}_URL", url)
+    for url in sqlite_inputs[:2]:
+        db = create_engine(url)
+        try:
+            with db.begin() as conn:
+                conn.execute(text("UPDATE relationships SET to_ref='service:private'"))
+        finally:
+            db.dispose()
+    assert main(["migrate-graph", "--apply"]) == 1
+    assert capsys.readouterr() == (
+        "",
+        "database_migrate_graph_error=invalid_source stage=catalog_nodes_and_relationships\n",
+    )

@@ -3,6 +3,7 @@
 import json
 import re
 from collections import defaultdict
+from contextlib import contextmanager
 from graphlib import TopologicalSorter
 from uuid import UUID
 
@@ -21,26 +22,54 @@ from blockwart.domain.relationships import (
 )
 from blockwart.models import CatalogObject, ProjectRecord
 from blockwart.schemas.project_workspace import RECORD_ADAPTER
-from blockwart.schemas.v1 import OBJECT_ID_PATTERN
+from blockwart.schemas.v1 import MAX_OBJECT_ID_LENGTH, OBJECT_ID_PATTERN
 from blockwart.services.commands import CommandError
 from blockwart.services.project_management import RELATION_TYPES, _requirement_at_revision
 from blockwart.services.record_integrity import read_catalog_record_data
 
+_NODES = "catalog_nodes_and_relationships"
+_CATALOG = "catalog_identity_and_references"
+_PROJECTS = "project_records_and_history"
+
+
+class PreflightError(ValueError):
+    """Only public identifiers and schema-derived locations, never rejected input."""
+
+    def __init__(self, stage: str, object_id: str | None, field: str | None):
+        super().__init__(f"Invalid graph source: {stage.replace('_', ' ')}")
+        self.stage = stage
+        self.object_id = None
+        self.field = None
+        if (
+            isinstance(object_id, str)
+            and len(object_id) <= MAX_OBJECT_ID_LENGTH
+            and re.fullmatch(OBJECT_ID_PATTERN, object_id)
+        ):
+            self.object_id = object_id
+            self.field = field
+
+
+@contextmanager
+def _checking(stage: str, object_id: str | None = None, field: str | None = None):
+    try:
+        yield
+    except PreflightError:
+        raise
+    except (ValueError, CommandError, TypeError, KeyError, AttributeError, RecursionError):
+        # Domain errors and Pydantic diagnostics can include protected input.
+        raise PreflightError(stage, object_id, field) from None
+
 
 def validate_input(conn: Connection) -> None:
     """Reject ambiguous live bindings without echoing payloads or changing the transaction."""
-    stage = "catalog nodes and relationships"
-    try:
+    with _checking(_NODES):
         # Use the same stored-data pins and collection checks as the DDL step.
         legacy = {p["id"] for p in _validate_source(conn) if p["key"].startswith("legacy.")}
-        with Session(bind=conn, autoflush=False, join_transaction_mode="rollback_only") as session:
-            stage = "catalog identity and references"
+    with Session(bind=conn, autoflush=False, join_transaction_mode="rollback_only") as session:
+        with _checking(_CATALOG):
             endpoints, instances = _catalog(session, legacy)
-            stage = "project records and history"
+        with _checking(_PROJECTS):
             _projects(session, endpoints, instances)
-    except (ValueError, CommandError, TypeError, KeyError, AttributeError, RecursionError):
-        # Domain errors and Pydantic diagnostics can include protected input.
-        raise ValueError(f"Invalid graph source: {stage}") from None
 
 
 def _catalog(session, legacy):
@@ -62,19 +91,21 @@ def _catalog(session, legacy):
         ):
             raise ValueError
         endpoints[row.id] = EndpointDescriptor(row.kind, record.data)
-        instances[row.instance_id] = row.kind
+        instances[row.instance_id] = (row.kind, row.id)
 
     for identity, endpoint in endpoints.items():
         data = endpoint.data
         for path, kinds in _reference_paths(endpoint).items():
-            for value in _references(endpoint, path, identity in legacy):
-                ref = resolve_reference(value, endpoints, location=path)
-                if ref.kind not in kinds:
-                    raise ValueError
-        for edge in dependency_relationships_from_data(
-            owner_ref=f"{endpoint.kind}:{identity}", data=data
-        ):
-            validate_relationship(**edge, endpoints=endpoints)
+            for field, value in _references(endpoint, path, identity in legacy):
+                with _checking(_CATALOG, identity, field):
+                    ref = resolve_reference(value, endpoints, location=path)
+                    if ref.kind not in kinds:
+                        raise ValueError
+        with _checking(_CATALOG, identity, "data.dependencies"):
+            for edge in dependency_relationships_from_data(
+                owner_ref=f"{endpoint.kind}:{identity}", data=data
+            ):
+                validate_relationship(**edge, endpoints=endpoints)
     return endpoints, instances
 
 
@@ -103,15 +134,19 @@ def _references(endpoint, path, legacy):
     if loose and path.endswith("[]"):
         raw = endpoint.data.get(path.removesuffix("[]"))
         if not isinstance(raw, list):
-            yield from iter_typed_reference_strings(raw)
+            for ref in iter_typed_reference_strings(raw):
+                yield f"data.{path.removesuffix('[]')}", ref
             return
-    for _, value in _resolve_values(endpoint.data, path):
+    # Resolved paths contain declared schema keys and numeric indices only.
+    # Do not include arbitrary keys inside a legacy structured entry.
+    for field, value in _resolve_values(endpoint.data, path):
         # A bare public ID in a list is ambiguous; never guess its kind.
         # Legacy prose and structured entries may contain real typed links.
         if loose and not (isinstance(value, str) and re.fullmatch(OBJECT_ID_PATTERN, value)):
-            yield from iter_typed_reference_strings(value)
+            for ref in iter_typed_reference_strings(value):
+                yield field, ref
         else:
-            yield value
+            yield field, value
 
 
 def _projects(session, endpoints, instances):
@@ -124,7 +159,10 @@ def _projects(session, endpoints, instances):
             or not row.project_instance_id.strip()
             or row.version < 1
             or row.requirement_revision < 1
-            or instances.get(row.project_instance_id, "project") != "project"
+            or (
+                row.project_instance_id in instances
+                and instances[row.project_instance_id][0] != "project"
+            )
         ):
             raise ValueError
         data = json.loads(row.data_json)
@@ -160,10 +198,10 @@ def _projects(session, endpoints, instances):
         # Deleting a project in 0.2 retains its records, versions and events.
         # A replacement with the same public ID is NOT their owner.
         if instance in instances:
-            _workspace(session, graph, records, endpoints)
+            _workspace(session, graph, records, endpoints, instances[instance][1])
 
 
-def _workspace(session, graph, records, endpoints):
+def _workspace(session, graph, records, endpoints, project_id):
     # validate_record is a write command validator: it would fill missing pins,
     # check present-day assignment eligibility and rescan the project per row.
     # Use its relation registry and historical criterion lookup on stored data.
@@ -174,13 +212,16 @@ def _workspace(session, graph, records, endpoints):
     hierarchy = TopologicalSorter()
     families = {family: TopologicalSorter() for family in _ACYCLIC_FAMILIES}
     for key, data in graph.items():
-        for value in data.get("related_objects", []):
-            resolve_reference(value, endpoints, location="related_objects")
+        # The record key has already passed canonical UUID validation.
+        for index, value in enumerate(data.get("related_objects", [])):
+            with _checking(_PROJECTS, project_id, f"records[{key}].related_objects[{index}]"):
+                resolve_reference(value, endpoints, location="related_objects")
         credential = data.get("credential_reference")
         if credential:
-            ref = resolve_reference(credential, endpoints, location="credential_reference")
-            if ref.kind != "credential_reference":
-                raise ValueError
+            with _checking(_PROJECTS, project_id, f"records[{key}].credential_reference"):
+                ref = resolve_reference(credential, endpoints, location="credential_reference")
+                if ref.kind != "credential_reference":
+                    raise ValueError
         for github in data.get("github_references", []):
             if types[github["repository_id"]] != "repository":
                 raise ValueError

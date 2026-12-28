@@ -12,7 +12,7 @@ from test_postgresql_compat_regressions import (
     pg_database_name,  # noqa: F401
 )
 
-from blockwart.db.graph_preflight import validate_input
+from blockwart.db.graph_preflight import PreflightError, validate_input
 from blockwart.db.graph_storage import SOURCE_REVISION
 from blockwart.db.migrations import build_alembic_config
 
@@ -380,3 +380,33 @@ def test_audit_record_edits_use_record_version_not_payload_version(source):
         assert _unbound_audit(source) == 0
         source.execute(text("UPDATE catalog_objects SET instance_id='p2' WHERE id='p'"))
         assert _unbound_audit(source) == 2
+
+
+def test_location_uses_schema_not_arbitrary_legacy_keys(source):
+    _object_data(source, "p", {"related_assets": [{"private key": "host:private"}]})
+    with pytest.raises(PreflightError) as error:
+        validate_input(source)
+    assert error.value.stage == "catalog_identity_and_references"
+    assert error.value.object_id == "p"
+    assert error.value.field == "data.related_assets[0]"
+    assert "private" not in str(error.value)
+
+
+def test_location_only_uses_public_ids(source):
+    _object_data(source, "p", {"related_assets": ["host:private"]})
+    source.execute(text("UPDATE catalog_objects SET id='private value' WHERE id='p'"))
+    with pytest.raises(PreflightError) as error:
+        validate_input(source)
+    assert error.value.object_id is error.value.field is None
+    assert "private" not in str(error.value)
+
+
+def test_workspace_location_uses_validated_owner_and_record_id(source):
+    key = str(uuid4())
+    _record(source, key, {"kind": "item", "title": "Private", "related_objects": ["host:gone"]})
+    with pytest.raises(PreflightError) as error:
+        validate_input(source)
+    assert error.value.stage == "project_records_and_history"
+    assert error.value.object_id == "p"
+    assert error.value.field == f"records[{key}].related_objects[0]"
+    assert "gone" not in str(error.value)
