@@ -71,7 +71,7 @@ canonical metadata; canonical metadata and mapped values are never included.
 Document bodies are never included either.
 
 An identical invocation finds the durable batch audit by `plan_digest`, checks
-stable `source_id/entry_id` ownership and the current post-state digest, and
+ownership of each `(source_id, entry_id)` pair and the current post-state digest, and
 returns `changed=false`, `replayed=true` without a write transaction, audit, or new
 backup. The stored classification, target snapshot, source bundle, source count
 and change summary must agree with the reviewed plan. The digest covers target revisions and canonical payloads, plus the
@@ -80,6 +80,12 @@ target owner coverage and relationship integrity are still checked. Unrelated
 writes such as login activity do not invalidate replay. The returned
 `database_state_digest` is the original apply audit's rollback evidence, not
 a fresh snapshot. Reusing a source entry under another plan fails closed.
+
+New audits separate the two IDs with `|`, which neither ID permits. For example,
+`ops/net|check` and `ops|net/check` are distinct even across batches. Earlier
+slash-separated audits remain readable. An old key with multiple slashes
+cannot reveal the original split, so it still blocks any other plan that
+would have produced that same old key.
 
 ```bash
 blockwart-knowledge-apply apply \
