@@ -81,6 +81,14 @@ def validate_record(session, context, project, identity, data, previous, *, lega
         old = json.loads(previous.data_json)
         if old.get("legacy_origin") and data.get("legacy_origin") != old["legacy_origin"]:
             raise CommandValidationFailed("Legacy provenance is immutable")
+        old_evidence = old.get("evidence")
+        if old_evidence and any(
+            old_evidence[key] != (data.get("evidence") or {}).get(key)
+            for key in ("requirement_id", "requirement_revision")
+        ):
+            raise CommandValidationFailed(
+                "Evidence target and revision are immutable; use reuse_evidence or a new record"
+            )
         old_original = (old.get("requirement") or {}).get("original")
         if old_original and (data.get("requirement") or {}).get("original") != old_original:
             raise CommandValidationFailed("Original requirement is immutable; document a revision")
