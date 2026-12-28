@@ -453,6 +453,74 @@ def test_adjacent_damaged_separator_cannot_create_replacement_records(
     )
 
 
+@pytest.mark.parametrize(
+    ("header", "adjacent", "damaged"),
+    [
+        ("Name|Type|Usage", "Owner|Department|Team", "---|oops|bad"),
+        ("Name|Type|Usage|Notes", "Owner|Department|Team|Region", "---|---|oops|bad"),
+        ("Name|Type|Usage", "System|Purpose|Team", "-|oops|bad"),
+        ("Name|Type|Usage|Ref|Skill", "A|B|C|D|E", "oops|bad|:---:|---|--"),
+        ("Status|Typ|System|Nutzung|Ref|Skill", "A|B|C|D|E|F", "oops|:---:|bad|x|y|z"),
+        ("Status|Typ|System|Nutzung|Ref|Skill", "A|B|C|D|E|F", "oops|bad|--|x|y|z"),
+        (
+            "System|Typ|IP:Port|Status|Access|Auth|Nutzung|Ref|Skill",
+            "A|B|C|D|E|F|G|H|I",
+            "---|---|---|---|oops|bad|x|y|z",
+        ),
+    ],
+)
+@pytest.mark.parametrize("apply", [False, True])
+def test_adjacent_damaged_inventory_identity_stops_replacement(
+    tmp_path, capsys, monkeypatch, header, adjacent, damaged, apply,
+):
+    path = tmp_path / "TOOLS.md"
+    separator = "|---" * len(header.split("|")) + "|"
+    path.write_text(
+        f"|{header}|\n{separator}\n|{adjacent}|\n|{damaged}|\n", encoding="utf-8",
+    )
+    monkeypatch.setattr(cli, "upgrade_database", lambda *_: pytest.fail("unexpected migration"))
+    monkeypatch.setattr(cli, "build_engine", lambda *_: pytest.fail("unexpected database"))
+    args = ["--tools", str(path), "--replace"]
+    if apply:
+        args.extend(["--apply", "--create-schema", "--owner-login", SEED_OWNER_LOGIN])
+    assert cli.main(args) == 1
+    assert capsys.readouterr() == (
+        "", "markdown_import_error=malformed_table_row line=4 invalid_separator\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("header", "row", "ignored_id"),
+    [
+        ("Name|Activity", "Daily backup|-", "daily-backup"),
+        ("Name|Zeitplan|Ref", "Manual job||-", "manual-job"),
+        ("System|Typ|Ref", "|Service|-", None),
+        (
+            "System|Typ|IP:Port|Status|Access|Auth|Nutzung|Ref|Skill",
+            "Draft|||||||-|-",
+            "draft",
+        ),
+    ],
+)
+def test_tools_placeholders_remain_data_on_reimport(tmp_path, header, row, ignored_id):
+    path = tmp_path / "TOOLS.md"
+    separator = "|---" * len(header.split("|")) + "|"
+    path.write_text(
+        f"|{header}|\n{separator}\n|{row}|\n"
+        "|Name|Type|Usage|\n|---|---|---|\n|Box|Host|---|\n",
+        encoding="utf-8",
+    )
+    plan = build_tools_import_plan(path)
+    assert plan.source_rows == 2
+    assert [obj["id"] for obj in plan.payload["objects"]] == ["box"]
+    expected = {"box": "operational"}
+    if ignored_id:
+        expected[ignored_id] = "ignored"
+    assert {e.entry_id: e.classification for e in plan.coverage_snapshot.entries} == expected
+    repeated = build_tools_import_plan(path, previous_snapshot=plan.coverage_snapshot)
+    assert repeated.coverage_snapshot.digest == plan.coverage_snapshot.digest
+
+
 def test_adjacent_non_inventory_header_is_not_a_replacement_record(tmp_path, capsys):
     path = tmp_path / "TOOLS.md"
     path.write_text(

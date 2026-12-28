@@ -94,10 +94,16 @@ Use outer pipes on table rows and write `\|` for a literal pipe in a cell.
 Empty edge cells count as columns. Follow a `System` or `Name` header
 immediately with a separator such as `|---|---|`, one cell per column.
 Even without a blank line, a header followed by a separator starts a new
-table. Unfamiliar headings do not inherit inventory columns. A line of dash
-or colon markers with an empty, short or damaged cell (for example
-`|---|--|oops|`) cannot become inventory data. A dash in a detail column
-alongside a name and type is fine.
+table. Unfamiliar headings do not inherit inventory columns.
+
+A nonempty name or type (`System`/`Name`, `Typ`/`Type`) cannot consist solely
+of dashes and colons. A damaged separator such as `|---|---|oops|bad|`
+therefore stops the import regardless of table width. Use empty cells or
+a single `-` for missing details, including on activity rows and drafts
+with a blank type. A row containing only markers and blanks is not data.
+Longer dash markers such as `---` or `:--:` are allowed as details only
+alongside a name and type, and never in a majority of columns.
+
 Repeated headers and bare heading pairs such as `Typ | System` still require
 a separator. Under `Name | Type | Usage`, `Type | System | Font management`
 is data unless followed by a separator. Separate tables with a blank line
@@ -245,8 +251,15 @@ löscht vor dem Import alle bisherigen Katalogobjekte, Beziehungen,
 Objektberechtigungen und Audit-Ereignisse. Zuerst eine Sicherung prüfen.
 Auf eine Kopfzeile mit `System` oder `Name` muss direkt die Trennzeile folgen.
 Eine Kopfzeile mit Trennzeile beginnt auch ohne Leerzeile eine neue Tabelle,
-selbst bei vollständig unbekannten Spalten. Beschädigte Trennzeilen wie
-`|---|--|oops|` gelten nicht als Daten. Wiederholte Kopfzeilen und reine
+selbst bei vollständig unbekannten Spalten. Ein ausgefüllter Name oder Typ
+darf nicht nur aus Bindestrichen und Doppelpunkten bestehen. So stoppen auch
+beschädigte Trennzeilen wie `|---|---|oops|bad|` den Import. Für fehlende
+Details sind leere Zellen und einzelne `-` erlaubt, auch bei Aktivitäten
+und Entwürfen ohne Typ. Zeilen nur aus Markierungen und Leerfeldern sind
+keine Daten. Längere Strichmarkierungen wie `---` oder `:--:` sind als
+Details nur neben Name und Typ und nie in der Mehrheit der Spalten zulässig.
+
+Wiederholte Kopfzeilen und reine
 Spaltenpaare wie `Typ | System` benötigen eine Trennzeile. Unter
 `Name | Type | Usage` ist dagegen `Type | System | Schriftverwaltung` ohne
 folgende Trennzeile ein Datensatz. Tabellen am besten mit einer Leerzeile trennen.

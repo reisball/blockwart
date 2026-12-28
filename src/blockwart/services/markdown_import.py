@@ -886,12 +886,24 @@ def _is_unframed_table_row(line: str) -> bool:
     return bool(tokens) and tokens[0].type == "paragraph_open"
 
 
-def _looks_like_separator(cells: list[str]) -> bool:
-    # Check the structure independently of the preceding headings. Allow
-    # short or empty markers and one damaged field, but not a name and type
-    # alongside dash placeholders in data columns.
-    markers = [cell for cell in cells if re.fullmatch(r"[-:]*", cell)]
-    return len(markers) >= len(cells) - 1 and any(markers)
+def _is_damaged_separator(header: list[str], cells: list[str]) -> bool:
+    # A row of just markers is not data, even with missing or short cells.
+    if any(cells) and all(re.fullmatch(r"[-:]*", cell) for cell in cells):
+        return True
+
+    # Separator syntax cannot supply a name or type, regardless of how
+    # many other fields are damaged or where the columns occur.
+    row = dict(zip(header, cells, strict=False))
+    label = row.get("System") or row.get("Name") or ""
+    typ = row.get("Typ") or row.get("Type") or ""
+    if re.fullmatch(r"[-:]+", label) or re.fullmatch(r"[-:]+", typ):
+        return True
+
+    # Empty cells and single dashes in details are ordinary placeholders.
+    # Longer markers can be literal details alongside a name and type,
+    # unless they dominate the row even with both identity cells damaged.
+    markers = sum(1 for cell in cells if "-" in cell and re.fullmatch(r"[-:]{2,}", cell))
+    return markers > len(cells) // 2 or (markers > 0 and not (label and typ))
 
 
 def _is_adjacent_header(
@@ -932,9 +944,8 @@ def _parse_markdown_tables(markdown: str) -> list[dict[str, str]]:
             [cell.strip() for cell in escapedSplit(line[1:-1])] if leading and trailing else None
         )
         separator = cells is not None and all(_is_separator_cell(cell) for cell in cells)
-        if _is_inventory_header(header) and not separator and (
-            awaiting_separator
-            or (cells and _looks_like_separator(cells))
+        if not separator and header is not None and _is_inventory_header(header) and (
+            awaiting_separator or (cells and _is_damaged_separator(header, cells))
         ):
             raise MarkdownTableError(f"line={line_number} invalid_separator")
         if cells is None:
