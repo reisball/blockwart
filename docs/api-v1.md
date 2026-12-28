@@ -261,12 +261,15 @@ The `relevance` order publishes this fixed precedence, best first:
 2. exact normalized label;
 3. the term inside the ID or the label;
 4. a structured domain field: hostnames, network addresses, endpoint host,
-   URL, and capability, plus Decision `decision`, Runbook `purpose`, and
+   URL, capability and decimal port numbers (both `endpoints[].port` and
+   `ports[].port`), plus Decision `decision`, Runbook `purpose`, and
    Project `current_summary` and `objective`;
 5. the top-level summary;
 6. another explicitly allowlisted bounded field: `network.location`,
    `network.manufacturer`, `network.model`, `installed_software[].name`,
-   `owner`, Decision `context`, `rationale`, `consequences`, and
+   `platform`, hardware and device manufacturer/model,
+   `owner`, asset `purpose` and `labels[]` (operator tags), Decision
+   `context`, `rationale`, `consequences`, and
    `alternatives`, Runbook `in_scope`, `out_of_scope`, `approval_requirement`,
    and step titles, and Project `next_actions`, `open_questions`, `blockers`,
    `in_scope`, and `out_of_scope`.
@@ -274,6 +277,24 @@ The `relevance` order publishes this fixed precedence, best first:
 Equal ranks are ordered by label and then by ID, so repeated identical queries
 return identical pages. A query without `q` gives every object the same rank
 and therefore keeps that stable label/ID order.
+
+The browser catalog (`/?q=...&kind=host`, for example) uses this same
+normal-mode predicate for its visible kinds. Multiple words form **one**
+normalized substring in **one** field: `Büro Lindenhalle` can match a
+location, but words from a location and a summary are not joined.
+Discover-only entries match identity, never details. A blank query leaves
+only the selected filters. Use the kind filter, not a kind name as free text.
+The filtered browser table lists hits in browse order, without grouping or
+relevance pagination. The unfiltered table groups assets. In `view=topology`,
+visible ancestors or children may provide context without counting as extra
+hits. Navigation totals describe the visible catalog, not the result.
+
+Previously the browser also matched arbitrary serialized keys, data and
+provenance, but missed escaped characters. The shared search retains numeric
+ports, platform and model fields, asset purpose and the UI's `labels[]`.
+Use the structured `port` filter for an exact port rather than a substring. Generic `tags` extensions, port notes, nested
+access-method purposes, JSON keys and import bookkeeping are not search
+fields. A secondary match does not make that field a snippet.
 
 Everything else is deliberately unsearchable: the serialized `data` document,
 the canonical provenance header (including `source_ref` and `managed_by`),

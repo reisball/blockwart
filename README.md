@@ -48,13 +48,30 @@ run, what depends on it, and which operating instruction applies?”
   catalog; optional health observations do not discover your infrastructure.
 - **Not an executor.** Runbooks are inert instructions, not jobs; catalog
   credential references identify secrets held outside the catalog.
-- **Not a general document/RAG engine.** Catalog search is bounded and
-  deterministic. Project pages/tasks have project-local search, not global
-  cross-project search. The reviewed import accepts documented structured
-  Markdown/YAML shapes, not arbitrary document folders.
+- **Not a general document/RAG engine.** Catalog and workspace search use
+  defined fields, not an index of arbitrary documents. The reviewed import
+  accepts documented structured Markdown/YAML shapes, not arbitrary folders.
 - **Not a replacement for an issue tracker or monitoring stack.** Project work
   complements external tracking. HTTP/Gatus service observations and public
   GitHub stable-release checks are opt-in; release checks do not install updates.
+
+## Which search should I use?
+
+- **Find a host.** In the [catalog](docs/api-v1.md#search-projection-matching-and-relevance),
+  select Host and search for `Büro` (for example, in the location). Use
+  `GET /api/v1/objects?kind=host&q=B%C3%BCro` or MCP `blockwart.search`
+  with `kind=host` and `q=Büro`. Discovery alone permits identity matches,
+  not matches on location or other details.
+- **Find a task across projects.** Open [Workspace search](docs/project-workspace.md#cross-project-workspace-search)
+  at `/workspace/search?q=Renewal&kind=item`. Use the same query on
+  `GET /api/v1/workspace/search` or MCP `blockwart.search_workspaces`.
+  Items include tasks. Only projects you can read in detail contribute
+  results. Add `project_id` to narrow this search to one project.
+- **Search within a project.** The project's own workspace search also
+  covers its curated project fields and access metadata. Use
+  `GET /api/v1/projects/{id}/workspace/search?q=Renewal` or MCP
+  `blockwart.search_project_workspace` with `object_id` and `q`. Filtering
+  cross-project results by project does not expand their searchable fields.
 
 ## Getting started
 
