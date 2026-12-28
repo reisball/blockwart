@@ -98,6 +98,9 @@ FORBIDDEN_DATA_VALUE_KEYS = frozenset(
     }
 )
 
+# In document URLs these are ordinary selectors, not object fields.
+_FORBIDDEN_SOURCE_QUERY_KEYS = FORBIDDEN_DATA_VALUE_KEYS - {"raw", "value"}
+
 # Stable machine-readable violation types. Every ObjectSchemaError names exactly
 # one of them, and the schema projection publishes this catalog next to the field
 # rules, so a client contract cannot drift from what validation actually raises.
@@ -655,7 +658,9 @@ def _validate_value(field: FieldSpec, path: str, value: Any) -> None:
         violation = VIOLATION_INVALID_FORMAT
     elif field_type == "url":
         valid = (
-            is_safe_external_http_url(value)
+            is_safe_external_http_url(
+                value, document=field.path in {"docs[].url", "sources[].url"}
+            )
             if field.forbid_url_credentials
             else is_absolute_http_url(value)
         )
@@ -796,7 +801,7 @@ def is_absolute_http_url(value: Any) -> bool:
         return False
 
 
-def is_safe_external_http_url(value: Any) -> bool:
+def is_safe_external_http_url(value: Any, *, document: bool = True) -> bool:
     if not is_absolute_http_url(value):
         return False
     try:
@@ -805,7 +810,7 @@ def is_safe_external_http_url(value: Any) -> bool:
         return False
     if parsed.username is not None or parsed.password is not None:
         return False
-    forbidden_query_keys = FORBIDDEN_DATA_VALUE_KEYS | FORBIDDEN_SECRET_KEYS
+    forbidden_query_keys = _FORBIDDEN_SOURCE_QUERY_KEYS if document else FORBIDDEN_DATA_VALUE_KEYS
     return all(
         key.casefold() not in forbidden_query_keys
         for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
