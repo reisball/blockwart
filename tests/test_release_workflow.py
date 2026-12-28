@@ -1321,6 +1321,39 @@ def test_actual_current_runtime_layout_drift_fails_before_mutation(
     assert "/wrong" not in canonical_json_text(outcome.report)
 
 
+@pytest.mark.parametrize("difference", ["mount", "network", "overlay"])
+def test_safe_overlay_is_not_a_supported_managed_layout(
+    tmp_path: Path, release_db, difference: str
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+    current = installation.host.containers["blockwart"]
+    if difference in {"mount", "overlay"}:
+        current.mounts += (("bind", "/example/runtime", "/safe-control", False),)
+    if difference in {"network", "overlay"}:
+        # Docker reports the primary Compose network, not the full membership list.
+        current.network_mode = "example_default"
+    if difference == "overlay":
+        current.environment += (
+            "BLOCKWART_SAFE_URL=http://credential-safe:8200",
+            "BLOCKWART_SAFE_AUTH_FILE=/safe-control/broker.json",
+        )
+
+    # Planning validates the source and specification, not the running service.
+    assert installation.workflow.plan().outcome == OUTCOME_PLANNED
+    result = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert result.report["error"] == "current_runtime_layout_drift"
+    assert gate(result.report, "current_pointer_verified")["status"] == "failed"
+    assert list(installation.layout["backups"].iterdir()) == []
+    assert installation.host.containers["blockwart"] is current
+    assert not any(
+        call[1] in {"build", "stop", "rm", "run"}
+        for call in installation.host.calls
+        if len(call) > 1
+    )
+    assert "/safe-control" not in canonical_json_text(result.report)
+
+
 def test_unmanaged_running_service_is_rejected(tmp_path: Path, release_db) -> None:
     installation = Installation(tmp_path, release_db)
     installation.host.start_container("blockwart", OLD_IMAGE)
