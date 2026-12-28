@@ -11,7 +11,7 @@ from sqlalchemy import select
 from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
 from blockwart.main import create_app
-from blockwart.mcp.server import ToolInputError, call_tool
+from blockwart.mcp.server import ToolInputError, call_tool, translate_api_error
 from blockwart.models import CatalogObject, ObjectGrant, Relationship
 from blockwart.services.access import create_object_grant
 from blockwart.services.catalog import create_relationship, delete_relationship, get_object
@@ -314,6 +314,24 @@ def test_legacy_scopes_do_not_acquire_runbooks_or_credential_metadata(
 def test_invalid_responsibility_preview_create_and_update_are_write_free(
     alembic_session_factory, boundary, responsibility_state, identity, role,
 ):
+    _assert_invalid_grant(
+        alembic_session_factory, boundary, responsibility_state, identity, role,
+        "responsibility", "invalid_responsibility_grant",
+    )
+
+
+def test_invalid_reference_content_grant_keeps_its_reason(
+    alembic_session_factory, boundary, responsibility_state,
+):
+    _assert_invalid_grant(
+        alembic_session_factory, boundary, responsibility_state, "lxc",
+        "reference_content_reader", "self", "invalid_reference_content_grant",
+    )
+
+
+def _assert_invalid_grant(
+    alembic_session_factory, boundary, responsibility_state, identity, role, scope, code,
+):
     with alembic_session_factory() as session, transaction(session):
         grant = create_object_grant(
             session, principal_id=responsibility_state["principals"]["candidate"],
@@ -323,7 +341,7 @@ def test_invalid_responsibility_preview_create_and_update_are_write_free(
         etag = _etag(session, identity)
         revision = session.get(CatalogObject, identity).revision
         before = session.scalars(select(ObjectGrant.id)).all()
-    common = {"object_id": identity, "role": role, "scope": "responsibility"}
+    common = {"object_id": identity, "role": role, "scope": scope}
     for tool, extra in [
         ("preview_grant_scope", {}),
         ("create_grant", {"if_match": etag,
@@ -332,6 +350,8 @@ def test_invalid_responsibility_preview_create_and_update_are_write_free(
     ]:
         response = boundary(tool, {**common, **extra}, actor="steward")
         assert response.status_code == 409, response.text
+        assert response.json()["error"]["code"] == code
+        assert translate_api_error(response.content).code == code
         with alembic_session_factory() as session:
             assert session.get(CatalogObject, identity).revision == revision
             assert session.scalars(select(ObjectGrant.id)).all() == before
