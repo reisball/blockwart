@@ -9,26 +9,22 @@ relationships, and unrelated grants that a pre-#232 installation could hold.
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import sqlite3
 import threading
 import time
-import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 from alembic import command
-from sqlalchemy import create_engine, func, select, text
+from pg_template import database as pg_database
+from sqlalchemy import create_engine, func, make_url, select, text
 from sqlalchemy.orm import Session
 
 from blockwart.cli import database as database_cli
 from blockwart.config import Settings
 from blockwart.db.base import Base
-from blockwart.db.migrations import BASELINE_REVISION, build_alembic_config, upgrade_database
+from blockwart.db.graph_storage import SOURCE_REVISION, install_graph_storage
+from blockwart.db.migrations import BASELINE_REVISION, build_alembic_config
 from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
 from blockwart.db.session import build_engine, transaction
 from blockwart.domain.auth import CatalogRole, GrantScope, Role
@@ -97,10 +93,13 @@ def _build_legacy_database(database_url: str) -> dict[str, str]:
                 )
     finally:
         raw_engine.dispose()
-    upgrade_database(database_url)
+    # Rehearse the historical schema separately from clean-install bootstrap.
+    command.upgrade(build_alembic_config(database_url), SOURCE_REVISION)
 
     engine = build_engine(database_url)
     try:
+        with engine.begin() as connection:
+            install_graph_storage(connection)
         with Session(engine) as session, transaction(session):
             ids = {
                 name: create_service_account(
@@ -181,21 +180,19 @@ def _build_legacy_database(database_url: str) -> dict[str, str]:
 
 
 @pytest.fixture(scope="module")
-def legacy_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, str]]:
-    path = tmp_path_factory.mktemp("legacy-template") / "legacy.sqlite3"
-    ids = _build_legacy_database(f"sqlite:///{path}")
-    return path, ids
+def legacy_template() -> Iterator[tuple[str, dict[str, str]]]:
+    with pg_database() as url:
+        ids = _build_legacy_database(url)
+        name = make_url(url).database
+        assert name
+        yield name, ids
 
 
 @pytest.fixture
-def legacy(legacy_template, tmp_path: Path) -> tuple[str, dict[str, str]]:
+def legacy(legacy_template) -> Iterator[tuple[str, dict[str, str]]]:
     template, ids = legacy_template
-    target = tmp_path / "legacy.sqlite3"
-    for suffix in ("", "-wal", "-shm"):
-        source = template.with_name(template.name + suffix)
-        if source.exists():
-            shutil.copyfile(source, target.with_name(target.name + suffix))
-    return f"sqlite:///{target}", ids
+    with pg_database(template) as url:
+        yield url, ids
 
 
 def _state(database_url: str) -> dict[str, list[tuple]]:
@@ -349,10 +346,19 @@ def test_legacy_catalog_stays_non_ready_until_explicit_adoption(legacy, capsys) 
     code, out, err = _cli(capsys, url, ["integrity"])
     assert code == 0 and "diagnostics=0" in out
     assert "owner_integrity_warning" not in err
-    database_path = url.removeprefix("sqlite:///")
-    with sqlite3.connect(database_path) as connection:
-        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            assert connection.execute(text(
+                "SELECT indexrelid FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid "
+                "WHERE c.relnamespace='public'::regnamespace AND NOT i.indisvalid"
+            )).all() == []
+            assert connection.execute(text(
+                "SELECT conname FROM pg_constraint WHERE contype='f' "
+                "AND connamespace='public'::regnamespace AND NOT convalidated"
+            )).all() == []
+    finally:
+        engine.dispose()
 
 
 def test_adoption_preserves_objects_relationships_and_unrelated_grants(legacy, capsys) -> None:
@@ -605,16 +611,20 @@ def test_apply_requires_the_reviewed_plan_digest(legacy, capsys) -> None:
     assert _state(url) == before
 
 
-def test_adopt_owners_requires_the_packaged_schema_head(tmp_path: Path, capsys) -> None:
-    url = f"sqlite:///{tmp_path / 'baseline.sqlite3'}"
+def test_adopt_owners_requires_the_packaged_schema_head(pg_url_factory, capsys) -> None:
+    url = pg_url_factory()
     command.upgrade(build_alembic_config(url), BASELINE_REVISION)
     for args in (_adopt_args(), _adopt_args(apply=True, digest="sha256:" + "0" * 64)):
         code, out, err = _cli(capsys, url, args)
         assert (code, out, err.strip()) == (1, "", "database_adopt_owners_error=failed")
-    with sqlite3.connect(tmp_path / "baseline.sqlite3") as connection:
-        assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            BASELINE_REVISION,
-        )
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
+                BASELINE_REVISION
+            )
+    finally:
+        engine.dispose()
 
 
 # --- drift, atomicity, and concurrency ---------------------------------------
@@ -803,7 +813,7 @@ def _owner_grant_counts(database_url: str) -> dict[str, int]:
         engine.dispose()
 
 
-def test_sqlite_concurrent_applies_serialize_to_one_repair(
+def test_concurrent_applies_serialize_to_one_repair(
     legacy,
     capsys,
     monkeypatch: pytest.MonkeyPatch,
@@ -832,57 +842,8 @@ def test_sqlite_concurrent_applies_serialize_to_one_repair(
 
 # --- PostgreSQL ----------------------------------------------------------------
 
-PG_TEST_URL = os.environ.get(
-    "BLOCKWART_TEST_PG_URL",
-    "postgresql+psycopg2://postgres:test@127.0.0.1:5432/blockwart_test",
-)
-
-
-def _pg_url(database: str) -> str:
-    return PG_TEST_URL.rsplit("/", 1)[0] + f"/{database}"
-
-
-def _pg_available() -> bool:
-    try:
-        engine = create_engine(_pg_url("postgres"))
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-        engine.dispose()
-    except Exception:  # noqa: BLE001 - any connection failure means "skip"
-        return False
-    return True
-
-
-requires_postgresql = pytest.mark.skipif(
-    not _pg_available(),
-    reason="PostgreSQL test database unreachable",
-)
-
-
-@contextmanager
-def _pg_database(prefix: str) -> Iterator[str]:
-    name = f"{prefix}_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    try:
-        yield _pg_url(name)
-    finally:
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
-            )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-        admin.dispose()
-
-
-@requires_postgresql
 def test_postgresql_legacy_upgrade_preview_drift_apply_and_rerun(capsys) -> None:
-    with _pg_database("bw_legacy_adopt") as url:
+    with pg_database() as url:
         ids = _build_legacy_database(url)
         assert _readiness_code(url) == "owner_coverage_incomplete"
 
@@ -925,12 +886,11 @@ def test_postgresql_legacy_upgrade_preview_drift_apply_and_rerun(capsys) -> None
         assert _cli(capsys, url, ["owners"])[0] == 0
 
 
-@requires_postgresql
 def test_postgresql_concurrent_applies_serialize_without_deadlock(
     capsys,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with _pg_database("bw_legacy_race") as url:
+    with pg_database() as url:
         _build_legacy_database(url)
         digest = _preview_digest(capsys, url)
 
@@ -948,12 +908,11 @@ def test_postgresql_concurrent_applies_serialize_without_deadlock(
         assert _readiness_code(url) == "ok"
 
 
-@requires_postgresql
 def test_postgresql_online_adoption_racing_apply_fails_closed(
     capsys,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with _pg_database("bw_legacy_online") as url:
+    with pg_database() as url:
         ids = _build_legacy_database(url)
         digest = _preview_digest(capsys, url)
         engine = build_engine(url)

@@ -42,7 +42,9 @@ instance facts.
 
 ## Deterministic dry run
 
-Dry-run is the default and is write-free:
+Dry-run is the default and is write-free. Both commands below require an
+explicit PostgreSQL URL. Use a URL without credentials in argv and configure
+authentication separately, for example through a protected libpq password file:
 
 ```console
 blockwart-source-coverage \
@@ -140,10 +142,9 @@ The workflows remain separate:
 
 ## Backup and recovery
 
-Use the deployment platform's tested database backup before a production
-record operation. For SQLite, stop writers and use SQLite's online backup
-facility (or copy a verified stable database snapshot, including WAL state).
-For PostgreSQL, take a consistent `pg_dump`/managed snapshot that includes
+Before a production record operation, follow the
+[backup and recovery procedure](deployment.md#backup-and-forward-recovery).
+Take a consistent PostgreSQL `pg_dump` or managed snapshot that includes
 `source_snapshots`, `source_entries`, and `source_entry_mappings` and their
 constraints. Record the backup identifier, database revision, dry-run digests,
 and target-evidence digest outside Blockwart.

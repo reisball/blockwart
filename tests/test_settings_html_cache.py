@@ -23,7 +23,7 @@ def test_settings_html_is_personalized_and_private(root_client, root_state):  # 
     """Protect role-dependent HTML without changing real browser authorization.
 
     Args:
-        root_client: In-process client connected to disposable migrated SQLite.
+        root_client: In-process client connected to disposable migrated PostgreSQL.
         root_state: Real non-admin user and platform-admin browser sessions.
     """
     bodies = {}

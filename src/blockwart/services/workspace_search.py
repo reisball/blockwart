@@ -19,6 +19,7 @@ from blockwart.schemas.workspace_search import (
 )
 from blockwart.services.commands import CommandNotFound, CommandValidationFailed
 from blockwart.services.pagination import paginate_items
+from blockwart.services.project_research import search_text
 from blockwart.services.project_workspace import read_project
 from blockwart.services.read_access import ReadAccess
 
@@ -27,9 +28,10 @@ def _record_text(kind: str, data: dict) -> str:
     # Deliberately not a recursive JSON traversal: imported extensions, references,
     # credential identifiers, secret locations and historical versions stay out.
     if kind == "page":
-        return "\n".join(
-            value for key in ("title", "body") if isinstance(value := data.get(key), str)
-        )
+        body = data.get("body")
+        if isinstance(body, str):
+            body = search_text({"kind": kind, "body": body})
+        return "\n".join(value for value in (data.get("title"), body) if isinstance(value, str))
     values = [
         data.get(key) for key in ("title", "description", "assignee", "blocked_reason", "issue_url")
     ]

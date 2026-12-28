@@ -6,7 +6,7 @@ Git tag or GitHub release is a separate process described in
 controller automatically.
 
 `blockwart-release` is the packaged host-side release controller for one
-containerized, SQLite-backed Blockwart service. It is host-neutral: the
+containerized, PostgreSQL-backed Blockwart service. It is host-neutral: the
 operator supplies absolute host paths and a local Docker or Podman runtime in
 a version-1 JSON specification. It does not provision a VM, network, TLS,
 proxy, credentials, grants, schedules, or client/agent configuration.
@@ -67,10 +67,10 @@ currently running database. From a clean checkout of the selected commit with
 its dependencies installed, inspect it without migrating a database:
 
 ```bash
-PYTHONPATH=src python -c 'from alembic.script import ScriptDirectory; from blockwart.db.migrations import build_alembic_config; print(ScriptDirectory.from_config(build_alembic_config()).get_current_head())'
+PYTHONPATH=src python -c 'from alembic.script import ScriptDirectory; from blockwart.db.migrations import build_alembic_config; print(ScriptDirectory.from_config(build_alembic_config("postgresql+psycopg2:///packaged_schema")).get_current_head())'
 ```
 
-The example's `20261023_0030` is the head at this documentation revision, not a
+The example's `20261223_0034` is the head at this documentation revision, not a
 permanent default. A packaged mismatch fails with `packaged_schema_mismatch`.
 
 The source commit is exactly 40 lowercase
@@ -82,15 +82,17 @@ a concurrent ref or tree change cannot reach backup or cutover.
 Build mode never passes the host checkout to Docker/Podman. It materializes a
 temporary archive of the accepted commit, rejects archive links, devices, and
 traversal, and builds with the container file from that tracked-tree context.
-Ignored or untracked `.env`, SQLite, credential, and other private host files
+Ignored or untracked `.env`, dump, credential, and other private host files
 therefore cannot enter an image even when `.dockerignore` does not name them.
 
 ## Host layout and trust boundary
 
 The repository, release state root, backup root, and live data directory must
-be absolute, disjoint, symlink-free paths. Existing state, backup, data, live
-database, and optional environment files must be owned by the invoking user
-and not group/world writable. The service is always published on explicit
+be absolute, disjoint, symlink-free paths. Existing state, backup, data and
+the mandatory environment file must be owned by the invoking user and not
+group/world writable. Keep the environment file outside all mounts and the
+repository, preferably mode `0600`. The data bind is not PGDATA and is not
+part of database recovery. The service is always published on explicit
 IPv4 loopback using `127.0.0.1:HOST_PORT:8000`. The host port is configurable
 (1–65535); the container port must match the application listener on 8000.
 TLS and the trusted reverse proxy remain outside this tool.
@@ -157,17 +159,54 @@ and never invalidates an otherwise verified cutover.
 
 ## Backup and candidate gates
 
-The live SQLite database is opened read-only and copied with Python SQLite's
-online backup API to the separate backup root. The finalized backup is
-read-only and has a canonical receipt binding release/source, filename,
-SHA-256, size, creation time, and successful SQLite check. Before every use,
-the workflow rechecks receipt digest and fields, backup digest, ownership and
-permissions, `PRAGMA integrity_check`, and `PRAGMA foreign_key_check`.
+This is **not** an installer or a conversion tool. Prepare a dedicated
+PostgreSQL graph catalog first; use the offline `blockwart-db migrate-graph`
+route for a legacy catalog. Do not reuse SQLite pointers, database files or
+images as PostgreSQL rollback targets. Keep the old source and verified
+backup intact. Start a new release state root for the first managed PostgreSQL
+service. Remove `service.database_filename` from the spec and set
+`service.environment_file` to a protected file with one literal, unquoted
+`BLOCKWART_DATABASE_URL` entry. For example (illustrative endpoint only):
 
-Candidate migration never mounts the live data directory. It restores the
-verified backup into a private candidate directory and runs the exact image
-content digest with no published port and `--network none`. The ordered,
-bounded gates are:
+```text
+BLOCKWART_DATABASE_URL=postgresql+psycopg2://catalog_owner@database.example.invalid:5432/blockwart?sslmode=verify-full
+```
+
+Use an explicit host and database accessible as the same owner from both
+the release host and the service container. Do not use loopback to mean two
+different servers. Supported query parameters are host, port and the
+libpq TLS options `sslmode`, `sslcert`, `sslkey`, `sslrootcert`, `sslcrl`.
+Paths must resolve in both environments. Keep the environment and routing
+stable for the entire invocation. The controller checks for graph tables and
+database ownership before backup. The database must be dedicated to Blockwart:
+only the standard public application schema, no extra extensions or large
+objects. Use a non-superuser owner. Keep global roles and their credentials
+separately backed up; a database archive does not create cluster roles.
+
+Run the controller as a **non-root** user with a trusted PostgreSQL toolchain
+on PATH: `pg_dump`, `pg_restore` (including `--restrict-key` support),
+`psql`, `initdb` and its sibling `postgres`. Use matching patched PostgreSQL
+17 tools and server. Provide enough private temporary space for a disposable
+cluster and uncompressed SQL. Use a short local temporary path accessible to
+the container daemon for the socket bind. Never put the live data directory
+or release credentials in the container image.
+
+The host takes a consistent custom-format `pg_dump` archive in
+`pre-release.dump`. The read-only archive and canonical receipt (mode `0400`)
+bind release/source, filename, SHA-256, size, creation time and a logical
+snapshot digest. Before use the controller rechecks permissions, receipt and
+archive digests and reads the full archive through `pg_restore`. For comparing
+two dumps only, the digest covers restored SQL with a fixed comparison-only
+restriction key, excluding variable archive timestamps. This stream is
+never executed. The file digest always refers to the actual archived bytes.
+
+Candidate migration never mounts the live data directory or the live database
+socket. The controller initializes a disposable socket-only PostgreSQL cluster,
+restores the archive in one transaction as a non-superuser owner (no source
+ownership or grants), and exposes only its socket via a read-only bind. The
+candidate receives the configured environment with the database URL replaced
+beforehand, a private data mount, no published port and `--network none`.
+The ordered, bounded gates on the exact image digest are:
 
 1. `blockwart-db upgrade` on the restored copy;
 2. packaged Alembic head equals the specification;
@@ -192,12 +231,13 @@ then fails before cutover.
 
 After candidate success, the current image is pinned under a release-specific
 rollback tag. Cutover stops and removes only the configured managed container,
-then takes and verifies a final SQLite snapshot. Its database digest must match
+then takes and verifies a final PostgreSQL archive (`cutover.dump`). Its logical
+digest, not its timestamp-dependent archive SHA-256, must match
 the snapshot proved by the candidate. A concurrent write between candidate
 proof and service stop produces `stale_live_database`; rollback uses the final
 snapshot, so that write is preserved, and the operator can retry in a quiet
 window. Only an unchanged database proceeds to start the exact candidate
-digest against the live persistent data directory,
+digest against the live PostgreSQL catalog,
 and repeats readiness, fresh container health, schema, and relationship
 integrity gates. For both cutover and rollback the controller probes
 `http://127.0.0.1:HOST_PORT/api/health/ready` directly from the host and
@@ -212,25 +252,31 @@ from that point through hooks or pointer/history commit automatically:
 
 1. stops/removes the failed candidate container;
 2. re-verifies the exact pre-release backup;
-3. stages a private copy on the data filesystem, checks SQLite integrity,
-   foreign keys and the receipt SHA-256, then fsyncs the replacement;
-4. saves read-only copies of the failed database and any `-wal`, `-shm` and
-   `-journal` files, parks the sidecars locally and atomically replaces the
-   database at its original path;
-5. starts the exact previous image digest; and
+3. rehearses restoration into a fresh private PostgreSQL server;
+4. saves the failed catalog as read-only `failed.dump` and replays the
+   verified archive with ownership and grants into the **stopped** catalog,
+   replacing the public schema and its contents in one database transaction;
+5. re-dumps committed data and checks table contents and sequence values
+   against the backup before starting the exact previous image digest; and
 6. verifies its daemon-reported runtime layout, rollback readiness, a fresh
-   health probe, packaged schema, and
-   relationship integrity before restoring the pointer pair.
+   health probe, packaged schema, and relationship integrity before restoring
+   the pointer pair.
 
-Allow space for the staged database on the data filesystem and the failed
-file set in the backup directory. If staging or validation fails, the original
-database and sidecars remain in place, the backup and receipt remain available,
-and the same unused evidence names can be retried. If parking a sidecar or
-replacing the database fails, the workflow puts parked sidecars back and
-retains the saved evidence. Never overwrite an earlier attempt's evidence;
-use a fresh evidence destination for a retry. Only the main file switch is
-atomic: keep the service stopped and inspect the complete file set after an
-interruption or a failure to put sidecars back.
+**Use an exclusive maintenance window.** Stop all other clients and prevent
+reconnections; keep external writes blocked until verification completes.
+The controller checks for other client sessions but does not control incoming
+traffic. Never use a shared database: rollback drops the application schema
+with dependent objects and recreates it. The database itself, its identity,
+database grants and role settings are retained. SQL errors abort the transaction.
+If staging fails, the original remains in place. If the controller is
+interrupted or loses contact around commit, keep writers stopped and inspect
+the actual catalog, service and pointer pair before resuming. Verify archive
+checksums against retained receipts and restore into a fresh isolated database
+for inspection, not over the running service. Check the matching image's
+`blockwart-db check` and `blockwart-db integrity` before resuming. Preserve the
+failed archive and any interrupted attempt evidence; use a new attempt rather
+than overwriting evidence. On abrupt host termination also check for abandoned
+private rehearsal processes and temporary directories before cleanup.
 
 Rollback never invokes Alembic downgrade. If no managed predecessor exists,
 the database is restored and the service stays stopped rather than selecting

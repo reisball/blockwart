@@ -4,10 +4,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
 
-from sqlalchemy import inspect, select, update
+from sqlalchemy import Column, MetaData, String, inspect, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
+from blockwart.db.graph_history import graph_installed
 from blockwart.domain.asset_state import (
     AssetHealth,
     AssetLifecycle,
@@ -57,10 +58,12 @@ from blockwart.services.access import (
 )
 from blockwart.services.audit import (
     add_audit_event,
+    graph_history_filter,
     load_audit_details,
     render_audit_summary_english,
 )
 from blockwart.services.grant_reach import AUTHORITY_RELATION_TYPES
+from blockwart.services.policy import PolicySnapshot
 from blockwart.services.record_integrity import read_catalog_record_data
 
 
@@ -140,12 +143,15 @@ def _object_ref(row: CatalogObject) -> str:
 def _schemas_with_placement(
     session: Session,
     rows: list[CatalogObject],
+    *,
+    all_objects: list[CatalogObject] | None = None,
 ) -> list[CatalogObjectOut]:
-    all_objects = list(
-        session.scalars(
-            select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
-        ).all()
-    )
+    if all_objects is None:
+        all_objects = list(
+            session.scalars(
+                select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
+            ).all()
+        )
     relationships = list(
         session.scalars(
             select(Relationship).order_by(
@@ -210,15 +216,22 @@ def _write_audit(
 def list_audit_events_for_object(
     session: Session,
     object_id: str,
+    *,
+    policy: PolicySnapshot | None = None,
 ) -> list[dict[str, object]]:
     statement = (
         select(AuditEvent)
         .where(AuditEvent.object_id == object_id)
         .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
     )
+    graph = graph_installed(session)
+    if graph:
+        statement = statement.join(CatalogObject, CatalogObject.id == AuditEvent.object_id).where(
+            graph_history_filter(policy)
+        )
     events: list[dict[str, object]] = []
     for row in session.scalars(statement).all():
-        details = load_audit_details(row)
+        details = load_audit_details(row, graph=graph)
         events.append(
             {
                 "id": row.id,
@@ -244,8 +257,8 @@ def list_objects(
 ) -> list[CatalogObjectOut]:
     statement = select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
     rows = list(session.scalars(statement).all())
-    rows = _filter_asset_state(rows, lifecycle=lifecycle, health=health)
-    return _schemas_with_placement(session, rows)
+    filtered = _filter_asset_state(rows, lifecycle=lifecycle, health=health)
+    return _schemas_with_placement(session, filtered, all_objects=rows)
 
 
 def search_objects(
@@ -443,6 +456,11 @@ def _clear_explicit_unassigned_state(
     data = json.loads(row.data_json)
     if not is_explicitly_unassigned(data):
         return False
+    if has_legacy_pin(session, row):
+        raise RelationshipIntegrityError(
+            "interface_normalization_required",
+            "Review and apply blockwart-db interfaces before assigning a placement",
+        )
     data.pop("placement", None)
     row.data_json = json.dumps(data, sort_keys=True)
     row.updated_at = changed_at
@@ -662,6 +680,92 @@ def plan_object_upsert(
     )
 
 
+# The offline source mapping intentionally has no graph columns.
+_GRAPH_OBJECT = CatalogObject.__table__.to_metadata(MetaData())
+_GRAPH_OBJECT.append_column(Column("graph_type", String))
+
+
+def has_legacy_pin(session: Session, row: CatalogObject) -> bool:
+    if not graph_installed(session):
+        return False
+    table = _GRAPH_OBJECT
+    pin = session.connection().scalar(
+        select(table.c.graph_type).where(table.c.instance_id == row.instance_id)
+    )
+    return pin == f"legacy.v02.{row.kind}"
+
+
+def normalize_catalog_document(
+    session: Session, row: CatalogObject, data_json: str, changed_at: datetime
+) -> None:
+    """Promote a validated legacy document without modifying unrelated fields."""
+    if has_legacy_pin(session, row):
+        _write_graph_conversion(
+            session, row, kind=row.kind, data_json=data_json, changed_at=changed_at,
+            revision=row.revision,
+        )
+    else:
+        row.data_json = data_json
+        row.revision += 1
+        row.updated_at = changed_at
+
+
+def convert_graph_object(
+    session: Session,
+    row: CatalogObject,
+    payload: CatalogObjectIn,
+    *,
+    data_json: str,
+    provenance_json: str,
+    status: str,
+    state: AssetState | None,
+    changed_at: datetime,
+    expected_revision: int | None = None,
+) -> bool:
+    """Apply a validated conversion in one revision- and instance-bound write."""
+    if row.kind == payload.kind and row.data_json == data_json:
+        return False
+    if not graph_installed(session):
+        return False
+    if row.kind == payload.kind and not has_legacy_pin(session, row):
+        return False
+    _write_graph_conversion(
+        session, row, kind=payload.kind, data_json=data_json, changed_at=changed_at,
+        revision=row.revision if expected_revision is None else expected_revision,
+        label=payload.label, status=status,
+        lifecycle=state.lifecycle if state else None, health=state.health if state else None,
+        summary=payload.summary, provenance_json=provenance_json,
+    )
+    return True
+
+
+def _write_graph_conversion(
+    session: Session, row: CatalogObject, *, kind: str, data_json: str,
+    changed_at: datetime, revision: int, **attributes: object,
+) -> None:
+    from blockwart.db.graph_types import node_type_key
+
+    table = _GRAPH_OBJECT
+    key = node_type_key(kind, json.loads(data_json))
+    if key != f"catalog.{kind}":
+        raise ValueError("A conversion requires a current catalog document")
+    result = session.execute(
+        table.update()
+        .where(
+            table.c.id == row.id,
+            table.c.instance_id == row.instance_id,
+            table.c.revision == revision,
+        )
+        .values(
+            kind=kind, graph_type=key, data_json=data_json, **attributes,
+            revision=table.c.revision + 1, updated_at=changed_at,
+        )
+    )
+    if result.rowcount != 1:
+        raise RevisionConflict("catalog object revision does not match")
+    session.expire(row)
+
+
 def apply_object_upsert(
     session: Session,
     plan: ObjectUpsertPlan,
@@ -701,6 +805,12 @@ def apply_object_upsert(
             updated_at=changed_at,
         )
         session.add(row)
+    elif convert_graph_object(
+        session, row, payload, data_json=plan.data_json, provenance_json=plan.provenance_json,
+        status=plan.target_status, state=target_state, changed_at=changed_at,
+        expected_revision=plan.expected_revision,
+    ):
+        pass  # The conversion already applied the entire plan.
     elif plan.expected_revision is None:
         row.kind = payload.kind
         row.label = payload.label
@@ -738,7 +848,27 @@ def apply_object_upsert(
         session.expire(row)
 
     if write_audit:
-        _write_audit(session, payload.id, plan.action, plan.audit_details)
+        if plan.action == "create" and graph_installed(session):
+            # Assign the generated instance before auditing, even without autoflush.
+            session.flush()
+        # Bind full values, but persist only the existing bounded display form.
+        details = plan.audit_details
+        changes = details.get("changes")
+        if changes:
+            display = [
+                {
+                    **change,
+                    "old": _audit_display_value(change["old"]),
+                    "new": _audit_display_value(change["new"]),
+                }
+                if change.get("value_change") else change
+                for change in changes
+            ]
+            details = {**details, "changes": display}
+        add_audit_event(
+            session, object_id=payload.id, action=plan.action, actor="system",
+            details=details, binding_changes=changes,
+        )
     session.flush()
     session.refresh(row)
     return _to_schema(row)
@@ -974,8 +1104,8 @@ def _field_change(
 ) -> dict[str, object]:
     return {
         "field": field,
-        "old": _audit_display_value(old_value),
-        "new": _audit_display_value(new_value),
+        "old": (old_value or "").strip(),
+        "new": (new_value or "").strip(),
         "value_change": True,
     }
 
@@ -1002,6 +1132,8 @@ def delete_object(
     _ensure_unreferenced(
         session, object_ref, "delete_referenced_object", f"cannot delete {object_ref}",
     )
+    if not write_audit and graph_installed(session):
+        session.info["graph_deleted_object"] = session.get_transaction(), object_id, row.instance_id
     session.delete(row)
     if write_audit:
         _write_audit(session, object_id, "delete", {"object_ref": object_ref})

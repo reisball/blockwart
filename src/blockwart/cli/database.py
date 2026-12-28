@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
+from typing import Never
 
 from sqlalchemy.orm import Session
 
 from blockwart.config import get_settings
 from blockwart.db.migrations import (
+    OfflineMigrationRequired,
     build_alembic_config,
     check_database_revision,
+    prepare_import_target,
     upgrade_database,
 )
 from blockwart.db.session import (
@@ -65,10 +69,28 @@ from blockwart.services.runbook_migration import (
 )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+class _DatabaseParser(argparse.ArgumentParser):
+    redact_errors = False
+
+    def error(self, message: str) -> Never:
+        # argparse otherwise repeats unrecognized options, including pasted URLs.
+        if self.redact_errors:
+            message = "migrate-graph accepts only --apply; set URLs in the environment."
+        super().error(message)
+
+
+def build_parser() -> _DatabaseParser:
+    parser = _DatabaseParser(
         prog="blockwart-db",
         description="Manage and verify the Blockwart database schema.",
+        epilog=(
+            "prepare-import: initialize an empty PostgreSQL target for SQLite import using "
+            "BLOCKWART_MIGRATION_TARGET_URL only. "
+            "migrate-graph [--apply]: offline migration to PostgreSQL. Requires "
+            "BLOCKWART_MIGRATION_SOURCE_URL, BLOCKWART_MIGRATION_BACKUP_URL and "
+            "BLOCKWART_MIGRATION_TARGET_URL in the environment. No --database-url "
+            "or local config fallback."
+        ),
     )
     parser.add_argument(
         "--database-url",
@@ -77,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Apply a data-normalization plan. Default is a read-only dry run.",
+        help="Apply a data-normalization plan or graph migration. Default is a read-only dry run.",
     )
     parser.add_argument(
         "--mapping",
@@ -106,6 +128,8 @@ def build_parser() -> argparse.ArgumentParser:
         "action",
         choices=(
             "upgrade",
+            "prepare-import",
+            "migrate-graph",
             "check",
             "integrity",
             "owners",
@@ -123,10 +147,24 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    parser = build_parser()
+    parser.redact_errors = "migrate-graph" in argv
+    args = parser.parse_args(argv)
 
     try:
-        if args.action == "upgrade":
+        if args.action == "migrate-graph":
+            # Never accept global options or argparse abbreviations such as --app.
+            if any(arg not in ("migrate-graph", "--apply") for arg in argv):
+                print("database_migrate_graph_error=invalid_arguments", file=sys.stderr)
+                return 1
+            return _migrate_graph(apply=args.apply)
+        if args.action == "prepare-import":
+            if list(argv) != ["prepare-import"]:
+                print("database_prepare_import_error=invalid_arguments", file=sys.stderr)
+                return 1
+            revision = prepare_import_target(os.environ.get("BLOCKWART_MIGRATION_TARGET_URL", ""))
+        elif args.action == "upgrade":
             revision = upgrade_database(args.database_url)
         elif args.action == "integrity":
             revision = check_database_revision(args.database_url, read_only=True)
@@ -182,13 +220,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"code={diagnostic.code} location={diagnostic.location}"
                 )
             mode = "apply" if args.apply else "dry-run"
+            blocked = plan.blocked_objects
+            result = "database_interfaces_attention" if blocked else "database_interfaces_ok"
             print(
-                "database_interfaces_ok "
-                f"revision={revision} mode={mode} "
+                f"{result} revision={revision} mode={mode} "
                 f"scanned={plan.scanned_objects} changed={plan.changed_objects} "
                 f"diagnostics={len(plan.diagnostics)}"
+                + (f" blocked={blocked}" if blocked else "")
             )
-            return 0
+            return 1 if blocked else 0
         elif args.action == "placements":
             revision = check_database_revision(args.database_url, read_only=not args.apply)
             plan = _placement_plan(args.database_url, apply=args.apply)
@@ -360,12 +400,35 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1 if failed else 0
         else:
             revision = check_database_revision(args.database_url, read_only=True)
+    except OfflineMigrationRequired:
+        print("database_error=use_migrate_graph_with_verified_backup", file=sys.stderr)
+        return 1
     except Exception:  # noqa: BLE001 - CLI boundary must redact database details
         print(f"database_{args.action.replace('-', '_')}_error=failed", file=sys.stderr)
         return 1
 
     suffix = " diagnostics=0" if args.action == "integrity" else ""
     print(f"database_{args.action}_ok revision={revision}{suffix}")
+    return 0
+
+
+def _migrate_graph(*, apply: bool) -> int:
+    source = os.environ.get("BLOCKWART_MIGRATION_SOURCE_URL", "")
+    backup = os.environ.get("BLOCKWART_MIGRATION_BACKUP_URL", "")
+    target = os.environ.get("BLOCKWART_MIGRATION_TARGET_URL", "")
+    if not all(url.strip() for url in (source, backup, target)):
+        print("database_migrate_graph_error=missing_urls", file=sys.stderr)
+        return 1
+
+    from blockwart.db.graph_migration import MigrationError, migrate_graph
+
+    try:
+        result = migrate_graph(source, backup, target, apply=apply)
+    except MigrationError as exc:
+        tables = f" tables={','.join(exc.tables)}" if exc.tables else ""
+        print(f"database_migrate_graph_error={exc.code}{tables}", file=sys.stderr)
+        return 1
+    print(_compact_json({key: result[key] for key in ("status", "source", "counts")}))
     return 0
 
 

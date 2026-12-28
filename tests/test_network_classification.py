@@ -1,25 +1,30 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import sqlite3
 from pathlib import Path
-from urllib.parse import quote
 
 import pytest
-from sqlalchemy import create_engine, text
+from alembic import command
+from sqlalchemy import Engine, create_engine, event, make_url, text
+from sqlalchemy.orm import Session
 
 from blockwart.cli import database as database_cli
-from blockwart.db import session as db_session
+from blockwart.db.graph_storage import SOURCE_REVISION
+from blockwart.db.migrations import build_alembic_config
+from blockwart.models import CatalogObject
 from blockwart.services.network_classification import (
     NetworkClassificationError,
     load_network_classification_evidence,
 )
 
 
-def _network_database(tmp_path: Path) -> tuple[str, object]:
-    database_url = f"sqlite:///{tmp_path / 'network-classification.sqlite3'}"
-    assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
+def _network_database(pg_url_factory, *, legacy: bool = False) -> tuple[str, Engine]:
+    database_url = pg_url_factory()
+    if legacy:
+        # A JSON null root predates the graph's object-only constraint.
+        command.upgrade(build_alembic_config(database_url), SOURCE_REVISION)
+    else:
+        assert database_cli.main(["--database-url", database_url, "upgrade"]) == 0
     engine = create_engine(database_url)
     with engine.begin() as connection:
         connection.execute(
@@ -46,10 +51,10 @@ def _classification_rows(output: str) -> list[dict]:
 
 
 def test_network_classification_dry_run_fails_closed_without_evidence(
-    tmp_path: Path,
+    pg_url_factory,
     capsys,
 ) -> None:
-    database_url, engine = _network_database(tmp_path)
+    database_url, engine = _network_database(pg_url_factory)
     capsys.readouterr()
     try:
         assert database_cli.main(["--database-url", database_url, "networks"]) == 1
@@ -94,9 +99,9 @@ def test_network_classification_dry_run_fails_closed_without_evidence(
 @pytest.mark.parametrize(
     "database_url",
     [
-        "sqlite:////definitely-missing/blockwart.sqlite3",
+        "postgresql+psycopg2:///blockwart?host=/definitely-missing",
         "not-a-database-url",
-        "sqlite:///file://remote.invalid/share/blockwart.sqlite3?mode=ro&uri=true",
+        "postgresql+psycopg2://remote.invalid/blockwart",
     ],
 )
 def test_network_classification_apply_rejection_precedes_database_inspection(
@@ -118,10 +123,11 @@ def test_network_classification_apply_rejection_precedes_database_inspection(
 
 
 def test_network_classification_mapping_is_evidenced_and_still_write_free(
+    pg_url_factory,
     tmp_path: Path,
     capsys,
 ) -> None:
-    database_url, engine = _network_database(tmp_path)
+    database_url, engine = _network_database(pg_url_factory)
     capsys.readouterr()
     mapping = tmp_path / "network-mapping.yaml"
     mapping.write_text(
@@ -192,10 +198,11 @@ def test_network_classification_mapping_is_evidenced_and_still_write_free(
 
 
 def test_network_classification_rejects_unknown_mapping_refs(
+    pg_url_factory,
     tmp_path: Path,
     capsys,
 ) -> None:
-    database_url, engine = _network_database(tmp_path)
+    database_url, engine = _network_database(pg_url_factory)
     capsys.readouterr()
     mapping = tmp_path / "unknown-network.yaml"
     mapping.write_text(
@@ -231,10 +238,11 @@ def test_network_classification_rejects_unknown_mapping_refs(
 
 
 def test_network_classification_blocks_malformed_stored_network_data(
+    pg_url_factory,
     tmp_path: Path,
     capsys,
 ) -> None:
-    database_url, engine = _network_database(tmp_path)
+    database_url, engine = _network_database(pg_url_factory)
     mapping = tmp_path / "network-mapping.yaml"
     mapping.write_text(
         "\n".join(
@@ -287,10 +295,11 @@ def test_network_classification_mapping_rejects_boolean_schema_version(
 
 
 def test_network_classification_blocks_json_null_stored_data(
+    pg_url_factory,
     tmp_path: Path,
     capsys,
 ) -> None:
-    database_url, engine = _network_database(tmp_path)
+    database_url, engine = _network_database(pg_url_factory, legacy=True)
     mapping = tmp_path / "network-mapping.yaml"
     mapping.write_text(
         "\n".join(
@@ -333,11 +342,12 @@ def test_network_classification_blocks_json_null_stored_data(
 
 @pytest.mark.parametrize("invalid_category", [[], {}])
 def test_network_classification_blocks_unhashable_stored_category(
+    pg_url_factory,
     tmp_path: Path,
     capsys,
     invalid_category,
 ) -> None:
-    database_url, engine = _network_database(tmp_path)
+    database_url, engine = _network_database(pg_url_factory)
     mapping = tmp_path / "network-mapping.yaml"
     mapping.write_text(
         "\n".join(
@@ -434,420 +444,206 @@ def test_network_classification_mapping_rejects_duplicate_yaml_keys(
         load_network_classification_evidence(mapping)
 
 
-def test_network_classification_dry_run_preserves_sqlite_file_and_journal_mode(
-    tmp_path: Path,
-    capsys,
-) -> None:
-    database_url, engine = _network_database(tmp_path)
-    engine.dispose()
-    database_path = tmp_path / "network-classification.sqlite3"
-    mapping = tmp_path / "network-mapping.yaml"
-    mapping.write_text(
-        "\n".join(
-            [
-                "schema_version: 1",
-                "networks:",
-                "  - object_id: edge",
-                "    target_category: switch",
-                "    evidence_source: references/network.md#edge-switch",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    with sqlite3.connect(database_path) as connection:
-        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        assert connection.execute("PRAGMA journal_mode=DELETE").fetchone() == (
-            "delete",
-        )
-    before_hash = hashlib.sha256(database_path.read_bytes()).hexdigest()
-    capsys.readouterr()
-
-    assert (
-        database_cli.main(
-            [
-                "--database-url",
-                database_url,
-                "--mapping",
-                str(mapping),
-                "networks",
-            ]
-        )
-        == 0
-    )
-    assert "database_networks_ok" in capsys.readouterr().out
-    after_hash = hashlib.sha256(database_path.read_bytes()).hexdigest()
-    with sqlite3.connect(database_path) as connection:
-        assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
-    assert after_hash == before_hash
-    assert not database_path.with_name(f"{database_path.name}-wal").exists()
-    assert not database_path.with_name(f"{database_path.name}-shm").exists()
-
-
-def test_network_classification_dry_run_does_not_create_closed_wal_sidecars(
-    tmp_path: Path,
-    capsys,
-) -> None:
-    database_url, engine = _network_database(tmp_path)
-    engine.dispose()
-    database_path = tmp_path / "network-classification.sqlite3"
-    mapping = tmp_path / "network-mapping.yaml"
-    mapping.write_text(
-        "\n".join(
-            [
-                "schema_version: 1",
-                "networks:",
-                "  - object_id: edge",
-                "    target_category: switch",
-                "    evidence_source: references/network.md#edge-switch",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    with sqlite3.connect(database_path) as connection:
-        assert connection.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
-        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    wal_path = database_path.with_name(f"{database_path.name}-wal")
-    shm_path = database_path.with_name(f"{database_path.name}-shm")
-    if wal_path.exists():
-        assert wal_path.stat().st_size == 0
-        wal_path.unlink()
-    shm_path.unlink(missing_ok=True)
-    assert not wal_path.exists()
-    assert not shm_path.exists()
-    before_hash = hashlib.sha256(database_path.read_bytes()).hexdigest()
-    capsys.readouterr()
-
-    assert (
-        database_cli.main(
-            [
-                "--database-url",
-                database_url,
-                "--mapping",
-                str(mapping),
-                "networks",
-            ]
-        )
-        == 0
-    )
-
-    assert "database_networks_ok" in capsys.readouterr().out
-    assert hashlib.sha256(database_path.read_bytes()).hexdigest() == before_hash
-    assert not wal_path.exists()
-    assert not shm_path.exists()
-
-
-def test_network_classification_dry_run_preserves_live_wal_sidecars(
-    tmp_path: Path,
-    capsys,
-) -> None:
-    database_url, engine = _network_database(tmp_path)
-    engine.dispose()
-    database_path = tmp_path / "network-classification.sqlite3"
-    mapping = tmp_path / "network-mapping.yaml"
-    mapping.write_text(
-        "\n".join(
-            [
-                "schema_version: 1",
-                "networks:",
-                "  - object_id: edge",
-                "    target_category: switch",
-                "    evidence_source: references/network.md#edge-switch",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    wal_path = database_path.with_name(f"{database_path.name}-wal")
-    shm_path = database_path.with_name(f"{database_path.name}-shm")
-
-    with sqlite3.connect(database_path) as writer:
-        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
-        writer.execute("UPDATE catalog_objects SET label = 'Edge Live WAL' WHERE id = 'edge'")
-        writer.commit()
-        assert wal_path.stat().st_size > 0
-        assert shm_path.stat().st_size > 0
-        paths = (database_path, wal_path, shm_path)
-        before_hashes = {
-            path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths
-        }
-        capsys.readouterr()
-
-        assert (
-            database_cli.main(
-                [
-                    "--database-url",
-                    database_url,
-                    "--mapping",
-                    str(mapping),
-                    "networks",
-                ]
-            )
-            == 0
-        )
-
-        output = capsys.readouterr().out
-        assert "database_networks_ok" in output
-        assert '\"label\":\"Edge Live WAL\"' in output
-        assert {
-            path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths
-        } == before_hashes
-
-
-def test_network_classification_rejects_active_delete_journal_without_source_changes(
-    tmp_path: Path,
-    capsys,
-) -> None:
-    database_url, engine = _network_database(tmp_path)
-    engine.dispose()
-    database_path = tmp_path / "network-classification.sqlite3"
-    journal_path = database_path.with_name(f"{database_path.name}-journal")
-
-    with sqlite3.connect(database_path) as writer:
-        assert writer.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
-        writer.execute("CREATE TABLE journal_probe (payload BLOB)")
-        writer.commit()
-        writer.execute("PRAGMA cache_size=1")
-        writer.execute("BEGIN IMMEDIATE")
-        writer.executemany(
-            "INSERT INTO journal_probe (payload) VALUES (?)",
-            [(b"x" * 4096,) for _ in range(128)],
-        )
-        writer.execute(
-            "UPDATE catalog_objects SET data_json = ? WHERE id = 'lan'",
-            ('{"schema_version":1,"network":{"category":"router"}}',),
-        )
-        assert journal_path.stat().st_size > 0
-        assert any(journal_path.read_bytes()[:8])
-        paths = (database_path, journal_path)
-        before_hashes = {
-            path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths
-        }
-        capsys.readouterr()
-
-        assert database_cli.main(["--database-url", database_url, "networks"]) == 1
-
-        assert "database_networks_error=failed" in capsys.readouterr().err
-        assert {
-            path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths
-        } == before_hashes
-        writer.rollback()
-        stored = writer.execute(
-            "SELECT data_json FROM catalog_objects WHERE id = 'lan'"
-        ).fetchone()[0]
-        assert json.loads(stored)["network"]["category"] == "segment"
-
-
-@pytest.mark.parametrize("journal_body", [b"", bytes(4096)])
-def test_network_classification_accepts_non_hot_stale_rollback_journal(
-    tmp_path: Path,
-    capsys,
-    journal_body: bytes,
-) -> None:
-    database_url, engine = _network_database(tmp_path)
-    engine.dispose()
-    database_path = tmp_path / "network-classification.sqlite3"
-    journal_path = database_path.with_name(f"{database_path.name}-journal")
-    journal_path.write_bytes(journal_body)
-    before_hashes = {
-        path: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (database_path, journal_path)
-    }
-    capsys.readouterr()
-
-    assert database_cli.main(["--database-url", database_url, "networks"]) == 1
-
-    captured = capsys.readouterr()
-    assert "database_networks_error revision=" in captured.out
-    assert "database_networks_error=failed" not in captured.err
-    assert {
-        path: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (database_path, journal_path)
-    } == before_hashes
-
-
-def test_network_classification_accepts_persist_commit_journal(
-    tmp_path: Path,
-    capsys,
-) -> None:
-    database_url, engine = _network_database(tmp_path)
-    engine.dispose()
-    database_path = tmp_path / "network-classification.sqlite3"
-    journal_path = database_path.with_name(f"{database_path.name}-journal")
-    with sqlite3.connect(database_path) as writer:
-        assert writer.execute("PRAGMA journal_mode=PERSIST").fetchone() == ("persist",)
-        writer.execute("UPDATE catalog_objects SET label = 'LAN Persist' WHERE id = 'lan'")
-        writer.commit()
-    assert journal_path.stat().st_size > 512
-    assert journal_path.read_bytes()[:8] == bytes(8)
-    before_hashes = {
-        path: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (database_path, journal_path)
-    }
-    capsys.readouterr()
-
-    assert database_cli.main(["--database-url", database_url, "networks"]) == 1
-
-    captured = capsys.readouterr()
-    assert "database_networks_error revision=" in captured.out
-    assert "database_networks_error=failed" not in captured.err
-    assert {
-        path: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (database_path, journal_path)
-    } == before_hashes
-
-
-def test_sqlite_snapshot_rejects_unstable_rollback_journal(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    source_path = tmp_path / "source.sqlite3"
-    snapshot_path = tmp_path / "snapshot.sqlite3"
-    journal_path = source_path.with_name(f"{source_path.name}-journal")
-    source_path.write_bytes(b"database")
-    journal_path.write_bytes(bytes(1024))
-    real_copyfile = db_session.shutil.copyfile
-
-    def copy_and_mutate(source, destination):
-        result = real_copyfile(source, destination)
-        if Path(source) == journal_path:
-            with journal_path.open("ab") as journal_file:
-                journal_file.write(b"x")
-        return result
-
-    monkeypatch.setattr(db_session.shutil, "copyfile", copy_and_mutate)
-
-    with pytest.raises(
-        RuntimeError,
-        match="SQLite source changed while creating read-only snapshot",
-    ):
-        db_session._copy_stable_sqlite_snapshot(source_path, snapshot_path)
-
-
-@pytest.mark.parametrize("mode", ["ro", "rw"])
-def test_network_classification_accepts_existing_sqlite_uri_url(
-    tmp_path: Path,
-    capsys,
-    mode: str,
-) -> None:
-    database_directory = tmp_path / "database with space"
-    database_directory.mkdir()
-    _, engine = _network_database(database_directory)
-    engine.dispose()
-    database_path = database_directory / "network-classification.sqlite3"
-    database_url = f"sqlite:///file:{database_path}?mode={mode}&uri=true"
-    mapping = tmp_path / "network-mapping.yaml"
-    mapping.write_text(
-        "\n".join(
-            [
-                "schema_version: 1",
-                "networks:",
-                "  - object_id: edge",
-                "    target_category: switch",
-                "    evidence_source: references/network.md#edge-switch",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    capsys.readouterr()
-
-    assert (
-        database_cli.main(
-            [
-                "--database-url",
-                database_url,
-                "--mapping",
-                str(mapping),
-                "networks",
-            ]
-        )
-        == 0
-    )
-    assert "database_networks_ok" in capsys.readouterr().out
-
-
-def test_network_classification_accepts_localhost_sqlite_uri(
-    tmp_path: Path,
-    capsys,
-) -> None:
-    _, engine = _network_database(tmp_path)
-    engine.dispose()
-    database_path = tmp_path / "network-classification.sqlite3"
-    encoded_path = quote(str(database_path), safe="/")
-    database_url = f"sqlite:///file://localhost{encoded_path}?mode=ro&uri=true"
-    capsys.readouterr()
-
-    assert database_cli.main(["--database-url", database_url, "networks"]) == 1
-
-    captured = capsys.readouterr()
-    assert "database_networks_error" in captured.out
-    assert "database_networks_error=failed" not in captured.err
-
-
-@pytest.mark.parametrize("mode", ["ro", "rw"])
-def test_network_classification_accepts_encoded_sqlite_uri_filename(
-    tmp_path: Path,
-    capsys,
-    mode: str,
-) -> None:
-    original_url, engine = _network_database(tmp_path)
-    engine.dispose()
-    original_path = Path(original_url.removeprefix("sqlite:///"))
-    database_path = tmp_path / "network ?#%.sqlite3"
-    original_path.rename(database_path)
-    encoded_path = quote(str(database_path), safe="/")
-    database_url = f"sqlite:///file:{encoded_path}?mode={mode}&uri=true"
-    capsys.readouterr()
-
-    assert database_cli.main(["--database-url", database_url, "networks"]) == 1
-
-    captured = capsys.readouterr()
-    assert "database_networks_error" in captured.out
-    assert "database_networks_error=failed" not in captured.err
-
-
-def test_network_classification_reads_from_non_writable_sqlite_directory(
-    tmp_path: Path,
-    capsys,
-) -> None:
-    database_directory = tmp_path / "read-only-database"
-    database_directory.mkdir()
-    database_url, engine = _network_database(database_directory)
-    engine.dispose()
-    database_path = database_directory / "network-classification.sqlite3"
-    mapping = tmp_path / "network-mapping.yaml"
-    mapping.write_text(
-        "\n".join(
-            [
-                "schema_version: 1",
-                "networks:",
-                "  - object_id: edge",
-                "    target_category: switch",
-                "    evidence_source: references/network.md#edge-switch",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    before_hash = hashlib.sha256(database_path.read_bytes()).hexdigest()
-    before_names = {path.name for path in database_directory.iterdir()}
-    database_path.chmod(0o444)
-    database_directory.chmod(0o555)
-    capsys.readouterr()
-
+@pytest.fixture
+def network_source(pg_url_factory):
+    url, engine = _network_database(pg_url_factory)
     try:
-        assert (
-            database_cli.main(
-                [
-                    "--database-url",
-                    database_url,
-                    "--mapping",
-                    str(mapping),
-                    "networks",
-                ]
-            )
-            == 0
-        )
-        assert "database_networks_ok" in capsys.readouterr().out
-        assert hashlib.sha256(database_path.read_bytes()).hexdigest() == before_hash
-        assert {path.name for path in database_directory.iterdir()} == before_names
+        yield url, engine
     finally:
-        database_directory.chmod(0o755)
-        database_path.chmod(0o644)
+        engine.dispose()
+
+
+@pytest.fixture
+def edge_mapping(tmp_path: Path) -> Path:
+    mapping = tmp_path / "network-mapping.yaml"
+    mapping.write_text(
+        "schema_version: 1\nnetworks:\n"
+        "  - object_id: edge\n"
+        "    target_category: switch\n"
+        "    evidence_source: references/network.md#edge-switch\n",
+        encoding="utf-8",
+    )
+    return mapping
+
+
+def _url_with(url: str, **params: str) -> str:
+    return make_url(url).update_query_dict(params).render_as_string(hide_password=False)
+
+
+def _network_state(engine: Engine):
+    # Include row versions and revision clocks to catch even same-value rewrites.
+    with engine.connect() as connection:
+        return (
+            connection.execute(text(
+                "SELECT xmin::text, * FROM catalog_objects ORDER BY id"
+            )).all(),
+            connection.execute(text(
+                "SELECT xmin::text, * FROM object_revision_clocks ORDER BY object_id"
+            )).all(),
+            connection.scalar(text("SELECT count(*) FROM audit_events")),
+            connection.execute(text(
+                "SELECT oid, relname, relkind FROM pg_class "
+                "WHERE relnamespace='public'::regnamespace ORDER BY oid"
+            )).all(),
+            connection.scalar(text("SHOW default_transaction_read_only")),
+        )
+
+
+def _inspect(capsys, url: str, mapping: Path | None = None) -> list[dict]:
+    capsys.readouterr()
+    args = ["--database-url", url]
+    if mapping is not None:
+        args.extend(["--mapping", str(mapping)])
+    assert database_cli.main([*args, "networks"]) == (0 if mapping else 1)
+    captured = capsys.readouterr()
+    expected = "database_networks_ok" if mapping else "database_networks_error"
+    assert f"{expected} revision=" in captured.out
+    assert "database_networks_error=failed" not in captured.err
+    rows = _classification_rows(captured.out)
+    assert [row["object_ref"] for row in rows] == ["network:edge", "network:lan"]
+    return rows
+
+
+@pytest.mark.parametrize("close_pool", [False, True])
+def test_network_classification_preserves_source_and_connection_defaults(
+    network_source, edge_mapping, capsys, close_pool: bool
+) -> None:
+    url, engine = network_source
+    before = _network_state(engine)
+    if close_pool:
+        engine.dispose()
+    _inspect(capsys, url, edge_mapping)
+    assert _network_state(engine) == before
+
+
+def test_network_classification_reads_live_commit_without_writes(
+    network_source, edge_mapping, capsys
+) -> None:
+    url, engine = network_source
+    with engine.connect() as writer:
+        writer.execute(text("UPDATE catalog_objects SET label='Edge Live' WHERE id='edge'"))
+        writer.commit()
+        before = _network_state(engine)
+        assert _inspect(capsys, url, edge_mapping)[0]["label"] == "Edge Live"
+        assert _network_state(engine) == before
+
+
+def test_network_classification_fails_closed_on_exclusive_lock(
+    network_source, capsys
+) -> None:
+    url, engine = network_source
+    before = _network_state(engine)
+    with engine.connect() as writer:
+        writer.execute(text("LOCK TABLE catalog_objects IN ACCESS EXCLUSIVE MODE"))
+        writer.execute(text("UPDATE catalog_objects SET label='Uncommitted' WHERE id='lan'"))
+        locked = _url_with(url, options="-c lock_timeout=500ms")
+        capsys.readouterr()
+        assert database_cli.main(["--database-url", locked, "networks"]) == 1
+        captured = capsys.readouterr()
+        assert "database_networks_error=failed" in captured.err
+        assert captured.out == ""
+        assert writer.scalar(text("SELECT label FROM catalog_objects WHERE id='lan'")) == (
+            "Uncommitted"
+        )
+        writer.rollback()
+    assert _network_state(engine) == before
+
+
+@pytest.mark.parametrize("change", [False, True])
+def test_network_classification_ignores_uncommitted_and_rolled_back_data(
+    network_source, capsys, change: bool
+) -> None:
+    url, engine = network_source
+    before = _network_state(engine)
+    with engine.connect() as writer:
+        writer.execute(text("SELECT 1"))
+        if change:
+            writer.execute(
+                text("UPDATE catalog_objects SET data_json=:data WHERE id='lan'"),
+                {"data": '{"schema_version":1,"network":{"category":"router"}}'},
+            )
+            assert json.loads(writer.scalar(text(
+                "SELECT data_json FROM catalog_objects WHERE id='lan'"
+            )))["network"]["category"] == "router"
+        assert _inspect(capsys, url)[1]["current_category"] == "segment"
+        assert _network_state(engine) == before
+        writer.rollback()
+    assert _inspect(capsys, url)[1]["current_category"] == "segment"
+    assert _network_state(engine) == before
+
+
+def test_network_classification_reads_persisted_commit_after_disconnect(
+    network_source, capsys
+) -> None:
+    url, engine = network_source
+    with engine.begin() as writer:
+        writer.execute(text("UPDATE catalog_objects SET label='LAN Persist' WHERE id='lan'"))
+    engine.dispose()
+    before = _network_state(engine)
+    assert _inspect(capsys, url)[1]["label"] == "LAN Persist"
+    assert _network_state(engine) == before
+
+
+def test_network_classification_uses_one_snapshot_during_concurrent_commit(
+    network_source, capsys
+) -> None:
+    url, engine = network_source
+    committed = False
+
+    def change_during_read(session, instance):
+        nonlocal committed
+        if not committed and isinstance(instance, CatalogObject):
+            with engine.begin() as writer:
+                writer.execute(text("UPDATE catalog_objects SET label=label || ' Updated'"))
+            committed = True
+
+    event.listen(Session, "loaded_as_persistent", change_during_read)
+    try:
+        rows = _inspect(capsys, url)
+    finally:
+        event.remove(Session, "loaded_as_persistent", change_during_read)
+    assert committed
+    assert [row["label"] for row in rows] == ["Edge", "LAN"]
+    assert [row["label"] for row in _inspect(capsys, url)] == ["Edge Updated", "LAN Updated"]
+
+
+@pytest.mark.parametrize("read_only", ["on", "off"])
+@pytest.mark.parametrize("name", ["database with space", "network ?#%"])
+def test_network_classification_accepts_encoded_postgresql_urls(
+    network_source, edge_mapping, capsys, read_only: str, name: str
+) -> None:
+    url, engine = network_source
+    target = _url_with(
+        url, application_name=name, options=f"-c default_transaction_read_only={read_only}"
+    )
+    before = _network_state(engine)
+    _inspect(capsys, target, edge_mapping)
+    _inspect(capsys, target)
+    assert _network_state(engine) == before
+
+
+def test_network_classification_accepts_postgresql_uri_without_driver(
+    network_source, capsys
+) -> None:
+    url, engine = network_source
+    # Keep the test server's actual host (including a Unix socket) and port.
+    target = make_url(url).set(drivername="postgresql")
+    before = _network_state(engine)
+    _inspect(capsys, target.render_as_string(hide_password=False))
+    assert _network_state(engine) == before
+
+
+def test_network_classification_reads_on_read_only_connection(
+    network_source, edge_mapping, capsys
+) -> None:
+    url, engine = network_source
+    target = _url_with(url, options="-c default_transaction_read_only=on")
+    reader = create_engine(target)
+    try:
+        with reader.connect() as connection:
+            assert connection.scalar(text("SHOW transaction_read_only")) == "on"
+    finally:
+        reader.dispose()
+    before = _network_state(engine)
+    _inspect(capsys, target, edge_mapping)
+    assert _network_state(engine) == before

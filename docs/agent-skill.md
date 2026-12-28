@@ -11,6 +11,10 @@ an **already connected** client and does not repeat installation, token issuance
 or the complete API reference. It can also guide a non-agent automation design.
 No LLM is required on the Blockwart server.
 
+For task examples, see [Graph and research workflows](../examples/agent-skill/blockwart/references/graph-and-research.md).
+Use only operations your installed version actually provides. In particular,
+a graph-capable client does not guarantee structured research records.
+
 ## Copy and adapt
 
 1. Use a reviewed repository checkout matching the application's installed

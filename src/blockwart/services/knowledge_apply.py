@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import sqlite3
 import stat
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -14,11 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import Connection, make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session
 
 from blockwart.db.migrations import check_database_revision
-from blockwart.db.session import build_engine, build_read_only_engine, sqlite_database_path
+from blockwart.db.session import build_engine, build_read_only_engine
 from blockwart.domain.auth import CatalogRole, Permission
 from blockwart.domain.provenance import load_provenance
 from blockwart.domain.relationships import canonical_relationship_metadata_json
@@ -42,6 +42,17 @@ from blockwart.services.knowledge_planning import (
     load_manifest,
     load_target_snapshot,
 )
+from blockwart.services.knowledge_recovery import (
+    KnowledgeApplyError,
+    check_layout,
+    lock_catalog,
+    restore_changes,
+    stage_archive,
+    write_archive,
+)
+from blockwart.services.knowledge_recovery import (
+    database_digest as _database_digest,
+)
 from blockwart.services.ownership import InitialOwnerError, assign_initial_owner
 from blockwart.services.policy import policy_for_principal
 
@@ -54,13 +65,6 @@ _ALLOWED_KINDS = frozenset({"runbook", "decision", "project", *ASSET_KINDS})
 _MAX_SOURCE_ENTRIES = 1000
 _MAX_TARGETS = 500
 _MAX_RELATIONSHIPS = 1000
-
-
-class KnowledgeApplyError(RuntimeError):
-    def __init__(self, code: str, *, database_replaced: bool = False) -> None:
-        super().__init__(code)
-        self.code = code
-        self.database_replaced = database_replaced
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,17 +150,15 @@ def apply_knowledge(
     principal_id: str,
     backup_path: str | Path,
 ) -> dict[str, Any]:
-    """Rebuild an exact Phase-A plan, then apply it to persistent SQLite.
+    """Rebuild an exact Phase-A plan, then apply it to PostgreSQL.
 
     All caller-held digest checks and the complete read-only preflight finish
-    before the backup is created or a write-capable engine is opened.
+    before backup or the PostgreSQL writer transaction.
     """
     expected_classification_digest = _required_digest(
         expected_classification_digest, "invalid_classification_digest"
     )
-    expected_target_digest = _required_digest(
-        expected_target_digest, "invalid_target_digest"
-    )
+    expected_target_digest = _required_digest(expected_target_digest, "invalid_target_digest")
     expected_plan_digest = _required_digest(expected_plan_digest, "invalid_plan_digest")
     try:
         manifest = load_manifest(manifest_path)
@@ -180,7 +182,7 @@ def apply_knowledge(
     if plan["plan_digest"] != expected_plan_digest:
         raise KnowledgeApplyError("plan_digest_mismatch")
     contract = _materialize_contract(manifest, target_snapshot, plan)
-    database_path = _persistent_sqlite_path(database_url)
+    _require_postgresql(database_url)
     revision = check_database_revision(database_url, read_only=True)
 
     replay = _read_only_preflight(
@@ -194,22 +196,12 @@ def apply_knowledge(
     if replay is not None:
         return _replay_result(replay)
 
-    receipt, receipt_digest = _create_protected_backup(
-        database_path=database_path,
-        backup_path=Path(backup_path),
-        database_revision=revision,
-        manifest=manifest,
-        target_snapshot=target_snapshot,
-        plan=plan,
-    )
-
     engine = build_engine(database_url)
     try:
         with Session(engine, autoflush=False, expire_on_commit=False) as session:
             try:
-                session.execute(text("BEGIN IMMEDIATE"))
-                if _sqlite_connection_digest(session) != receipt["database_state_digest"]:
-                    raise KnowledgeApplyError("database_drift_after_backup")
+                _prepare_session(session)
+                lock_catalog(session)
                 replay = _transaction_preflight(
                     session,
                     principal_id=principal_id,
@@ -221,6 +213,14 @@ def apply_knowledge(
                 if replay is not None:
                     session.rollback()
                     return _replay_result(replay)
+                receipt, receipt_digest = _create_protected_backup(
+                    session=session,
+                    backup_path=Path(backup_path),
+                    database_revision=revision,
+                    manifest=manifest,
+                    target_snapshot=target_snapshot,
+                    plan=plan,
+                )
                 before = _boundary_evidence(session, contract)
                 changed_object_ids: list[str] = []
                 changed_relation_keys: list[str] = []
@@ -322,11 +322,12 @@ def apply_knowledge(
                     raise KnowledgeApplyError("apply_audit_missing")
                 _replace_audit_details(audit_row, audit_details)
                 session.flush()
-                database_digest = _sqlite_connection_digest(session)
+                session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+                database_digest = _database_digest(session, audit_id=audit_id)
                 audit_details["database_state_digest"] = database_digest
                 _replace_audit_details(audit_row, audit_details)
                 session.flush()
-                if _sqlite_connection_digest(session) != database_digest:
+                if _database_digest(session, audit_id=audit_id) != database_digest:
                     raise KnowledgeApplyError("apply_evidence_drift")
                 session.commit()
             except Exception:
@@ -335,7 +336,7 @@ def apply_knowledge(
     finally:
         engine.dispose()
 
-    if _sqlite_database_digest(database_path) != database_digest:
+    if _readback_digest(database_url, audit_id) != database_digest:
         raise KnowledgeApplyError("apply_evidence_drift")
     return {
         "schema_version": APPLY_SCHEMA_VERSION,
@@ -365,9 +366,7 @@ def rollback_knowledge(
     expected_database_state_digest: str,
     principal_id: str,
 ) -> dict[str, Any]:
-    expected_receipt_digest = _required_digest(
-        expected_receipt_digest, "invalid_receipt_digest"
-    )
+    expected_receipt_digest = _required_digest(expected_receipt_digest, "invalid_receipt_digest")
     expected_plan_digest = _required_digest(expected_plan_digest, "invalid_plan_digest")
     expected_post_state_digest = _required_digest(
         expected_post_state_digest, "invalid_post_state_digest"
@@ -375,7 +374,7 @@ def rollback_knowledge(
     expected_database_state_digest = _required_digest(
         expected_database_state_digest, "invalid_database_state_digest"
     )
-    database_path = _persistent_sqlite_path(database_url)
+    _require_postgresql(database_url)
     receipt_file = Path(receipt_path)
     receipt = _load_receipt(receipt_file, expected_receipt_digest)
     if receipt["plan_digest"] != expected_plan_digest:
@@ -384,82 +383,74 @@ def rollback_knowledge(
     _verify_protected_file(backup_path)
     if _file_digest(backup_path) != receipt["backup_sha256"]:
         raise KnowledgeApplyError("backup_digest_mismatch")
-    _require_sqlite_file_without_sidecars(backup_path)
-    if _sqlite_database_digest(backup_path) != receipt["database_state_digest"]:
+    revision = check_database_revision(database_url, read_only=True)
+    if revision != receipt["database_revision"]:
         raise KnowledgeApplyError("backup_state_mismatch")
-    _sqlite_integrity(backup_path)
-
-    apply_details = _rollback_preflight(
-        database_url,
-        principal_id=principal_id,
-        plan_digest=expected_plan_digest,
-        post_state_digest=expected_post_state_digest,
-    )
-    if apply_details.get("database_state_digest") != expected_database_state_digest:
-        raise KnowledgeApplyError("rollback_database_digest_mismatch")
-    if _sqlite_database_digest(database_path) != expected_database_state_digest:
-        raise KnowledgeApplyError("rollback_database_drift")
-    _require_quiescent_sqlite(database_path)
-    active_file_digest = _file_digest(database_path)
-    active_mode = stat.S_IMODE(database_path.stat().st_mode)
-    candidate: Path | None = None
+    engine = build_engine(database_url)
     try:
-        candidate = _create_restore_candidate(database_path)
-        _copy_backup_to_candidate(backup_path, candidate)
-        _validate_restore_candidate_integrity(candidate)
-        _validate_restore_candidate_digest(
-            candidate,
-            receipt["database_state_digest"],
-            code="rollback_restore_mismatch",
-        )
-        audit_id, restored_digest, rollback_details = _write_candidate_rollback_audit(
-            candidate,
-            principal_id=principal_id,
-            receipt=receipt,
-            receipt_digest=expected_receipt_digest,
-            plan_digest=expected_plan_digest,
-            post_state_digest=expected_post_state_digest,
-        )
-        _validate_restore_candidate_integrity(candidate)
-        _validate_restore_candidate_digest(
-            candidate,
-            restored_digest,
-            code="rollback_evidence_drift",
-        )
-        os.chmod(candidate, active_mode)
-        _fsync_restore_candidate(candidate)
-        _fsync_restore_directory(database_path.parent)
-        _verify_active_restore_state(
-            database_path,
-            expected_database_state_digest=expected_database_state_digest,
-            expected_file_digest=active_file_digest,
-        )
-    except KnowledgeApplyError:
-        _remove_restore_candidate(candidate)
-        raise
-    except Exception as exc:
-        _remove_restore_candidate(candidate)
-        raise KnowledgeApplyError("rollback_staging_failed") from exc
+        with Session(engine) as session:
+            try:
+                _prepare_session(session)
+                lock_catalog(session)
+                apply_id, apply_details = _rollback_preflight(
+                    session,
+                    principal_id=principal_id,
+                    plan_digest=expected_plan_digest,
+                    post_state_digest=expected_post_state_digest,
+                )
+                if (
+                    apply_details["receipt_digest"] != expected_receipt_digest
+                    or apply_details["backup_digest"] != receipt["backup_sha256"]
+                ):
+                    raise KnowledgeApplyError("rollback_backup_mismatch")
+                if apply_details["database_state_digest"] != expected_database_state_digest:
+                    raise KnowledgeApplyError("rollback_database_digest_mismatch")
+                _validate_digest(
+                    session,
+                    expected_database_state_digest,
+                    code="rollback_database_drift",
+                    audit_id=apply_id,
+                )
+                stage_archive(session, backup_path)
+                _validate_digest(
+                    session,
+                    receipt["database_state_digest"],
+                    code="backup_state_mismatch",
+                    staged=True,
+                )
+                restore_changes(session)
+                _validate_digest(
+                    session, receipt["database_state_digest"], code="rollback_restore_mismatch"
+                )
+                audit_id, restored_digest, rollback_details = _write_candidate_rollback_audit(
+                    session,
+                    principal_id=principal_id,
+                    receipt=receipt,
+                    receipt_digest=expected_receipt_digest,
+                    plan_digest=expected_plan_digest,
+                    post_state_digest=expected_post_state_digest,
+                )
+                _validate_digest(
+                    session, restored_digest, code="rollback_evidence_drift", audit_id=audit_id
+                )
+            except KnowledgeApplyError:
+                raise
+            except Exception as exc:
+                raise KnowledgeApplyError("rollback_staging_failed") from exc
 
-    try:
-        _replace_active_database(candidate, database_path)
-    except Exception as exc:
-        # A conventional os.replace failure leaves the candidate in place. If
-        # it disappeared, conservatively report that the live path may already
-        # name the restored database rather than claiming it was untouched.
-        replaced = not candidate.exists()
-        _remove_restore_candidate(candidate)
-        if replaced:
-            raise KnowledgeApplyError(
-                "rollback_replace_result_uncertain", database_replaced=True
-            ) from exc
-        raise KnowledgeApplyError("rollback_replace_failed") from exc
+            try:
+                session.commit()
+            except Exception as exc:
+                # A disconnect after COMMIT can lose the acknowledgement.
+                raise KnowledgeApplyError(
+                    "rollback_replace_result_uncertain", database_replaced=True
+                ) from exc
+    finally:
+        engine.dispose()
 
     try:
-        _remove_replaced_database_sidecars(database_path)
-        _fsync_restore_directory(database_path.parent)
         _readback_restored_database(
-            database_path,
+            database_url,
             expected_database_state_digest=restored_digest,
             expected_audit_id=audit_id,
             expected_audit_details=rollback_details,
@@ -497,7 +488,7 @@ def rollback_knowledge(
                 "entry_count": len(apply_details["source_entry_keys"]),
             },
             "owner_coverage": {"uncovered_ids": []},
-            "integrity": {"relationship_diagnostics": 0, "sqlite": "ok"},
+            "integrity": {"relationship_diagnostics": 0, "postgresql": "ok"},
         },
     }
 
@@ -581,6 +572,8 @@ def _read_only_preflight(
     engine = build_read_only_engine(database_url)
     try:
         with Session(engine) as session:
+            _prepare_session(session, read_only=True)
+            check_layout(session)
             return _transaction_preflight(
                 session,
                 principal_id=principal_id,
@@ -649,9 +642,7 @@ def _require_authorization(
     new_object = any(target.expected_revision is None for target in contract.targets)
     if new_object and principal.catalog_role != CatalogRole.CATALOG_OWNER:
         raise KnowledgeApplyError("authorization_failed")
-    new_ids = {
-        target.object_id for target in contract.targets if target.expected_revision is None
-    }
+    new_ids = {target.object_id for target in contract.targets if target.expected_revision is None}
     required_ids = {
         target.object_id for target in contract.targets if target.expected_revision is not None
     }
@@ -851,7 +842,7 @@ def _apply_evidence(
         "audits": {"delta": 1, "ids": []},
         "coverage": deepcopy(plan["summary"]["expected_coverage"]),
         "owner_coverage": {"covered_count": after["owner_covered"], "uncovered_ids": []},
-        "integrity": {"relationship_diagnostics": 0, "sqlite": "ok"},
+        "integrity": {"relationship_diagnostics": 0, "postgresql": "ok"},
     }
 
 
@@ -929,24 +920,69 @@ def _replay_result(details: Mapping[str, Any]) -> dict[str, Any]:
                 "entry_count": len(details["source_entry_keys"]),
             },
             "owner_coverage": {"uncovered_ids": []},
-            "integrity": {"relationship_diagnostics": 0, "sqlite": "ok"},
+            "integrity": {"relationship_diagnostics": 0, "postgresql": "ok"},
         },
     }
 
 
+def _require_postgresql(database_url: str) -> None:
+    try:
+        url = make_url(database_url)
+    except ArgumentError as exc:
+        raise KnowledgeApplyError("postgresql_graph_required") from exc
+    if url.drivername not in {"postgresql", "postgresql+psycopg2"} or not url.database:
+        raise KnowledgeApplyError("postgresql_graph_required")
+
+
+def _prepare_session(session: Session, *, read_only: bool = False) -> None:
+    if read_only:
+        session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+    else:
+        session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
+        session.execute(text("SET LOCAL synchronous_commit = on"))
+    session.execute(text("SET LOCAL TIME ZONE 'UTC'"))
+    session.execute(text("SET LOCAL DateStyle = 'ISO, YMD'"))
+
+
+def _validate_digest(
+    session: Session,
+    expected: str,
+    *,
+    code: str,
+    staged: bool = False,
+    audit_id: int | None = None,
+) -> None:
+    if _database_digest(session, staged=staged, audit_id=audit_id) != expected:
+        raise KnowledgeApplyError(code)
+
+
+def _readback_digest(database_url: str, audit_id: int) -> str:
+    engine = build_read_only_engine(database_url)
+    try:
+        with Session(engine) as session:
+            _prepare_session(session, read_only=True)
+            return _database_digest(session, audit_id=audit_id)
+    finally:
+        engine.dispose()
+
+
+def _sync_protected_file(path: Path) -> None:
+    with path.open("rb") as handle:
+        os.fchmod(handle.fileno(), 0o400)
+        os.fsync(handle.fileno())
+
+
 def _create_protected_backup(
     *,
-    database_path: Path,
+    session: Session,
     backup_path: Path,
     database_revision: str,
     manifest: KnowledgeManifest,
     target_snapshot: TargetSnapshot,
     plan: Mapping[str, Any],
 ) -> tuple[dict[str, Any], str]:
-    database_path = database_path.resolve(strict=True)
-    backup_path = backup_path.resolve(strict=False)
     receipt_path = backup_path.with_name(f"{backup_path.name}.receipt.json")
-    if backup_path == database_path or backup_path.exists() or receipt_path.exists():
+    if os.path.lexists(backup_path) or os.path.lexists(receipt_path):
         raise KnowledgeApplyError("backup_target_exists")
     if not backup_path.parent.is_dir():
         raise KnowledgeApplyError("backup_parent_invalid")
@@ -954,54 +990,40 @@ def _create_protected_backup(
     parent_mode = stat.S_IMODE(parent_stat.st_mode)
     if parent_stat.st_uid != os.geteuid() or parent_mode & 0o022:
         raise KnowledgeApplyError("backup_parent_unprotected")
-    temporary = backup_path.with_name(f".{backup_path.name}.{os.getpid()}.tmp")
-    if temporary.exists():
-        raise KnowledgeApplyError("backup_target_exists")
-    try:
-        with temporary.open("xb"):
-            pass
-        os.chmod(temporary, 0o600)
-        source = sqlite3.connect(f"{database_path.absolute().as_uri()}?mode=ro", uri=True)
-        destination = sqlite3.connect(temporary)
+    database_state_digest = _database_digest(session)
+    if session.scalar(text("SELECT version_num FROM alembic_version")) != database_revision:
+        raise KnowledgeApplyError("backup_source_drift")
+    with tempfile.TemporaryDirectory(dir=backup_path.parent) as directory:
+        temporary = Path(directory) / "backup"
+        write_archive(session, temporary)
+        _sync_protected_file(temporary)
+        stage_archive(session, temporary)
+        _validate_digest(session, database_state_digest, code="backup_source_drift", staged=True)
+        _validate_digest(session, database_state_digest, code="database_drift_after_backup")
+        receipt = {
+            "schema_version": 1,
+            "mode": "knowledge-apply-backup",
+            "plan_digest": plan["plan_digest"],
+            "classification_digest": plan["classification_digest"],
+            "target_snapshot_digest": target_snapshot.snapshot_digest,
+            "source_bundle_digest": manifest.source_snapshot.bundle_digest,
+            "backup_file": backup_path.name,
+            "backup_sha256": _file_digest(temporary),
+            "database_state_digest": database_state_digest,
+            "database_revision": database_revision,
+        }
+        receipt_bytes = canonical_json_bytes(receipt) + b"\n"
+        temporary_receipt = Path(directory) / "receipt"
+        temporary_receipt.write_bytes(receipt_bytes)
+        _sync_protected_file(temporary_receipt)
+        # Hard links publish complete files without ever clobbering another pair.
+        os.link(temporary, backup_path)
         try:
-            source.backup(destination)
-            destination.execute("PRAGMA journal_mode=DELETE").fetchone()
-        finally:
-            source.close()
-            destination.close()
-        _require_sqlite_file_without_sidecars(temporary)
-        _sqlite_integrity(temporary)
-        database_state_digest = _sqlite_database_digest(temporary)
-        if database_state_digest != _sqlite_database_digest(database_path):
-            raise KnowledgeApplyError("backup_source_drift")
-        os.chmod(temporary, 0o400)
-        os.replace(temporary, backup_path)
-    except Exception:
-        _remove_restore_candidate(temporary)
-        raise
-    receipt = {
-        "schema_version": 1,
-        "mode": "knowledge-apply-backup",
-        "plan_digest": plan["plan_digest"],
-        "classification_digest": plan["classification_digest"],
-        "target_snapshot_digest": target_snapshot.snapshot_digest,
-        "source_bundle_digest": manifest.source_snapshot.bundle_digest,
-        "backup_file": backup_path.name,
-        "backup_sha256": _file_digest(backup_path),
-        "database_state_digest": database_state_digest,
-        "database_revision": database_revision,
-    }
-    receipt_bytes = canonical_json_bytes(receipt) + b"\n"
-    try:
-        with receipt_path.open("xb") as file_handle:
-            file_handle.write(receipt_bytes)
-            file_handle.flush()
-            os.fsync(file_handle.fileno())
-        os.chmod(receipt_path, 0o400)
-    except Exception:
-        receipt_path.unlink(missing_ok=True)
-        backup_path.unlink(missing_ok=True)
-        raise
+            os.link(temporary_receipt, receipt_path)
+        except Exception:
+            backup_path.unlink()
+            raise
+        _fsync_restore_directory(backup_path.parent)
     return receipt, hashlib.sha256(receipt_bytes.rstrip(b"\n")).hexdigest()
 
 
@@ -1036,79 +1058,39 @@ def _load_receipt(path: Path, expected_digest: str) -> dict[str, Any]:
 
 
 def _rollback_preflight(
-    database_url: str,
+    session: Session,
     *,
     principal_id: str,
     plan_digest: str,
     post_state_digest: str,
-) -> dict[str, Any]:
-    engine = build_read_only_engine(database_url)
-    try:
-        with Session(engine) as session:
-            principal = session.get(Principal, principal_id)
-            if (
-                principal is None
-                or not principal.active
-                or principal.catalog_role != CatalogRole.CATALOG_OWNER
-            ):
-                raise KnowledgeApplyError("authorization_failed")
-            rows = list(
-                session.scalars(
-                    select(AuditEvent)
-                    .where(AuditEvent.action == _APPLY_ACTION)
-                    .order_by(AuditEvent.id)
-                )
-            )
-            matches = [
-                row
-                for row in rows
-                if _validated_apply_audit(load_audit_details(row))["plan_digest"]
-                == plan_digest
-            ]
-            if len(matches) != 1:
-                raise KnowledgeApplyError("rollback_apply_evidence_missing")
-            details = _validated_apply_audit(load_audit_details(matches[0]))
-            if details.get("post_state_digest") != post_state_digest:
-                raise KnowledgeApplyError("rollback_post_state_digest_mismatch")
-            return details
-    finally:
-        engine.dispose()
-
-
-def _create_restore_candidate(database_path: Path) -> Path:
-    """Create a private candidate beside the active database.
-
-    Keeping the candidate in the active database directory makes the final
-    replacement a same-filesystem atomic rename.
-    """
-    file_descriptor, raw_path = tempfile.mkstemp(
-        prefix=f".{database_path.name}.rollback-",
-        suffix=".sqlite3",
-        dir=database_path.parent,
+) -> tuple[int, dict[str, Any]]:
+    principal = session.get(Principal, principal_id)
+    if (
+        principal is None
+        or not principal.active
+        or principal.catalog_role != CatalogRole.CATALOG_OWNER
+    ):
+        raise KnowledgeApplyError("authorization_failed")
+    rows = list(
+        session.scalars(
+            select(AuditEvent).where(AuditEvent.action == _APPLY_ACTION).order_by(AuditEvent.id)
+        )
     )
-    try:
-        os.fchmod(file_descriptor, 0o600)
-    except Exception:
-        Path(raw_path).unlink(missing_ok=True)
-        raise
-    finally:
-        os.close(file_descriptor)
-    return Path(raw_path)
-
-
-def _copy_backup_to_candidate(backup_path: Path, candidate_path: Path) -> None:
-    source = sqlite3.connect(f"{backup_path.absolute().as_uri()}?mode=ro", uri=True)
-    destination = sqlite3.connect(candidate_path)
-    try:
-        source.backup(destination)
-        destination.execute("PRAGMA journal_mode=DELETE").fetchone()
-    finally:
-        source.close()
-        destination.close()
+    matches = [
+        row
+        for row in rows
+        if _validated_apply_audit(load_audit_details(row))["plan_digest"] == plan_digest
+    ]
+    if len(matches) != 1:
+        raise KnowledgeApplyError("rollback_apply_evidence_missing")
+    details = _validated_apply_audit(load_audit_details(matches[0]))
+    if details.get("post_state_digest") != post_state_digest:
+        raise KnowledgeApplyError("rollback_post_state_digest_mismatch")
+    return matches[0].id, details
 
 
 def _write_candidate_rollback_audit(
-    candidate_path: Path,
+    session: Session,
     *,
     principal_id: str,
     receipt: Mapping[str, Any],
@@ -1128,53 +1110,44 @@ def _write_candidate_rollback_audit(
         "database_state_digest": "0" * 64,
     }
     _validated_rollback_audit(details)
-    connection = sqlite3.connect(candidate_path)
-    try:
-        connection.execute("BEGIN IMMEDIATE")
-        actor = _principal_login_sqlite(connection, principal_id)
-        audit_id = _insert_candidate_rollback_audit(connection, actor, details)
-        restored_digest = _sqlite_connection_database_digest(connection)
-        details["database_state_digest"] = restored_digest
-        _validated_rollback_audit(details)
-        _update_candidate_rollback_audit(connection, audit_id, details)
-        if _sqlite_connection_database_digest(connection) != restored_digest:
-            raise KnowledgeApplyError("rollback_evidence_drift")
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
+    connection = session.connection()
+    actor = _principal_login(session, principal_id)
+    audit_id = _insert_candidate_rollback_audit(connection, actor, details)
+    restored_digest = _database_digest(session, audit_id=audit_id)
+    details["database_state_digest"] = restored_digest
+    _validated_rollback_audit(details)
+    _update_candidate_rollback_audit(connection, audit_id, details)
     return audit_id, restored_digest, details
 
 
 def _insert_candidate_rollback_audit(
-    connection: sqlite3.Connection,
+    connection: Connection,
     actor: str,
     details: Mapping[str, Any],
 ) -> int:
-    connection.execute(
-        "INSERT INTO audit_events (object_id, action, actor, summary, details_json, created_at) "
-        "VALUES (NULL, ?, ?, ?, ?, ?)",
-        (
-            _ROLLBACK_ACTION,
-            actor,
-            _ROLLBACK_ACTION,
-            _rollback_audit_json(details),
-            datetime.now(UTC).replace(tzinfo=None).isoformat(sep=" "),
+    return connection.execute(
+        text(
+            "INSERT INTO audit_events "
+            "(object_id, action, actor, summary, details_json, created_at) "
+            "VALUES (NULL, :action, :actor, :action, :details, :created) RETURNING id"
         ),
-    )
-    return int(connection.execute("SELECT last_insert_rowid()").fetchone()[0])
+        {
+            "action": _ROLLBACK_ACTION,
+            "actor": actor,
+            "details": _rollback_audit_json(details),
+            "created": datetime.now(UTC).replace(tzinfo=None),
+        },
+    ).scalar_one()
 
 
 def _update_candidate_rollback_audit(
-    connection: sqlite3.Connection,
+    connection: Connection,
     audit_id: int,
     details: Mapping[str, Any],
 ) -> None:
     connection.execute(
-        "UPDATE audit_events SET details_json=? WHERE id=?",
-        (_rollback_audit_json(details), audit_id),
+        text("UPDATE audit_events SET details_json=:details WHERE id=:id"),
+        {"details": _rollback_audit_json(details), "id": audit_id},
     )
 
 
@@ -1187,28 +1160,6 @@ def _rollback_audit_json(details: Mapping[str, Any]) -> str:
     )
 
 
-def _validate_restore_candidate_integrity(candidate_path: Path) -> None:
-    try:
-        _sqlite_integrity(candidate_path)
-    except KnowledgeApplyError as exc:
-        raise KnowledgeApplyError("rollback_candidate_integrity_failure") from exc
-
-
-def _validate_restore_candidate_digest(
-    candidate_path: Path,
-    expected_digest: str,
-    *,
-    code: str,
-) -> None:
-    if _sqlite_database_digest(candidate_path) != expected_digest:
-        raise KnowledgeApplyError(code)
-
-
-def _fsync_restore_candidate(candidate_path: Path) -> None:
-    with candidate_path.open("rb") as file_handle:
-        os.fsync(file_handle.fileno())
-
-
 def _fsync_restore_directory(directory: Path) -> None:
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     file_descriptor = os.open(directory, flags)
@@ -1218,44 +1169,31 @@ def _fsync_restore_directory(directory: Path) -> None:
         os.close(file_descriptor)
 
 
-def _verify_active_restore_state(
-    database_path: Path,
-    *,
-    expected_database_state_digest: str,
-    expected_file_digest: str,
-) -> None:
-    _require_quiescent_sqlite(database_path)
-    if _file_digest(database_path) != expected_file_digest:
-        raise KnowledgeApplyError("rollback_database_drift")
-    if _sqlite_database_digest(database_path) != expected_database_state_digest:
-        raise KnowledgeApplyError("rollback_database_drift")
-
-
-def _replace_active_database(candidate_path: Path, database_path: Path) -> None:
-    os.replace(candidate_path, database_path)
-
-
 def _readback_restored_database(
-    database_path: Path,
+    database_url: str,
     *,
     expected_database_state_digest: str,
     expected_audit_id: int,
     expected_audit_details: Mapping[str, Any],
 ) -> None:
-    _validate_restore_candidate_integrity(database_path)
-    _validate_restore_candidate_digest(
-        database_path,
-        expected_database_state_digest,
-        code="rollback_evidence_drift",
-    )
-    connection = sqlite3.connect(f"{database_path.absolute().as_uri()}?mode=ro", uri=True)
+    engine = build_read_only_engine(database_url)
     try:
-        row = connection.execute(
-            "SELECT details_json FROM audit_events WHERE id=? AND action=?",
-            (expected_audit_id, _ROLLBACK_ACTION),
-        ).fetchone()
+        with Session(engine) as session:
+            _prepare_session(session, read_only=True)
+            check_layout(session)
+            _validate_digest(
+                session,
+                expected_database_state_digest,
+                code="rollback_evidence_drift",
+                audit_id=expected_audit_id,
+            )
+            row = session.execute(
+                select(AuditEvent.details_json).where(
+                    AuditEvent.id == expected_audit_id, AuditEvent.action == _ROLLBACK_ACTION
+                )
+            ).one_or_none()
     finally:
-        connection.close()
+        engine.dispose()
     if row is None:
         raise KnowledgeApplyError("rollback_audit_missing")
     try:
@@ -1272,148 +1210,17 @@ def _readback_restored_database(
     _validated_rollback_audit(details)
 
 
-def _require_quiescent_sqlite(database_path: Path) -> None:
-    journal = Path(f"{database_path}-journal")
-    wal = Path(f"{database_path}-wal")
-    if journal.exists() or (wal.exists() and wal.stat().st_size != 0):
-        raise KnowledgeApplyError("rollback_active_sidecars_present")
-
-
-def _require_sqlite_file_without_sidecars(database_path: Path) -> None:
-    if any(
-        Path(f"{database_path}{suffix}").exists()
-        for suffix in ("-journal", "-shm", "-wal")
-    ):
-        raise KnowledgeApplyError("backup_sidecars_present")
-
-
-def _remove_replaced_database_sidecars(database_path: Path) -> None:
-    _require_quiescent_sqlite(database_path)
-    for suffix in ("-shm", "-wal"):
-        Path(f"{database_path}{suffix}").unlink(missing_ok=True)
-
-
-def _remove_restore_candidate(candidate_path: Path | None) -> None:
-    if candidate_path is None:
-        return
-    candidate_path.unlink(missing_ok=True)
-    for suffix in ("-journal", "-shm", "-wal"):
-        Path(f"{candidate_path}{suffix}").unlink(missing_ok=True)
-
-
-def _persistent_sqlite_path(database_url: str) -> Path:
-    url = make_url(database_url)
-    if url.get_backend_name() != "sqlite" or not url.database:
-        raise KnowledgeApplyError("protected_sqlite_backup_required")
-    path = sqlite_database_path(url)
-    if path is None or not path.exists() or not path.is_file():
-        raise KnowledgeApplyError("persistent_sqlite_required")
-    # Replace the active file, never its alias, and check its real sidecars.
-    return path.resolve(strict=True)
-
-
 def _verify_protected_file(path: Path) -> None:
     try:
-        mode = stat.S_IMODE(path.stat().st_mode)
+        info = path.lstat()
     except OSError as exc:
         raise KnowledgeApplyError("protected_file_missing") from exc
-    if not path.is_file() or path.is_symlink() or mode & 0o222:
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or stat.S_IMODE(info.st_mode) != 0o400
+        or info.st_uid != os.geteuid()
+    ):
         raise KnowledgeApplyError("protected_file_invalid")
-
-
-def _sqlite_integrity(path: Path) -> None:
-    connection = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
-    try:
-        row = connection.execute("PRAGMA integrity_check").fetchone()
-        foreign_key = connection.execute("PRAGMA foreign_key_check").fetchone()
-    finally:
-        connection.close()
-    if row != ("ok",) or foreign_key is not None:
-        raise KnowledgeApplyError("backup_integrity_failure")
-
-
-def _sqlite_database_digest(path: Path) -> str:
-    connection = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
-    try:
-        return _sqlite_connection_database_digest(connection)
-    finally:
-        connection.close()
-
-
-def _sqlite_connection_digest(session: Session) -> str:
-    raw = session.connection().connection.driver_connection
-    return _sqlite_connection_database_digest(raw)
-
-
-def _sqlite_connection_database_digest(connection: sqlite3.Connection) -> str:
-    digest = hashlib.sha256(b"blockwart:knowledge:sqlite-database:v1\n")
-    tables = [
-        str(row[0])
-        for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-        )
-    ]
-    for table in tables:
-        quoted = table.replace('"', '""')
-        schema = connection.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
-        ).fetchone()[0]
-        digest.update(_cell_bytes(table))
-        digest.update(_cell_bytes(schema))
-        row_hashes: list[bytes] = []
-        columns = [
-            str(column[1])
-            for column in connection.execute(f'PRAGMA table_info("{quoted}")')
-        ]
-        for row in connection.execute(f'SELECT * FROM "{quoted}"'):
-            values = list(row)
-            if table == "audit_events":
-                values = _normalized_audit_digest_row(columns, values)
-            row_digest = hashlib.sha256()
-            for value in values:
-                row_digest.update(_cell_bytes(value))
-            row_hashes.append(row_digest.digest())
-        for row_hash in sorted(row_hashes):
-            digest.update(row_hash)
-    return digest.hexdigest()
-
-
-def _cell_bytes(value: Any) -> bytes:
-    if value is None:
-        payload = b""
-        kind = b"n"
-    elif isinstance(value, bytes):
-        payload = value
-        kind = b"b"
-    else:
-        payload = str(value).encode("utf-8")
-        kind = type(value).__name__.encode("ascii")
-    return kind + b":" + str(len(payload)).encode("ascii") + b":" + payload + b";"
-
-
-def _normalized_audit_digest_row(columns: Sequence[str], values: list[Any]) -> list[Any]:
-    try:
-        action_index = columns.index("action")
-        details_index = columns.index("details_json")
-    except ValueError:
-        return values
-    if values[action_index] not in {_APPLY_ACTION, _ROLLBACK_ACTION}:
-        return values
-    try:
-        details = json.loads(values[details_index])
-    except (TypeError, json.JSONDecodeError):
-        return values
-    if not isinstance(details, dict) or "database_state_digest" not in details:
-        return values
-    details["database_state_digest"] = "0" * 64
-    values[details_index] = json.dumps(
-        details,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    )
-    return values
 
 
 def _validated_apply_audit(details: Mapping[str, Any]) -> dict[str, Any]:
@@ -1519,15 +1326,6 @@ def _principal_login(session: Session, principal_id: str) -> str:
     if row is None:
         raise KnowledgeApplyError("authorization_failed")
     return str(row.login)
-
-
-def _principal_login_sqlite(connection: sqlite3.Connection, principal_id: str) -> str:
-    row = connection.execute(
-        "SELECT login, active, catalog_role FROM principals WHERE id=?", (principal_id,)
-    ).fetchone()
-    if row is None or not bool(row[1]) or row[2] != CatalogRole.CATALOG_OWNER:
-        raise KnowledgeApplyError("authorization_failed")
-    return str(row[0])
 
 
 def _required_digest(value: Any, code: str) -> str:

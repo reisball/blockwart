@@ -3,16 +3,17 @@ set -euo pipefail
 
 IMAGE=${1:?usage: container-smoke.sh IMAGE EXPECTED_BUILD_REVISION}
 EXPECTED_BUILD_REVISION=${2:?usage: container-smoke.sh IMAGE EXPECTED_BUILD_REVISION}
-RUN_ID="blockwart-ci-$$-$RANDOM"
-EMPTY_VOLUME="$RUN_ID-empty"
-MIGRATED_VOLUME="$RUN_ID-migrated"
+RUN_ID="blockwart-ci-$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')"
+PG_CONTAINER="$RUN_ID-db"
+DB_BASE="postgresql+psycopg2://blockwart:blockwart@db:5432"
 EMPTY_CONTAINER="$RUN_ID-empty"
 MIGRATED_CONTAINER="$RUN_ID-migrated"
 LEGACY_CONTAINER="$RUN_ID-legacy"
 
 cleanup() {
-  docker rm -f "$EMPTY_CONTAINER" "$MIGRATED_CONTAINER" "$LEGACY_CONTAINER" >/dev/null 2>&1 || true
-  docker volume rm "$EMPTY_VOLUME" "$MIGRATED_VOLUME" >/dev/null 2>&1 || true
+  docker rm -fv "$EMPTY_CONTAINER" "$MIGRATED_CONTAINER" "$LEGACY_CONTAINER" \
+    "$PG_CONTAINER" >/dev/null 2>&1 || true
+  docker network rm "$RUN_ID" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -45,6 +46,7 @@ payload = json.loads(os.environ["READY_PAYLOAD"])
 assert payload["ok"] is True
 assert payload["build_revision"] == expected_revision
 assert payload["revision"] == "20261223_0034"
+assert payload["checks"]["graph"] == "ok"
 assert all(value == "ok" for value in payload["checks"].values())
 PY
 
@@ -86,43 +88,65 @@ PY
 docker image inspect "$IMAGE" >/dev/null
 docker run --pull=never --rm -i --network none --entrypoint python "$IMAGE" - \
   < "$(dirname "$0")/container_trust.py"
-docker volume create "$EMPTY_VOLUME" >/dev/null
-docker run -d \
-  --name "$EMPTY_CONTAINER" \
-  -e BLOCKWART_ENV=production \
-  -e BLOCKWART_DATABASE_URL=sqlite:////data/blockwart.sqlite3 \
-  -v "$EMPTY_VOLUME:/data" \
-  "$IMAGE" >/dev/null
+# Isolate image checks from the pytest service. Never publish PostgreSQL.
+docker network create --internal "$RUN_ID" >/dev/null
+docker run -d --name "$PG_CONTAINER" --network "$RUN_ID" --network-alias db \
+  -e POSTGRES_USER=blockwart -e POSTGRES_PASSWORD=blockwart -e POSTGRES_DB=empty_catalog \
+  postgres:17 >/dev/null
+pg() {
+  docker exec "$PG_CONTAINER" "$@"
+}
 for _ in $(seq 1 45); do
-  empty_state=$(docker inspect "$EMPTY_CONTAINER" --format '{{.State.Status}}')
-  [[ "$empty_state" == exited ]] && break
+  pg pg_isready -h 127.0.0.1 -U blockwart -d empty_catalog && break
   sleep 1
 done
-empty_result=$(docker inspect "$EMPTY_CONTAINER" --format '{{.State.Status}} {{.State.ExitCode}}')
-if [[ "$empty_result" != "exited 1" ]]; then
-  docker logs "$EMPTY_CONTAINER" >&2
-  printf 'unexpected empty-catalog state: %s\n' "$empty_result" >&2
-  exit 1
-fi
-empty_log=$(docker logs "$EMPTY_CONTAINER" 2>&1)
-if [[ "$empty_log" != *"startup_error=owner_catalog_empty"* ]]; then
-  printf '%s\n' "$empty_log" >&2
-  exit 1
-fi
-docker rm -f "$EMPTY_CONTAINER" >/dev/null
+pg pg_isready -h 127.0.0.1 -U blockwart -d empty_catalog
 
-docker volume create "$MIGRATED_VOLUME" >/dev/null
-docker run --rm -i \
-  -e BLOCKWART_DATABASE_URL=sqlite:////data/blockwart.sqlite3 \
-  -v "$MIGRATED_VOLUME:/data" \
-  --entrypoint python \
-  "$IMAGE" - <<'PY'
+# An uninitialized database must not be bootstrapped by application startup.
+check_empty_start() {
+  local error=$1
+  local empty_state empty_result empty_log
+  docker run -d \
+    --name "$EMPTY_CONTAINER" \
+    -e BLOCKWART_ENV=production \
+    --network "$RUN_ID" -e BLOCKWART_DATABASE_URL="$DB_BASE/empty_catalog" \
+    "$IMAGE" >/dev/null
+  for _ in $(seq 1 45); do
+    empty_state=$(docker inspect "$EMPTY_CONTAINER" --format '{{.State.Status}}')
+    [[ "$empty_state" == exited ]] && break
+    sleep 1
+  done
+  empty_result=$(docker inspect "$EMPTY_CONTAINER" --format '{{.State.Status}} {{.State.ExitCode}}')
+  if [[ "$empty_result" != "exited 1" ]]; then
+    docker logs "$EMPTY_CONTAINER" >&2
+    printf 'unexpected empty-catalog state: %s\n' "$empty_result" >&2
+    exit 1
+  fi
+  empty_log=$(docker logs "$EMPTY_CONTAINER" 2>&1)
+  if [[ "$empty_log" != *"startup_error=$error"* ]]; then
+    printf '%s\n' "$empty_log" >&2
+    exit 1
+  fi
+  docker rm -fv "$EMPTY_CONTAINER" >/dev/null
+}
+
+check_empty_start schema_revision_mismatch
+docker run --rm --network "$RUN_ID" -e BLOCKWART_DATABASE_URL="$DB_BASE/empty_catalog" \
+  --entrypoint blockwart-db "$IMAGE" upgrade
+check_empty_start owner_catalog_empty
+
+pg createdb -U blockwart legacy
+docker run --rm -i --network "$RUN_ID" -e BLOCKWART_DATABASE_URL="$DB_BASE/legacy" \
+  --entrypoint python "$IMAGE" - <<'PY'
+import os
+
 from alembic import command
 from sqlalchemy import create_engine, text
 
+from blockwart.db.graph_storage import SOURCE_REVISION
 from blockwart.db.migrations import BASELINE_REVISION, build_alembic_config
 
-database_url = "sqlite:////data/blockwart.sqlite3"
+database_url = os.environ["BLOCKWART_DATABASE_URL"]
 command.upgrade(build_alembic_config(database_url), BASELINE_REVISION)
 engine = create_engine(database_url)
 with engine.begin() as connection:
@@ -158,42 +182,56 @@ with engine.begin() as connection:
     )
 engine.dispose()
 print(f"container_fixture=baseline revision={BASELINE_REVISION}")
+# Upgrade the legacy fixture to the supported pre-cutover revision.
+command.upgrade(build_alembic_config(database_url), SOURCE_REVISION)
 PY
 
-docker run --rm \
-  -e BLOCKWART_DATABASE_URL=sqlite:////data/blockwart.sqlite3 \
-  -v "$MIGRATED_VOLUME:/data" \
-  --entrypoint blockwart-db \
-  "$IMAGE" upgrade
+pg pg_dump -U blockwart -Fc -f /tmp/legacy.dump legacy
+for db in backup migrated; do
+  pg createdb -U blockwart "$db"
+  pg pg_restore -U blockwart --single-transaction -d "$db" /tmp/legacy.dump
+done
+candidate=(--network "$RUN_ID" -e BLOCKWART_DATABASE_URL="$DB_BASE/migrated")
+migrate() {
+  docker run --rm "${candidate[@]}" \
+    -e BLOCKWART_MIGRATION_SOURCE_URL="$DB_BASE/legacy" \
+    -e BLOCKWART_MIGRATION_BACKUP_URL="$DB_BASE/backup" \
+    -e BLOCKWART_MIGRATION_TARGET_URL="$DB_BASE/migrated" \
+    --entrypoint blockwart-db "$IMAGE" migrate-graph "$@"
+}
+preview=$(migrate)
+printf '%s\n' "$preview"
+[[ "$preview" == *'"status":"ready"'* && "$preview" == *'"catalog_objects":2'* ]]
+result=$(migrate --apply)
+printf '%s\n' "$result"
+[[ "$result" == *'"status":"migrated"'* && "$result" == *'"catalog_objects":2'* ]]
+docker run --rm "${candidate[@]}" --entrypoint blockwart-db "$IMAGE" upgrade
 # The upgraded legacy catalog has no Owner grant. Select its catalog owner
 # explicitly, prove the new release still refuses to start, then repair it with
 # the protected pre-start adoption for that explicit principal and reason.
 printf '%s\n' 'container-smoke-owner-password' | docker run --rm -i \
-  -e BLOCKWART_DATABASE_URL=sqlite:////data/blockwart.sqlite3 \
-  -v "$MIGRATED_VOLUME:/data" \
+  "${candidate[@]}" \
   --entrypoint blockwart-auth \
   "$IMAGE" create-human \
   --login container.owner \
   --display-name "Container Owner" \
   --password-stdin
 docker run --rm \
-  -e BLOCKWART_DATABASE_URL=sqlite:////data/blockwart.sqlite3 \
-  -v "$MIGRATED_VOLUME:/data" \
+  "${candidate[@]}" \
   --entrypoint blockwart-auth \
   "$IMAGE" bootstrap-catalog-owner --login container.owner
 if legacy_log=$(
   timeout 90 docker run \
     --name "$LEGACY_CONTAINER" \
     -e BLOCKWART_ENV=production \
-    -e BLOCKWART_DATABASE_URL=sqlite:////data/blockwart.sqlite3 \
-    -v "$MIGRATED_VOLUME:/data" \
+    "${candidate[@]}" \
     "$IMAGE" 2>&1
 ); then
   printf '%s\n' "$legacy_log" >&2
   printf 'ownerless legacy catalog unexpectedly started\n' >&2
   exit 1
 fi
-docker rm -f "$LEGACY_CONTAINER" >/dev/null 2>&1 || true
+docker rm -fv "$LEGACY_CONTAINER" >/dev/null 2>&1 || true
 if [[ "$legacy_log" != *"startup_error=owner_coverage_incomplete"* ]]; then
   printf '%s\n' "$legacy_log" >&2
   exit 1
@@ -201,8 +239,7 @@ fi
 
 adopt_owners() {
   docker run --rm \
-    -e BLOCKWART_DATABASE_URL=sqlite:////data/blockwart.sqlite3 \
-    -v "$MIGRATED_VOLUME:/data" \
+    "${candidate[@]}" \
     --entrypoint blockwart-db \
     "$IMAGE" "$@" adopt-owners \
     --owner-login container.owner \
@@ -236,14 +273,17 @@ done
 docker run -d \
   --name "$MIGRATED_CONTAINER" \
   -e BLOCKWART_ENV=production \
-  -e BLOCKWART_DATABASE_URL=sqlite:////data/blockwart.sqlite3 \
-  -v "$MIGRATED_VOLUME:/data" \
+  "${candidate[@]}" \
   "$IMAGE" >/dev/null
 wait_for_candidate "$MIGRATED_CONTAINER"
 docker exec -i "$MIGRATED_CONTAINER" python - <<'PY'
+import os
+
 from sqlalchemy import create_engine, text
 
-engine = create_engine("sqlite:////data/blockwart.sqlite3")
+from blockwart.db.graph_storage import check_graph_types
+
+engine = create_engine(os.environ["BLOCKWART_DATABASE_URL"])
 with engine.connect() as connection:
     data_json = connection.execute(
         text("SELECT data_json FROM catalog_objects WHERE id = 'ci-legacy'")
@@ -251,12 +291,12 @@ with engine.connect() as connection:
     runbook_data_json = connection.execute(
         text("SELECT data_json FROM catalog_objects WHERE id = 'ci-legacy-runbook'")
     ).scalar_one()
-    integrity = connection.exec_driver_sql("PRAGMA integrity_check").scalar_one()
+    check_graph_types(connection)
 engine.dispose()
 assert data_json == '{"schema_version":1,"future":{"preserve":true}}'
 assert runbook_data_json == '{"schema_version":1,"steps":["Preserve exactly."]}'
-assert integrity == "ok"
-print("container_migration=preserved integrity=ok")
 PY
+pg pg_amcheck -U blockwart --install-missing migrated
+echo "container_migration=preserved integrity=ok"
 
 echo "container_smoke=passed empty_catalog=fail_closed legacy_adoption=ok migrated_database=ok"

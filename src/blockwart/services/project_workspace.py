@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import ObjectVisibility, Permission
+from blockwart.domain.project_research import read_page
 from blockwart.domain.projects import project_authorized_data, project_record_overdue
 from blockwart.domain.references import TypedReference
 from blockwart.domain.search import normalize_search_text
@@ -52,6 +53,8 @@ from blockwart.services.commands import (
 )
 from blockwart.services.pagination import paginate_items
 from blockwart.services.policy import policy_for_principal
+from blockwart.services.project_experiments import review_filter, review_search
+from blockwart.services.project_research import search_text
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.read_access import ReadAccess
 
@@ -227,12 +230,14 @@ def record_history(
     limit: int = 50,
     cursor: str | None = None,
     snapshot: ProjectSnapshot | None = None,
+    version_number: int | None = None,
 ) -> ProjectHistoryPageOut:
     project = read_project(session, access, object_id)
     row = _record(session, project, record_id, snapshot)
-    versions = session.scalars(
-        select(ProjectRecordVersion).where(ProjectRecordVersion.entry_id == row.id)
-    ).all()
+    query = select(ProjectRecordVersion).where(ProjectRecordVersion.entry_id == row.id)
+    if version_number is not None:
+        query = query.where(ProjectRecordVersion.version == version_number)
+    versions = session.scalars(query).all()
     items = [
         ProjectRecordVersionOut(
             version=version.version,
@@ -399,6 +404,8 @@ def save_record(
             "new_credential_reference",
         }
         prior = json.loads(row.data_json)
+        if "body" not in payload.model_fields_set and read_page(prior):
+            data["body"] = prior["body"]
         for field in set(type(payload).model_fields) - original_fields - payload.model_fields_set:
             if field in prior:
                 data[field] = prior[field]
@@ -568,6 +575,17 @@ def search_workspace(
 ) -> ProjectSearchPageOut:
     project = read_project(session, access, object_id)
     term = normalize_search_text(q)
+    if review_filter(term):
+        snapshot = snapshot or ProjectSnapshot(session, project.instance_id)
+        snapshot.check(project.instance_id)
+        hits = list(review_search(session, snapshot, term))
+    else:
+        hits = _text_hits(session, access, project, snapshot, term)
+    return _search_page(hits, access, project, term, limit, cursor)
+
+
+def _text_hits(session, access, project, snapshot, term):
+    object_id = project.id
     hits = []
     # Search all curated canonical fields, not unknown imported extension payloads.
     from blockwart.domain.object_schema import BUILTIN_SCHEMAS
@@ -593,6 +611,8 @@ def search_workspace(
         ).all()
     for row in rows:
         data = _projected_data(session, access, row.data_json, snapshot)
+        if row.kind == "page":
+            data["body"] = search_text(data)
         # Secret locations and even visible credential IDs are not indexed as prose.
         text = "\n".join(
             value
@@ -624,7 +644,11 @@ def search_workspace(
         )
         for row in comments
     )
-    hits = [hit for hit in hits if not term or term in (normalize_search_text(hit.text) or "")]
+    return [hit for hit in hits if not term or term in (normalize_search_text(hit.text) or "")]
+
+
+def _search_page(hits, access, project, term, limit, cursor):
+    object_id = project.id
     page = paginate_items(
         hits,
         key=lambda hit: (hit.kind, hit.id),

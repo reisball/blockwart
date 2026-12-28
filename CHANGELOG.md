@@ -5,7 +5,26 @@ Notable product changes are recorded here. Versions follow the
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+### Breaking changes
+
+- PostgreSQL is now the only application database. Configure
+  `BLOCKWART_DATABASE_URL` explicitly. Startup checks readiness and never
+  initializes or converts an existing database. New installations require
+  an explicit `blockwart-db upgrade` and owner setup.
+- Existing PostgreSQL and SQLite catalogs require the
+  [offline graph migration](docs/graph-migration.md) with an independently
+  verified backup and a separate target. Keep the source unchanged. Recover
+  forward; there is no conversion back to SQLite. See the updated
+  [deployment](docs/deployment.md) and [release workflow](docs/release-workflow.md)
+  for PostgreSQL backup and restore requirements.
+
 ### Added
+
+- [Typed graph](docs/graph-contract.md) traversal over catalog and project
+  data with permission-filtered paths via REST, the agent API and MCP
+  (`blockwart.query_graph`). Impact describes possible dependencies, not outages.
 
 - [Documented network paths](docs/network-paths.md): per-interface logical
   membership and source-specific IPv4/IPv6 routes in the UI, API and MCP.
@@ -129,6 +148,7 @@ Development/Staging pilot has become a production service.
   and [empty workspace source rows (#275)](https://github.com/reisball/blockwart/issues/275).
   They are not fixed by this versioning/documentation change.
 
-[Unreleased]: https://github.com/reisball/blockwart/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/reisball/blockwart/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/reisball/blockwart/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/reisball/blockwart/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/reisball/blockwart/releases/tag/v0.1.0

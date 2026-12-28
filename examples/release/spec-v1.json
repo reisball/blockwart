@@ -2,7 +2,7 @@
   "backup": {
     "root": "/var/backups/blockwart-releases"
   },
-  "expected_schema_revision": "20261023_0030",
+  "expected_schema_revision": "20261223_0034",
   "hooks": [
     {
       "argv": [
@@ -23,7 +23,6 @@
     "container_data_path": "/data",
     "container_name": "blockwart",
     "data_directory": "/var/lib/blockwart",
-    "database_filename": "blockwart.sqlite3",
     "environment_file": "/etc/blockwart/runtime.env",
     "publish": "127.0.0.1:8000:8000"
   },

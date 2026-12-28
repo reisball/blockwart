@@ -24,10 +24,10 @@ from blockwart.services.access import create_object_grant
 from blockwart.ui.security import AUTH_CSRF_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME
 
 
-@pytest.fixture(params=["sqlite", "postgres"])
-def alembic_session_factory(request, alembic_database_factory):
-    if request.param == "sqlite":
-        return alembic_database_factory().sessions
+@pytest.fixture(params=["graph", "postgres"])
+def alembic_session_factory(request):
+    if request.param == "graph":
+        return request.getfixturevalue("alembic_database").sessions
     from sqlalchemy.orm import sessionmaker
 
     engine = request.getfixturevalue("migrated_pg_engine")
@@ -429,8 +429,8 @@ def test_mcp_real_api_flow_and_history(project, root_client, root_state):
     )
 
 
-def test_additive_migration_preserves_every_existing_row(alembic_database_factory):
-    db = alembic_database_factory("upgrade.sqlite")
+def test_additive_migration_preserves_every_existing_row(legacy_database):
+    db = legacy_database
     config = build_alembic_config(db.database_url)
     command.downgrade(config, "20260926_0026")
     with db.engine.begin() as conn:
@@ -442,16 +442,8 @@ def test_additive_migration_preserves_every_existing_row(alembic_database_factor
             ),
             {"data": json.dumps({"legacy": ["untouched"], "open_questions": ["Old question"]})},
         )
-        tables = [
-            row[0]
-            for row in conn.execute(
-                text(
-                    "SELECT name FROM sqlite_master WHERE type='table' "
-                    "AND name NOT LIKE 'sqlite_%' "
-                    "AND name != 'alembic_version' ORDER BY name"
-                )
-            )
-        ]
+        from sqlalchemy import inspect
+        tables = sorted(set(inspect(conn).get_table_names()) - {"alembic_version"})
         snapshot = {
             table: conn.execute(text(f'SELECT * FROM "{table}"')).fetchall() for table in tables
         }

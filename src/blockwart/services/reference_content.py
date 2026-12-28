@@ -13,8 +13,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from blockwart.db.graph_history import graph_installed
 from blockwart.domain.auth import Permission
-from blockwart.models import AuditEvent
+from blockwart.models import AuditEvent, CatalogObject
+from blockwart.services.audit import graph_history_filter
 from blockwart.services.policy import PolicySnapshot
 
 REFERENCE_KIND = "credential_reference"
@@ -139,7 +141,9 @@ def reference_audit_requires_projection(
     )
 
 
-def historical_reference_object_ids(session: Session, object_ids: Collection[str]) -> set[str]:
+def historical_reference_object_ids(
+    session: Session, object_ids: Collection[str], *, policy: PolicySnapshot | None = None,
+) -> set[str]:
     """Conservatively classify only page candidates using immutable history.
 
     Conversion audit snapshots retain the prior kind, even when legacy events
@@ -149,9 +153,12 @@ def historical_reference_object_ids(session: Session, object_ids: Collection[str
     """
     if not object_ids:
         return set()
-    return set(session.scalars(
-        select(AuditEvent.object_id).where(
-            AuditEvent.object_id.in_(object_ids),
-            AuditEvent.details_json.contains(REFERENCE_KIND, autoescape=True),
-        ).distinct()
-    ).all())
+    statement = select(AuditEvent.object_id).where(
+        AuditEvent.object_id.in_(object_ids),
+        AuditEvent.details_json.contains(REFERENCE_KIND, autoescape=True),
+    )
+    if graph_installed(session):
+        statement = statement.join(CatalogObject, CatalogObject.id == AuditEvent.object_id).where(
+            graph_history_filter(policy)
+        )
+    return set(session.scalars(statement.distinct()).all())

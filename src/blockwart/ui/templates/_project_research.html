@@ -1,0 +1,89 @@
+{% macro cite(link, backlink=false, line=none) %}
+  <a href="/projects/{{ object.id }}/workspace/record/{{ link.id }}{% if not backlink %}?version={{ link.version }}{% if line %}#line-{{ line }}{% endif %}{% endif %}">{{ link.short_code }} · {{ link.title }} · v{{ link.version }}</a>
+  {% if link.version != link.current_version %}({{ t('project.pm.current_version') }} {{ link.current_version }}){% endif %}
+  {% if backlink %} · {{ t('project.pm.linked_version') }} {{ link.cited_version }}{% endif %}
+{% endmacro %}
+{% macro claim(finding) %}
+  <strong>{{ t('research.' ~ finding.result) }}</strong> · {{ t('project.evidence_grade.' ~ finding.grade) }}
+  <p>{{ t('research.observed_at') }}: {{ finding.observed_at }}
+    {% if finding.verified_at %} · {{ t('research.verified_at') }}: {{ finding.verified_at }}{% endif %}
+  </p>
+  <p>{{ t('research.scope') }}: {{ finding.scope }}</p>
+  <p>{{ t('research.limitations') }}: {{ finding.limitations }}</p>
+{% endmacro %}
+{% if research %}
+<section class="panel stack" id="research">
+  {% if research.type %}
+    <h2>{{ t('research.' ~ research.type) }}</h2>
+    {% if research.type in ['source','observation','run','hypothesis','finding','subject'] %}
+      <a href="/projects/{{ object.id }}/workspace?kind=page&amp;q=research%3Achanges%3A{{ record.id }}">{{ t('research.affected') }}</a>
+    {% endif %}
+    {% if research.type == 'idea' %}
+      <p>{{ t('research.' ~ research.state) }} · {{ research.reason }}</p>
+    {% elif research.type == 'finding' %}
+      <h3>{{ research.criterion }}</h3>{{ claim(research) }}
+    {% elif research.type in ['answer','run','observation','hypothesis'] %}
+      {% include "_experiment.html" %}
+    {% elif research.type == 'comparison' %}
+      <p>{{ t('research.matrix_help') }}</p>
+      {% set subject = request.query_params.get('subject') %}
+      {% set criterion_filter = request.query_params.get('criterion') %}
+      <form method="get" class="form-grid">
+        {% if pinned %}<input type="hidden" name="version" value="{{ pinned.version }}" />{% endif %}
+        <label>{{ t('research.subject') }}
+          <select name="subject"><option value="">{{ t('catalog.filter_all') }}</option>
+            {% for row in research.rows %}<option value="{{ row.subject.id }}"{% if subject == row.subject.id %} selected{% endif %}>{{ row.subject.title }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>{{ t('research.criterion') }}
+          <select name="criterion"><option value="">{{ t('catalog.filter_all') }}</option>
+            {% for criterion in research.criteria %}<option value="{{ criterion }}"{% if criterion_filter == criterion %} selected{% endif %}>{{ criterion }}</option>{% endfor %}
+          </select>
+        </label>
+        <button>{{ t('project.workspace.filter') }}</button>
+      </form>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{{ t('research.comparison') }}">
+        <table class="table">
+          <thead><tr><th scope="col">{{ t('research.subject') }}</th>
+          {% for criterion in research.criteria if not criterion_filter or criterion == criterion_filter %}<th scope="col">{{ criterion }}</th>{% endfor %}
+          </tr></thead>
+          <tbody>{% for row in research.rows if not subject or row.subject.id == subject %}
+            <tr><th scope="row">{{ cite(row.subject) }}</th>
+            {% for cell in row.cells if not criterion_filter or cell.criterion == criterion_filter %}
+              <td>{{ t('research.' ~ cell.result) }}{% if cell.verified_yes %} · {{ t('research.verified_yes') }}{% endif %}
+              {% for finding in cell.findings %}
+                <details><summary>{{ finding.title }} · {{ t('project.evidence_grade.' ~ finding.grade) }}</summary>
+                  {{ cite(finding) }}{{ claim(finding) }}
+                  <ul>{% for source in finding.citations %}<li>{{ cite(source) }}</li>{% endfor %}</ul>
+                </details>
+              {% endfor %}</td>
+            {% endfor %}</tr>
+          {% endfor %}</tbody>
+        </table>
+      </div>
+    {% else %}
+      {% if research.type == 'recommendation' %}<p>{{ t('research.provisional') }}</p>{% endif %}
+      <dl>
+        {% for field in ['category','identifier','url','publisher','edition','section','published_at','retrieved_at','rationale','alternatives','uncertainties'] if research.get(field) %}
+          <dt>{{ t('research.' ~ field) }}</dt>
+          <dd class="preserve-lines">{% if field == 'url' %}<a href="{{ research.url }}" target="_blank" rel="noopener noreferrer">{{ research.url }}</a>{% else %}{{ research[field] }}{% endif %}</dd>
+        {% endfor %}
+      </dl>
+    {% endif %}
+  {% endif %}
+    {% if research.citations %}
+      <h3>{{ t('research.citations') }}</h3>
+      <ul>{% for link in research.citations %}
+        {% set origin_line = research.origin.line if research.origin and research.origin.page_id == link.id else none %}
+        <li>{{ t("research." ~ link.role) }}: {{ cite(link, line=origin_line) }}{% if origin_line %} · {{ t('research.line') }} {{ research.origin.line }}{% endif %}</li>
+      {% endfor %}</ul>
+    {% endif %}
+  {% if research.backlinks %}
+    <h3>{{ t('research.backlinks') }}</h3>
+    <ul>{% for link in research.backlinks %}
+      <li>{{ t("research." ~ link.role) }}: {{ cite(link, true) }}{% if link.status %} · {{ t('project.records.option.' ~ link.status) }}{% endif %}</li>
+    {% endfor %}</ul>
+    {% if research.has_more_backlinks %}<p>{{ t('research.limited') }}</p>{% endif %}
+  {% endif %}
+</section>
+{% endif %}

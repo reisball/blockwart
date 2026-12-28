@@ -88,7 +88,9 @@ def regular_or_absent(repo: Path, revision: str, path: str) -> bool:
     return not entry or entry.startswith(b"100644 blob ")
 
 
-def classify(repo: Path, event_name: str, event: object) -> Classification:
+def classify(
+    repo: Path, event_name: str, event: object, *, env: dict | None = None
+) -> Classification:
     try:
         if not isinstance(event, dict):
             raise ValueError("event is not an object")
@@ -129,6 +131,12 @@ def classify(repo: Path, event_name: str, event: object) -> Classification:
             and git(repo, "rev-parse", "--is-shallow-repository").strip() == b"false"
         )
         if not prose_only and not skip_export:
+            if event_name == "push" and env is not None:
+                from merge_proof import find_proof
+
+                proof = find_proof(repo, event, env)
+                if proof:
+                    return Classification("merge", proof.run_url, proof.needs_export)
             return Classification("full", "changes outside audited prose allowlist")
         for start, end in ranges:
             for path in paths:
@@ -150,7 +158,14 @@ def main() -> None:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     except (KeyError, OSError, ValueError):
         event = None
-    result = classify(Path.cwd(), os.environ.get("GITHUB_EVENT_NAME", ""), event)
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    result = classify(Path.cwd(), event_name, event, env=dict(os.environ))
+    if result.mode == "merge" and (summary := os.environ.get("GITHUB_STEP_SUMMARY")):
+        with Path(summary).open("a") as report:
+            report.write(
+                f"Reusing [full PR verification]({result.reason}). "
+                f"Run exporter on main: {result.run_export}.\n"
+            )
     print(f"CI path: {result.mode} ({result.reason})")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"mode={result.mode}\n")

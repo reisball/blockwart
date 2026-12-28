@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
 from blockwart.api.security import require_api_read_access
-from blockwart.api.write_commands import api_write_context, execute_api_command
+from blockwart.api.write_commands import (
+    api_write_context,
+    execute_api_command,
+    execute_api_read_only_command,
+)
 from blockwart.schemas.project_workspace import (
     ItemStatus,
     ItemType,
@@ -23,6 +27,12 @@ from blockwart.schemas.project_workspace import (
     ProjectSearchPageOut,
     ProjectWorkspaceOverviewOut,
     RecordKind,
+)
+from blockwart.schemas.research_links import (
+    LinkDirection,
+    ResearchLinkCommandOut,
+    ResearchLinkIn,
+    ResearchLinksOut,
 )
 from blockwart.services.commands import CommandNotFound, CommandValidationFailed
 from blockwart.services.pagination import InvalidCursor
@@ -41,6 +51,11 @@ from blockwart.services.project_workspace import (
     search_workspace,
 )
 from blockwart.services.read_access import ReadAccess
+from blockwart.services.research_links import (
+    ResearchUpgradeRequired,
+    list_research_links,
+    save_research_link,
+)
 
 router = APIRouter(prefix="/projects/{object_id}/workspace")
 Db = Annotated[Session, Depends(get_session)]
@@ -54,6 +69,8 @@ def _read(command):
         return command()
     except CommandNotFound as exc:
         raise HTTPException(404, "Resource not found") from exc
+    except ResearchUpgradeRequired as exc:
+        raise HTTPException(409, str(exc)) from exc
     except InvalidCursor as exc:
         raise HTTPException(400, "Invalid cursor") from exc
     except CommandValidationFailed as exc:
@@ -201,6 +218,66 @@ def import_project_legacy(
         ),
     )
     response.headers["ETag"] = result.etag
+    return result
+
+
+@router.get("/research-links/{record_id}", response_model=ResearchLinksOut)
+def get_research_links(
+    object_id: str,
+    record_id: str,
+    direction: LinkDirection,
+    session: Db,
+    access: Access,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    cursor: Cursor = None,
+    version: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return _read(
+        lambda: list_research_links(
+            session,
+            access,
+            object_id=object_id,
+            record_id=record_id,
+            direction=direction,
+            limit=limit,
+            cursor=cursor,
+            version=version,
+        )
+    )
+
+
+@router.post("/research-links", response_model=ResearchLinkCommandOut)
+def create_research_link(
+    object_id: str,
+    payload: ResearchLinkIn,
+    request: Request,
+    response: Response,
+    session: Db,
+    access: Access,
+    if_match: Annotated[str | None, Header()] = None,
+    idempotency_key: Annotated[str | None, Header()] = None,
+):
+    if not idempotency_key:
+        raise HTTPException(400, "Idempotency-Key is required")
+    context = api_write_context(request, access)
+    execute = execute_api_read_only_command if payload.preview else execute_api_command
+    result = execute(
+        session,
+        context,
+        lambda: save_research_link(
+            session,
+            context,
+            object_id=object_id,
+            payload=payload,
+            expected_revision=if_match,
+            idempotency_key=idempotency_key,
+            idempotency_ttl_seconds=request.app.state.settings.idempotency_ttl_seconds,
+        ),
+    )
+    response.headers["ETag"] = result.etag
+    response.headers["Cache-Control"] = "private, no-store"
     return result
 
 

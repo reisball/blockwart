@@ -124,9 +124,9 @@ def test_interface_apply_rolls_back_earlier_changes_when_plan_is_stale(
 
 
 def test_interface_plan_rejects_corrupt_data_json(
-    alembic_session_factory,
+    legacy_database,
 ) -> None:
-    with alembic_session_factory() as session:
+    with legacy_database.sessions() as session:
         session.add(
             CatalogObject(
                 id="corrupt",
@@ -140,6 +140,6 @@ def test_interface_plan_rejects_corrupt_data_json(
         )
         session.commit()
 
-    with alembic_session_factory() as session:
+    with legacy_database.sessions() as session:
         with pytest.raises(InterfaceMigrationError, match="invalid data_json"):
             build_interface_migration_plan(session)

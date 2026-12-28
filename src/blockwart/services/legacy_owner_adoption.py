@@ -38,7 +38,6 @@ from uuid import uuid4
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from blockwart.db.session import ensure_sqlite_write_transaction
 from blockwart.domain.auth import Role
 from blockwart.domain.security import looks_like_secret
 from blockwart.models import CatalogObject, ObjectGrant, Principal
@@ -232,7 +231,6 @@ def apply_legacy_owner_adoption(
             ADOPTION_PLAN_DIGEST_REQUIRED,
             "apply requires the plan digest printed by the preview",
         )
-    ensure_sqlite_write_transaction(session.connection())
     principal = _eligible_target(principal_by_login(session, request.owner_login))
     # Principals, then active Owner grants, then canonical placements: the one
     # global order every Owner-coverage writer shares. The target is re-read

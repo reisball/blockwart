@@ -257,8 +257,10 @@ def test_linked_service_owner_has_no_reference_content_authority(
         assert owner_policy.can(Permission.WRITE_REFERENCE_CONTENT, "content-ref")
 
 
-def test_reference_content_migration_preserves_grants_and_refuses_lossy_downgrade(tmp_path):
-    database_url = f"sqlite:///{tmp_path / 'reference-content.sqlite3'}"
+def test_reference_content_migration_preserves_grants_and_refuses_lossy_downgrade(
+    pg_url_factory,
+):
+    database_url = pg_url_factory()
     config = build_alembic_config(database_url)
     command.upgrade(config, PREVIOUS_REVISION)
     engine = build_engine(database_url)
@@ -266,7 +268,7 @@ def test_reference_content_migration_preserves_grants_and_refuses_lossy_downgrad
         with engine.begin() as connection:
             connection.execute(text(
                 "INSERT INTO principals (id,principal_type,login,display_name,active,revision) "
-                "VALUES ('kept','service_account','kept','Kept',0,7)"
+                "VALUES ('kept','service_account','kept','Kept',false,7)"
             ))
             connection.execute(text(
                 "INSERT INTO catalog_objects "
@@ -282,14 +284,14 @@ def test_reference_content_migration_preserves_grants_and_refuses_lossy_downgrad
                     "'2026-01-02 03:04:05','2026-02-03 04:05:06')"
                 ), {"role": role})
             before = {
-                table: connection.execute(text(f"SELECT * FROM {table}")).all()
+                table: connection.execute(text(f"SELECT * FROM {table} ORDER BY id")).all()
                 for table in ("principals", "catalog_objects", "object_grants")
             }
             before_indexes = inspect(connection).get_indexes("object_grants")
         command.upgrade(config, CONTENT_REVISION)
         with engine.begin() as connection:
             for table, rows in before.items():
-                assert connection.execute(text(f"SELECT * FROM {table}")).all() == rows
+                assert connection.execute(text(f"SELECT * FROM {table} ORDER BY id")).all() == rows
             assert inspect(connection).get_indexes("object_grants") == before_indexes
             for role in CONTENT_ROLES:
                 connection.execute(text(
@@ -312,10 +314,20 @@ def test_reference_content_migration_preserves_grants_and_refuses_lossy_downgrad
         command.downgrade(config, PREVIOUS_REVISION)
         with engine.connect() as connection:
             for table, rows in before.items():
-                assert connection.execute(text(f"SELECT * FROM {table}")).all() == rows
-            assert connection.execute(text("PRAGMA foreign_key_check")).all() == []
+                assert connection.execute(text(f"SELECT * FROM {table} ORDER BY id")).all() == rows
+            assert connection.execute(text(
+                "SELECT conname FROM pg_constraint WHERE contype='f' "
+                "AND connamespace='public'::regnamespace AND NOT convalidated"
+            )).all() == []
+            assert connection.scalar(text(
+                "SELECT count(*) FROM object_grants g "
+                "LEFT JOIN principals p ON p.id=g.principal_id "
+                "LEFT JOIN catalog_objects o ON o.id=g.object_id "
+                "LEFT JOIN principals creator ON creator.id=g.created_by_principal_id "
+                "WHERE p.id IS NULL OR o.id IS NULL OR creator.id IS NULL"
+            )) == 0
         for role in CONTENT_ROLES:
-            with engine.begin() as connection, pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError), engine.begin() as connection:
                 connection.execute(text(
                     "INSERT INTO object_grants (principal_id,object_id,role,scope) "
                     "VALUES ('kept','kept-ref',:role,'self')"

@@ -25,6 +25,7 @@ from blockwart.services.release_monitoring import (
 from blockwart.ui.admin import router as admin_ui_router
 from blockwart.ui.auth import router as auth_router
 from blockwart.ui.credential_safe import router as safe_ui_router
+from blockwart.ui.graph_explorer import router as graph_explorer_ui_router
 from blockwart.ui.i18n import persist_locale_cookie, validate_locale_catalogs
 from blockwart.ui.paths import STATIC_DIR
 from blockwart.ui.project_workspace import router as project_records_ui_router
@@ -48,11 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=None,
     )
     app.state.settings = resolved_settings
-    app.state.engine = build_engine(
-        resolved_settings.database_url,
-        sqlite_busy_timeout_ms=resolved_settings.sqlite_busy_timeout_ms,
-        sqlite_wal_enabled=resolved_settings.sqlite_wal_enabled,
-    )
+    app.state.engine = build_engine(resolved_settings.database_url)
     # Each session inherits this application's immutable monitoring snapshots.
     app.state.session_factory = sessionmaker(
         bind=app.state.engine,
@@ -88,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(admin_ui_router)
     app.include_router(ui_router)
+    app.include_router(graph_explorer_ui_router)
     app.include_router(project_records_ui_router)
     app.include_router(workspace_search_ui_router)
     if resolved_settings.mcp_http_host:
@@ -156,4 +154,9 @@ def _is_principal_scoped_path(path: str) -> bool:
     )
 
 
-app = create_app()
+def __getattr__(name: str):
+    """Defer the ASGI entrypoint until requested, not when importing factory tools."""
+    if name == "app":
+        globals()["app"] = app = create_app()
+        return app
+    raise AttributeError(name)

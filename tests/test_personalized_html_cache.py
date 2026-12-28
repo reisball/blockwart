@@ -48,7 +48,7 @@ def test_personalized_routes_are_private(root_client, root_state, principal):  #
     """Check successful, invalid, redirect and concealed responses per principal.
 
     Args:
-        root_client: Real in-process application client using owned SQLite.
+        root_client: Real in-process application client using owned PostgreSQL.
         root_state: Two independently issued browser sessions and API owner.
         principal: Catalog owner or ungranted platform administrator.
     """

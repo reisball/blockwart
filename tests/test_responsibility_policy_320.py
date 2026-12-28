@@ -215,8 +215,8 @@ def test_owner_can_reassign_runbook_but_editor_cannot_capture_it(alembic_session
         }
 
 
-def test_migration_preserves_existing_grants_and_refuses_lossy_downgrade(alembic_database_factory):
-    database = alembic_database_factory("responsibility.sqlite3")
+def test_migration_preserves_existing_grants_and_refuses_lossy_downgrade(legacy_database):
+    database = legacy_database
     config = build_alembic_config(database.database_url)
     command.downgrade(config, "20261026_0031")
     with database.sessions() as session, transaction(session):

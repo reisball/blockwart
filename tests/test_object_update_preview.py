@@ -3,7 +3,7 @@
 The preview shares one planning core with the real full-object update, so
 these tests prove three separate things: that the shared plan really is the
 same decision, that the published preview contract is bounded, deterministic,
-and redacted, and that a preview mutates nothing at all on SQLite and
+and redacted, and that a preview mutates nothing at all on the PostgreSQL graph and
 PostgreSQL.
 """
 
@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from io import BytesIO
-from pathlib import Path
 from urllib.error import HTTPError
 
 import pytest
@@ -259,18 +258,21 @@ def _database_fingerprint(session: Session) -> dict[str, list[tuple[object, ...]
     }
 
 
-def _sqlite_sequences(session: Session) -> list[tuple[str, int]]:
-    exists = session.execute(
-        text("SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'")
-    ).first()
-    if exists is None:
-        return []
-    return [
-        (str(name), int(seq))
-        for name, seq in session.execute(
-            text("SELECT name, seq FROM sqlite_sequence ORDER BY name")
-        )
-    ]
+def _tuple_versions(session):
+    """MVCC versions also detect a write that restores all logical values."""
+    return {
+        table: session.execute(
+            text(f'SELECT ctid, xmin FROM "{table}" ORDER BY ctid')
+        ).all()
+        for table in sorted(inspect(session.get_bind()).get_table_names())
+    }
+
+
+def _graph_sequences(session: Session):
+    return session.execute(
+        text("SELECT sequencename, last_value FROM pg_sequences "
+             "WHERE schemaname = current_schema() ORDER BY sequencename")
+    ).all()
 
 
 # ---------------------------------------------------------------------------
@@ -884,19 +886,19 @@ def test_a_relationship_integrity_rejection_matches_the_real_update(
 ) -> None:
     """A rejection only the surrounding edge set can decide stays a 409."""
     session_factory = preview_state["session_factory"]
-    object_id = _kind_object_id("device")
+    object_id = _kind_object_id("system")
     with session_factory() as session:
         with transaction(session):
             session.add(
                 Relationship(
                     from_ref=f"host:{_kind_object_id('host')}",
                     relation_type="hosts",
-                    to_ref=f"device:{object_id}",
+                    to_ref=f"system:{object_id}",
                     metadata_json="{}",
                 )
             )
     etag = _etag(preview_client, preview_state, object_id)
-    payload = _object(object_id, kind="service", data={"schema_version": 1}).model_dump(
+    payload = _object(object_id, kind="device", data=KIND_DATA["device"]).model_dump(
         mode="json"
     )
 
@@ -1609,7 +1611,7 @@ def test_diff_digest_preserves_safe_siblings_and_rejects_forgeable_markers() -> 
 # ---------------------------------------------------------------------------
 
 
-def test_previews_leave_the_catalog_byte_and_row_exact_on_sqlite(
+def test_previews_leave_the_catalog_byte_and_row_exact_on_graph_schema(
     preview_client: TestClient,
     preview_state,
 ) -> None:
@@ -1619,9 +1621,8 @@ def test_previews_leave_the_catalog_byte_and_row_exact_on_sqlite(
 
     with session_factory() as session:
         before = _database_fingerprint(session)
-        before_sequences = _sqlite_sequences(session)
-        database_path = Path(str(session.get_bind().url.database))
-    before_database_bytes = database_path.read_bytes()
+        before_sequences = _graph_sequences(session)
+        before_versions = _tuple_versions(session)
 
     responses = [
         _preview(
@@ -1686,11 +1687,12 @@ def test_previews_leave_the_catalog_byte_and_row_exact_on_sqlite(
     ]
     with session_factory() as session:
         after = _database_fingerprint(session)
-        after_sequences = _sqlite_sequences(session)
+        after_sequences = _graph_sequences(session)
+        after_versions = _tuple_versions(session)
 
     assert after == before
     assert after_sequences == before_sequences
-    assert database_path.read_bytes() == before_database_bytes
+    assert after_versions == before_versions
 
 
 def test_a_read_only_command_that_staged_a_mutation_fails_closed(

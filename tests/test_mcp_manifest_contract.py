@@ -10,25 +10,104 @@ from blockwart.mcp.manifest import (
     canonical_manifest_bytes,
     contract_metadata,
     diagnose_contract,
+    manifest_digest,
     runtime_catalog_evidence,
 )
 from blockwart.mcp.server import TOOLS, local_contract_metadata, validate_runtime_catalog
 
 
 def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
-    metadata = contract_metadata(TOOLS, build_revision="issue-188-236-245-248-249-250-251")
+    assert contract_metadata(TOOLS, build_revision="issue-447") == {
+        "build_revision": "issue-447",
+        "contract_version": "1",
+        "manifest_digest": "d7dd40c2545af63d5c6372aa5dddee0c3e15de82ae636a9c29466b2d8dc52398",
+        "tool_count": 51,
+    }
+
+
+def _before_research_links() -> list[JSON]:
+    # Separate copies: registration shares field schemas across tools.
+    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    read = previous["blockwart.get_project_record"]
+    read["description"] = read["description"].removesuffix(
+        " Set link_direction to list research links instead; only then use limit "
+        "(default 20), cursor or version."
+    )
+    for key in ("link_direction", "limit", "cursor", "version"):
+        del read["inputSchema"]["properties"][key]
+
+    save = previous["blockwart.save_project_record"]
+    save["description"] = save["description"].removesuffix(
+        " kind=research_link: omit record_id; cite or promote a source version to "
+        "home_record_id or (promote only) new_task_title. Preview by default; set "
+        "preview=false only to commit."
+    )
+    record = save["inputSchema"]["properties"]["record"]
+    reference = "#/$defs/ResearchLinkIn"
+    assert record["discriminator"]["mapping"].pop("research_link") == reference
+    assert record["oneOf"].pop() == {"$ref": reference}
+    del save["inputSchema"]["$defs"]["ResearchLinkIn"]
+    return list(previous.values())
+
+
+def test_research_links_extend_only_two_existing_project_tools() -> None:
+    # Single-tool and full-catalog fingerprints from 7cdcca9.
+    previous = _before_research_links()
+    tools = {tool["name"]: tool for tool in previous}
+    assert manifest_digest([tools["blockwart.get_project_record"]]) == (
+        "b5e5cc54f379a88b688365cc74d127a8843491e1d13dcbf2293465547981b716"
+    )
+    assert manifest_digest([tools["blockwart.save_project_record"]]) == (
+        "579f7f93d625134d28f4de6449f6154cd8ee29af45148962e68e23333d4a80ff"
+    )
+    metadata = contract_metadata(previous, build_revision="issue-448")
 
     assert metadata == {
-        "build_revision": "issue-188-236-245-248-249-250-251",
+        "build_revision": "issue-448",
         "contract_version": "1",
-        "manifest_digest": "1943b52e08b53bb65d6386aa6044912bea264d1ccd48309d6ab2704419b6fb2f",
-        "tool_count": 50,
+        "manifest_digest": "04065ffb49760568d03abfb6334b49e909ebb9e3c88069b5d85521ac45b24763",
+        "tool_count": 51,
     }
+
+
+def _before_compact_descriptions() -> list[JSON]:
+    previous = {tool["name"]: tool for tool in _before_research_links()}
+    fixture = Path(__file__).parent / "contracts" / "mcp_descriptions_before_448.json"
+    for entry in json.loads(fixture.read_text(encoding="utf-8")):
+        for path in entry["paths"]:
+            node = previous
+            for key in path.split("/"):
+                node = node[key]
+            assert len(node["description"]) < len(entry["description"])
+            node["description"] = entry["description"]
+    return list(previous.values())
+
+
+def test_only_description_strings_changed_for_compact_guidance() -> None:
+    assert contract_metadata(_before_compact_descriptions(), build_revision="base")[
+        "manifest_digest"
+    ] == "658984aa8ec54cc4faba9a17616836b2e26c5971a0d058cb7266b909686ddf27"
+
+
+def _before_graph_queries() -> list[JSON]:
+    return [
+        tool for tool in _before_compact_descriptions() if tool["name"] != "blockwart.query_graph"
+    ]
+
+
+def test_graph_query_is_the_only_addition_to_the_previous_manifest() -> None:
+    previous = contract_metadata(_before_graph_queries(), build_revision="base")
+    assert previous["tool_count"] == 50
+    assert previous["manifest_digest"] == (
+        "1943b52e08b53bb65d6386aa6044912bea264d1ccd48309d6ab2704419b6fb2f"
+    )
 
 
 def _before_documented_paths() -> list[JSON]:
     previous = [
-        copy.deepcopy(tool) for tool in TOOLS if tool["name"] != "blockwart.get_network_path"
+        copy.deepcopy(tool)
+        for tool in _before_graph_queries()
+        if tool["name"] != "blockwart.get_network_path"
     ]
     for tool in previous:
         props = tool["inputSchema"]["properties"]
@@ -257,7 +336,7 @@ def test_reduced_catalog_is_incompatible_before_normal_tool_use() -> None:
 
     diagnosis = diagnose_contract(local, api=reduced)
 
-    assert local["tool_count"] == 50
+    assert local["tool_count"] == 51
     assert reduced["tool_count"] == 22
     assert diagnosis["status"] == "incompatible"
     assert diagnosis["classification"] == "wrapper_drift"

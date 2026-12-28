@@ -109,7 +109,7 @@ class ServiceCheckLease(Base):
     The lease is the multi-process safety primitive. Acquiring it is a single
     conditional ``UPDATE`` guarded by the current due time and lease expiry, so
     two web processes racing for the same service produce exactly one effective
-    check on both SQLite and PostgreSQL without vendor-specific locking.
+    check without a separate lock statement.
 
     It is stored separately from the observation because a push-based provider
     needs an observation without ever needing a poll lease.

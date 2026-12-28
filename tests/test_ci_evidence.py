@@ -45,7 +45,7 @@ def test_missing_group_is_not_a_pass(tmp_path, missing):
 
 
 def test_missing_backend_or_exporter_module_is_not_a_pass(tmp_path):
-    for module in ("tests.test_safe_postgresql", EXPORTER):
+    for module in ("tests.test_safe_postgresql", "tests.test_graph_recovery", EXPORTER):
         cases = {case for case in PROOF if case[0] != module}
         with pytest.raises(SystemExit, match="Missing execution"):
             check([report(tmp_path / "report.xml", cases)], cases, run_export=True)

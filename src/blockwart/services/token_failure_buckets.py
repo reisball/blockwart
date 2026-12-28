@@ -9,7 +9,6 @@ from functools import lru_cache
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from blockwart.config import Settings
@@ -290,20 +289,8 @@ def _increment_bucket(
         )
         if not has_room:
             return None, False
-    _is_sqlite = session.bind.dialect.name == "sqlite"
-    _insert_fn = sqlite_insert if _is_sqlite else pg_insert
-    _clamp_expr = (
-        func.min(
-            ServiceTokenFailureBucket.failure_count + 1,
-            limit + 1,
-        )
-        if _is_sqlite
-        else func.least(
-            ServiceTokenFailureBucket.failure_count + 1,
-            limit + 1,
-        )
-    )
-    statement = _insert_fn(ServiceTokenFailureBucket).values(
+    _clamp_expr = func.least(ServiceTokenFailureBucket.failure_count + 1, limit + 1)
+    statement = pg_insert(ServiceTokenFailureBucket).values(
         dimension=dimension,
         key_hash=key_hash,
         window_start=window_start,

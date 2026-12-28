@@ -121,7 +121,9 @@ def _write_manifest(
     return manifest_path, source_root, payload
 
 
-def _install_catalog(session, object_ids: set[str], *, owner: bool = True) -> str:
+def _install_catalog(
+    session, object_ids: set[str], *, owner: bool = True, kind: str = "service"
+) -> str:
     principal_id = "coverage-owner" if owner else "coverage-concealed"
     session.add(
         Principal(
@@ -137,11 +139,11 @@ def _install_catalog(session, object_ids: set[str], *, owner: bool = True) -> st
         session.add(
             CatalogObject(
                 id=object_id,
-                kind="service",
+                kind=kind,
                 label=object_id,
                 status="active",
-                lifecycle="active",
-                health="healthy",
+                lifecycle="active" if kind == "service" else None,
+                health="healthy" if kind == "service" else None,
                 data_json="{}",
             )
         )
@@ -450,10 +452,7 @@ def test_concealed_and_kind_mismatched_targets_block_recording(
         [_entry("one", fingerprint=fingerprint, mappings=[_mapping("target-one", fingerprint)])],
     )
     with alembic_database.sessions() as session, transaction(session):
-        principal_id = _install_catalog(session, {"target-one"}, owner=False)
-        session.get(CatalogObject, "target-one").kind = "runbook"
-        session.get(CatalogObject, "target-one").lifecycle = None
-        session.get(CatalogObject, "target-one").health = None
+        principal_id = _install_catalog(session, {"target-one"}, owner=False, kind="runbook")
 
     result = dry_run(
         database_url=alembic_database.database_url,

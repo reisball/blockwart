@@ -18,7 +18,7 @@ instance, even if its creation timestamp collides.
 - `write` is required to append a comment.
 - Discover-only and absent objects return the normal concealed `404` on reads;
   a discoverable object without `write` returns `403` on append.
-- There is no update or delete operation. SQLite triggers also reject direct
+- There is no update or delete operation. PostgreSQL triggers also reject direct
   updates and deletes.
 
 New comments contain 1..4000 characters, are stored exactly as submitted with
@@ -87,6 +87,11 @@ the comment ID, actor, trusted channel, request ID, and new revision. It never
 copies the comment body or a before/after payload into audit or the persisted
 idempotency response. Replays and rejected writes add no object audit event.
 
+### Historical schema changes (before 0.3)
+
+The [0.3 migration](graph-migration.md) preserves these results and does not
+provide a downgrade.
+
 Alembic revision `20260804_0014` moves every existing string
 `data.comment` value exactly once into the timeline as `origin=legacy` and
 `format=plain_text`, then removes the old key and advances that object's
@@ -104,8 +109,7 @@ pre-migration database backup; the downgrade fails closed rather than losing
 history.
 
 Alembic revision `20260818_0018` adds the nullable Project chronology kind and
-its seven-value check constraint. SQLite performs a guarded batch rebuild and
-recreates the immutable update/delete triggers; PostgreSQL adds the column and
-constraint directly. Existing rows are not rewritten. Downgrade is allowed
+its seven-value check constraint. PostgreSQL adds the column and constraint
+directly. Existing rows are not rewritten. Downgrade is allowed
 only when no typed entry exists, because dropping populated kind metadata would
 collapse reviewed semantics.

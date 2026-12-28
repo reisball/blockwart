@@ -73,8 +73,8 @@ reject this field.
 **Upgrade check:** The free-form `data.environment` key remains user data on
 every kind. Even a legacy value of `test` does not classify the object.
 Before upgrading, check for custom use of the newly reserved key in the
-existing catalog. The following read-only query works on SQLite and PostgreSQL
-for the catalog's serialized JSON (inspect any matches for a top-level key):
+existing catalog. The following read-only PostgreSQL query searches
+the catalog's serialized JSON (inspect any matches for a top-level key):
 
 ```sql
 SELECT id FROM catalog_objects
@@ -176,14 +176,9 @@ An explicit mapping file uses schema version 1 and contains only `object_id`,
 `target_category`, and `evidence_source` rows. Missing evidence, unknown mapping
 references, invalid mappings, or malformed stored data fail closed. Even with a
 complete plan, `blockwart-db --apply networks` is deliberately unavailable;
-the reviewed apply transaction belongs to the later pilot-import slice. For a
-persistent SQLite source, the gate reads a stable temporary database/WAL
-snapshot so the source file, journal mode, and WAL/SHM sidecars remain byte-for-byte
-unchanged even when the source directory itself is not writable. A non-zero
-hot or unrecovered rollback journal fails closed because a lock-free file copy
-cannot distinguish committed pages from an in-flight transaction. Empty
-journals and zero-header journals retained after a successful SQLite `PERSIST`
-commit are stable non-hot sidecars and do not block the dry run.
+the gate runs in a read-only PostgreSQL transaction. For a legacy installation
+follow the [offline migration](graph-migration.md) before running this gate
+on the converted target.
 
 The shared Network resolver starts from direct host/system attachments or the
 canonical placement host inherited by a system/service. It traverses every
@@ -225,6 +220,9 @@ The complete implemented relationship and object-lifecycle contract is documente
 `relationship-integrity.md`. Generic dependencies are stored only as directed `depends_on`
 relationships; they are not duplicated in object JSON.
 
-Application rollback does not automatically downgrade canonical placement.
-Restore the verified pre-upgrade database backup together with the matching
-application image.
+Preserve canonical placement and relationships in a full PostgreSQL backup.
+Use [forward recovery](deployment.md#backup-and-forward-recovery), not a schema downgrade.
+
+## Graph transition
+
+See the [0.3 graph contract](graph-contract.md) for the target model and migration gates.

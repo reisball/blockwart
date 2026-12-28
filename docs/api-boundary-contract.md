@@ -13,8 +13,8 @@ strings ending in `Z`, including microseconds:
 2026-07-22T21:07:38.123456Z
 ```
 
-SQLite continues to store application timestamps without timezone metadata. Blockwart
-defines those existing naive values as UTC and formats them accordingly. New
+Blockwart stores application timestamps without timezone metadata in PostgreSQL.
+It defines existing naive values as UTC and formats them accordingly. New
 application timestamps are also produced from UTC before their timezone marker is
 removed for storage. No local timezone is inferred.
 

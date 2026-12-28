@@ -130,7 +130,7 @@ class SourceEntry(Base):
     )
     source_uri: Mapped[str] = mapped_column(String(512), nullable=False)
     # `entry_id` is optional; `entry_key` is its total-order normalization
-    # ("" when absent) so the identity constraint stays enforceable in SQLite.
+    # ("" when absent) so the identity constraint also covers missing IDs.
     entry_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
     entry_key: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     classification: Mapped[str] = mapped_column(String(32), nullable=False)

@@ -51,13 +51,13 @@ def _write_paths(session):
 
 
 @pytest.mark.parametrize("stamp,berlin", MOMENTS)
-def test_sqlite_audit_writers_use_utc_without_rewriting_history(
+def test_graph_audit_writers_use_utc_without_rewriting_history(
     alembic_session_factory, monkeypatch, stamp, berlin
 ):
     """Check generated instants, explicit history and Berlin DST conversion.
 
     Args:
-        alembic_session_factory: Owned migrated SQLite fixture.
+        alembic_session_factory: Owned PostgreSQL graph fixture.
         monkeypatch: Test clock override.
         stamp: Deterministic UTC wall time.
         berlin: Expected local time and offset.
@@ -82,19 +82,19 @@ def test_sqlite_audit_writers_use_utc_without_rewriting_history(
 
 
 def test_raw_candidate_rollback_supplies_utc(alembic_database, monkeypatch):
-    """Exercise the SQLite-only raw rollback writer without touching real backups.
+    """Exercise the PostgreSQL rollback writer without touching real backups.
 
     Args:
-        alembic_database: Owned migrated SQLite fixture.
+        alembic_database: Owned PostgreSQL graph fixture.
         monkeypatch: Test clock override.
     """
-    import sqlite3
+    from sqlalchemy import text
 
     moment = datetime(2026, 7, 15, 12, 34, 56, 123456)
     _freeze(monkeypatch, moment)
-    with sqlite3.connect(alembic_database.database_url.removeprefix("sqlite:///")) as conn:
+    with alembic_database.engine.begin() as conn:
         audit_id = knowledge_apply._insert_candidate_rollback_audit(conn, "fixture", {})
         value = conn.execute(
-            "SELECT created_at FROM audit_events WHERE id=?", (audit_id,)
+            text("SELECT created_at FROM audit_events WHERE id=:key"), {"key": audit_id}
         ).fetchone()
-    assert datetime.fromisoformat(value[0]) == moment
+    assert value[0] == moment

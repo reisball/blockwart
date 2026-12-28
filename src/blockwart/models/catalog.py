@@ -109,14 +109,12 @@ class Relationship(Base):
         ),
         Index(
             "uq_relationships_operations_runbook_target", "from_ref", unique=True,
-            sqlite_where=text("relation_type = 'operations_runbook_for'"),
             postgresql_where=text("relation_type = 'operations_runbook_for'"),
         ),
         Index(
             "uq_relationships_placement_parent",
             "to_ref",
             unique=True,
-            sqlite_where=text("relation_type = 'hosts'"),
             postgresql_where=text("relation_type = 'hosts'"),
         ),
     )
@@ -219,24 +217,6 @@ event.listen(
     ObjectComment.__table__,
     "after_create",
     DDL(
-        "CREATE TRIGGER object_comments_no_update "
-        "BEFORE UPDATE ON object_comments BEGIN "
-        "SELECT RAISE(ABORT, 'object comments are append-only'); END"
-    ).execute_if(dialect="sqlite"),
-)
-event.listen(
-    ObjectComment.__table__,
-    "after_create",
-    DDL(
-        "CREATE TRIGGER object_comments_no_delete "
-        "BEFORE DELETE ON object_comments BEGIN "
-        "SELECT RAISE(ABORT, 'object comments are append-only'); END"
-    ).execute_if(dialect="sqlite"),
-)
-event.listen(
-    ObjectComment.__table__,
-    "after_create",
-    DDL(
         "CREATE OR REPLACE FUNCTION blockwart_raise_exception() "
         "RETURNS TRIGGER AS $$ BEGIN RAISE EXCEPTION 'operation blocked by trigger'; END; $$ LANGUAGE plpgsql"  # noqa: E501
     ).execute_if(dialect="postgresql"),
@@ -269,6 +249,3 @@ event.listen(
         "SET DEFAULT md5(random()::text || clock_timestamp()::text)"
     ).execute_if(dialect="postgresql"),
 )
-# SQLite: ALTER TABLE ... ALTER COLUMN is not supported.
-# The Python-side default (uuid4().hex) handles instance_id on insert.
-# For raw SQL inserts, a trigger would be needed — but migrations cover that path.

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
 from blockwart.api.errors import API_ERROR_RESPONSES
+from blockwart.api.routes.graph import router as graph_router
 from blockwart.api.routes.network_path import router as network_path_router
 from blockwart.api.routes.project_workspace import router as project_workspace_router
 from blockwart.api.routes.workspace_search import router as workspace_search_router
@@ -189,6 +190,7 @@ router = APIRouter(
 
 
 router.include_router(network_path_router)
+router.include_router(graph_router)
 router.include_router(project_workspace_router)
 router.include_router(workspace_search_router)
 

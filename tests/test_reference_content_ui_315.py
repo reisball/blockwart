@@ -6,11 +6,12 @@ import re
 
 import pytest
 from catalog_root_support import root_client, root_state  # noqa: F401
+from reference_content_history import insert_reference_history
 
 from blockwart.db.session import transaction
 from blockwart.domain.auth import GrantScope, Role
 from blockwart.domain.provenance import CatalogProvenance
-from blockwart.models import AuditEvent, CatalogObject
+from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
 from blockwart.services.catalog import upsert_object
@@ -52,13 +53,13 @@ def reference_browser(root_client, root_state):  # noqa: F811
             ),
         )
         # A pre-boundary legacy summary must not become a history side-channel.
-        session.add(
-            AuditEvent(
-                object_id=REFERENCE_ID,
-                action="update",
-                actor="legacy-import",
-                summary=f"Reference changed from {HISTORICAL_LOCATOR}",
-            )
+        insert_reference_history(
+            session,
+            object_id=REFERENCE_ID,
+            action="update",
+            actor="legacy-import",
+            summary=f"Reference changed from {HISTORICAL_LOCATOR}",
+            details={},
         )
 
     def login(*roles):
@@ -135,6 +136,7 @@ def test_content_reader_can_view_without_implicit_content_editor(reference_brows
     response = client.get(f"/objects/{REFERENCE_ID}?lang=en")
     assert response.status_code == 200
     assert LOCATOR in response.text
+    assert HISTORICAL_LOCATOR in response.text
     assert "Read reference content" in response.text
     if role == Role.REFERENCE_CONTENT_READER:
         assert "edit=reference-content" not in response.text

@@ -145,6 +145,10 @@ def get_source_coverage(name: str, args: JSON, fetch: Fetcher, request: Requeste
     )
 
 
+def query_graph(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
+    # The closed MCP schema uses the API's query keys; leave omitted defaults to the API.
+    return fetch("/api/v1/graph", args)
+
 def get_device_graph(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
     object_id = _required_string(args, "object_id")
     return fetch(
@@ -180,6 +184,7 @@ HANDLERS: dict[str, Handler] = {
     "blockwart.get_attention": get_attention,
     "blockwart.get_activity": get_activity,
     "blockwart.get_source_coverage": get_source_coverage,
+    "blockwart.query_graph": query_graph,
     "blockwart.get_device_graph": get_device_graph,
     "blockwart.get_network_topology": get_network_topology,
     "blockwart.get_network_path": get_network_path,

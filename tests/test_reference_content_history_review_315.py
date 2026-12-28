@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from reference_content_history import insert_reference_history
 from test_reference_content_boundary import (
     LOCATOR,
     NEW_LOCATOR,
@@ -15,20 +16,29 @@ from test_reference_content_boundary import (
 from test_reference_content_boundary import (
     boundary_state as boundary_state,
 )
+from test_reference_content_boundary import (
+    history_boundary as history_boundary,
+)
+from test_reference_content_boundary import (
+    legacy_boundary as legacy_boundary,
+)
 
 from blockwart.db.session import transaction
-from blockwart.models import AuditEvent, CatalogObject
+from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.activity import query_activity_page
 from blockwart.services.commands import update_catalog_object
 from blockwart.services.queries import query_catalog_detail
 
 
-@pytest.mark.parametrize("converted", [False, True])
+@pytest.mark.parametrize(
+    "history_boundary", ["current", "legacy-conversion", "converted"], indirect=True,
+)
 @pytest.mark.parametrize("shape", ["snapshot", "object_change", "data_change", "scalar", "pointer"])
 def test_unclassified_historical_payloads_keep_field_boundary(
-    alembic_session_factory, boundary_state, converted, shape,
+    history_boundary, shape,
 ):
+    sessions, boundary_state, convert = history_boundary
     snapshot = {"id": REF_ID, "data": {"reference": {"path": LOCATOR}}}
     extra = {
         "snapshot": {"before": snapshot},
@@ -40,11 +50,12 @@ def test_unclassified_historical_payloads_keep_field_boundary(
         "pointer": {"changes": [{"field": "/data/reference/path", "old": LOCATOR,
                                    "new": NEW_LOCATOR, "value_change": True}]},
     }[shape]
-    with alembic_session_factory() as session, transaction(session):
-        session.add(AuditEvent(object_id=REF_ID, action="update", actor="legacy", summary="update",
-                               details_json=json.dumps({"event": "update", "version": 1, **extra})))
-        session.flush()
-        if converted:
+    with sessions() as session, transaction(session):
+        event_id = insert_reference_history(
+            session, object_id=REF_ID, action="update", actor="legacy", summary="update",
+            details={"event": "update", "version": 1, **extra},
+        )
+        if convert:
             row = session.get(CatalogObject, REF_ID)
             update_catalog_object(
                 session, write_for(session, boundary_state, "owner"), object_id=REF_ID,
@@ -54,12 +65,14 @@ def test_unclassified_historical_payloads_keep_field_boundary(
         viewer = access_for(session, boundary_state, "viewer")
         history = query_catalog_detail(session, REF_ID, viewer).audit_events
         activity = query_activity_page(session, viewer, object_id=REF_ID)
+        assert any(item["id"] == event_id for item in history)
+        assert any(item.event_id == f"audit:{event_id:020d}" for item in activity.items)
         assert LOCATOR not in json.dumps(history)
         assert LOCATOR not in str(activity)
         owner_history = query_catalog_detail(
             session, REF_ID, access_for(session, boundary_state, "owner"),
         ).audit_events
-        assert LOCATOR in json.dumps(owner_history)
+        assert LOCATOR in json.dumps(next(item for item in owner_history if item["id"] == event_id))
 
 
 def test_blind_update_history_and_activity_conceal_equality_and_shape(

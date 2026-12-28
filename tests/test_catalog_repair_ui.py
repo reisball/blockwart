@@ -15,9 +15,10 @@ from blockwart.services.command_support import revision_etag
 
 @pytest.mark.parametrize("raw", ['{"notes":"unreadable.example.invalid"', '["private"]'])
 def test_monitoring_section_cannot_repair_unreadable_service(
-    alembic_session_factory, install_unrestricted_read_access, raw,
+    legacy_database, install_unrestricted_read_access, raw,
 ):
-    with alembic_session_factory() as session, transaction(session):
+    # Graph storage rejects malformed and non-object JSON before the UI can read it.
+    with legacy_database.sessions() as session, transaction(session):
         service = upsert_object(
             session, CatalogObjectIn(id="svc", kind="service", label="Service"),
         )
@@ -27,7 +28,7 @@ def test_monitoring_section_cannot_repair_unreadable_service(
     install_unrestricted_read_access(app)
 
     def sessions():
-        with alembic_session_factory() as session:
+        with legacy_database.sessions() as session:
             yield session
 
     app.dependency_overrides[get_session] = sessions
@@ -42,7 +43,7 @@ def test_monitoring_section_cannot_repair_unreadable_service(
         assert response.status_code == 409
         assert "unreadable.example.invalid" not in response.text
 
-    with alembic_session_factory() as session:
+    with legacy_database.sessions() as session:
         row = session.get(CatalogObject, service.id)
         assert row.data_json == raw
         assert revision_etag(row.revision) == detail.headers["etag"]

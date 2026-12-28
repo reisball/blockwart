@@ -21,6 +21,7 @@ from blockwart.domain.relationships import RelationshipIntegrityError, validate_
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
+from blockwart.services.catalog import convert_graph_object
 
 
 class DecisionMigrationError(RuntimeError):
@@ -39,6 +40,8 @@ class DecisionObjectChange:
     before: dict[str, Any]
     after: dict[str, Any]
     expected_data_sha256: str
+    instance_id: str
+    revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +164,8 @@ def build_decision_migration_plan(
                 before=before,
                 after=candidate.data,
                 expected_data_sha256=fingerprint,
+                instance_id=row.instance_id,
+                revision=row.revision,
             )
         )
     if changes:
@@ -204,8 +209,15 @@ def apply_decision_migration_plan(
         raise DecisionMigrationError("decision migration plan has blockers")
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
-        row = session.get(CatalogObject, change.object_id)
-        if row is None or row.kind != "decision":
+        row = session.get(
+            CatalogObject, change.object_id, with_for_update=True, populate_existing=True
+        )
+        if (
+            row is None
+            or row.kind != "decision"
+            or row.instance_id != change.instance_id
+            or row.revision != change.revision
+        ):
             raise DecisionMigrationError("decision changed after planning")
         try:
             current = json.loads(row.data_json)
@@ -213,9 +225,15 @@ def apply_decision_migration_plan(
             raise DecisionMigrationError("decision changed after planning") from exc
         if current != change.before or decision_data_sha256(current) != change.expected_data_sha256:
             raise DecisionMigrationError("decision changed after planning")
-        row.data_json = json.dumps(change.after, ensure_ascii=False, sort_keys=True)
-        row.revision += 1
-        row.updated_at = changed_at
+        candidate = _candidate_payload(row, change.after)
+        data_json = json.dumps(candidate.data, ensure_ascii=False, sort_keys=True)
+        if not convert_graph_object(
+            session, row, candidate, data_json=data_json, provenance_json=row.provenance_json,
+            status=row.status, state=None, changed_at=changed_at, expected_revision=change.revision,
+        ):
+            row.data_json = data_json
+            row.revision += 1
+            row.updated_at = changed_at
         add_audit_event(
             session,
             object_id=row.id,
@@ -243,8 +261,15 @@ def _validate_candidate(
     decision_rows: list[CatalogObject],
     object_kinds: Mapping[str, str],
 ) -> CatalogObjectIn:
+    candidate = _candidate_payload(row, data)
+    validate_data_references(candidate.data, object_kinds, object_id=row.id)
+    validate_decision_integrity(decision_rows, object_id=row.id, data=candidate.data)
+    return candidate
+
+
+def _candidate_payload(row: CatalogObject, data: Mapping[str, Any]) -> CatalogObjectIn:
     provenance, _ = load_provenance(row.provenance_json)
-    candidate = CatalogObjectIn.model_validate(
+    return CatalogObjectIn.model_validate(
         {
             "id": row.id,
             "kind": row.kind,
@@ -257,6 +282,3 @@ def _validate_candidate(
             "provenance": provenance.model_dump(),
         }
     )
-    validate_data_references(candidate.data, object_kinds, object_id=row.id)
-    validate_decision_integrity(decision_rows, object_id=row.id, data=candidate.data)
-    return candidate

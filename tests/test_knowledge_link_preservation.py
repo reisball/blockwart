@@ -23,6 +23,12 @@ from blockwart.services.read_access import ReadAccess
 from blockwart.ui.security import require_browser_read_access, require_browser_write_csrf
 
 
+@pytest.fixture
+def alembic_session_factory(request):
+    # Malformed JSON and non-object documents are only storable before cutover.
+    return request.getfixturevalue(getattr(request, "param", "alembic_database")).sessions
+
+
 def _seed(state, kind):
     object_id = f"preview-{kind}"
     field = "related_assets" if kind == "project" else "applies_to"
@@ -212,9 +218,13 @@ def test_legacy_scalar_decision_scope_replacement(
         assert saved.revision == read.json()["revision"] + int(allowed)
 
 
-@pytest.mark.parametrize("readable", [True, False])
+@pytest.mark.parametrize(
+    "alembic_session_factory,readable",
+    [("alembic_database", True), ("legacy_database", False)],
+    indirect=["alembic_session_factory"],
+)
 def test_extension_is_not_a_decode_status(
-    preview_client, preview_state, readable,  # noqa: F811
+    preview_client, preview_state, readable, alembic_session_factory,  # noqa: F811
 ):
     client, state = preview_client, preview_state
     object_id = "preview-decision"
@@ -651,8 +661,18 @@ def test_explicit_legacy_successor_repair(preview_client, preview_state, kind): 
 
 
 @pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
-@pytest.mark.parametrize("raw", ["{", "null"])
-def test_confirmed_same_kind_repair(preview_client, preview_state, kind, raw):  # noqa: F811
+@pytest.mark.parametrize(
+    "alembic_session_factory,raw",
+    [("legacy_database", "{"), ("legacy_database", "null"), ("alembic_database", None)],
+    indirect=["alembic_session_factory"],
+)
+def test_confirmed_same_kind_repair(
+    preview_client, preview_state, kind, raw, alembic_session_factory,  # noqa: F811
+):
+    if raw is None:
+        from test_catalog_repair import decoder_limit_json
+
+        raw = decoder_limit_json()
     client, state = preview_client, preview_state
     object_id = f"preview-{kind}"
     path = f"/api/v1/objects/{object_id}"

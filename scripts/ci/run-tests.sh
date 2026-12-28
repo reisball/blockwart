@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run whole modules on one runner. Unlisted and new tests use normal discovery.
 set -euo pipefail
+: "${BLOCKWART_TEST_PG_URL:?set an explicit disposable PostgreSQL test URL}"
 
 proof=$(mktemp -d)
 trap 'rm -rf "$proof"' EXIT

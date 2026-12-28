@@ -69,14 +69,17 @@ wrapper runs beside your MCP client and connects to the separately running API. 
 for remote clients without a local wrapper. Blockwart itself requires no model, GPU or paid service.
 
 **Installation effort:** choose Python **3.12+** or a source-built container.
-You need database migration, an initial owner and owned catalog data, and HTTPS
-for browser login. Docker alone does not configure browser access. The complete
-local guide uses SQLite and Caddy; Linux is the CI target. Setup time and minimum
+You need PostgreSQL, an initial owner and owned catalog data, and HTTPS for
+browser login. Docker alone provides neither the database nor browser HTTPS.
+The local guide uses PostgreSQL and Caddy; Linux is the CI target. Setup time and minimum
 hardware have not been benchmarked. See [prerequisites](docs/quickstart.md#before-downloading)
 before choosing a path.
 
 For an operated instance, use [Installation and operation](docs/deployment.md)
 for network boundaries, backups, readiness, upgrades and production HTTPS.
+**Existing 0.2 catalog?** Follow the [offline migration](docs/graph-migration.md)
+for SQLite or PostgreSQL before starting 0.3. There is no in-place conversion or
+downgrade. See [PostgreSQL recovery](docs/deployment.md#backup-and-forward-recovery).
 `main` can contain unreleased work; choose a published tag and its matching
 documentation for a pinned release.
 

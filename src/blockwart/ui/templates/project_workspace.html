@@ -17,7 +17,13 @@
       <header class="integrated-detail-heading">
         <a class="detail-back-button" href="/projects">← {{ t("project.workspace.back") }}</a>
         <div><p class="eyebrow">{{ t("project.workspace.eyebrow") }}</p><h1>{{ object.label }}</h1><span>project:{{ object.id }}</span></div>
-        {% if not is_stub %}<a class="button button-muted" href="/objects/{{ object.id }}">{{ t("project.workspace.full_record") }}</a>{% endif %}
+        {% if not is_stub %}
+          <div class="button-row">
+            {% if not edit %}<a class="button button-muted" href="/projects/{{ object.id }}/context">{{ t("context.title") }}</a>{% endif %}
+            <a class="button button-muted" href="/objects/{{ object.id }}">{{ t("project.workspace.full_record") }}</a>
+            <a class="button button-muted" href="/objects/graph/explore?start_ref=project:{{ object.id }}">{{ t("graph.open") }}</a>
+          </div>
+        {% endif %}
       </header>
 
       {% if is_stub %}

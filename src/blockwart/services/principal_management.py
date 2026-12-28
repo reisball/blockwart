@@ -9,7 +9,6 @@ from typing import Literal
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import (
@@ -1075,7 +1074,7 @@ def set_managed_catalog_role(
     control-plane action. A missing or stale principal ETag uses the established
     428/412 behavior. An unchanged role is a revision-preserving no-op without a
     success audit event. Removing the last active catalog owner fails closed at
-    the service and SQLite-trigger levels.
+    the service and database-trigger levels.
     """
     lock_owner_coverage_state(
         session, extra_principal_ids=(access.principal.id, principal_id),
@@ -1494,7 +1493,7 @@ def _reserve_secret_idempotency(
         existing = None
     if existing is None:
         inserted = session.execute(
-            (sqlite_insert if session.bind.dialect.name == "sqlite" else pg_insert)(IdempotencyRecord)  # noqa: E501
+            pg_insert(IdempotencyRecord)
             .values(
                 principal_id=access.principal.id,
                 key_hash=key_hash,

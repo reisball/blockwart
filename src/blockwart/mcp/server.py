@@ -9,7 +9,7 @@ import os
 import re
 from http.client import HTTPException as HTTPProtocolError
 from pathlib import Path
-from typing import Any, get_args
+from typing import Annotated, Any, get_args
 from typing import get_args as _get_type_args
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -22,6 +22,7 @@ from jsonschema.exceptions import ValidationError
 from jsonschema.protocols import Validator
 from jsonschema.validators import validator_for
 from mcp.server.lowlevel import NotificationOptions, Server
+from pydantic import Field, TypeAdapter
 
 from blockwart import __version__
 from blockwart.config import Settings
@@ -121,13 +122,20 @@ from blockwart.mcp.tool_support import (
 )
 from blockwart.schemas.catalog import OBJECT_LABEL_MAX_LENGTH, ObjectKind
 from blockwart.schemas.project_workspace import (
-    RECORD_ADAPTER,
     ItemStatus,
     ItemType,
     ProjectActionIn,
+    ProjectRecordIn,
     RecordKind,
+    RelationIn,
 )
 from blockwart.schemas.projects import ProjectChronologyKind
+from blockwart.schemas.research_links import LinkDirection, ResearchLinkIn
+
+# Research links are commands, not a new workspace collection or replacement kind.
+SAVE_RECORD_ADAPTER = TypeAdapter(
+    Annotated[ProjectRecordIn | ResearchLinkIn, Field(discriminator="kind")]
+)
 
 ALL_OBJECT_KINDS: tuple[str, ...] = get_args(ObjectKind)
 PROJECT_CHRONOLOGY_KINDS: tuple[str, ...] = get_args(ProjectChronologyKind)
@@ -199,15 +207,12 @@ ETAG_SCHEMA: JSON = {
     "description": "Strong ETag returned by the latest full object read",
 }
 OBJECT_DATA_DESCRIPTION = (
-    "Kind-specific nested catalog data enforced by the canonical domain schema. "
-    f"Call {SCHEMA_TOOL_NAME} for the required paths, enums, reference kinds, "
-    "value bounds, normalization, forbidden secret keys, and one minimal valid "
-    "example for this kind; a shallow or empty object is rejected for kinds with "
-    "required nested paths."
+    f"Use {SCHEMA_TOOL_NAME} for required paths, constraints, references, forbidden "
+    "secret keys and examples. Include all required nested data."
 )
 ASSET_STATE_DESCRIPTION = (
-    "Asset kinds only (" + ", ".join(sorted(ASSET_KINDS)) + "). Omit or send null "
-    f"for knowledge kinds; see {SCHEMA_TOOL_NAME}."
+    "Assets only (" + ", ".join(sorted(ASSET_KINDS)) + "). "
+    f"Otherwise omit or null; see {SCHEMA_TOOL_NAME}."
 )
 OBJECT_WRITE_SCHEMA: JSON = {
     "type": "object",
@@ -345,10 +350,7 @@ RELATIONSHIP_ARGUMENT_TOOLS: tuple[str, ...] = (
     "blockwart.create_attached_device",
 )
 RELATIONSHIP_METADATA_DESCRIPTION = (
-    "Type-dependent relationship metadata. Which fields are accepted follows "
-    f"from relation_type; call {SCHEMA_TOOL_NAME} for the exact fields, enums, "
-    "and bounds of each relationship type. A type without metadata fields "
-    "accepts an empty object only."
+    f"Use {SCHEMA_TOOL_NAME} for allowed metadata and constraints by relation_type."
 )
 # Both the accepted relationship vocabulary and the type-dependent metadata
 # contract are generated from the domain relationship registry, so the
@@ -391,6 +393,48 @@ ATTACHED_DEVICE_METADATA_SCHEMA: JSON = {
         f"attached_to fields; see {SCHEMA_TOOL_NAME}."
     ),
 }
+# Only forward edge keys are filters, including the derived reference and
+# record links. The direction argument controls reverse traversal.
+GRAPH_RELATIONS = sorted(
+    [
+        *(f"catalog.{name}" for name in RELATIONSHIP_TYPES),
+        *(f"project.{name}" for name in get_args(RelationIn.model_fields["relation"].annotation)),
+        "catalog.references",
+        "project.references",
+        "project.contains",
+        "project.evidence_binding",
+        "project.parent",
+    ]
+)
+GRAPH_QUERY_PROPERTIES: JSON = {
+    "start_ref": {
+        "type": "string",
+        "pattern": RELATED_OBJECT_PATTERN,
+        "maxLength": RELATED_OBJECT_MAX_LENGTH,
+        "description": "Exact authorized catalog kind:id, for example host:abc.",
+    },
+    "record_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 36,
+        "description": "Start at this record ID within the specified project.",
+    },
+    "direction": {
+        "type": "string",
+        "enum": ["outgoing", "incoming", "both", "impact"],
+        "default": "outgoing",
+    },
+    "relations": {
+        "type": "array",
+        "items": {"type": "string", "enum": GRAPH_RELATIONS},
+        "maxItems": 32,
+        "description": "Canonical namespaced relation keys, even for incoming steps. Omit for all.",
+    },
+    "depth": {"type": "integer", "minimum": 1, "maximum": 4, "default": 2},
+    "max_paths": {"type": "integer", "minimum": 1, "maximum": 256, "default": 256},
+    "max_nodes": {"type": "integer", "minimum": 2, "maximum": 512, "default": 512},
+    "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 2000},
+}
 DEVICE_GRAPH_PROPERTIES: JSON = {
     "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
 }
@@ -407,9 +451,7 @@ RENAME_PROPERTIES: JSON = {
         "minLength": 1,
         "maxLength": OBJECT_LABEL_MAX_LENGTH,
         "description": (
-            "Proposed common top-level label. It is validated by the same "
-            "kind-specific contract a full-object update applies, and it is the "
-            "only field a rename changes."
+            "New label only; same validation as full update."
         ),
     },
     "if_match": ETAG_SCHEMA,
@@ -444,11 +486,8 @@ QUERY_FILTER_PROPERTIES: JSON = {
         "type": "string",
         "maxLength": SEARCH_TEXT_MAX_LENGTH,
         "description": (
-            "Search term matched against the closed server-defined search "
-            "projection: canonical kind:id reference, id, label, structured "
-            "domain fields, summary, and allowlisted bounded fields. The "
-            "serialized data document, provenance, and imported boilerplate "
-            "are never searched."
+            "Search ref, id, label, summary and allowed fields only; not raw data, provenance "
+            "or imported boilerplate."
         ),
     },
     "match": {
@@ -541,9 +580,8 @@ QUERY_FILTER_PROPERTIES: JSON = {
         "enum": ["id", "label", "kind", "relevance", "updated_at"],
         "default": "id",
         "description": (
-            "Use relevance with q for the published rank ladder: exact "
-            "ref/id, exact label, identity, structured domain field, summary, "
-            "then other allowlisted fields"
+            "relevance with q: exact ref/id, label, identity, domain fields, summary, then "
+            "other allowed fields."
         ),
     },
     "direction": {
@@ -590,12 +628,11 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.search",
         "description": (
-            "Find candidates as search summaries. The projection defaults to full (complete "
-            "summaries, not full object details); projection=context is also available. Prefer "
-            "projection=compact for discovery (resolve permissions via capability_sets). For "
-            "Runbooks filter kind=runbook, runbook_status and related_object=kind:id; for "
-            "Decisions use decision_status and applies_to. Use get_context for details, "
-            "search_workspaces for project content."
+            "Find search summaries, not full object details. Projection defaults to full. Use "
+            "projection=compact with capability_sets for discovery, projection=context for "
+            "more. Use get_context for details, search_workspaces for project content. "
+            "Runbooks: runbook_status + related_object; decisions: decision_status + "
+            "applies_to."
         ),
         "inputSchema": {
             "type": "object",
@@ -635,16 +672,11 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.get_object_contexts",
         "description": (
-            "Retrieve sanitized contexts for up to 20 already-known Blockwart object ids in "
-            "one bounded read-only roundtrip, preserving input order. The projection defaults to "
-            "full; each readable item is then field-equivalent to get_object_context, "
-            "including its write-ready strong ETag; "
-            "discover-only items are strict stubs; concealed and missing ids are indistinguishable "
-            "concealed placeholders. Use get_object_context for one id and get_context to search "
-            "by attribute instead of by known id. The full default includes the bounded comment "
-            "preview. Choose projection=compact to retain identities, revisions, and "
-            "effective permissions in less context; projection=context keeps details. "
-            "Both omit the preview unless include_recent_comments requests it."
+            "Read up to 20 known IDs in order. Projection defaults to full: "
+            "get_object_context detail and strong ETag for readable objects. Discover-only: "
+            "stubs; hidden and missing: same placeholder. Use projection=compact for identity "
+            "and rights or projection=context for detail; both omit comments unless "
+            "include_recent_comments is true. Search by attribute: get_context."
         ),
         "inputSchema": {
             "type": "object",
@@ -778,10 +810,9 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.append_project_chronology",
         "description": (
-            "Append one typed, historical Markdown entry with an MCP-audience service token and "
-            "idempotency key. Does not update canonical fields or work items. Record tasks, "
-            "blockers, decisions and evidence separately via save_project_record or "
-            "act_on_project_record; do not dump the project here."
+            "Append typed historical Markdown with MCP service token and idempotency key. "
+            "Does not update canonical state. Record tasks, decisions and evidence "
+            "separately."
         ),
         "inputSchema": {
             "type": "object",
@@ -799,13 +830,12 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.get_context",
         "description": (
-            "Find by name, kind, endpoint or state and get sanitized details in one call. For a "
-            "known id use get_object_context. The projection defaults to full; use complete "
-            "readable data and its strong ETag for updates, never a stub or a fields subset. "
-            "Choose projection=compact for discovery or projection=context for details without "
-            "the comment preview unless include_recent_comments is true. For runbooks use "
-            "kind=runbook with runbook_status and optionally related_object=kind:id; verify "
-            "scope and risk before use."
+            "Search by attributes with sanitized details in one call. Known ID: "
+            "get_object_context. Projection defaults to full; write only from readable full "
+            "data with strong ETag. Use projection=compact for discovery or "
+            "projection=context for details (include_recent_comments overrides preview). "
+            "Runbooks: kind=runbook, runbook_status and related_object=kind:id; verify scope "
+            "and risk."
         ),
         "inputSchema": {
             "type": "object",
@@ -827,17 +857,9 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.get_attention",
         "description": (
-            "Read the authorized, catalog-wide needs-attention view. It combines the "
-            "signals Blockwart already resolves - record integrity, canonical "
-            "placement, manual lifecycle health, the provider-neutral monitoring "
-            "projection, endpoint target diagnostics, provenance freshness, Runbook "
-            "readiness, knowledge review state, and recorded source coverage - into "
-            "one deduplicated, severity-ordered list. It runs no probe, opens no "
-            "source file, and changes no catalog state. Every item carries a closed "
-            "category, severity, reason code, signal state, and one authorized "
-            "navigation reference. Manual maintenance suppresses observed incidents; "
-            "planned, retired, and finished records are excluded; stale or missing "
-            "evidence is reported as stale or unknown and never as healthy."
+            "List authorized catalog issues by severity, with reasons and links. No probes or "
+            "source reads. Maintenance suppresses observed incidents; excludes planned, "
+            "retired and finished items. Stale or missing evidence never means healthy."
         ),
         "inputSchema": {
             "type": "object",
@@ -875,21 +897,9 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.get_activity",
         "description": (
-            "Read the authorized, catalog-wide activity feed. It classifies the "
-            "audit events Blockwart already records into a closed event-type "
-            "vocabulary - object revisions, relationship mutations, comment "
-            "creation, and technical audit - and returns one stable newest-first, "
-            "cursor-paginated envelope per event with a visible object reference, "
-            "a safe short description, and a detail path into the existing object, "
-            "comment, or audit resource that owns the type-specific details. It is "
-            "strictly pull and read-only: no push delivery, no probe, no source "
-            "read, and no catalog write. Events of concealed or deleted objects "
-            "influence neither items, counts, cursors, nor ordering; role and "
-            "grant changes between pages invalidate cursors. "
-            "Each page reads a bounded authorized result; concealed events "
-            "affect neither pages nor cursors. include_total attempts an exact "
-            "authorized count within the scan budget. total_status is exact or "
-            "budget_exhausted; total is null when the count cannot finish."
+            "Read visible catalog events newest first with detail paths. No probes or push. "
+            "Excludes hidden and deleted objects. Grant or role changes invalidate cursors. "
+            "include_total: exact or null with total_status=budget_exhausted."
         ),
         "inputSchema": {
             "type": "object",
@@ -927,11 +937,8 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.get_source_coverage",
         "description": (
-            "Read the sanitized, digest-bound source inventory coverage snapshot. "
-            "The tool never crawls a workspace or reads source files. The default "
-            "mapped scope contains only mappings derived from objects visible to the "
-            "caller; scope all requires explicit platform-admin authority and includes "
-            "source-only gaps."
+            "Read the digest-bound inventory snapshot, not files. Default mapped: visible "
+            "objects only. Platform admins can use all for source-only gaps."
         ),
         "inputSchema": {
             "type": "object",
@@ -995,12 +1002,8 @@ TOOLS: list[JSON] = [
                     "type": "string",
                     "enum": list(RELATIONSHIP_TYPES),
                     "description": (
-                        "Restrict the relationships section to exactly this one "
-                        "registered relationship type (its directed endpoint "
-                        "rules, predicate, metadata contract, and graph rules). "
-                        "With kind, the type must accept that kind as an "
-                        "endpoint. Requires the relationships section, which "
-                        "the default complete contract includes."
+                        "Exact relationship; requires relationships section. If kind given, "
+                        "it must be a valid endpoint kind."
                     ),
                 },
                 "sections": {
@@ -1009,12 +1012,8 @@ TOOLS: list[JSON] = [
                     "uniqueItems": True,
                     "maxItems": len(SCHEMA_SECTIONS),
                     "description": (
-                        "Closed server-defined contract sections. Omit for the "
-                        "complete contract; object_fields is the kind field "
-                        "contract, write_intents the intent arguments, "
-                        "minimal_example the generated valid examples, "
-                        "relationships the relationship registry, and errors the "
-                        "rejection catalog."
+                        "Default all: object_fields, write_intents, minimal_example, "
+                        "relationships and errors."
                     ),
                 },
             },
@@ -1044,16 +1043,10 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.create_root",
         "description": (
-            "Create one disconnected top-level catalog root without a placement parent "
-            "in a single agent call. Requires an already active principal with an "
-            "MCP-audience service token, an idempotency key, and authority covering "
-            "the requested kind: catalog_owner for every kind, or the independent "
-            "project_creator capability (or legacy role) for object.kind=project only. "
-            "project_creator grants no "
-            "catalog-wide read, write, delete, or access-management authority, and this "
-            "call never assigns or removes any catalog role. Returns the object, "
-            "Owner/self assignment, revision, ETag, and idempotency status. Build "
-            f"object.data from {SCHEMA_TOOL_NAME}."
+            "Create a disconnected root with an active MCP service token and idempotency "
+            "key. Requires catalog_owner or, only for object.kind=project, project_creator "
+            "(no global rights). No catalog role change. Returns Owner/self, revision, "
+            f"ETag and replay status. Use {SCHEMA_TOOL_NAME}."
         ),
         "inputSchema": {
             "type": "object",
@@ -1100,12 +1093,9 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.preview_object_update",
         "description": (
-            "Preview one authorized full-object update without writing anything. "
-            "Takes exactly the blockwart.update_object arguments and returns the "
-            "redacted structured diff, the canonical no-op answer, the base and "
-            "expected result revisions/ETags, and one stable preview digest. The "
-            "preview creates no lock or reservation: a write in between still "
-            "fails the ETag precondition of the real update."
+            "Preview update_object with identical inputs. Returns redacted diff, no-op, base "
+            "and expected revisions/ETags and digest. No write or reservation; concurrent "
+            "changes invalidate if_match."
         ),
         "inputSchema": {
             "type": "object",
@@ -1131,11 +1121,9 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.preview_object_rename",
         "description": (
-            "Preview one authorized object rename without writing anything. Takes "
-            "exactly the blockwart.rename_object arguments and returns the exact "
-            "rename diff, the canonical no-op answer, the base and expected result "
-            "revisions/ETags, and one stable preview digest. Requires the dedicated "
-            "rename capability on that object; general write is not a substitute."
+            "Preview rename_object with identical inputs. Requires rename, not write. Returns "
+            "diff, no-op, base and expected revisions/ETags and digest. No write or "
+            "reservation."
         ),
         "inputSchema": {
             "type": "object",
@@ -1149,11 +1137,8 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.rename_object",
         "description": (
-            "Change only the common top-level label of one authorized object using "
-            "its current strong ETag. No object document is rebuilt, and object ID, "
-            "kind, references, relationships, placement, status, lifecycle, health, "
-            "summary, kind-specific data, and grants stay untouched. Renaming to the "
-            "current label reports changed = false without advancing the revision."
+            "Change only the label with rename permission and current strong ETag. Same "
+            "label: changed=false, revision unchanged. For other fields use update_object."
         ),
         "inputSchema": {
             "type": "object",
@@ -1184,11 +1169,9 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.create_relationship",
         "description": (
-            "Create or idempotently replace an authorized relationship between existing "
-            "objects and return the exact relationship plus its new revision. Replaying "
-            "the same canonical metadata is a no-op that reports changed = false. Call "
-            f"{SCHEMA_TOOL_NAME} for the accepted relationship types, their directed "
-            "endpoint kinds, endpoint predicates, and type-dependent metadata."
+            "Create or replace a directed relationship. Check endpoints and type-specific "
+            f"metadata with {SCHEMA_TOOL_NAME}. Same canonical metadata: changed=false. "
+            "Returns edge and revision."
         ),
         "inputSchema": RELATIONSHIP_AGENT_INPUT_SCHEMA,
         "annotations": WRITE_ANNOTATIONS,
@@ -1228,19 +1211,11 @@ TOOLS: list[JSON] = [
     {
         "name": SERVICE_CREDENTIAL_REFERENCE_TOOL,
         "description": (
-            "Create one credential_reference metadata object and link it to exactly one "
-            "access method of an authorized service in a single atomic, idempotent call. "
-            "Requires the create_credential_reference capability on service_id (grant "
-            "role credential_reference_creator, owner, or catalog_owner); neither "
-            "create_child, create_root authority, nor write is needed or sufficient. The "
-            "reference gets no placement parent and no relationship: exactly one typed "
-            "reference is appended to data.access_methods[access_method_index]."
-            "credential_references of the service revision named by if_match, which "
-            "advances once, and nothing else changes. Returns the reference with its "
-            "ETag, the service's new ETag, the link, and the caller's Owner/self "
-            "assignment on the new reference. Metadata only: secret values are rejected "
-            "and no secret-store or target-system access is granted. Build "
-            f"credential_reference.data from {SCHEMA_TOOL_NAME}."
+            "Atomically append new reference metadata to one service access method using "
+            "if_match and an idempotency key. Requires create_credential_reference on the "
+            "service (credential_reference_creator, owner or catalog_owner); create_child, "
+            "create_root or write alone is insufficient. No placement, edge, secret values "
+            f"or system access. Returns Owner/self, link and both ETags. Use {SCHEMA_TOOL_NAME}."
         ),
         "inputSchema": {
             "type": "object",
@@ -1268,6 +1243,22 @@ TOOLS: list[JSON] = [
             "additionalProperties": False,
         },
         "annotations": WRITE_ANNOTATIONS,
+    },
+    {
+        "name": "blockwart.query_graph",
+        "description": (
+            "Trace bounded paths through authorized catalog and project links. Use "
+            "direction=impact for potential impact from documented dependencies, not "
+            "observed faults or live reachability. Check truncated for incomplete results. "
+            "For IP routing use get_network_path."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": GRAPH_QUERY_PROPERTIES,
+            "required": ["start_ref"],
+            "additionalProperties": False,
+        },
+        "annotations": READ_ONLY_ANNOTATIONS,
     },
     {
         "name": "blockwart.get_device_graph",
@@ -1548,11 +1539,9 @@ TOOLS.extend(
         {
             "name": "blockwart.list_project_records",
             "description": (
-                "Resume work in one project: use kind=item to find existing tasks, requirements, "
-                "questions, decisions, blockers and evidence before creating anything. Filter by "
-                "item_type or blocked, follow next_cursor. Use get_project_record for a specific "
-                "record and act_on_project_record for changes. Detail visibility required. Pages "
-                "are narrative knowledge, not tasks."
+                "List authorized project records before creating. kind=item for work; pages "
+                "are narrative. Filter item_type or blocked; follow next_cursor. Get one via "
+                "get_project_record; change via act_on_project_record."
             ),
             "inputSchema": {
                 "type": "object",
@@ -1584,14 +1573,17 @@ TOOLS.extend(
                 "retries). record_id means full replacement of original fields; prefer "
                 "act_on_project_record for edits. New credential references need "
                 "create_credential_reference, existing ones need read. Metadata only, never "
-                "secrets. No legacy list migration."
+                "secrets. No legacy list migration. "
+                "kind=research_link: omit record_id; cite or promote a source version to "
+                "home_record_id or (promote only) new_task_title. Preview by default; set "
+                "preview=false only to commit."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "object_id": {"type": "string", "minLength": 1},
                     "record_id": {"type": "string", "minLength": 1, "maxLength": 36},
-                    "record": RECORD_ADAPTER.json_schema(),
+                    "record": SAVE_RECORD_ADAPTER.json_schema(),
                     "if_match": {"type": "string", "pattern": '^"rev-[1-9][0-9]*"$'},
                     "idempotency_key": PROJECT_IDEMPOTENCY_KEY_SCHEMA,
                 },
@@ -1622,12 +1614,10 @@ TOOLS.extend(
         {
             "name": "blockwart.search_workspaces",
             "description": (
-                "Search current items, knowledge pages and chronology across DETAIL-authorized "
-                "projects, without choosing a project first. Returns project identity, record "
-                "kind, a bounded excerpt and direct browser link. Excludes access/repository "
-                "records, credential references, secret locations, extensions and historical "
-                "versions. "
-                "Separate from ranked catalog search; ordered by project id, kind, record id."
+                "Find current items, pages and chronology across readable projects. Bounded "
+                "excerpts and links, ordered by project, kind and record ID. No "
+                "access/repository records, credentials, extensions or history versions. Not "
+                "catalog search."
             ),
             "inputSchema": {
                 "type": "object",
@@ -1675,9 +1665,17 @@ for _name, _description, _properties, _required in [
         (
             "Read by UUID or stable short code within the project. Use record_etag unchanged as "
             "if_match for act_on_project_record, not save_project_record. Check existing "
-            "relations before patching and read back to verify."
+            "relations before patching and read back to verify. "
+            "Set link_direction to list research links instead; only then use limit "
+            "(default 20), cursor or version."
         ),
-        {"record_id": {"type": "string", "minLength": 1}},
+        {
+            "record_id": {"type": "string", "minLength": 1},
+            "link_direction": {"type": "string", "enum": list(get_args(LinkDirection))},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            "cursor": {"type": "string", "maxLength": 2048},
+            "version": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        },
         ["record_id"],
     ),
     (
@@ -2477,7 +2475,7 @@ def call_tool(
         "content": [
             {
                 "type": "text",
-                "text": json.dumps(payload, indent=2, sort_keys=True),
+                "text": json.dumps(payload, sort_keys=True, separators=(",", ":")),
             }
         ],
         "isError": False,

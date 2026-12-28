@@ -14,7 +14,6 @@ from typing import Any
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from blockwart.config import RELEASE_MONITORING_MAX_RESPONSE_BYTES, Settings, get_settings
@@ -362,11 +361,7 @@ def synchronize_release_schedule(
             "updated_at": _naive(moment),
         }
         table = ServiceReleaseCheckLease.__table__
-        insert = (
-            sqlite_insert(table)
-            if session.get_bind().dialect.name == "sqlite"
-            else pg_insert(table)
-        )
+        insert = pg_insert(table)
         result = session.execute(
             insert.values(**values).on_conflict_do_nothing(
                 index_elements=["object_id", "object_instance_id"]
@@ -757,9 +752,7 @@ def _claim_service(
         "created_at": _naive(now),
         "updated_at": _naive(now),
     }
-    insert = (
-        sqlite_insert(table) if session.get_bind().dialect.name == "sqlite" else pg_insert(table)
-    )
+    insert = pg_insert(table)
     session.execute(
         insert.values(**values).on_conflict_do_nothing(
             index_elements=["object_id", "object_instance_id"]

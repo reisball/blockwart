@@ -174,8 +174,8 @@ blockwart-db --mapping decisions.yaml --apply decisions
 
 Apply fails if any blocker remains or any row changed after planning. Successful changes increment
 the existing revision and add a `decision_normalize` audit event. The implementation changes no
-table shape, so no Alembic revision is required; the same workflow operates on SQLite and
-PostgreSQL 16 while preserving catalog IDs, foreign-key/sequence state, and unrelated rows.
+table shape, so no Alembic revision is required. The PostgreSQL workflow
+preserves catalog IDs, foreign-key/sequence state, and unrelated rows.
 
 Supersession integrity checks every path that could return to the projected
 Decision, rather than taking the first cycle anywhere in the catalog. An

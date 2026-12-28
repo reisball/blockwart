@@ -605,8 +605,13 @@ def test_delete_is_blocked_by_json_typed_reference(session: Session) -> None:
 
 
 def test_relationship_diagnostics_report_dangling_direction_and_legacy_storage(
-    session: Session,
+    legacy_database,
 ) -> None:
+    with legacy_database.sessions() as session:
+        _check_legacy_diagnostics(session)
+
+
+def _check_legacy_diagnostics(session: Session) -> None:
     _add_object(session, "runtime-a", "system")
     _add_object(session, "runtime-b", "system")
     _add_object(

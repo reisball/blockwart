@@ -1,8 +1,11 @@
 """Deterministic two-session monitoring races. Refs #269."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from queue import Queue
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.sql.dml import Delete, Insert, Update
 from test_monitoring_target_binding import (
     NOW,
@@ -54,12 +57,51 @@ def observe(session, instance, name, state, instant):
     )
 
 
-def test_sqlite_late_a_cannot_overwrite_committed_b(alembic_session_factory, monkeypatch):
-    factory = alembic_session_factory
+def create_target_a(factory):
     with factory() as s:
         upsert_object(s, payload("a"))
         s.commit()
-        instance = s.get(CatalogObject, "race").instance_id
+        return s.get(CatalogObject, "race").instance_id
+
+
+def test_late_a_waits_for_b_and_cannot_overwrite_committed_b(alembic_session_factory):
+    factory = alembic_session_factory
+    instance = create_target_a(factory)
+    backend = Queue()
+
+    def ingest_late_a():
+        with factory() as late:
+            # An ordinary read still sees A while the editor holds the row lock.
+            cached = late.get(CatalogObject, "race")
+            assert cached.revision == original_revision
+            backend.put(late.scalar(text("SELECT pg_backend_pid()")))
+            accepted = observe(late, instance, "a", "healthy", NOW)
+            assert cached.revision == changed.revision
+            late.commit()
+            return accepted
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with factory() as editor:
+            original_revision = editor.get(CatalogObject, "race").revision
+            changed = upsert_object(editor, payload("b"))
+            assert observe(editor, instance, "b", "down", NOW + timedelta(seconds=1))
+            pending = pool.submit(ingest_late_a)
+            pid = backend.get(timeout=10)
+            # Do not release B until PostgreSQL confirms A is actually blocked.
+            blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+            deadline = time.monotonic() + 10
+            while not editor.scalar(blocked, {"pid": pid}):
+                assert not pending.done(), "Late A ingestion did not wait for B"
+                assert time.monotonic() < deadline, "Ingestion lock interleaving was not reached"
+                time.sleep(0.01)
+            editor.commit()
+        assert pending.result(timeout=10) is None
+    assert_committed_b(factory)
+
+
+def test_ingestion_rechecks_revision_at_insert(alembic_session_factory, monkeypatch):
+    factory = alembic_session_factory
+    instance = create_target_a(factory)
     with factory() as late:
         execute = late.execute
         fired = False
@@ -72,6 +114,9 @@ def test_sqlite_late_a_cannot_overwrite_committed_b(alembic_session_factory, mon
                 and not fired
             ):
                 fired = True
+                # Deliberately release FOR UPDATE to exercise the INSERT's own
+                # revision guard independently of normal transaction locking.
+                late.commit()
                 with factory() as editor:
                     upsert_object(editor, payload("b"))
                     editor.commit()
@@ -86,6 +131,10 @@ def test_sqlite_late_a_cannot_overwrite_committed_b(alembic_session_factory, mon
         assert fired, "Ingestion write interleaving was not reached"
         assert accepted is None
         print("late A accepted:", accepted is not None)
+    assert_committed_b(factory)
+
+
+def assert_committed_b(factory):
     with factory() as s:
         stored = s.scalar(select(ServiceObservation))
         view = monitoring_projection(

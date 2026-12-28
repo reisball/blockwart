@@ -158,16 +158,20 @@ def test_finished_projects_suppress_deadlines(alembic_session_factory, status):
 
 
 def test_authorization_instances_summary_filters_and_pagination(alembic_session_factory):
+    # Reuse the public ID, not the immutable instance binding of the former task.
+    with alembic_session_factory() as session, transaction(session):
+        former = _project(session)
+        old_id = _record(session, former).id
+        session.delete(former)
     with alembic_session_factory() as session, transaction(session):
         visible = _project(session)
+        old = session.get(ProjectRecord, old_id)
+        assert old is not None and old.project_instance_id != visible.instance_id
         tasks = [_record(session, visible) for _ in range(3)]
         hidden = _project(session, "hidden")
         _record(session, hidden)
         discovered = _project(session, "discovered")
         _record(session, discovered)
-        # A deleted/recreated object's old instance must never regain visibility.
-        old = _record(session, visible)
-        old.project_instance_id = uuid4().hex
         ids = sorted(row.id for row in tasks)
     access = _access(readable={"work"}, discoverable={"discovered"})
     with alembic_session_factory() as session:
