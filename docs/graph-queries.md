@@ -190,3 +190,72 @@ requirement revision; it does not imply acceptance. An unknown external
 status is not counted as open work.
 An unavailable view or an empty visible result does not prove that the
 project has no dependencies.
+
+## Link coverage on a service or project
+
+Expand **Link coverage** below Maintenance planning. This is a review of
+one object's documentation, not a health signal, a task or an incident.
+Opening the panel never changes a record. **Inspect links** opens the
+existing relationship list or the project's typed references. **Needs
+attention → Relationship integrity** opens the existing diagnostics for
+that kind of object, not just this record.
+
+- For a **service**, check direct outgoing `depends_on` relationships.
+  An incoming dependency answers a different question. A visible placement
+  parent is context only. A complete hosting tree, service components,
+  shared networks, traffic, text mentions and citations cannot establish
+  prerequisites. **Add confirmed prerequisite** opens the relationship
+  editor for writers. Select the required asset and save explicitly.
+  The existing command checks authorization, CSRF and the current revision.
+- For a **project**, check the direct typed list `data.related_assets`.
+  No visible assets can be intentional, for example in a research project.
+  This check does not evaluate workspace records or infer scope from
+  other links. Writers can use **Edit asset references**.
+- A readable target with the wrong kind is an **invalid link**. For
+  example, `host:reader` cannot refer to a service with ID `reader`.
+  Corrupt records or unsupported legacy shapes make the evidence
+  **unavailable**, not an empty list. A review prompt for **no visible
+  links** does not say whether another reader could see more. Missing,
+  concealed and discovery-only targets supply no proof, count, suggestion
+  or overflow signal. Check the existing integrity view for unresolved
+  references; it cannot tell you whether a target is missing or concealed.
+
+### Recording independence
+
+After confirming that a service has no operational prerequisites, a writer
+can explicitly maintain this convention in the existing open service
+information document using the normal revision-checked object update
+(REST or MCP). Preserve the rest of the object and its other service
+information. The fragment below is **not** a replacement document.
+
+```json
+{"service_information": {"dependency_review": "standalone"}}
+```
+
+Only this exact value in `data.service_information.dependency_review`
+counts. It is an operator declaration, not a new schema field, an
+independently verified fact or an exemption from integrity checks.
+Remove it when no longer accurate. A visible dependency alongside it
+prompts review of the conflict; neither the edge nor the declaration is
+changed automatically. The absence of an edge alone never establishes independence.
+
+### Scope and synthetic check
+
+The panel reuses the authorized object-detail read, with no new SQL,
+network round trip, graph traversal or cross-request cache. It checks up
+to 12 visible entries, in relationship or stored list order, collapses
+duplicate targets for display and marks a further visible entry as
+partial. It may skip other entries of the selected object while filtering.
+This bounds the check, not the existing catalog and navigation reads of
+the whole detail page. Reload to reflect changes to records and grants.
+
+With [disposable PostgreSQL 17](ci.md#disposable-postgresql-prerequisite),
+run `pytest -q tests/test_link_coverage_ui.py tests/test_impact_ui.py`.
+Initially the host `machine` reaches only `provider` and `solo` by placement.
+After confirming that remote service `reader` depends on `provider`,
+**Possible impact** at depth four also reaches `reader` and project `work`
+in the UI, REST and MCP. Revoking visibility of the provider removes that
+path. Marking `solo` standalone creates no path. The cost test compares
+empty and overflowing lists, then adds 250 unrelated hosts: no additional
+SELECTs or ORM loads for the check and less than 4 KiB of panel content
+on the synthetic overflowing examples, not a general response-size limit.

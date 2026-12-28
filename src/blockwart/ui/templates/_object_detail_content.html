@@ -272,6 +272,7 @@
         </section>
 
         {% include "_impact.html" %}
+        {% if link_coverage %}{% include "_link_coverage.html" %}{% endif %}
 
         {% if is_credential_reference %}
           {% if object.data.get("provider") == "safe" %}
@@ -433,7 +434,7 @@
                   {{ project_time_field("completed_at") }}
                   {{ project_time_field("review_after") }}
                 </fieldset>
-                <fieldset>
+                <fieldset id="project-links-editor">
                   <legend>{{ t("project.section.relationships") }}</legend>
                   {{ project_line_field("related_assets") }}
                   {{ project_line_field("related_runbooks") }}
@@ -1921,7 +1922,7 @@
 
         <section class="panel">
           <div class="panel-head">
-            <h2 class="section-title">{{ t("panel.relationships") }}</h2>
+            <h2 class="section-title" id="relationships">{{ t("panel.relationships") }}</h2>
             {% if can_write %}
               <a class="button button-small" href="{{ detail_edit_hrefs['relationship-add'] }}">{{ t("detail.add") }}</a>
             {% endif %}
@@ -1964,6 +1965,28 @@
           {% if edit_section == "relationship-add" %}
             {% if error %}
               <div class="error" role="alert">{{ error }}</div>
+            {% endif %}
+            {% if can_write and object.kind == "service" and object.record_state == "valid" %}
+              <form id="dependency-editor" class="form-grid relation-form" method="post" action="{{ detail_post_urls.relationships }}">
+                <h3>{{ t("coverage.add") }}</h3>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <input type="hidden" name="if_match" value="{{ relationship_form.if_match if relationship_form.relation_type == 'depends_on' else object_etag }}" />
+                <input type="hidden" name="direction" value="outbound" />
+                <input type="hidden" name="relation_type" value="depends_on" />
+                <label>{{ object.label }} {{ t("impact.catalog.depends_on") }}
+                  <select name="target_ref" required>
+                    <option value="">{{ t("relationship.target") }}</option>
+                    {% for target in relationship_targets if target.visibility == "detail" and target.record_state == "valid" and target.kind in dependency_kinds %}
+                      {% set target_ref = target.kind ~ ":" ~ target.id %}
+                      <option value="{{ target_ref }}" {% if relationship_form.relation_type == "depends_on" and relationship_form.target_ref == target_ref %}selected{% endif %}>{{ t("kind." ~ target.kind) }} · {{ target.label }} · {{ target.id }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <div class="button-row">
+                  <button type="submit">{{ t("relationship.save") }}</button>
+                  <a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
+                </div>
+              </form>
             {% endif %}
             {% include "_network_relationships.html" %}
             <form class="form-grid relation-form" method="post" action="{{ detail_post_urls.relationships }}">

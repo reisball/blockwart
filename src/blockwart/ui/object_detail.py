@@ -54,6 +54,7 @@ from blockwart.services.queries import (
     primary_name_value,
 )
 from blockwart.ui.i18n import translation_context
+from blockwart.ui.link_coverage import link_coverage
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
     DECISION_KIND,
@@ -563,6 +564,8 @@ def _detail_template_context(
         "object": catalog_object,
         "relationships": read_model.relationships,
         "relationship_groups": read_model.relationship_groups,
+        "link_coverage": link_coverage(read_model),
+        "dependency_kinds": RELATIONSHIP_RULES["depends_on"].to_kinds,
         "relationship_targets": read_model.relationship_targets,
         "relation_types": RELATION_TYPES,
         "recent_comments": [
