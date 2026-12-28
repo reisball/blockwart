@@ -958,6 +958,16 @@ def _same_import_source(
 ) -> bool:
     # Manually confirmed rows are still identity evidence but never writable.
     existing_provenance, valid = load_provenance(existing.provenance_json)
+    if not for_update and valid and existing_provenance.source_type == "manual":
+        # Older editors replaced provenance entirely. Retained import markers
+        # can still identify a possible sibling, never grant permission to write.
+        data = load_catalog_data(existing.id, existing.data_json).data
+        notes = data.get("import_notes")
+        return (
+            data.get("source") == "workspace_markdown_import"
+            and isinstance(notes, dict)
+            and notes.get("import_role") == "hosted_service"
+        )
     return (
         valid
         and (not for_update or not existing_provenance.manual_override)

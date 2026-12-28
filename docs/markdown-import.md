@@ -50,10 +50,14 @@ When a group shrinks, even from three rows to two, apply stops if an
 omitted pair could also match a surviving legacy row. Different hostname
 and port strings may not have been preserved, and a manual edit to either
 member of an omitted legacy pair can hide the original differences.
-Rather than relying on row order, replay the original complete
-inventory in its original order to establish fingerprints before omitting rows.
-Manually verified siblings still count for identity checks but remain protected
-from import updates.
+For unedited pairs, replay the complete original inventory in its original
+order before omitting rows. This establishes fingerprints only for writable
+services. Manually verified services remain protected, and older manual
+edits may have replaced the provenance while retaining the import notes.
+A replay cannot repair a changed projection or fingerprint a protected row.
+In those cases, reconcile the original rows with the catalog IDs, grants
+and placements before retrying. Do not remove protection or use replacement
+to force a match.
 Ordinary apply checks existing pairs from the same source even if the new
 plan contains just one row for that runtime and slug. For example, removing
 `App (East)` before `App (West)` would move West into East's IDs, so apply

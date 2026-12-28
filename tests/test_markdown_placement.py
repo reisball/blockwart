@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from blockwart.cli import import_markdown as cli
+from blockwart.domain.provenance import dump_provenance, manual_provenance
 from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import upsert_object
@@ -1048,7 +1049,9 @@ def test_shrink_checks_verified_sibling_and_legacy_runtime(
     assert cli.main(args) == 0
     assert _catalog(alembic_database)[ObjectGrant] == before[ObjectGrant]
 
-@pytest.mark.parametrize("change", ["service", "runtime", "three_to_two"])
+@pytest.mark.parametrize(
+    "change", ["service", "runtime", "three_to_two", "manual_service", "manual_third"],
+)
 def test_shrink_rejects_unverifiable_legacy_survivor(
     tmp_path, alembic_database, capsys, change,
 ):
@@ -1063,7 +1066,7 @@ def test_shrink_rejects_unverifiable_legacy_survivor(
     header = "|Name|Type|IP:Port|\n|---|---|---|\n"
     east = "|App (East)|CT 120|east.example.test:8080|\n"
     survivors = "|App (West)|CT 120|west.example.test:8443|\n"
-    if change == "three_to_two":
+    if change in {"three_to_two", "manual_third"}:
         survivors += "|App (North)|CT 120|north.example.test:8081|\n"
     path.write_text(header + east + survivors, encoding="utf-8")
     assert cli.main(args) == 0
@@ -1072,16 +1075,22 @@ def test_shrink_rejects_unverifiable_legacy_survivor(
             data = json.loads(row.data_json)
             if row.kind == "service":
                 del data["import_notes"]["source_entry_fingerprint"]
-            if change == "service" and row.id == "ct-120-2_app":
-                row.summary = "Manually edited service"
-            elif change == "runtime" and row.id == "ct-120-2":
-                data["related_services"] = []
-            else:
-                row.data_json = json.dumps(data)
-                continue
-            provenance = json.loads(row.provenance_json)
-            provenance["manual_override"] = True
-            row.provenance_json = json.dumps(provenance)
+            if (change == "manual_service" and row.id == "ct-120-2_app") or (
+                change == "manual_third" and row.id == "ct-120-3_app"
+            ):
+                # Older UI edits replaced the provenance, not the import notes.
+                row.provenance_json = dump_provenance(manual_provenance())
+                row.summary = "Edited before upgrade"
+            if (change == "service" and row.id == "ct-120-2_app") or (
+                change == "runtime" and row.id == "ct-120-2"
+            ):
+                if change == "service":
+                    row.summary = "Manually edited service"
+                else:
+                    data["related_services"] = []
+                provenance = json.loads(row.provenance_json)
+                provenance["manual_override"] = True
+                row.provenance_json = json.dumps(provenance)
             row.data_json = json.dumps(data)
         session.commit()
     capsys.readouterr()
