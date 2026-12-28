@@ -279,6 +279,21 @@ class _Reader:
         return edges
 
 
+def graph_relations() -> set[str]:
+    """Filter vocabulary shared by the reader and the browser, independent of data."""
+    allowed = {key for (key, _), v in _definitions().items() if "inverse" in v}
+    allowed.update(
+        (
+            "catalog.references",
+            "project.references",
+            "project.contains",
+            "project.evidence_binding",
+            "project.parent",
+        )
+    )
+    return allowed
+
+
 def query_graph(
     engine: Engine,
     principal: PrincipalContext,
@@ -297,16 +312,7 @@ def query_graph(
     """Explain documented links, not observed faults or resolved network paths."""
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 5000:
         raise ValueError("invalid graph time budget")
-    allowed = {key for (key, _), v in _definitions().items() if "inverse" in v}
-    allowed.update(
-        (
-            "catalog.references",
-            "project.references",
-            "project.contains",
-            "project.evidence_binding",
-            "project.parent",
-        )
-    )
+    allowed = graph_relations()
     if not isinstance(relations, tuple) or not all(k in allowed for k in relations):
         raise ValueError("unknown graph relation")
     deadline = monotonic() + timeout_ms / 1000

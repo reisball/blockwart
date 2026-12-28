@@ -1,0 +1,142 @@
+{% macro name(node) -%}
+  {{ node.ref }}{% if node.record_id %} · {{ t("project.records.kind." ~ node.record_kind) }} {{ node.record_id }}{% endif %}
+{%- endmacro %}
+{% macro detail(node) -%}
+  {% set id = node.ref.split(':', 1)[1] %}
+  <a href="{% if node.record_id %}/projects/{{ id }}/workspace/record/{{ node.record_id }}{% else %}/objects/{{ id }}{% endif %}"
+     aria-label="{{ t('asset.details') }}: {{ name(node) }}">{{ t("asset.details") }}</a>
+{%- endmacro %}
+{% macro edge(step) -%}
+  <span class="edge" data-relation="{{ step.relation }}">
+    <strong>{{ t("graph." ~ step.relation) }}</strong>
+    {% if layout == "map" %}
+      <span class="arrow" aria-hidden="true">{{ "←" if step.incoming else "→" }}</span>
+    {% endif %}
+    <span>{{ t("graph.reverse" if step.incoming else "graph.forward") }}</span>
+  </span>
+{%- endmacro %}
+<!doctype html>
+<html lang="{{ locale }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ t("graph.title") }} · Blockwart</title>
+    {% include "_app_stylesheet.html" %}
+    <link rel="stylesheet" href="/static/graph.css">
+    <script src="/static/graph.js" defer></script>
+  </head>
+  <body>
+    <main class="page stack graph">
+      <nav class="button-row" aria-label="{{ t('graph.title') }}">
+        <a href="/">{{ t("detail.back") }}</a>
+        <button type="button" class="button button-muted button-small" id="graph-back" hidden>← {{ t("graph.back") }}</button>
+        <noscript>{{ t("graph.history") }}</noscript>
+        <a href="{{ link() }}">{{ t("graph.refresh") }}</a>
+        {% for language in supported_locales %}
+          {% if language != locale %}<a href="{{ link(lang=language) }}" lang="{{ language }}">{{ t("language." ~ language) }}</a>{% endif %}
+        {% endfor %}
+      </nav>
+      <header>
+        <p class="eyebrow">{{ t("graph.title") }}</p>
+        <h1>{{ name(start) }}</h1>
+        <div class="button-row">
+          {{ detail(start) }}
+          {% if paths %}<a href="#results">{{ t("graph.results") }}</a>{% endif %}
+          {% if start.ref.startswith("project:") %}<a href="/projects/{{ start.ref.split(':', 1)[1] }}">{{ t("graph.workspace") }}</a>{% endif %}
+          {% for mode in ["map", "list"] %}
+            <a class="button button-small{% if layout != mode %} button-muted{% endif %}" href="{{ link(layout=mode) }}"
+               {% if layout == mode %}aria-current="page"{% endif %}>{{ t("graph." ~ mode) }}</a>
+          {% endfor %}
+        </div>
+      </header>
+      <section class="panel" aria-label="{{ t('graph.controls') }}">
+        <form method="get" action="/objects/graph/explore" autocomplete="off">
+          <input type="hidden" name="start_ref" value="{{ start.ref }}">
+          <input type="hidden" name="anchor" value="{{ key(start) }}">
+          {% if start.record_id %}<input type="hidden" name="record_id" value="{{ start.record_id }}">{% endif %}
+          <input type="hidden" name="layout" value="{{ layout }}">
+          <label>{{ t("graph.direction") }}
+            <select name="direction">
+              {% for value in ["both", "outgoing", "incoming"] %}
+                <option value="{{ value }}"{% if direction == value %} selected{% endif %}>{{ t("graph." ~ value) }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>{{ t("graph.relation") }}
+            <select name="relation">
+              <option value="">{{ t("graph.all") }}</option>
+              {% for value in relations %}
+                <option value="{{ value }}"{% if relation == value %} selected{% endif %}>{{ t("graph." ~ value) }} · {{ value }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>{{ t("graph.depth") }}
+            <select name="depth">
+              {% for n in range(1, max_depth + 1) %}
+                <option value="{{ n }}"{% if depth == n %} selected{% endif %}>{{ n }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit">{{ t("graph.apply") }}</button>
+        </form>
+        <p class="meta">{{ t("impact.limits", depth=depth, nodes=max_nodes, paths=max_paths, ms=timeout_ms) }}</p>
+        {% if truncated %}
+          <p role="status"><strong>{{ t("impact.partial") }}</strong>
+            {% for reason in truncated %}{{ t("impact.limit_" ~ reason) }}{% endfor %}
+            {% if "depth" in truncated and depth < max_depth %}
+              <a href="{{ link(depth=depth+1) }}">{{ t("graph.expand", depth=depth+1) }}</a>
+            {% else %}{{ t("graph.retry") }}{% endif %}
+          </p>
+        {% endif %}
+        <p>{{ t("graph.help") }}</p>
+        {% if layout == "map" %}<p>{{ t("graph.read") }}</p>{% endif %}
+      </section>
+      {% if not paths and not truncated %}<p class="empty">{{ t("graph.empty") }}</p>{% endif %}
+      <ul class="results stack" id="results" tabindex="-1" aria-label="{{ t('graph.results') }}">
+        {% for node, proofs in paths.items() %}
+          <li class="panel"{% if choice == node %} id="selected" tabindex="-1"{% endif %}>
+            <h2 class="section-title">{{ name(node) }}</h2>
+            <div class="button-row">
+              <span class="meta">{{ t("impact.proofs", count=proofs|length, hops=proofs[0]|length) }}</span>
+              {% if node == choice %}
+                <a href="{{ link(selected='') }}">{{ t("graph.clear") }}</a>
+              {% else %}
+                <a href="{{ link(selected=key(node)) }}#selected" aria-label="{{ t('graph.explain') }}: {{ name(node) }}">{{ t("graph.explain") }}</a>
+              {% endif %}
+              <a href="{{ link(node) }}" aria-label="{{ t('graph.focus') }}: {{ name(node) }}">{{ t("graph.focus") }}</a>
+              {{ detail(node) }}
+            </div>
+            {% for proof in proofs %}
+              {% if layout == "map" %}
+                <div class="lane">
+                  <strong class="node">{{ name(start) }}</strong>
+                  {% for step in proof %}
+                    {{ edge(step) }}
+                    {% set destination = step.source if step.incoming else step.target %}
+                    <a class="node" href="{{ link(destination) }}" aria-label="{{ t('graph.focus') }}: {{ name(destination) }}">{{ name(destination) }}</a>
+                  {% endfor %}
+                </div>
+              {% endif %}
+              {% if layout == "list" or node == choice %}
+                <h3>{{ t("graph.proof", number=loop.index) }}</h3>
+                <ol class="steps">
+                  {% for step in proof %}
+                    <li>
+                      {{ t("graph.traverse") }}: {{ name(step.target if step.incoming else step.source) }}
+                      {{ t("graph.to") }} {{ name(step.source if step.incoming else step.target) }}
+                      ({{ t("graph.reverse" if step.incoming else "graph.forward") }}).<br>
+                      {{ t("graph.canonical") }}: {{ name(step.source) }}
+                      <strong>{{ t("graph." ~ step.relation) }}</strong> ({{ step.relation }}) {{ name(step.target) }}
+                      {% if step.target_version != none %} · {{ t("project.pm.linked_version") }}: {{ step.target_version }}{% endif %}<br>
+                      <span class="meta">{{ t("graph.origin") }}: {{ name(step.origin) }} · {{ t("graph.revision") }} {{ step.origin.revision }}</span>
+                    </li>
+                  {% endfor %}
+                </ol>
+              {% endif %}
+            {% endfor %}
+          </li>
+        {% endfor %}
+      </ul>
+    </main>
+  </body>
+</html>

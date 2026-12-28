@@ -17,6 +17,7 @@
          href="{{ detail_href }}&amp;analysis={{ mode }}#impact-analysis"
          {% if analysis and analysis.mode == mode %}aria-current="true"{% endif %}>{{ t("impact." ~ mode) }}</a>
     {% endfor %}
+    <a class="button button-small button-muted" href="/objects/graph/explore?start_ref={{ object.kind }}:{{ object.id }}">{{ t("graph.open") }}</a>
   </div>
   {% if analysis %}
     <p>{{ t("impact.help_" ~ analysis.mode) }}</p>

@@ -62,9 +62,19 @@ def load_analysis(
         return unavailable
 
     groups: dict[str, dict[Node, list[tuple[Step, ...]]]] = {}
-    for path in result.paths:
+    for node, paths in paths_by_destination(result.paths).items():
+        group = "records" if node.record_id else node.ref.split(":", 1)[0]
+        groups.setdefault(group, {})[node] = paths
+    return Analysis(mode, depth, groups, result.truncated)
+
+
+def paths_by_destination(
+    paths: tuple[tuple[Step, ...], ...],
+) -> dict[Node, list[tuple[Step, ...]]]:
+    """Retain every shortest proof in traversal order, including incoming edges."""
+    destinations: dict[Node, list[tuple[Step, ...]]] = {}
+    for path in paths:
         last = path[-1]
         node = last.source if last.incoming else last.target
-        group = "records" if node.record_id else node.ref.split(":", 1)[0]
-        groups.setdefault(group, {}).setdefault(node, []).append(path)
-    return Analysis(mode, depth, groups, result.truncated)
+        destinations.setdefault(node, []).append(path)
+    return destinations

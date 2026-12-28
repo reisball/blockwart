@@ -25,6 +25,7 @@ from blockwart.services.release_monitoring import (
 from blockwart.ui.admin import router as admin_ui_router
 from blockwart.ui.auth import router as auth_router
 from blockwart.ui.credential_safe import router as safe_ui_router
+from blockwart.ui.graph_explorer import router as graph_explorer_ui_router
 from blockwart.ui.i18n import persist_locale_cookie, validate_locale_catalogs
 from blockwart.ui.paths import STATIC_DIR
 from blockwart.ui.project_workspace import router as project_records_ui_router
@@ -84,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(admin_ui_router)
     app.include_router(ui_router)
+    app.include_router(graph_explorer_ui_router)
     app.include_router(project_records_ui_router)
     app.include_router(workspace_search_ui_router)
     if resolved_settings.mcp_http_host:

@@ -1,5 +1,7 @@
 # Bounded graph queries in 0.3
 
+For interactive diagram and text navigation, see the [graph explorer](graph-explorer.md).
+
 The internal Python entry point is
 `blockwart.services.graph_query.query_graph(engine, principal, start_ref, ...)`.
 Use an authenticated principal and a typed catalog reference. Supply a record
