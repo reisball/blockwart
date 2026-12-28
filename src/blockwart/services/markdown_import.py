@@ -102,6 +102,13 @@ PILOT_LABEL_IDS = {
 
 
 @dataclass(frozen=True)
+class _LegacyServiceEvidence:
+    label_fingerprint: str
+    service: dict[str, Any]
+    runtime: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class MarkdownImportPlan:
     payload: dict[str, Any]
     source_rows: int
@@ -111,7 +118,7 @@ class MarkdownImportPlan:
     explicit_children: frozenset[str]
     ambiguous_ids: frozenset[str]
     service_groups: dict[tuple[str, str], tuple[str, ...]]
-    legacy_link_fingerprints: dict[str, str]
+    legacy_service_evidence: dict[str, _LegacyServiceEvidence]
 
 
 class MarkdownPlacementError(ValueError):
@@ -152,7 +159,7 @@ def build_tools_import_plan(
     base_counts: Counter[str] = Counter()
     hosted_services: dict[str, str] = {}
     service_groups: dict[tuple[str, str], list[str]] = {}
-    legacy_link_fingerprints: dict[str, str] = {}
+    legacy_service_evidence: dict[str, _LegacyServiceEvidence] = {}
     coverage_rows: list[
         tuple[
             dict[str, str],
@@ -246,8 +253,29 @@ def build_tools_import_plan(
         if is_hosted_service:
             service_id = _unique_id(_service_id(system_id, base_id), seen_ids)
             service_groups.setdefault((system_base, base_id), []).append(service_id)
-            if len(source_references) > 1:
-                legacy_link_fingerprints[service_id] = _entry_fingerprint(row, legacy=True)
+            if len(source_references) > 1 or _LINK.search(ip_port) or len(addresses) > 1:
+                # The old renderer deduplicated ports by number and inferred
+                # every endpoint from the first address. Reconstruct only its
+                # derived fields, never relax the source or ownership checks.
+                first = addresses[:1]
+                old_ports = _ports_from_cell(ip_port, first)
+                system = _system_ports(old_ports)
+                service = _service_ports(old_ports)
+                legacy_service_evidence[service_id] = _LegacyServiceEvidence(
+                    label_fingerprint=_entry_fingerprint(row, legacy=True),
+                    service={
+                        "endpoints": _endpoints_from_network(display_label, first, service),
+                        "access_methods": _access_methods(
+                            _service_access_text(access), first, service, documented_urls,
+                        ),
+                    },
+                    runtime={
+                        "ports": system,
+                        "access_methods": _access_methods(
+                            _system_access_text(access), first, system, documented_urls,
+                        ),
+                    },
+                )
             service_ref = f"service:{service_id}"
             system_ref = f"system:{system_id}"
             system_data["related_services"] = [service_ref]
@@ -357,7 +385,7 @@ def build_tools_import_plan(
         explicit_children=explicit_children,
         ambiguous_ids=frozenset(ambiguous_ids & seen_ids),
         service_groups={key: tuple(group) for key, group in service_groups.items()},
-        legacy_link_fingerprints=legacy_link_fingerprints,
+        legacy_service_evidence=legacy_service_evidence,
     )
 
 
@@ -371,6 +399,10 @@ def _entry_fingerprint(row: dict[str, str], *, legacy: bool = False) -> str:
     }
     # Hash destinations as written, never the collector's resolved local paths.
     destinations = [uri for _, uri in _LINK.findall(row.get("Ref", ""))]
+    network = row.get("IP:Port") or row.get("Ort", "")
+    network_links = [uri for _, uri in _LINK.findall(network)]
+    if network_links and not legacy:
+        return content_fingerprint([normalized, destinations, network_links])
     if destinations and not legacy:
         return content_fingerprint([normalized, destinations])
     return content_fingerprint([normalized])
@@ -684,7 +716,7 @@ def import_tools_markdown(
             created_ids.append(payload.id)
         imported_objects += 1
 
-    _remove_stale_workspace_services(session, object_payloads, owner.id)
+    _remove_stale_workspace_services(session, object_payloads, owner.id, set(created_ids))
 
     inserted_relationships = 0
     for relationship in relationships:
@@ -730,13 +762,15 @@ def import_tools_markdown(
 
 
 def _remove_stale_workspace_services(
-    session: Session, objects: list[CatalogObjectIn], owner_id: str,
+    session: Session, objects: list[CatalogObjectIn], owner_id: str, created: set[str],
 ) -> None:
     planned = {obj.id for obj in objects}
     replacements: dict[str, list[CatalogObjectIn]] = {}
     for obj in objects:
         if (
-            obj.kind == "service"
+            # An unchanged sibling with the same label is not a conversion.
+            obj.id in created
+            and obj.kind == "service"
             and obj.data.get("source") == "workspace_markdown_import"
             and obj.data.get("import_notes", {}).get("import_role") == "hosted_service"
         ):
@@ -927,7 +961,7 @@ def _check_service_identities(
     for row in previous:
         imported = planned[row.id]
         runtime = planned.get(row.id.partition("_")[0])
-        legacy = plan.legacy_link_fingerprints.get(row.id)
+        legacy = plan.legacy_service_evidence.get(row.id)
         if not _same_service_entry(session, row, imported, runtime, legacy):
             raise MarkdownPlacementError
         if row.id not in alternatives:
@@ -944,7 +978,7 @@ def _check_service_identities(
 
 def _could_be_survivor(
     session: Session, other: CatalogObject, imported: CatalogObjectIn,
-    expected: CatalogObjectIn | None, legacy: str | None,
+    expected: CatalogObjectIn | None, legacy: _LegacyServiceEvidence | None,
 ) -> bool:
     # A hand edit can erase the only distinguishing feature of a legacy
     # pair. Its changed projection cannot disprove the original identity.
@@ -962,7 +996,7 @@ def _could_be_survivor(
 
 def _same_service_entry(
     session: Session, existing: CatalogObject, imported: CatalogObjectIn,
-    expected: CatalogObjectIn | None, legacy: str | None,
+    expected: CatalogObjectIn | None, legacy: _LegacyServiceEvidence | None,
 ) -> bool:
     # The runtime suffix follows row order. Neither a regenerated edge nor
     # a display label (which drops parenthetical qualifiers) identifies a row.
@@ -973,14 +1007,34 @@ def _same_service_entry(
     fingerprint = imported.data["import_notes"]["source_entry_fingerprint"]
     if "source_entry_fingerprint" in notes:
         stored_fingerprint = notes["source_entry_fingerprint"]
-        if legacy is not None and stored_fingerprint == fingerprint:
+        label_hash = legacy.label_fingerprint if legacy else fingerprint
+        if label_hash != fingerprint and stored_fingerprint == fingerprint:
             return True
         # The old hash dropped link destinations. Require independent evidence
         # even if a link was removed and only its label is left in the new row.
-        return (
-            stored_fingerprint == (legacy or fingerprint)
-            and data.get("source_references") == imported.data["source_references"]
-        )
+        if stored_fingerprint != label_hash or expected is None:
+            return False
+        # IP:Port and Ort destinations may affect either member of a pair.
+        runtime = session.get(CatalogObject, existing.id.partition("_")[0])
+        if runtime is None:
+            return False
+        host = load_catalog_data(runtime.id, runtime.data_json).data
+        for member, stored, planned, old, keys in (
+            (existing, data, imported.data, legacy.service if legacy else {},
+             ("source_references", "endpoints", "access_methods")),
+            (runtime, host, expected.data, legacy.runtime if legacy else {},
+             ("source_references", "network", "ports", "access_methods")),
+        ):
+            # A protected catalog edit is not evidence that the file changed.
+            # Only trust it to retain its identity, never to upgrade a hash.
+            provenance, valid = load_provenance(member.provenance_json)
+            if stored_fingerprint == fingerprint and valid and provenance.manual_override:
+                continue
+            if all(stored.get(k) == planned.get(k) for k in keys):
+                continue
+            if not old or any(stored.get(k) != old.get(k, planned.get(k)) for k in keys):
+                return False
+        return True
 
     # Older imports lack the fingerprint. Require the complete stored service
     # projection to match before binding the source row on its first reimport.

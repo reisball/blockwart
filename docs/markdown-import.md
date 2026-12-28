@@ -25,8 +25,9 @@ In `IP:Port`, write each IPv4 address with its own ports. For example,
 `192.0.2.10:22 · 192.0.2.20:8080` puts SSH on the first address and the Web
 service on the second, regardless of order. With just one address,
 `192.0.2.10:22 · :8080` uses that address for both. With several addresses,
-a bare port cannot identify a target. A documented Web URL still takes
-precedence over an inferred Web access URL.
+a bare port cannot identify a target. For SSH, explicitly mark the target
+address with `:22`; the importer will not guess which host to use.
+A documented Web URL still takes precedence over an inferred Web access URL.
 
 Review the host IDs, `parent=… child=…` edges and `unassigned=…` entries in the
 preview. Supply a reviewed parent and child from that plan with, for example,
@@ -193,13 +194,18 @@ time. A later snapshot carries deleted or renamed prior entries as
 `missing_source`; changed fingerprints and deleted targets remain visible as
 drift until the collector records a newer reviewed state.
 
-The row fingerprint includes the destinations of `Ref` links in order, not
+The row fingerprint includes link destinations in `Ref` and the selected
+network cell (`IP:Port` or `Ort`), in order within each cell, not
 just their display text. Changing `[Details](a.md)` to `[Details](b.md)`
 therefore reports `source_changed_since_import` for a mapped entry with
 a stable ID. A snapshot collected before destinations were included may
 also show drift on the first new collection. For colliding hosted services,
 replay with an older label-only fingerprint requires matching stored source
-references before the importer can refresh that fingerprint.
+references and network details on the service and its runtime before the
+importer can refresh that fingerprint. An unchanged row can also match the
+older first-address rendering of a multi-address service. Reimport repairs
+that rendering on writable objects. Manual overrides remain protected; their
+edited fields do not invalidate an otherwise unchanged fingerprint.
 
 ## Apply
 
@@ -240,7 +246,9 @@ unless that exact edge already exists.
 To split a service, change its type (for example, from `Service` to `CT 120`)
 in the same file and apply with the same owner. No replacement is needed.
 The importer retires the old service and its sole direct `Owner/self` grant
-only if both replacement objects retain that owner. A different owner,
+only for a newly created hosted service and only if both replacement objects
+retain that owner. An existing sibling with the same label is not a conversion.
+A different owner,
 additional grants or unrelated references to the old service stop the
 conversion and roll back the import. Reconcile those conflicts first.
 
