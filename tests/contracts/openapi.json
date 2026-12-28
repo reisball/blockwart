@@ -338,6 +338,25 @@
             ],
             "title": "Links Tag"
           },
+          "manual_health": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unknown",
+                  "healthy",
+                  "degraded",
+                  "down",
+                  "maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored asset health. Use this value for health in a replacement document; the read field health can reflect a monitoring observation.",
+            "title": "Manual Health"
+          },
           "monitoring": {
             "anyOf": [
               {

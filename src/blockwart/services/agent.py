@@ -793,6 +793,7 @@ class _AgentCatalogResolver:
         ]
         return AgentCatalogObjectContext(
             **self.summary(obj).model_dump(),
+            manual_health=obj.health,
             external_access=self.external_access.get(obj.id),
             etag=revision_etag(obj.revision),
             links_tag=visible_links_tag(obj.kind, data),
