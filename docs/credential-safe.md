@@ -49,7 +49,11 @@ incomplete bootstrap as an operator; do not delete existing storage or replace
 a key to make an error disappear. Runtime credentials are published only after
 the restart persistence check and initial root-token revocation. Temporary
 root-token files are private (0600), are never runtime credentials, and are
-removed after recoverable finalization. Initialization response loss cannot
+removed after recoverable finalization. If interrupted after publishing
+`runtime/broker.json`, the supervisor verifies the existing broker and sentinel
+on restart, finishes removing the temporary root file and records `ready`
+before reporting success. It does not reissue credentials or rewrite a
+completed setup. Initialization response loss cannot
 be repaired by blindly reinitializing existing storage.
 
 ### Operator recovery material
