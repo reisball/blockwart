@@ -1,4 +1,10 @@
-FROM python:3.12-slim@sha256:9d3abd9fc11d06998ccdbdd93b4dd49b5ad7d67fcbbc11c016eb0eb2c2194891
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+
+COPY scripts/container-trust.sh scripts/ci/container_trust.py /tmp/blockwart-trust/
+RUN sh /tmp/blockwart-trust/container-trust.sh \
+    && python /tmp/blockwart-trust/container_trust.py \
+    && rm /tmp/blockwart-trust/container-trust.sh /tmp/blockwart-trust/container_trust.py \
+    && rmdir /tmp/blockwart-trust
 
 ARG BLOCKWART_BUILD_REVISION=unknown
 

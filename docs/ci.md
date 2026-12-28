@@ -34,15 +34,26 @@ Use Python 3.12 on Linux and the exact compiler version:
 
 ```bash
 python3.12 -m venv /tmp/blockwart-lock-venv
-/tmp/blockwart-lock-venv/bin/python -m pip install "pip==26.2" "pip-tools==7.6.1"
+/tmp/blockwart-lock-venv/bin/python -m pip install --constraint requirements/dev.txt \
+  "pip==26.3.1" "pip-tools==7.6.1"
 PYTHON_BIN=/tmp/blockwart-lock-venv/bin/python \
   ./scripts/update-dependency-locks.sh --preserve
 PYTHON_BIN=/tmp/blockwart-lock-venv/bin/python \
   ./scripts/update-dependency-locks.sh --check
 ```
 
-The bootstrap and development extra pin the verified pip 26.2 / pip-tools 7.6.1 pair.
-Keep the compiler version in the bootstrap, development extra, and lock script aligned.
+The lock script requires pip 26.3.1 and pip-tools 7.6.1. Keep both versions aligned
+with the bootstrap and development extra: pip-tools uses private pip APIs.
+The bootstrap also constrains transitive dependencies such as Click to the development lock.
+
+Pip vendors its own certifi bundle, independent of the project's certifi dependency
+and the system trust store. Pip 26.3.1 vendors certifi 2026.10.23. The dependency
+lock tests inspect the installed pip bundle for the absence of emSign G3
+([GHSA-6q48-6c7w-9gw2](https://github.com/advisories/GHSA-6q48-6c7w-9gw2))
+and C1/C3, matching the project's locked certifi policy. Pip 26.2.2 removed G3
+but still included C1 and C3. This check does not cover the initial installer
+used to create the development environment or the container base image.
+
 For setuptools updates, keep `[build-system].requires`, the development extra, and the
 generated development lock aligned; a lock-only bump makes the constrained development
 install fail with `ResolutionImpossible`.
