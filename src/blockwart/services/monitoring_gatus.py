@@ -78,7 +78,8 @@ MAX_ENDPOINT_RESULTS = 512
 MAX_UPSTREAM_LATENCY_MS = 86_400_000
 
 _RFC3339_TIMESTAMP = re.compile(
-    r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$"
+    r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?"
+    r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$"
 )
 
 _CREDENTIAL_WORKERS = 2

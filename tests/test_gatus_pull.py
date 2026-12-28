@@ -725,6 +725,9 @@ def test_agreeing_results_at_the_same_latest_timestamp_are_accepted(
     "timestamp",
     [
         "2026-08-24T11:59:00",  # no zone: cannot be compared with our clock
+        "2026-08-24T12:59:00+00:60",
+        "2026-08-24T09:20:00-01:99",
+        "2026-08-24T12:59:00+24:00",
         "20260824T115900Z",  # ISO basic form is not RFC 3339
         "not-a-timestamp",
         "",
@@ -734,15 +737,40 @@ def test_agreeing_results_at_the_same_latest_timestamp_are_accepted(
     ],
 )
 def test_an_invalid_upstream_timestamp_is_rejected(monkeypatch, timestamp) -> None:
+    monkeypatch.setattr(monitoring_gatus, "_utcnow", lambda: NOW)
     _mock_network(
         monkeypatch,
-        body=_statuses(results=[{"success": True, "timestamp": timestamp}]),
+        body=_statuses(results=[{"success": True, "timestamp": timestamp, "status": 200}]),
     )
     observation = monitoring_gatus.probe_gatus_endpoint(_request())
     assert (observation.state, observation.error_code) == (
         "check_error",
         "invalid_observation_time",
     )
+    assert observation.checked_at == observation.received_at == NOW
+    assert observation.http_status is None
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("timestamp", "state", "checked_at"),
+    [
+        ("2026-08-24T12:59:00+00:60", "healthy", NOW - timedelta(minutes=10)),
+        ("2026-08-24T17:29:00+05:30", "down", OBSERVED),
+        ("2026-08-24T17:19:00+05:30", "healthy", NOW - timedelta(minutes=10)),
+    ],
+)
+def test_latest_result_compares_only_valid_offsets(
+    monkeypatch, reverse, timestamp, state, checked_at
+) -> None:
+    monkeypatch.setattr(monitoring_gatus, "_utcnow", lambda: NOW)
+    results = [
+        {"success": True, "timestamp": "2026-08-24T11:50:00Z"},
+        {"success": False, "timestamp": timestamp},
+    ]
+    _mock_network(monkeypatch, body=_statuses(results=results[::-1] if reverse else results))
+    observation = monitoring_gatus.probe_gatus_endpoint(_request())
+    assert (observation.state, observation.checked_at) == (state, checked_at)
 
 
 def test_a_materially_future_timestamp_is_rejected(monkeypatch) -> None:
