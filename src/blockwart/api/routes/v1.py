@@ -830,7 +830,7 @@ def post_v1_object_contexts(
     payload: V1ObjectContextBatchIn,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
-) -> V1ObjectContextBatchOut | V1ProjectedObjectContextBatchOut:
+) -> Response:
     resolved = resolve_read_projection(
         surface="context",
         profile=payload.projection,
@@ -863,13 +863,14 @@ def post_v1_object_contexts(
             capability_sets=capability_sets.table(),
             count=len(projected),
         )
-    encoded = response.model_dump_json(by_alias=True, exclude_none=True)
-    if len(encoded.encode("utf-8")) > MAX_BATCH_RESPONSE_BYTES:
+    # Measure and return the very same representation, including full-read nulls.
+    encoded = response.model_dump_json(by_alias=True).encode("utf-8")
+    if len(encoded) > MAX_BATCH_RESPONSE_BYTES:
         raise HTTPException(
             status_code=413,
             detail="Batch response payload exceeds the maximum allowed size.",
         )
-    return response
+    return Response(content=encoded, media_type="application/json")
 
 
 @router.get(

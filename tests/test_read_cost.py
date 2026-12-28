@@ -1,6 +1,7 @@
 """Cross-database service budgets for #359 and #360. No elapsed time assertions."""
 
 from datetime import datetime
+from unittest.mock import patch
 
 import pytest
 from read_cost import measure_reads
@@ -12,9 +13,21 @@ from test_project_records import (  # noqa: F401
     pg_database_name,
 )
 
-from blockwart.models import CatalogObject, ProjectRecord, Relationship
+from blockwart.domain.search import SearchQuery
+from blockwart.models import (
+    CatalogObject,
+    ProjectRecord,
+    Relationship,
+    ServiceObservation,
+    ServiceReleaseObservation,
+)
 from blockwart.schemas.project_workspace import ProjectItemIn
-from blockwart.services.agent import query_agent_object_contexts, query_agent_objects_page
+from blockwart.services import agent
+from blockwart.services.agent import (
+    query_agent_context_page,
+    query_agent_object_contexts,
+    query_agent_objects_page,
+)
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import list_records, read_project
 from blockwart.ui.project_workspace import _hierarchy
@@ -143,6 +156,103 @@ def test_fixed_catalog_neighborhood_and_permissions(alembic_session_factory):  #
                 cost.check(selects=4, CatalogObject=1, Relationship=0)
                 cursor = page.next_cursor
                 assert cursor
+
+
+def _observed_services(session, ids):
+    session.execute(
+        insert(CatalogObject),
+        [
+            dict(
+                id=key, instance_id=key, label=key, kind="service", status="active",
+                lifecycle="active", health="healthy", data_json='{"schema_version":1}',
+            )
+            for key in ids
+        ],
+    )
+    session.execute(
+        insert(ServiceObservation),
+        [dict(object_id=key, object_instance_id=key, provider="builtin_http") for key in ids],
+    )
+    session.execute(
+        insert(ServiceReleaseObservation),
+        [
+            dict(
+                object_id=key, object_instance_id=key,
+                provider="github_releases", target_key="a" * 64,
+            )
+            for key in ids
+        ],
+    )
+
+
+@pytest.mark.parametrize("query_page", [query_agent_objects_page, query_agent_context_page])
+def test_exact_ref_loads_only_the_target_neighborhood(
+    alembic_session_factory, query_page,  # noqa: F811
+):
+    factory = alembic_session_factory
+    context = query_page is query_agent_context_page
+    with factory.begin() as session:
+        _hosts(session, ["root"])
+        _observed_services(session, ["target", "peer"])
+        session.add_all([
+            Relationship(from_ref="host:root", relation_type="hosts", to_ref="service:target"),
+            Relationship(
+                from_ref="service:target", relation_type="depends_on", to_ref="service:peer",
+            ),
+        ])
+    for size in (0, 250):
+        more = tuple(f"unrelated-{i:04}" for i in range(size))
+        if more:
+            with factory.begin() as session:
+                _observed_services(session, more)
+                session.execute(insert(Relationship), [
+                    dict(from_ref=f"service:{a}", relation_type="depends_on", to_ref=f"service:{b}")
+                    for a, b in zip(more[::2], more[1::2], strict=True)
+                ])
+        access = synthetic_read_access(
+            SyntheticCatalog(("root",), (), ("target", "peer", *more), (), (), ())
+        )
+        for term, hit in (
+            ("  SERVICE:Ｔarget  ", True), ("TARGET", True), ("host:target", False),
+            ("missing", False), ("targ", False), ("  ", False),
+        ):
+            with (
+                factory() as session,
+                measure_reads(session) as cost,
+                patch.object(
+                    agent, "read_catalog_record_data", wraps=agent.read_catalog_record_data,
+                ) as documents,
+                patch.object(
+                    agent, "load_observation_index", wraps=agent.load_observation_index,
+                ) as health,
+                patch.object(
+                    agent, "load_release_observation_index",
+                    wraps=agent.load_release_observation_index,
+                ) as release,
+            ):
+                page = query_page(
+                    session, access, include_total=True,
+                    search=SearchQuery(query=term, match="exact_ref", parent="host:root"),
+                )
+            assert page.total == int(hit)
+            assert [item.id for item in page.items] == (["target"] if hit else [])
+            if context and hit:
+                assert page.items[0].dependencies["upstream"] == ["service:peer"]
+            budget = int(hit)
+            cost.check(
+                selects=6,
+                CatalogObject=(2 + int(context)) * budget,
+                Relationship=(1 + int(context)) * budget,
+                ServiceObservation=budget,
+                ServiceReleaseObservation=budget,
+            )
+            assert documents.call_count <= 20 * budget
+            assert {call.args[0].id for call in documents.call_args_list} <= (
+                {"target", "root"} if hit else set()
+            )
+            for loader in (health, release):
+                ids = [key for call in loader.call_args_list for key in call.kwargs["object_ids"]]
+                assert ids == (["target"] if hit else [])
 
 
 def test_counters_detach_even_when_read_raises(alembic_session_factory):  # noqa: F811

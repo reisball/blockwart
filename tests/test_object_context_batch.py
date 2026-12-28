@@ -23,7 +23,9 @@ from blockwart.domain.auth import (
 )
 from blockwart.main import create_app
 from blockwart.mcp.server import ToolInputError, UpstreamError, call_tool
+from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.schemas.v1 import MAX_BATCH_RESPONSE_BYTES, V1ObjectContextBatchOut
 from blockwart.services.access import create_object_grant
 from blockwart.services.agent import query_agent_object_contexts
 from blockwart.services.catalog import create_relationship, upsert_object
@@ -203,6 +205,33 @@ def restricted_client(
         yield test_client, state
 
 
+@pytest.mark.parametrize("surface", ["objects", "context"])
+def test_exact_ref_preserves_filtered_results_and_visibility(
+    restricted_client, surface: str,
+) -> None:
+    client, _ = restricted_client
+    (parent_ip,) = client.get("/api/v1/objects/alpha").json()["ips"]
+    for ref, filters, visibility in (
+        ("system:beta", {"parent": "host:alpha", "ip": parent_ip}, "detail"),
+        ("system:beta", {"kind": "host"}, None),
+        ("system:beta", {"health": "down"}, None),
+        ("service:gamma", {"parent": "host:alpha"}, "stub"),
+        ("service:gamma", {"port": 8443}, None),
+        ("service:delta", {}, None),
+    ):
+        for profile in ("compact", "full"):
+            params = {"q": ref, "include_total": True, "projection": profile, **filters}
+            url = f"/api/v1/{surface}"
+            normal = client.get(url, params=params)
+            exact = client.get(url, params={**params, "match": "exact_ref"})
+            assert exact.status_code == normal.status_code == 200
+            assert exact.json() == normal.json()
+            page = exact.json()
+            assert page["total"] == len(page["items"]) == int(visibility is not None)
+            if visibility:
+                assert page["items"][0]["visibility"] == visibility
+
+
 def test_three_known_object_workflow_uses_one_roundtrip_and_preserves_order(
     client: TestClient,
 ) -> None:
@@ -355,6 +384,50 @@ def test_payload_limit_returns_whole_request_error_and_no_partial_items(
     )
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "payload_too_large"
+
+
+@pytest.mark.parametrize("projected", [False, True])
+def test_batch_wire_byte_limit_is_inclusive_and_rejects_whole_response(
+    client: TestClient, session_factory, projected: bool,
+) -> None:
+    ids = ["alpha", "beta"]
+    request = {"object_ids": ids}
+    if projected:
+        request["projection"] = "context"
+
+    def set_summary(summary: str) -> None:
+        with session_factory.begin() as session:
+            session.get(CatalogObject, "alpha").summary = summary
+
+    # Keep the derived snippet at its maximum length throughout calibration.
+    prefix = "界" * 300
+    set_summary(prefix)
+    baseline = client.post("/api/v1/object-contexts", json=request)
+    assert baseline.status_code == 200 and prefix in baseline.text
+    padding = MAX_BATCH_RESPONSE_BYTES - len(baseline.content)
+    for offset in (-1, 0, 1):
+        set_summary(prefix + "a" * (padding + offset))
+        if not projected:
+            singles = [client.get(f"/api/v1/objects/{key}") for key in ids]
+            expected = [single.json() for single in singles]
+            assert expected[0]["project_status"] is None
+            model = V1ObjectContextBatchOut(objects=expected, count=len(ids))
+            assert len(model.model_dump_json(exclude_none=True).encode()) < MAX_BATCH_RESPONSE_BYTES
+            assert len(model.model_dump_json().encode()) == MAX_BATCH_RESPONSE_BYTES + offset
+        response = client.post("/api/v1/object-contexts", json=request)
+        if offset > 0:
+            assert response.status_code == 413
+            assert response.json()["error"]["code"] == "payload_too_large"
+            assert "objects" not in response.json()
+            assert prefix not in response.text
+            continue
+        assert response.status_code == 200
+        assert len(response.content) == MAX_BATCH_RESPONSE_BYTES + offset
+        assert len(response.text) < len(response.content)
+        if not projected:
+            assert response.json()["objects"] == expected
+            for item, single in zip(expected, singles, strict=True):
+                assert item["etag"] == single.headers["etag"]
 
 
 def test_comment_loading_does_not_grow_per_requested_object(

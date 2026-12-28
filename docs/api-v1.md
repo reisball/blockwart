@@ -40,6 +40,10 @@ cursor are not replayed, while matching rows after the cursor can appear on a
 later page. A static result set is enumerated without offsets, duplicates, or
 skipped equal-sort rows.
 
+Object, context and Project list cursors fit the 2,048-character input limit
+even for 255-character Unicode labels. The complete case-folded sort key and
+ID are preserved; clients should not decode or shorten the cursor.
+
 `total` is omitted as `null` by default so enumeration does not require a full
 count. Set `include_total=true` when an exact authorized matching count is
 needed.
@@ -248,12 +252,24 @@ steps, commands, verification, sources, credential references, and relationships
 are absent from discover-only stubs.
 Objects without `discover` are absent.
 
+For legacy Projects, Decisions and Runbooks, an unsupported stored category,
+status or risk is null or omitted in the corresponding typed field, including
+the Project overview. Other supported fields remain usable. The authorized
+detail document retains the original value for repair; writes still require
+the canonical vocabulary.
+
 ### Search projection, matching, and relevance
 
 `q` is compared against a closed, server-defined projection, never against the
 serialized catalog document or the provenance header. Both the term and the
 compared value use one normalization: Unicode NFKC, whitespace runs collapsed
 to a single space, trimmed, and case-folded.
+
+With `match=exact_ref`, object and context lists resolve the normalized ID
+or `kind:id` against visible identities first. They load documents and links
+only for matching objects and their relevant neighborhood, and observations
+only for readable matching services. Structured filters and cursor binding
+still apply, even when there are no matches.
 
 The `relevance` order publishes this fixed precedence, best first:
 
@@ -1067,9 +1083,10 @@ or metadata.
 
 Objects, relationships, and the five newest comments for every authorized
 detail object are loaded in bounded snapshots, so database access does not grow
-per requested ID. When the serialized response exceeds the maximum payload
-size, the request fails with one whole `413 payload_too_large` error rather
-than truncating an item, because every returned detail item must remain
+per requested ID. Both full and projected responses are limited to 262,144
+UTF-8 bytes of JSON, including any null fields. A larger response fails with
+one whole `413 payload_too_large` error rather than truncating an item,
+because every returned detail item must remain
 equivalent to a single read. Malformed, empty, over-limit, and over-length
 requests return `422 validation_error`. Missing and existing-but-concealed IDs
 receive equivalent bounded policy-shaped work before producing the exact same
