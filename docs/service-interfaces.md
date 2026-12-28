@@ -99,8 +99,12 @@ so existing UI reads do not break.
 A bound method resolves by ID first. Its optional alias must match the
 referenced URL (or the generated `protocol://host:port` for a host/port
 endpoint) on new writes. Generated aliases bracket IPv6 literals once, with
-or without a port (for example `ssh://[2001:db8::1]:22`). An explicit URL
-takes precedence. Only declared endpoints can satisfy explicit bindings;
+or without a port (for example `ssh://[2001:db8::1]:22`). For upgrades, the
+exact former alias (`ssh://2001:db8::1:22`) is also accepted for the same
+host-based binding. Reads and full writes use brackets; renaming or linking
+a credential reference does not rewrite the stored alias. A different port
+still fails validation, and an explicit URL takes precedence.
+Only declared endpoints can satisfy explicit bindings;
 a URL promoted from another method cannot supply a missing ID. If an
 older network edit left a stale alias in storage, reads use the referenced
 endpoint without changing the row. Interface normalization reports

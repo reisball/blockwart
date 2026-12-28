@@ -228,7 +228,16 @@ def normalize_interface_data(
             if endpoint_url is not None:
                 alias = _require_nonempty_string(endpoint_url, f"{location}.endpoint")
                 if _url_fingerprint(alias) != _url_fingerprint(endpoint_alias(bound)):
-                    if not (allow_legacy or allow_stale_access_aliases):
+                    # Older normalizers interpolated the bare IPv6 host. Compare
+                    # the exact former output, never parse an ambiguous authority.
+                    if not (
+                        allow_legacy
+                        or allow_stale_access_aliases
+                        or (
+                            bound.get("url") is None
+                            and alias == _generated_alias(bound, bracket_ipv6=False)
+                        )
+                    ):
                         raise InterfaceContractError(
                             f"{location}.endpoint_id does not match data.endpoints"
                         )
@@ -706,10 +715,14 @@ def endpoint_alias(endpoint: dict[str, Any]) -> str:
     url = endpoint.get("url")
     if isinstance(url, str):
         return url
+    return _generated_alias(endpoint, bracket_ipv6=True)
+
+
+def _generated_alias(endpoint: dict[str, Any], *, bracket_ipv6: bool) -> str:
     protocol = endpoint["protocol"]
     host = endpoint.get("host", "")
     port = endpoint.get("port")
-    if ":" in host and not host.startswith("["):
+    if bracket_ipv6 and ":" in host and not host.startswith("["):
         try:
             IPv6Address(host)
         except ValueError:

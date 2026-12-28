@@ -8,6 +8,8 @@ from blockwart.db.session import transaction
 from blockwart.domain.interfaces import InterfaceContractError, normalize_interface_data
 from blockwart.domain.monitoring import resolve_monitoring_target
 from blockwart.models import CatalogObject
+from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.catalog import upsert_object
 from blockwart.services.interface_migration import (
     apply_interface_migration_plan,
     build_interface_migration_plan,
@@ -87,6 +89,50 @@ def test_generated_alias_round_trip(host, port, alias):
     assert not repeated.changed
     data["access_methods"][0]["endpoint"] = alias
     assert normalize_interface_data(data, kind="service").data == first.data
+
+
+@pytest.mark.parametrize(
+    ("port", "legacy", "canonical"),
+    [
+        (22, "ssh://2001:db8::1:22", "ssh://[2001:db8::1]:22"),
+        (None, "tcp://2001:db8::1", "tcp://[2001:db8::1]"),
+    ],
+)
+def test_legacy_ipv6_alias_is_canonical_on_write(alembic_session_factory, port, legacy, canonical):
+    data = _service("SSH" if port else "TCP", "ssh" if port else "other", port)
+    data["endpoints"][0]["host"] = "2001:db8::1"
+    if port is None:
+        del data["endpoints"][0]["port"]
+    data["access_methods"][0]["endpoint"] = legacy
+    result = normalize_interface_data(data, kind="service")
+    assert result.data["access_methods"][0]["endpoint"] == canonical
+    assert not normalize_interface_data(result.data, kind="service").changed
+
+    payload = CatalogObjectIn(id="app", kind="service", label="App", data=data)
+    with alembic_session_factory() as session, transaction(session):
+        upsert_object(session, payload)
+    with alembic_session_factory() as session:
+        stored = json.loads(session.get(CatalogObject, "app").data_json)
+    assert stored["access_methods"] == [{**data["access_methods"][0], "endpoint": canonical}]
+
+
+@pytest.mark.parametrize(
+    ("alias", "url"),
+    [
+        ("ssh://2001:db8::1:2222", None),
+        ("ssh://2001:db8::2:22", None),
+        (" ssh://2001:db8::1:22 ", None),
+        ("ssh://2001:db8::1:22", "ssh://[2001:db8::1]:22/path"),
+    ],
+)
+def test_legacy_ipv6_alias_must_match_generated_value(alias, url):
+    data = _service("SSH", "ssh", 22)
+    data["endpoints"][0]["host"] = "2001:db8::1"
+    if url:
+        data["endpoints"][0]["url"] = url
+    data["access_methods"][0]["endpoint"] = alias
+    with pytest.raises(InterfaceContractError, match="endpoint_id does not match"):
+        normalize_interface_data(data, kind="service")
 
 
 def test_ipv6_alias_keeps_explicit_url_and_rejects_different_port():
