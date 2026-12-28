@@ -470,6 +470,28 @@ revision bump, minimal audit, and `Idempotency-Key` behavior as object
 comments. Existing untyped Project comments project as `note`; canonical
 Project fields are never changed from chronology text.
 
+Chronology appends and `POST /api/v1/projects/{object_id}/workspace/{kind}`
+record creation return `201` initially and `200` with `replayed=true` on an
+exact retry. Reuse the same body, idempotency key and, for workspace records,
+the original `If-Match`. Both statuses use the same command response model
+for that operation. Object creation (including roots) still returns `201`
+on replay.
+
+### Full object documents
+
+All creation, update preview and replacement requests using `CatalogObjectIn`
+limit `id` to 128 characters and `label` to 255 characters, not bytes.
+Longer values return `422 validation_error` with `value_too_long` and the
+field location before preview or persistence.
+
+The OpenAPI `x-blockwart-object-schema` extension and MCP
+`blockwart.describe_schema` share the same `secret_policy`. At every depth
+below `data`, including array entries, all kinds reject `forbidden_key_names`,
+`forbidden_access_control_key_names` and raw secret values. Projection version
+12 identifies the kinds with additional `forbidden_value_key_names` restrictions
+in `forbidden_value_key_kinds` (credential references and runbooks). For
+example, a custom metadata key named `value` is not globally reserved.
+
 ### `POST /api/v1/objects/{parent_id}/children`
 
 Requires `create_child` on the parent and an `Idempotency-Key` header containing
@@ -867,6 +889,10 @@ its type. `depends_on` and other types without metadata fields accept an empty m
 document only; `attached_to` publishes exactly its five link fields and
 `uplinks_to` those plus `mode`. `POST /attached-devices` publishes exactly the
 `attached_to` metadata contract.
+
+Read and command responses use the closed `V1RelationshipMetadata` schema
+including typed memberships and routes. They omit null fields (also inside
+routes) but preserve explicit `false`; absent metadata is represented by `{}`.
 
 A rejection the payload alone decides — unknown type, invalid typed reference,
 self-reference, an endpoint-kind pair the type does not accept, an unsupported

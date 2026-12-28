@@ -460,7 +460,7 @@ means it deliberately bundles lower-level API concerns behind one agent call.
 | `get_attention` | Find what currently needs work | `directly sufficient` | Projects the shared application attention resolver: one closed category, severity, reason-code, and signal-state vocabulary over record and relationship integrity, placement, manual lifecycle, monitoring, endpoints, provenance, critical-service Runbook readiness, knowledge review, task deadlines, and source coverage, deduplicated to one item per target and category. |
 | `get_source_coverage` | Inspect source inventory coverage and drift | `directly sufficient` | Projects the authorized REST snapshot with identical filters, state vocabulary, digest-bound cursor, and no workspace access. |
 | `create_child` | Create a placed child | `intent tool`, `response improved` | Resolves the parent internally and proves placement, ownership, revision, and idempotency. |
-| `create_root` | Create a disconnected catalog root | `intent tool`, `response improved` | Requires an already active principal whose catalog role covers the kind: `catalog_owner` for every kind, `project_creator` for `project` only. Proves ownership, revision, idempotency, and the absence of a placement parent. Never mutates any catalog role. |
+| `create_root` | Create a disconnected catalog root | `intent tool`, `response improved` | Requires an already active principal whose catalog role covers the kind: `catalog_owner` for every kind, `project_creator` for `project` only. Proves ownership, revision, idempotency, and the absence of a placement parent at creation. Never mutates any catalog role. |
 | `update_object` | Update one known object | `directly sufficient` | The explicit current ETag preserves visible optimistic concurrency. |
 | `preview_object_update` | Review one proposed full-object update | `directly sufficient` | Uses the exact update arguments and shared plan, but returns only the bounded redacted diff and digest without mutating catalog or authentication state. |
 | `rename_object` | Change only one object's display name | `directly sufficient` | Carries the resource, the proposed label, and the precondition only, so a display-name change needs neither a reconstructed object document nor general write authority. |
@@ -649,7 +649,10 @@ same MCP call. Their additive result fields are:
 The established `catalog_object`, `etag`, `changed`, and `replayed` fields stay
 unchanged for compatibility. The compact proof follows from the successful
 atomic API command; neither tool loads a complete device graph or retries a
-failed concurrency precondition.
+failed concurrency precondition. Attachment metadata is canonical (for example,
+interface names and notes have surrounding whitespace removed). A retry
+reports the original attachment, not later edits; use `blockwart.get_device_graph`
+for the current edge.
 
 `blockwart.create_service_credential_reference` executes the shared
 service-bound credential-reference command of
@@ -686,10 +689,12 @@ capability (or legacy role) for `object.kind = project` only. A `project_creator
 root kind receives the same denial as a principal with no catalog role, and the
 role adds no catalog-wide read, write, delete, or access-management authority to
 any other tool. The tool never assigns or removes any catalog role. Its additive
-result fields are `parent_ref` (always `null`, proving the disconnected root),
+result fields are `parent_ref` (always `null`, describing the original creation),
 the same `owner_assignment` Owner/self proof — written for a project creator
 exactly as for a catalog owner — and `revision` alongside `etag`, `changed`, and
-`replayed`. The catalog role (`catalog_owner`, `catalog_viewer`,
+`replayed`. A replay returns the current readable object, revision and ETag,
+even if `catalog_object.parent_path` now shows a placement parent.
+The catalog role (`catalog_owner`, `catalog_viewer`,
 `project_creator`, or none) itself remains read-only in MCP through the admin
 principal projections, which also report the role's creatable root kinds.
 

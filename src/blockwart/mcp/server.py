@@ -120,7 +120,7 @@ from blockwart.mcp.tool_support import (
     UnknownToolError,
     UpstreamError,
 )
-from blockwart.schemas.catalog import OBJECT_LABEL_MAX_LENGTH, ObjectKind
+from blockwart.schemas.catalog import MAX_OBJECT_ID_LENGTH, OBJECT_LABEL_MAX_LENGTH, ObjectKind
 from blockwart.schemas.project_workspace import (
     ItemStatus,
     ItemType,
@@ -220,13 +220,14 @@ OBJECT_WRITE_SCHEMA: JSON = {
     "properties": {
         "id": {
             "type": "string",
+            "maxLength": MAX_OBJECT_ID_LENGTH,
             "pattern": "^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$",
         },
         "kind": {
             "type": "string",
             "enum": list(ALL_OBJECT_KINDS),
         },
-        "label": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1, "maxLength": OBJECT_LABEL_MAX_LENGTH},
         "status": {
             "type": "string",
             "enum": ["active", "inactive", "deleted"],

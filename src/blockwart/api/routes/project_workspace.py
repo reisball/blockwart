@@ -356,7 +356,12 @@ def _save(
     return result
 
 
-@router.post("/{kind}", response_model=ProjectRecordCommandOut, status_code=201)
+@router.post(
+    "/{kind}",
+    response_model=ProjectRecordCommandOut,
+    status_code=201,
+    responses={200: {"model": ProjectRecordCommandOut, "description": "Idempotent replay"}},
+)
 def create_project_record(
     object_id: str,
     kind: RecordKind,

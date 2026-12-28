@@ -17,7 +17,35 @@ from blockwart.mcp.server import TOOLS, local_contract_metadata, validate_runtim
 
 
 def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
-    assert contract_metadata(TOOLS, build_revision="issue-447") == {
+    assert contract_metadata(TOOLS, build_revision="issue-551") == {
+        "build_revision": "issue-551",
+        "contract_version": "1",
+        "manifest_digest": "9443b8392d1bcb16ddb0ec5f88fd2d547d9b26cd696529288363f5147b25fbb1",
+        "tool_count": 51,
+    }
+
+
+def _before_full_object_limits() -> list[JSON]:
+    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    fields = previous["blockwart.save_project_record"]["inputSchema"]["$defs"]["CatalogObjectIn"]
+    assert fields["properties"]["id"].pop("maxLength") == 128
+    assert fields["properties"]["label"].pop("maxLength") == 255
+    for name, argument in (
+        ("create_root", "object"),
+        ("create_child", "object"),
+        ("create_attached_device", "device"),
+        ("create_service_credential_reference", "credential_reference"),
+        ("preview_object_update", "object"),
+        ("update_object", "object"),
+    ):
+        fields = previous[f"blockwart.{name}"]["inputSchema"]["properties"][argument]["properties"]
+        assert fields["id"].pop("maxLength") == 128
+        assert fields["label"].pop("maxLength") == 255
+    return list(previous.values())
+
+
+def test_full_object_limits_are_the_only_manifest_change() -> None:
+    assert contract_metadata(_before_full_object_limits(), build_revision="issue-447") == {
         "build_revision": "issue-447",
         "contract_version": "1",
         "manifest_digest": "d7dd40c2545af63d5c6372aa5dddee0c3e15de82ae636a9c29466b2d8dc52398",
@@ -26,8 +54,7 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
 
 
 def _before_research_links() -> list[JSON]:
-    # Separate copies: registration shares field schemas across tools.
-    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    previous = {tool["name"]: tool for tool in _before_full_object_limits()}
     read = previous["blockwart.get_project_record"]
     read["description"] = read["description"].removesuffix(
         " Set link_direction to list research links instead; only then use limit "
