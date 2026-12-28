@@ -260,6 +260,32 @@ def test_legacy_link_fingerprint_requires_matching_references(inventory, alembic
         assert data["import_notes"]["source_entry_fingerprint"] == current
 
 
+def test_legacy_ref_removal_checks_runtime_after_service_override(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|Ref|\n|---|---|---|\n"
+    rows = "|App (East)|CT 120|[Details](a.md)|\n|App (West)|CT 120|[Details](b.md)|\n"
+    path.write_text(header + rows, encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    with alembic_database.sessions() as session:
+        service = session.get(CatalogObject, "ct-120_app")
+        data = json.loads(service.data_json)
+        data["import_notes"]["source_entry_fingerprint"] = content_fingerprint([
+            {"Name": "App (East)", "Type": "CT 120", "Ref": "Details"},
+        ])
+        service.data_json = json.dumps(data)
+        provenance = json.loads(service.provenance_json)
+        provenance["manual_override"] = True
+        service.provenance_json = json.dumps(provenance)
+        host = session.get(CatalogObject, "ct-120")
+        refs = json.loads(host.data_json)["source_references"]
+        assert any(ref["uri"] == "a.md" for ref in refs)
+        session.commit()
+    before = _catalog(alembic_database)
+    path.write_text(header + rows.replace("[Details](a.md)", "Details"), encoding="utf-8")
+    assert cli.main([*args, *apply]) == 1
+    assert _catalog(alembic_database) == before
+
+
 def test_duplicate_inventory_heading_preserves_catalog_and_snapshot(
     inventory, alembic_database, capsys,
 ):

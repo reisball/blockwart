@@ -1029,7 +1029,7 @@ def _same_service_entry(
             (existing, data, imported.data, legacy.service if legacy else {},
              ("source_references", "endpoints", "access_methods")),
             (runtime, host, expected.data, legacy.runtime if legacy else {},
-             ("network", "ports", "access_methods")),
+             ("source_references", "network", "ports", "access_methods")),
         ):
             # A protected catalog edit is not evidence that the file changed.
             # Only trust it to retain its identity, never to upgrade a hash.
