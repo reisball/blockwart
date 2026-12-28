@@ -48,6 +48,8 @@ EXPECTED_OPERATIONS = {
     "/api/v1/projects": {"get"},
     "/api/v1/workspace/search": {"get"},
     "/api/v1/projects/{object_id}/workspace/search": {"get"},
+    "/api/v1/projects/{object_id}/workspace/research-links": {"post"},
+    "/api/v1/projects/{object_id}/workspace/research-links/{record_id}": {"get"},
     "/api/v1/projects/{object_id}/workspace/history/{record_id}": {"get"},
     "/api/v1/projects/{object_id}/workspace/overview": {"get"},
     "/api/v1/projects/{object_id}/workspace/record/{record_id}": {"get"},
