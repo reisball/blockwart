@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from time import monotonic
 from typing import Any
 
 from sqlalchemy import delete, select, update
@@ -28,6 +29,7 @@ from blockwart.domain.release_monitoring import (
     read_github_release_target,
     read_release_monitoring_config,
     release_monitoring_view,
+    release_next_due,
     scheduled_release_due,
 )
 from blockwart.models import (
@@ -79,6 +81,65 @@ class ReleaseRunResult:
     claimed: int
     completed: int
     skipped_reason: str | None = None
+
+
+@dataclass(slots=True)
+class _ReleaseClaim:
+    """Fence one acquisition, even if a later claim reuses the owner name."""
+
+    lease_id: int
+    owner: str
+    expires_at: datetime
+    claimed_at: datetime
+    started: float
+
+    def _now(self) -> datetime:
+        # Measure stalls against this claim's clock, not the pass timestamp.
+        return self.claimed_at + timedelta(seconds=monotonic() - self.started)
+
+    def _matches(self):
+        return (
+            (ServiceReleaseCheckLease.id == self.lease_id)
+            & (ServiceReleaseCheckLease.lease_owner == self.owner)
+            & (ServiceReleaseCheckLease.lease_expires_at == self.expires_at)
+        )
+
+    def _live(self):
+        return self._matches() & (ServiceReleaseCheckLease.lease_expires_at > _naive(self._now()))
+
+    def discard(self, session: Session) -> None:
+        session.execute(delete(ServiceReleaseCheckLease).where(self._matches()))
+
+    def renew(self, session: Session, seconds: int) -> bool:
+        now = self._now()
+        expiry = _naive(now + timedelta(seconds=seconds))
+        result = session.execute(
+            update(ServiceReleaseCheckLease)
+            .where(self._live())
+            .values(lease_expires_at=expiry, updated_at=_naive(now))
+        )
+        if result.rowcount != 1:
+            return False
+        self.expires_at = expiry
+        return True
+
+    def lock_for_publication(self, session: Session) -> bool:
+        return session.scalar(
+            select(ServiceReleaseCheckLease.id).where(self._live()).with_for_update()
+        ) is not None
+
+    def complete(self, session: Session, due: datetime, updated: datetime) -> bool:
+        result = session.execute(
+            update(ServiceReleaseCheckLease)
+            .where(self._live())
+            .values(
+                lease_owner=None,
+                lease_expires_at=None,
+                due_at=_naive(due),
+                updated_at=_naive(updated),
+            )
+        )
+        return result.rowcount == 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,7 +234,13 @@ def load_release_observation_index(
     if not object_ids:
         return {}
     rows = session.scalars(
-        select(ServiceReleaseObservation).where(ServiceReleaseObservation.object_id.in_(object_ids))
+        select(ServiceReleaseObservation)
+        .join(
+            CatalogObject,
+            (CatalogObject.id == ServiceReleaseObservation.object_id)
+            & (CatalogObject.instance_id == ServiceReleaseObservation.object_instance_id),
+        )
+        .where(ServiceReleaseObservation.object_id.in_(object_ids))
     ).all()
     return {(row.object_id, row.provider): _record(row) for row in rows}
 
@@ -287,9 +354,21 @@ def synchronize_release_schedule(
     settings: ReleaseMonitoringSettings,
 ) -> int:
     moment = _aware(now)
-    wanted: dict[tuple[str, str], int] = {}
-    services = session.scalars(select(CatalogObject).where(CatalogObject.kind == "service")).all()
-    services_by_id = {row.id: row for row in services}
+    # Read leases first: a check commits its evidence and deadline together.
+    # An observation read afterwards cannot be older than that lease snapshot.
+    # Guard the UPDATE below against a check committing after either read.
+    existing = {
+        (row.object_id, row.object_instance_id): row
+        for row in session.scalars(
+            select(ServiceReleaseCheckLease).execution_options(populate_existing=True)
+        )
+    }
+    wanted: dict[tuple[str, str], tuple[int, str]] = {}
+    services = session.scalars(
+        select(CatalogObject)
+        .where(CatalogObject.kind == "service")
+        .execution_options(populate_existing=True)
+    ).all()
     for row in services:
         data = _object_data(row)
         config = read_release_monitoring_config(
@@ -304,54 +383,53 @@ def synchronize_release_schedule(
             and config.interval_seconds is not None
             and target.target is not None
         ):
-            wanted[(row.id, row.instance_id)] = config.interval_seconds
+            wanted[(row.id, row.instance_id)] = config.interval_seconds, target.target.cache_key
     observations = {
-        (row.object_id, row.object_instance_id): row
-        for row in session.scalars(select(ServiceReleaseObservation)).all()
+        (row.object_id, row.object_instance_id): _record(row)
+        for row in session.scalars(
+            select(ServiceReleaseObservation).execution_options(populate_existing=True)
+        )
     }
-    existing = {
-        (row.object_id, row.object_instance_id): row
-        for row in session.scalars(select(ServiceReleaseCheckLease)).all()
-    }
-    created = 0
+    idle = (ServiceReleaseCheckLease.lease_expires_at.is_(None)) | (
+        ServiceReleaseCheckLease.lease_expires_at <= _naive(moment)
+    )
     for key, lease in existing.items():
-        interval = wanted.get(key)
-        if interval is None:
-            if lease.lease_expires_at is None or lease.lease_expires_at <= _naive(moment):
-                session.delete(lease)
-            continue
+        if key not in wanted:
+            session.execute(
+                delete(ServiceReleaseCheckLease).where(
+                    ServiceReleaseCheckLease.id == lease.id, idle
+                )
+            )
+    created = 0
+    for key, (interval, target_key) in wanted.items():
+        lease = existing.get(key)
         observation = observations.get(key)
-        target = read_github_release_target(_object_data(services_by_id[key[0]])).target
-        observation_matches = (
-            observation is not None
-            and target is not None
-            and observation.target_key == target.cache_key
-        )
-        if observation_matches and observation.next_due_at is not None:
-            desired = _naive(observation.next_due_at)
-        else:
-            # Without a matching observation the lease keeps its already-scheduled
-            # due time: re-deriving jitter from each poll time would move it forward
-            # forever. A target change may only pull a later due time earlier.
-            desired = min(lease.due_at, _naive(_initial_due(moment, *key, settings.jitter_seconds)))
-        if lease.due_at != desired and lease.lease_owner is None:
-            lease.due_at = desired
-            lease.updated_at = _naive(moment)
-    for key in wanted:
-        if key in existing:
+        due = None
+        if observation is not None and observation.target_key == target_key:
+            due = release_next_due(
+                observation,
+                object_id=key[0],
+                interval_seconds=interval,
+                jitter_seconds=settings.jitter_seconds,
+            )
+        if due is None:
+            # Re-deriving initial jitter from each poll would postpone the
+            # first check forever. Retargeting may only pull it earlier.
+            due = _initial_due(moment, *key, settings.jitter_seconds)
+            if lease is not None:
+                due = min(_aware(lease.due_at), due)
+        if lease is not None:
+            if lease.due_at != _naive(due):
+                session.execute(
+                    update(ServiceReleaseCheckLease)
+                    .where(
+                        ServiceReleaseCheckLease.id == lease.id,
+                        ServiceReleaseCheckLease.due_at == lease.due_at,
+                        idle,
+                    )
+                    .values(due_at=_naive(due), updated_at=_naive(moment))
+                )
             continue
-        observation = observations.get(key)
-        target = read_github_release_target(_object_data(services_by_id[key[0]])).target
-        observation_matches = (
-            observation is not None
-            and target is not None
-            and observation.target_key == target.cache_key
-        )
-        due = (
-            _aware(observation.next_due_at)
-            if observation_matches and observation.next_due_at is not None
-            else _initial_due(moment, *key, settings.jitter_seconds)
-        )
         values = {
             "object_id": key[0],
             "object_instance_id": key[1],
@@ -368,7 +446,7 @@ def synchronize_release_schedule(
             )
         )
         created += int(result.rowcount or 0)
-    _prune_dead_rows(session)
+    _prune_dead_observations(session)
     session.flush()
     return created
 
@@ -448,6 +526,7 @@ def check_service_release(
     # The pass timestamp is only a due-selection snapshot. A scheduled pass may
     # spend most of one lease duration checking earlier services, so acquire a
     # fresh timestamp immediately before this service's conditional claim.
+    claim_started = monotonic()
     claim_at = _aware(now or _utcnow())
     if (
         manual
@@ -480,15 +559,19 @@ def check_service_release(
         settings=settings,
         force=manual,
     )
-    settle()
     if lease is None:
+        settle()
         return ReleaseCheckResult(object_id, "skipped", None, "already_claimed_or_not_due")
+    claim = _ReleaseClaim(lease.id, lease_owner, lease.lease_expires_at, claim_at, claim_started)
+    instance_id, provider = lease.object_instance_id, lease.provider
+    target_key = resolution.target.cache_key
+    settle()
     # Re-read every catalog-controlled input after the claim, then close the
     # transaction before acquisition, including authenticated manual commands.
     # A stale claim can never discover a new target.
-    row = session.get(CatalogObject, object_id)
-    if row is None or row.kind != "service" or row.instance_id != lease.object_instance_id:
-        _delete_claim(session, lease.id, lease_owner)
+    row = session.get(CatalogObject, object_id, populate_existing=True)
+    if row is None or row.kind != "service" or row.instance_id != instance_id:
+        claim.discard(session)
         settle()
         return ReleaseCheckResult(object_id, "skipped", None, "changed")
     data = _object_data(row)
@@ -500,37 +583,48 @@ def check_service_release(
     if (
         not config.valid
         or not config.enabled
-        or config.provider != lease.provider
+        or config.provider != provider
         or config.interval_seconds is None
         or resolution.target is None
+        or resolution.target.cache_key != target_key
     ):
-        _delete_claim(session, lease.id, lease_owner)
+        claim.discard(session)
         settle()
         return ReleaseCheckResult(object_id, "skipped", None, "changed")
     current = session.scalar(
-        select(ServiceReleaseObservation).where(
+        select(ServiceReleaseObservation)
+        .execution_options(populate_existing=True)
+        .where(
             ServiceReleaseObservation.object_id == row.id,
             ServiceReleaseObservation.object_instance_id == row.instance_id,
-            ServiceReleaseObservation.provider == lease.provider,
+            ServiceReleaseObservation.provider == provider,
         )
     )
+    if current is not None and current.target_key != target_key:
+        current = None
+    if not manual and current is not None:
+        # A candidate can be stale or its lease may have been reconstructed
+        # at claim time. The latest committed observation still gates I/O.
+        due = release_next_due(
+            _record(current),
+            object_id=object_id,
+            interval_seconds=config.interval_seconds,
+            jitter_seconds=settings.jitter_seconds,
+        )
+        if due is not None and due > claim_at:
+            claim.complete(session, due, claim_at)
+            settle()
+            return ReleaseCheckResult(object_id, "skipped", None, "already_claimed_or_not_due")
     request = GithubReleaseRequest(
         target=resolution.target,
-        etag=(
-            current.release_etag
-            if current is not None and current.target_key == resolution.target.cache_key
-            else None
-        ),
+        etag=current.release_etag if current is not None else None,
         connect_timeout_ms=settings.connect_timeout_ms,
         total_timeout_ms=settings.total_timeout_ms,
         max_response_bytes=settings.max_response_bytes,
     )
     # Snapshot ORM identities before commit so expiration cannot reopen a read
     # transaction during acquisition. Never hold catalog locks over provider I/O.
-    service_id, instance_id = row.id, row.instance_id
     source_revision = row.revision
-    claim_id = lease.id
-    target_key = resolution.target.cache_key
     interval_seconds = config.interval_seconds
 
     def authorize_or_release_claim():
@@ -540,12 +634,15 @@ def check_service_release(
             reauthorize()
         except Exception:
             session.rollback()
-            _delete_claim(session, claim_id, lease_owner)
+            claim.discard(session)
             session.commit()
             raise
 
     authorize_or_release_claim()
+    renewed = claim.renew(session, settings.lease_seconds)
     settle()
+    if not renewed:
+        return ReleaseCheckResult(object_id, "skipped", None, "lease_lost")
     try:
         observed = fetch_latest_github_release(request)
     except Exception:  # noqa: BLE001 - provider boundary is stable and redacted
@@ -556,16 +653,21 @@ def check_service_release(
             error_code="provider_failed",
         )
     authorize_or_release_claim()
-    live = session.get(CatalogObject, service_id, populate_existing=True)
+    live = session.get(CatalogObject, object_id, populate_existing=True)
     if reauthorize is not None and (
         live is None or live.instance_id != instance_id or live.revision != source_revision
     ):
-        _delete_claim(session, claim_id, lease_owner)
+        claim.discard(session)
         settle()
         return ReleaseCheckResult(object_id, "skipped", None, "changed")
+    # Only the current claimant may touch evidence. Lock its lease for the
+    # short publication transaction; no lock is held during the provider GET.
+    if not claim.lock_for_publication(session):
+        settle()
+        return ReleaseCheckResult(object_id, "skipped", None, "lease_lost")
     record = record_release_observation(
         session,
-        object_id=service_id,
+        object_id=object_id,
         object_instance_id=instance_id,
         target_key=target_key,
         observation=observed,
@@ -573,22 +675,12 @@ def check_service_release(
         settings=settings,
     )
     if record is None:
-        _delete_claim(session, claim_id, lease_owner)
+        claim.discard(session)
         settle()
         return ReleaseCheckResult(object_id, "skipped", None, "changed")
-    session.execute(
-        update(ServiceReleaseCheckLease)
-        .where(
-            ServiceReleaseCheckLease.id == claim_id,
-            ServiceReleaseCheckLease.lease_owner == lease_owner,
-        )
-        .values(
-            lease_owner=None,
-            lease_expires_at=None,
-            due_at=_naive(record.next_due_at or claim_at),
-            updated_at=_naive(observed.checked_at),
-        )
-    )
+    if not claim.complete(session, record.next_due_at or claim_at, observed.checked_at):
+        session.rollback()
+        return ReleaseCheckResult(object_id, "skipped", None, "lease_lost")
     settle()
     return ReleaseCheckResult(
         object_id,
@@ -779,7 +871,9 @@ def _claim_service(
     if result.rowcount != 1:
         return None
     return session.scalar(
-        select(ServiceReleaseCheckLease).where(
+        select(ServiceReleaseCheckLease)
+        .execution_options(populate_existing=True)
+        .where(
             ServiceReleaseCheckLease.object_id == row.id,
             ServiceReleaseCheckLease.object_instance_id == row.instance_id,
             ServiceReleaseCheckLease.lease_owner == owner,
@@ -799,28 +893,13 @@ def _release_expired(session: Session, now: datetime) -> int:
     return int(result.rowcount or 0)
 
 
-def _delete_claim(session: Session, lease_id: int, owner: str) -> None:
-    session.execute(
-        delete(ServiceReleaseCheckLease).where(
-            ServiceReleaseCheckLease.id == lease_id,
-            ServiceReleaseCheckLease.lease_owner == owner,
-        )
-    )
-
-
-def _prune_dead_rows(session: Session) -> None:
+def _prune_dead_observations(session: Session) -> None:
     live_observation = select(CatalogObject.id).where(
         CatalogObject.id == ServiceReleaseObservation.object_id,
         CatalogObject.instance_id == ServiceReleaseObservation.object_instance_id,
         CatalogObject.kind == "service",
     )
-    live_lease = select(CatalogObject.id).where(
-        CatalogObject.id == ServiceReleaseCheckLease.object_id,
-        CatalogObject.instance_id == ServiceReleaseCheckLease.object_instance_id,
-        CatalogObject.kind == "service",
-    )
     session.execute(delete(ServiceReleaseObservation).where(~live_observation.exists()))
-    session.execute(delete(ServiceReleaseCheckLease).where(~live_lease.exists()))
 
 
 def _record(row: ServiceReleaseObservation) -> ReleaseRecord:

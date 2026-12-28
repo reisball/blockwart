@@ -324,8 +324,11 @@ candidate uses an in-container readiness probe.
 
 Cutover and rollback capture the full ID returned by `create` and use it to
 `start` the service within the same timeout budget. This lets rollback identify
-the instance even if the start fails or times out after creation. Start and
-health results received at or after their deadlines cannot authorize success.
+the instance even if the start fails or times out after creation. Start,
+readiness and health results received at or after their deadlines cannot
+authorize success. Readiness and health each use their own monotonic budget:
+each probe and sleep is capped at the remaining time, and polling stops
+at expiry even if the configured interval is longer than the timeout.
 If the new instance was renamed, containment can still stop and remove its
 confirmed ID. A name conflict blocks database restoration.
 A different occupant is never adopted for removal. After hooks, the published
@@ -372,10 +375,24 @@ Rollback never invokes Alembic downgrade. If no managed predecessor exists,
 the database is restored and the service stays stopped rather than selecting
 an image by guess. A rollback failure returns exit `4`, keeps all evidence,
 and reports both the original and rollback errors. If the restored service
-fails runtime-layout, readiness, health, schema, or integrity verification, its
-exact managed container is stopped and force-removed so an unverified
-published/restart-enabled service cannot remain running; containment status is
-part of the rollback evidence.
+fails runtime-layout, readiness, health, schema, or integrity verification, the
+controller attempts to stop and force-remove that exact container. Check
+`rollback.service_contained`: if containment fails or cannot be verified,
+`rollback.containment_error` records a separate failure. The original and
+rollback errors and exit code `4` still apply.
+
+`rollback.failed_database_preserved` means this attempt completed and synced
+`failed.dump`. It can be true even with `database_restored: false` if replay
+or the subsequent data comparison failed. A pre-existing file or an
+incomplete archive is not proof of preservation.
+
+If rollback fails, `pointers.current` and `pointers.previous` describe the
+pair read under the release lock, not the intended rollback target. For
+example, after a failed completion-report write and failed predecessor
+restart, the new release can still be current. If the pair cannot be read,
+both summaries are null and diagnostics include `pointer_state_unknown`.
+Do not interpret that diagnostic as an empty installation or a successful
+restoration. Inspect the durable state before recovery.
 
 ## Reports and hooks
 

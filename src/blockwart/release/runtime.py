@@ -344,7 +344,7 @@ class ContainerEngine:
     def run_once(self, argv: Sequence[str], *, timeout_seconds: int) -> CommandResult:
         return self._run(("run", "--rm", *argv), timeout_seconds=timeout_seconds)
 
-    def execute(self, name: str, argv: Sequence[str], *, timeout_seconds: int) -> CommandResult:
+    def execute(self, name: str, argv: Sequence[str], *, timeout_seconds: float) -> CommandResult:
         return self._run(("exec", name, *argv), timeout_seconds=timeout_seconds)
 
     def stop_container(self, name: str, *, stop_seconds: int) -> CommandResult:

@@ -109,7 +109,7 @@ class MarkdownImportPlan:
     coverage_snapshot: SourceSnapshot
     explicit_children: frozenset[str]
     ambiguous_ids: frozenset[str]
-    colliding_service_ids: frozenset[str]
+    service_groups: dict[tuple[str, str], tuple[str, ...]]
 
 
 class MarkdownPlacementError(ValueError):
@@ -351,9 +351,7 @@ def build_tools_import_plan(
         coverage_snapshot=coverage_snapshot,
         explicit_children=explicit_children,
         ambiguous_ids=frozenset(ambiguous_ids & seen_ids),
-        colliding_service_ids=frozenset(
-            service for group in service_groups.values() if len(group) > 1 for service in group
-        ),
+        service_groups={key: tuple(group) for key, group in service_groups.items()},
     )
 
 
@@ -616,6 +614,7 @@ def import_tools_markdown(
 
     object_payloads = [CatalogObjectIn.model_validate(raw_object) for raw_object in objects]
     known_object_kinds = current_object_kinds(session)
+    _check_service_identities(session, plan, object_payloads, known_object_kinds)
     known_object_kinds.update({payload.id: payload.kind for payload in object_payloads})
 
     planned_hosts = {
@@ -632,17 +631,8 @@ def import_tools_markdown(
     ):
         placed_refs.add(child)
         # Edges outside the plan cannot be reassigned to ambiguous IDs.
-        # Regenerated edges with colliding slugs need a row check below.
         if (parent, child) not in planned_hosts:
             preserved_refs.update((parent, child))
-    # Check every colliding source row before updating either end of a pair.
-    if plan.colliding_service_ids:
-        planned = {obj.id: obj for obj in object_payloads}
-        previous = session.scalars(
-            select(CatalogObject).where(CatalogObject.id.in_(plan.colliding_service_ids))
-        )
-        if any(not _same_service_entry(row, planned[row.id]) for row in previous):
-            raise MarkdownPlacementError
 
     imported_objects = 0
     created_ids: list[str] = []
@@ -651,8 +641,7 @@ def import_tools_markdown(
         existing = session.get(CatalogObject, payload.id)
         if existing is not None:
             planned_ref = f"{payload.kind}:{payload.id}"
-            payload = _merge_existing_object(existing, payload)
-            if payload is None:
+            if not _same_import_source(existing, payload, for_update=True):
                 protected_refs.add(planned_ref)
                 continue
             if (
@@ -837,7 +826,91 @@ def workspace_import_object_ids(session: Session) -> frozenset[str]:
     )
 
 
-def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> bool:
+def _check_service_identities(
+    session: Session,
+    plan: MarkdownImportPlan,
+    objects: list[CatalogObjectIn],
+    existing_kinds: Mapping[str, str],
+) -> None:
+    if not plan.service_groups:
+        return
+    planned = {obj.id: obj for obj in objects}
+    check: set[str] = set()
+    for group in plan.service_groups.values():
+        if len(group) > 1:
+            check.update(group)
+
+    # _unique_id numbers runtimes, not service slugs. Only old pairs outside
+    # the current plan can be displaced by a shrink, including N -> N-1.
+    siblings: dict[str, tuple[str, ...]] = {}
+    for object_id, kind in existing_kinds.items():
+        if kind != "service" or object_id in planned:
+            continue
+        runtime, _, slug = object_id.partition("_")
+        group = plan.service_groups.get((runtime, slug))
+        if group is None:
+            base, _, suffix = runtime.rpartition("-")
+            if suffix.isdecimal():
+                group = plan.service_groups.get((base, slug))
+        if group:
+            siblings[object_id] = group
+
+    alternatives: dict[str, list[CatalogObject]] = {}
+    if siblings:
+        for row in session.scalars(select(CatalogObject).where(CatalogObject.id.in_(siblings))):
+            group = siblings[row.id]
+            if not _same_import_source(row, planned[group[0]], for_update=False):
+                continue
+            for target in group:
+                # A new pair could duplicate an already displaced survivor.
+                if target not in existing_kinds:
+                    raise MarkdownPlacementError
+                check.add(target)
+                alternatives.setdefault(target, []).append(row)
+    if not check:
+        return
+
+    # Check every colliding source row before updating either end of a pair.
+    previous = session.scalars(select(CatalogObject).where(CatalogObject.id.in_(check)))
+    for row in previous:
+        imported = planned[row.id]
+        runtime = planned.get(row.id.partition("_")[0])
+        if not _same_service_entry(session, row, imported, runtime):
+            raise MarkdownPlacementError
+        if row.id not in alternatives:
+            continue
+        notes = load_catalog_data(row.id, row.data_json).data["import_notes"]
+        # A legacy projection can lose both the qualifier and the endpoint.
+        # Do not assign a first fingerprint based on row order alone.
+        if "source_entry_fingerprint" not in notes and any(
+            _could_be_survivor(session, other, imported, runtime)
+            for other in alternatives[row.id]
+        ):
+            raise MarkdownPlacementError
+
+
+def _could_be_survivor(
+    session: Session, other: CatalogObject, imported: CatalogObjectIn,
+    expected: CatalogObjectIn | None,
+) -> bool:
+    # A hand edit can erase the only distinguishing feature of a legacy
+    # pair. Its changed projection cannot disprove the original identity.
+    notes = load_catalog_data(other.id, other.data_json).data.get("import_notes")
+    if not isinstance(notes, dict) or "source_entry_fingerprint" not in notes:
+        runtime = session.get(CatalogObject, other.id.partition("_")[0])
+        for member in (other, runtime):
+            if member is None:
+                return True
+            provenance, valid = load_provenance(member.provenance_json)
+            if not valid or provenance.manual_override:
+                return True
+    return _same_service_entry(session, other, imported, expected)
+
+
+def _same_service_entry(
+    session: Session, existing: CatalogObject, imported: CatalogObjectIn,
+    expected: CatalogObjectIn | None,
+) -> bool:
     # The runtime suffix follows row order. Neither a regenerated edge nor
     # a display label (which drops parenthetical qualifiers) identifies a row.
     data = load_catalog_data(existing.id, existing.data_json).data
@@ -851,9 +924,28 @@ def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> b
     # Older imports lack the fingerprint. Require the complete stored service
     # projection to match before binding the source row on its first reimport.
     notes["source_entry_fingerprint"] = fingerprint
+    # SSH/SMB and some addresses occur only on the generated runtime. A
+    # service-only comparison could bind a different row to the old pair.
+    runtime_id = existing.id.partition("_")[0]
+    runtime = session.get(CatalogObject, runtime_id)
+    if runtime is None or expected is None or runtime.kind != expected.kind:
+        return False
+    stored = load_catalog_data(runtime.id, runtime.data_json).data
+    summary = existing.summary
+    if existing.id != imported.id:
+        # Relabel only generated self-references when comparing another pair.
+        if stored.get("related_services") == [f"service:{existing.id}"]:
+            stored["related_services"] = [f"service:{imported.id}"]
+        if summary == f"Service running on {runtime_id}.":
+            summary = f"Service running on {expected.id}."
+    # Placement can be independently assigned after import.
+    if {k: v for k, v in stored.items() if k != "placement"} != {
+        k: v for k, v in expected.data.items() if k != "placement"
+    }:
+        return False
     return (
         existing.label == imported.label
-        and existing.summary == imported.summary
+        and summary == imported.summary
         and existing.status == imported.status
         and existing.lifecycle == imported.lifecycle
         and existing.health == imported.health
@@ -861,20 +953,28 @@ def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> b
     )
 
 
-def _merge_existing_object(
-    existing: CatalogObject,
-    imported: CatalogObjectIn,
-) -> CatalogObjectIn | None:
+def _same_import_source(
+    existing: CatalogObject, imported: CatalogObjectIn, *, for_update: bool
+) -> bool:
+    # Manually confirmed rows are still identity evidence but never writable.
     existing_provenance, valid = load_provenance(existing.provenance_json)
-    if (
+    if not for_update and valid and existing_provenance.source_type == "manual":
+        # Older editors replaced provenance entirely. Retained import markers
+        # can still identify a possible sibling, never grant permission to write.
+        data = load_catalog_data(existing.id, existing.data_json).data
+        notes = data.get("import_notes")
+        return (
+            data.get("source") == "workspace_markdown_import"
+            and isinstance(notes, dict)
+            and notes.get("import_role") == "hosted_service"
+        )
+    return (
         valid
-        and not existing_provenance.manual_override
+        and (not for_update or not existing_provenance.manual_override)
         and existing_provenance.source_type == "import"
         and existing_provenance.source_ref
         in {"workspace_markdown_import", imported.provenance.source_ref}
-    ):
-        return imported
-    return None
+    )
 
 
 def _is_unframed_table_row(line: str) -> bool:
@@ -908,15 +1008,21 @@ def _is_damaged_separator(header: list[str], cells: list[str]) -> bool:
     return len(markers) > 1 or ":" in markers[0] or not (label and typ)
 
 
+def _is_table_separator(line: str) -> bool:
+    line = line.strip()
+    return (
+        line.startswith("|") and line.endswith("|")
+        and all(_is_separator_cell(field) for field in escapedSplit(line[1:-1]))
+    )
+
+
 def _is_adjacent_header(
     header: list[str], cells: list[str], following_line: str,
 ) -> bool:
     # Even a non-inventory table can follow without a blank line. Do not
     # import its header or data using the previous column layout.
-    following = following_line.strip()
-    if following.startswith("|") and following.endswith("|"):
-        if all(_is_separator_cell(field) for field in escapedSplit(following[1:-1])):
-            return True
+    if _is_table_separator(following_line):
+        return True
     if not _is_inventory_header(cells):
         return False
     if cells == header:
@@ -950,10 +1056,18 @@ def _parse_markdown_tables(markdown: str) -> list[dict[str, str]]:
             awaiting_separator or (cells and _is_damaged_separator(header, cells))
         ):
             raise MarkdownTableError(f"line={line_number} invalid_separator")
+        following = lines[line_number] if line_number < len(lines) else ""
         if cells is None:
-            if header is not None and not awaiting_separator and (
+            # At a new table boundary, distinguish a broken inventory header
+            # from prose containing pipes by its following separator.
+            broken_header = (
+                "|" in line
+                and _is_table_separator(following)
+                and _is_inventory_header([cell.strip() for cell in escapedSplit(line)])
+            )
+            if broken_header or (header is not None and not awaiting_separator and (
                 leading or trailing or _is_unframed_table_row(raw_line)
-            ):
+            )):
                 raise MarkdownTableError(f"line={line_number} missing_outer_pipe")
             header = None
             awaiting_separator = False
@@ -964,9 +1078,7 @@ def _parse_markdown_tables(markdown: str) -> list[dict[str, str]]:
         if not separator and (
             header is None
             or awaiting_separator
-            or _is_adjacent_header(
-                header, cells, lines[line_number] if line_number < len(lines) else "",
-            )
+            or _is_adjacent_header(header, cells, following)
         ):
             header = cells
             awaiting_separator = True
