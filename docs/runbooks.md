@@ -261,6 +261,11 @@ blockwart-db --mapping runbooks.yaml runbooks
 blockwart-db --mapping runbooks.yaml --apply runbooks
 ```
 
+Both modes reject duplicate YAML keys at any depth. Before writing, apply locks
+the batch rows and their typed data references in ID order and checks each
+reference against the current catalog. A missing or wrong-kind target aborts the
+whole batch; the locks last until the transaction ends.
+
 The dry run prints a stable digest bound to the whole Runbook set and proposed
 changes. Apply rechecks that exact state before writing, rejects any diagnostic,
 and commits atomically. Successful changes increment only changed revisions and

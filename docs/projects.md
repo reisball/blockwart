@@ -380,6 +380,11 @@ Apply is separately explicit:
 blockwart-db --mapping projects.yaml --apply projects
 ```
 
+Both modes reject duplicate YAML keys at any depth. Before writing, apply locks
+the batch rows and their typed data references in ID order and checks each
+reference against the current catalog. A missing or wrong-kind target aborts the
+whole batch; the locks last until the transaction ends.
+
 Apply rejects every plan with a blocker and rejects a plan if any source row changed after
 planning. The enclosing transaction makes a multi-row apply all-or-nothing. Successful changes
 preserve IDs and unknown fields, increment the existing revision exactly once, and add a minimal

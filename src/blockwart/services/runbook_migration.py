@@ -27,7 +27,7 @@ from blockwart.domain.security import find_secret_violations
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
-from blockwart.services.catalog import convert_graph_object
+from blockwart.services.catalog import convert_graph_object, lock_normalization_batch
 from blockwart.services.import_yaml import load_unique_yaml
 
 
@@ -293,11 +293,15 @@ def apply_runbook_migration_plan(session: Session, plan: RunbookMigrationPlan) -
     if tuple(current_state) != plan.state_hashes:
         raise RunbookMigrationError("runbook set changed after planning")
 
+    try:
+        locked = lock_normalization_batch(
+            session, {change.object_id: change.after for change in plan.changes}
+        )
+    except RelationshipIntegrityError as exc:
+        raise RunbookMigrationError("runbook references changed after planning") from exc
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
-        row = session.get(
-            CatalogObject, change.object_id, with_for_update=True, populate_existing=True
-        )
+        row = locked.get(change.object_id)
         if (
             row is None
             or row.kind != "runbook"

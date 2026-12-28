@@ -739,6 +739,29 @@ def has_legacy_pin(session: Session, row: CatalogObject) -> bool:
     return pin == f"legacy.v02.{row.kind}"
 
 
+def lock_normalization_batch(
+    session: Session, proposed: Mapping[str, Mapping[str, object]]
+) -> dict[str, CatalogObject]:
+    """Resolve all proposed data references under transaction-scoped row locks."""
+    # Lock sources and referenced identities together in stable order, including
+    # references between rows of this batch. Refresh any planning-time ORM state.
+    ids = set(proposed) | _typed_reference_object_ids(iter_typed_reference_strings(proposed))
+    rows = {
+        row.id: row
+        for row in session.scalars(
+            select(CatalogObject)
+            .where(CatalogObject.id.in_(ids))
+            .order_by(CatalogObject.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    kinds = {key: row.kind for key, row in rows.items()}
+    for object_id, data in proposed.items():
+        validate_data_references(data, kinds, object_id=object_id)
+    return rows
+
+
 def normalize_catalog_document(
     session: Session, row: CatalogObject, data_json: str, changed_at: datetime
 ) -> None:

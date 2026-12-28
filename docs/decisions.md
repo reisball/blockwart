@@ -172,6 +172,11 @@ Only the separately explicit apply command mutates storage:
 blockwart-db --mapping decisions.yaml --apply decisions
 ```
 
+Both modes reject duplicate YAML keys at any depth. Before writing, apply locks
+the batch rows and their typed data references in ID order and checks each
+reference against the current catalog. A missing or wrong-kind target aborts the
+whole batch; the locks last until the transaction ends.
+
 Apply fails if any blocker remains or any row changed after planning. Successful changes increment
 the existing revision and add a `decision_normalize` audit event. The implementation changes no
 table shape, so no Alembic revision is required. The PostgreSQL workflow

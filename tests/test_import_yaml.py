@@ -1,4 +1,4 @@
-"""Contract checks through the four public reviewed-document readers."""
+"""Contract checks through the public reviewed-document readers."""
 
 from __future__ import annotations
 
@@ -9,9 +9,17 @@ import pytest
 import yaml
 
 from blockwart.services import knowledge_planning, source_coverage_manifest
+from blockwart.services.decision_migration import (
+    DecisionMigrationError,
+    load_decision_migration_mapping,
+)
 from blockwart.services.network_classification import (
     NetworkClassificationError,
     load_network_classification_evidence,
+)
+from blockwart.services.project_migration import (
+    ProjectMigrationError,
+    load_project_migration_mapping,
 )
 from blockwart.services.runbook_migration import (
     RunbookMigrationError,
@@ -40,6 +48,10 @@ def test_yaml_mapping_readers_accept_valid_documents(tmp_path: Path) -> None:
     path = tmp_path / "mapping.yaml"
     path.write_text("schema_version: 1\nnetworks: []\n", encoding="utf-8")
     assert load_network_classification_evidence(path) == {}
+    path.write_text("version: 1\ndecisions: []\n", encoding="utf-8")
+    assert load_decision_migration_mapping(path) == {}
+    path.write_text("version: 1\nprojects: []\n", encoding="utf-8")
+    assert load_project_migration_mapping(path) == {}
     path.write_text("version: 1\nrunbooks: []\n", encoding="utf-8")
     assert load_runbook_migration_mapping(path) == {}
 
@@ -61,6 +73,16 @@ def test_yaml_mapping_readers_accept_valid_documents(tmp_path: Path) -> None:
             load_network_classification_evidence,
             NetworkClassificationError,
             "network mapping file is invalid",
+        ),
+        (
+            load_decision_migration_mapping,
+            DecisionMigrationError,
+            "decision migration mapping is unreadable",
+        ),
+        (
+            load_project_migration_mapping,
+            ProjectMigrationError,
+            "project migration mapping is unreadable",
         ),
         (
             load_runbook_migration_mapping,

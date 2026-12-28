@@ -21,7 +21,8 @@ from blockwart.domain.relationships import RelationshipIntegrityError, validate_
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
-from blockwart.services.catalog import convert_graph_object
+from blockwart.services.catalog import convert_graph_object, lock_normalization_batch
+from blockwart.services.import_yaml import load_unique_yaml
 
 
 class DecisionMigrationError(RuntimeError):
@@ -62,8 +63,8 @@ class DecisionMigrationPlan:
 
 def load_decision_migration_mapping(path: str | Path) -> dict[str, dict[str, Any]]:
     try:
-        payload = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        payload = load_unique_yaml(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise DecisionMigrationError("decision migration mapping is unreadable") from exc
     if not isinstance(payload, Mapping) or payload.get("version") != 1:
         raise DecisionMigrationError("decision migration mapping must use version 1")
@@ -207,11 +208,15 @@ def apply_decision_migration_plan(
 ) -> int:
     if plan.diagnostics:
         raise DecisionMigrationError("decision migration plan has blockers")
+    try:
+        locked = lock_normalization_batch(
+            session, {change.object_id: change.after for change in plan.changes}
+        )
+    except RelationshipIntegrityError as exc:
+        raise DecisionMigrationError("decision references changed after planning") from exc
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
-        row = session.get(
-            CatalogObject, change.object_id, with_for_update=True, populate_existing=True
-        )
+        row = locked.get(change.object_id)
         if (
             row is None
             or row.kind != "decision"
