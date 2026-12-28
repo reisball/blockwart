@@ -9,6 +9,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from focus import profile
+
 # Audited non-packaged prose, not a Markdown glob. README, docs/, examples and
 # CHANGELOG (release evidence) deliberately remain on the full path.
 PROSE_FILES = frozenset({"CONTRIBUTING.md", "SECURITY.md"})
@@ -61,6 +63,7 @@ class Classification:
     mode: str
     reason: str
     run_export: bool = True
+    profile: str = ""
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -86,6 +89,23 @@ def changed_paths(repo: Path, base: str, head: str) -> set[str]:
 def regular_or_absent(repo: Path, revision: str, path: str) -> bool:
     entry = git(repo, "ls-tree", "-z", revision, "--", path)
     return not entry or entry.startswith(b"100644 blob ")
+
+
+def audited_profile(repo: Path, ranges: list[tuple[str, str]], paths: set[str]) -> str:
+    if not profile(paths, added=set()):
+        return ""
+    # No renames, deletions, executable files, symlinks or submodules.
+    added = set()
+    for start, end in ranges:
+        for path in paths:
+            before, after = (git(repo, "ls-tree", "-z", rev, "--", path) for rev in (start, end))
+            if not after.startswith(b"100644 blob "):
+                return ""
+            if not before:
+                added.add(path)
+            elif not before.startswith(b"100644 blob "):
+                return ""
+    return profile(paths, added=added)
 
 
 def classify(
@@ -123,20 +143,24 @@ def classify(
         paths = set().union(*diffs)
         if not paths:
             return Classification("full", "empty diff")
+        if not all(diffs) or git(repo, "rev-parse", "--is-shallow-repository").strip() != b"false":
+            return Classification("full", "incomplete history or empty comparison")
         prose_only = paths <= PROSE_FILES
-        skip_export = (
-            event_name == "pull_request"
-            and all(diffs)
-            and paths <= EXPORT_UNRELATED
-            and git(repo, "rev-parse", "--is-shallow-repository").strip() == b"false"
-        )
+        selected = audited_profile(repo, ranges, paths)
+        if selected and event_name == "pull_request":
+            if selected == "guides":
+                return Classification("docs", "audited guides only", run_export=False)
+            return Classification("focused", f"audited {selected} changes", False, selected)
+        if selected == "guides" and event_name == "push":
+            return Classification("docs", "audited guides only")
+        skip_export = event_name == "pull_request" and paths <= EXPORT_UNRELATED
         if not prose_only and not skip_export:
             if event_name == "push" and env is not None:
                 from merge_proof import find_proof
 
-                proof = find_proof(repo, event, env)
+                proof = find_proof(repo, event, env, selected)
                 if proof:
-                    return Classification("merge", proof.run_url, proof.needs_export)
+                    return Classification("merge", proof.run_url, proof.needs_export, proof.profile)
             return Classification("full", "changes outside audited prose allowlist")
         for start, end in ranges:
             for path in paths:
@@ -163,13 +187,15 @@ def main() -> None:
     if result.mode == "merge" and (summary := os.environ.get("GITHUB_STEP_SUMMARY")):
         with Path(summary).open("a") as report:
             report.write(
-                f"Reusing [full PR verification]({result.reason}). "
+                f"Reusing [{result.profile or 'full'} PR verification]({result.reason}). "
                 f"Run exporter on main: {result.run_export}.\n"
             )
     print(f"CI path: {result.mode} ({result.reason})")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"mode={result.mode}\n")
         output.write(f"run_export={str(result.run_export).lower()}\n")
+        if result.profile:
+            output.write(f"profile={result.profile}\n")
 
 
 if __name__ == "__main__":
