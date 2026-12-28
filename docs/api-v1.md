@@ -358,6 +358,11 @@ IDs. Clients pass the returned body `etag` unchanged as `If-Match` on
 conditional object, relationship, and access-control mutations; comment
 appends and child creation use their separate contracts.
 
+Full asset details include `manual_health`, the stored health used with
+`lifecycle` to derive `status`. Use it when preparing a replacement. A monitoring
+observation can change the effective `health` without changing `manual_health`,
+`status`, or the object revision.
+
 A readable service includes the provider-neutral `monitoring` projection. It
 contains the effective configuration and resolved target (or stable
 configuration diagnostic), selected provider, interval/default marker,
@@ -598,16 +603,29 @@ also apply to previews: a material edit clears the previous verification time
 even if the client echoes it, and manual edits set `manual_override`.
 For a label-only change prefer the narrow [rename command](#post-apiv1objectsobject_idrename).
 
+**Read and write health differ.** For assets, copy `manual_health` from the
+full read into the writable `health` field, not the effective read `health`.
+Sending `health` explicitly sets the manual value, even when it matches an
+observation. To start maintenance deliberately, set `health` to `maintenance`.
+
 Construction example (pseudocode, not an additional API):
 
 ```python
 writable = {key: full_read[key] for key in (
-    "id", "kind", "label", "status", "summary", "data", "provenance",
-    "lifecycle", "health",
+    "id", "kind", "label", "status", "summary", "data", "lifecycle",
 ) if key in full_read}
+writable["provenance"] = {
+    k: v for k, v in full_read["provenance"].items() if k != "is_stale"
+}
+if full_read.get("lifecycle") is not None:
+    writable["health"] = full_read["manual_health"]
 writable["summary"] = "Reviewed operational summary."
-# Preview with the full_read ETag, inspect the diff, then PUT this same document.
 ```
+
+POST this document to `/api/v1/objects/{object_id}/update-preview` with
+`If-Match` set to the full read's `etag`. For this summary edit, verify the diff
+does not change `/health` or `/status`, then PUT the same document with the same
+`If-Match`.
 
 Host and system payloads may include the ordered manual
 `data.installed_software` list documented in `object-validation.md`. REST uses
