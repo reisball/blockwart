@@ -178,3 +178,8 @@ def test_pausing_is_not_an_overdue_measurement(alembic_database):
         with client.app.state.session_factory() as session:
             page = _page(session, _access(readable={"observed"}), category="monitoring", now=NOW)
             assert [item.reason_code for item in page.items] == expected
+            status = page.summary.signals["monitoring"]
+            assert status.evaluated == int(polling)
+            if not polling:
+                assert status.state == "not_applicable"
+            assert page.summary.signals["endpoint"].evaluated == 1
