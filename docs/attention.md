@@ -139,6 +139,21 @@ deliberately reported in exactly one place: `mapped_stale` coverage is object
 provenance and belongs to `provenance`; declared maintenance suppresses the
 observed monitoring incident and is reported once as `lifecycle_maintenance`.
 
+## Resolve a reminder in the browser
+
+Follow the object name in the relevant row. **Manual health unknown** opens
+the overview; use **Edit** to record an assessment. Measurement reminders
+open monitoring, where you can see if automatic checks are off and when the
+last result was collected. A healthy measurement and an unknown manual
+assessment can both be true.
+
+For **Documentation not verified** or **Documentation review overdue**, the
+link opens the source and verification date. After checking the facts, an
+editor can choose [**Verified today**](provenance.md#verify-the-documented-facts).
+Only the documentation reminder clears. A missing measurement, a real outage,
+a separate knowledge review or a source mapping discrepancy still needs its own
+resolution.
+
 ## Start and end maintenance in the browser
 
 Open a host, system, network, device or service and choose **Overview → Edit**.

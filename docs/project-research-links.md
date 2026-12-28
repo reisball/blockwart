@@ -3,10 +3,19 @@
 Open a research page, note its **project ID, page UUID and version** and
 select **Research links → Used by**. To see the impact of a correction,
 filter by the **old** version. Open the linked and current versions side by
-side. **Review needed** means the cited page has a newer revision, not that
-the original result is false. Use **Cited research and ideas** on the
-other record to follow the same edge back. Older destination revisions
-remain in history. See the [worked example](research-journeys.md).
+side. The comparison covers **only the directly cited page**. A newer
+version calls for checking that link, not for rejecting the original result.
+Use **Cited research and ideas** on the other record to follow the same edge
+back. Older destination revisions remain in history.
+See the [worked example](research-journeys.md).
+
+For example, if you cite answer v1 and its observation changes from v1 to v2,
+the **answer page version is unchanged**. Select **Check evidence for answers**
+to find the answer in the source project's reassessment list. The separate
+**Answers affected by changes to this page** link filters that list by the
+changed input: follow it from the observation, not from the unchanged answer.
+If the answer itself later changes to v2, **Linked version** still opens v1
+and **Current version** opens v2. Neither comparison reassesses the answer.
 
 ## Cite or take up an idea
 
@@ -47,8 +56,12 @@ operations remain available.
   to follow sources. The anchor accepts a UUID or local short code.
   Omit `version` to see all pins for that anchor. Each entry describes
   `home` (citing), `source` (cited), the relation, whether the link created
-  a task and whether the source has changed. At most 50 links, default
-  20. Continue with `next_cursor` as `cursor` on the same query. There is
+  a task and the direct version comparison. Link `needs_review` is exactly
+  `source.version != source.current_version`. It can be false while the answer's
+  own `context.research.needs_review` is true. Read that record directly or
+  search the source project for [`research:changes`](project-experiments.md#read-and-reassess)
+  via `GET /search` or `blockwart.search_project_workspace`.
+  At most 50 links, default 20. Continue with `next_cursor` as `cursor` on the same query. There is
   no hidden count. Restart without a cursor if permissions change.
 - **Write:** `POST /research-links` with the destination project's current
   `If-Match` and an `Idempotency-Key` (16–128 visible ASCII characters).

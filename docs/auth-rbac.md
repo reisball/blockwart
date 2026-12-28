@@ -746,8 +746,8 @@ The object UI's **Access control** panel, API v1, and MCP expose one shared
 application service:
 
 - direct grants are shown separately from effective permissions;
-- effective entries group all additive direct and inherited grant sources by
-  principal;
+- effective entries group additive permissions by principal; grant-source
+  details are included only for anchors where the reader can manage access;
 - principal search accepts 2..100 characters, returns at most 20 active
   identities, and exposes only ID, login, display name, type, and active state;
 - subtree preview follows only canonical placement and returns the safe object
@@ -1138,7 +1138,10 @@ ETag and relationship/coverage invariants still apply. An editor may continue
 ordinary content edits and non-inheriting relationships; it cannot change
 placement merely to acquire inherited permissions. Placement is changed only
 by the authorized relationship commands, not by an arbitrary object document
-or Project-record import. Protected offline imports remain a separate operator
+or Project-record import. The [placement change workflow](relationship-integrity.md#changing-a-recorded-placement)
+checks both permissions against the original graph and protects Owner coverage
+on the final graph, including inherited responsibility for Operations Runbooks.
+Protected offline imports remain a separate operator
 trust boundary and do not expose a weaker online mutation route.
 
 ### Revocation and running commands

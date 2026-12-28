@@ -30,7 +30,10 @@
     {% for link in page.items %}
       <article class="panel stack">
         <h3 class="preserve-lines">{{ t('research.links.' ~ link.relation) }} · {{ link.home.title if direction == 'incoming' else link.source.title }}</h3>
-        <p><strong>{{ t('research.links.review' if link.needs_review else 'research.links.unchanged') }}</strong></p>
+        <p>
+          <strong>{{ t('research.links.review' if link.needs_review else 'research.links.unchanged') }}</strong>
+          {{ t('research.links.version_only') }}
+        </p>
         {% if link.created_task %}<p>{{ t('research.links.created') }}</p>{% endif %}
         <h4>{{ t('research.links.home') }}</h4>
         {{ endpoint(link.home) }}

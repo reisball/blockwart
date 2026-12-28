@@ -34,6 +34,7 @@ OBJECT_REVISION_AUDIT_ACTIONS = frozenset(
     {
         "create",
         "update",
+        "documentation_verified",
         "delete",
         "seed_create",
         "seed_update",
@@ -47,6 +48,7 @@ RELATIONSHIP_MUTATION_AUDIT_ACTIONS = frozenset(
     {
         "relationship_create",
         "relationship_metadata_replace",
+        "placement_move",
         "relationship_delete",
     }
 )

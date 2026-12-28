@@ -207,6 +207,10 @@ def query_object_access(
             continue
         sources: list[EffectiveGrantSource] = []
         for effective_grant in policy.grants_for(object_id):
+            # Managing the child lets the actor see effective permissions here,
+            # not grant details or names on a concealed placement ancestor.
+            if not context.policy.can(Permission.MANAGE_ACCESS, effective_grant.anchor_object_id):
+                continue
             anchor = anchor_cache.get(effective_grant.anchor_object_id)
             if anchor is None:
                 anchor = session.get(CatalogObject, effective_grant.anchor_object_id)

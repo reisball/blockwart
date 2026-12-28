@@ -231,6 +231,8 @@ def render_audit_summary_english(
                 return "; ".join(rendered)
         object_ref = _text(details.get("object_ref"))
         return f"Updated {object_ref}".strip()
+    if event == "documentation_verified":
+        return f"Documentation verified for {_text(details.get('object_ref'))}".strip()
     if event == "object_renamed":
         return (
             f"Renamed {_text(details.get('object_ref'))} from "
@@ -275,6 +277,11 @@ def render_audit_summary_english(
             if value
         )
         return f"{prefix} {triplet}".strip()
+    if event == "placement_move":
+        return (
+            f"Moved recorded placement of {_text(details.get('to_ref'))} "
+            f"from {_text(details.get('parent_ref'))} to {_text(details.get('from_ref'))}"
+        )
     if event == "placement_assign":
         return f"Assigned placement parent for {_text(details.get('child_ref'))}".strip()
     if event == "seed_skip_manual_override":

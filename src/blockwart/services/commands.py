@@ -51,7 +51,9 @@ from blockwart.services.object_commands import (
     preview_object_rename,
     rename_catalog_object,
     update_catalog_object,
+    verify_documentation,
 )
+from blockwart.services.placement_commands import move_placement, preview_placement_move
 from blockwart.services.relationship_commands import (
     create_object_relationship,
     delete_object_relationship,
@@ -97,15 +99,18 @@ __all__ = [
     "delete_catalog_object",
     "delete_object_relationship",
     "lookup_idempotency_response",
+    "move_placement",
     "parse_if_match",
     "plan_object_rename",
     "plan_object_update",
     "preview_catalog_object_update",
     "preview_object_rename",
+    "preview_placement_move",
     "record_command_denial",
     "refresh_write_context",
     "rename_catalog_object",
     "reserve_idempotency_record",
     "revision_etag",
     "update_catalog_object",
+    "verify_documentation",
 ]

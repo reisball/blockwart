@@ -171,21 +171,10 @@ class PolicySnapshot:
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:24]
 
 
-def policy_for_principal(
-    session: Session,
-    principal_id: str,
-    *,
-    materialize_global_permissions: bool = True,
-) -> PolicySnapshot:
-    """Build policy; activity may retain global authority without catalog IDs.
-
-    The non-materialized form is only for consumers that interpret
-    ``global_authorities`` directly. Generic per-object policy methods require
-    the default materialized form.
-    """
-    global_authorities = _global_authorities_for_principal(session, principal_id)
+def active_grant_roots():
+    """Valid grant anchors for policy and placement projections."""
     object_ref = CatalogObject.kind + literal(":") + CatalogObject.id
-    roots = (
+    return (
         select(
             ObjectGrant.id.label("grant_id"),
             ObjectGrant.object_id.label("anchor_object_id"),
@@ -204,7 +193,6 @@ def policy_for_principal(
             CatalogObject.id == ObjectGrant.object_id,
         )
         .where(
-            ObjectGrant.principal_id == principal_id,
             Principal.active.is_(True),
             or_(
                 ObjectGrant.scope != GrantScope.RESPONSIBILITY,
@@ -222,6 +210,22 @@ def policy_for_principal(
             ),
         )
     )
+
+
+def policy_for_principal(
+    session: Session,
+    principal_id: str,
+    *,
+    materialize_global_permissions: bool = True,
+) -> PolicySnapshot:
+    """Build policy; activity may retain global authority without catalog IDs.
+
+    The non-materialized form is only for consumers that interpret
+    ``global_authorities`` directly. Generic per-object policy methods require
+    the default materialized form.
+    """
+    global_authorities = _global_authorities_for_principal(session, principal_id)
+    roots = active_grant_roots().where(ObjectGrant.principal_id == principal_id)
     reach = grant_reach_cte(roots, name="authorized_object_reach")
     rows = session.execute(
         select(

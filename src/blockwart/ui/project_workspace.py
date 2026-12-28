@@ -31,7 +31,12 @@ from blockwart.services.project_workspace import (
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.project_context import router as context_router
-from blockwart.ui.project_research import prepare_editor, research_body
+from blockwart.ui.project_research import (
+    PAGE_BODY_LIMIT,
+    answer_draft,
+    prepare_editor,
+    research_body,
+)
 from blockwart.ui.rendering import templates
 from blockwart.ui.research_links import router as research_links_router
 from blockwart.ui.security import (
@@ -411,21 +416,29 @@ def save_project_record_ui(
 ):
     access = read_access_from_request(request)
     try:
-        values = (
-            dict(
-                management.get_record(
-                    session, access, object_id=object_id, record_id=record_id
-                ).data
-            )
+        editing = (
+            management.get_record(session, access, object_id=object_id, record_id=record_id)
             if record_id
-            else {}
+            else None
         )
+        values = dict(editing.data) if editing else {}
         if values and values["kind"] != kind:
             raise CommandNotFound("Record not found")
         values.update({"kind": kind, "title": title})
         _structured_values(form, kind, values)
         if kind == "page" and form.get("research_type"):
             values["body"] = research_body(form, values if record_id else None)
+            if form["research_type"] == "answer" and len(values["body"]) > PAGE_BODY_LIMIT:
+                project = read_project(session, access, object_id)
+                if not access.policy.can(Permission.WRITE, project.id):
+                    raise HTTPException(403, "Object permission denied")
+                snapshot = ProjectSnapshot(session, project.instance_id)
+                ctx = _context(request, session, access, project, snapshot)
+                ctx.update(answer_draft(session, project, snapshot, editing, form, values))
+                ctx["fields"] = [field for field in FIELDS["page"] if field != "body"]
+                return templates.TemplateResponse(
+                    request, "project_records.html", ctx, status_code=422
+                )
         if kind == "access" and form.get("new_reference_id"):
             values["new_credential_reference"] = {
                 "id": str(form["new_reference_id"]),
@@ -440,7 +453,7 @@ def save_project_record_ui(
         payload = RECORD_ADAPTER.validate_python(values)
     except CommandNotFound as exc:
         raise HTTPException(404, "Resource not found") from exc
-    except (ValidationError, ValueError, IndexError) as exc:
+    except (ValidationError, ValueError, IndexError, CommandValidationFailed) as exc:
         raise HTTPException(
             422, translation_context(request)["t"]("project.records.invalid")
         ) from exc

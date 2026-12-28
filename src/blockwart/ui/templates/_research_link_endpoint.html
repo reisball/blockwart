@@ -10,7 +10,8 @@
       · {{ t('project.records.option.' ~ ref.current_lifecycle) }}
     </li>
     {% if source %}
-      <li><a href="/projects/{{ ref.project_id }}/workspace?kind=page&amp;q=research%3Achanges%3A{{ ref.record_id }}">{{ t('research.affected') }}</a></li>
+      <li><a href="/projects/{{ ref.project_id }}/workspace?kind=page&amp;q=research%3Achanges">{{ t('research.links.check_evidence') }}</a></li>
+      <li><a href="/projects/{{ ref.project_id }}/workspace?kind=page&amp;q=research%3Achanges%3A{{ ref.record_id }}">{{ t('research.links.affected_by_page') }}</a></li>
     {% endif %}
   </ul>
 {% endmacro %}

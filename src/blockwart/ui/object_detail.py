@@ -50,6 +50,7 @@ from blockwart.services.command_support import form_links_tag
 from blockwart.services.commands import (
     revision_etag,
 )
+from blockwart.services.credential_safe import MAX_VERSIONS, PRESETS
 from blockwart.services.queries import (
     primary_name_value,
 )
@@ -207,6 +208,7 @@ def _localized_audit_lines(
         "create_service_credential_reference": "audit.create_service_credential_reference",
         "credential_reference_link": "audit.credential_reference_link",
         "delete": "audit.delete",
+        "documentation_verified": "audit.documentation_verified",
         "relationship_create": "audit.relationship_create",
         "relationship_delete": "audit.relationship_delete",
         "relationship_metadata_replace": "audit.relationship_metadata_replace",
@@ -216,6 +218,7 @@ def _localized_audit_lines(
         "comment_create": "audit.comment_create",
         "object_renamed": "audit.object_renamed",
         "placement_assign": "audit.placement_assign",
+        "placement_move": "audit.placement_move",
         "seed_create": "audit.seed_create",
         "seed_update": "audit.seed_update",
         "seed_relationship_create": "audit.seed_relationship_create",
@@ -676,6 +679,8 @@ def _detail_template_context(
         "is_credential_reference": is_credential_reference,
         "can_read_reference_content": can_read_reference_content,
         "can_write_reference_content": can_write_reference_content,
+        "safe_presets": PRESETS,
+        "safe_max_version": MAX_VERSIONS,
         "reference_content_json": (
             json.dumps(object_data.get("reference", {}), indent=2, sort_keys=True)
             if can_read_reference_content
@@ -824,6 +829,9 @@ def _detail_navigation_context(
         },
         "detail_post_urls": {
             "overview": detail_href,
+            "verify_documentation": (
+                f"/objects/{object_id}/verify-documentation?{detail_query_string}"
+            ),
             "reference_content": (f"/objects/{object_id}/reference-content?{detail_query_string}"),
             "network": f"/objects/{object_id}/network?{detail_query_string}",
             "installed_software": (

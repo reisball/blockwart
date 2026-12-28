@@ -78,6 +78,31 @@ After a conflict, reload and inspect the current link before retrying.
 Placement has no standalone removal: the child would be left without its
 parent and could lose inherited access.
 
+### Changing a recorded placement
+
+On the **system or service** that has already moved, open **Relationships →
+Change placement** under its incoming `hosts` link. Choose a new host (or, for
+a service, a system) and select **Preview placement change**. This changes
+nothing. Check both typed parent references and the inherited grants that
+would be removed or added. Counts are by role and scope, once per grant on
+the moved object, only for sources where you can manage access. No visible
+changes does not guarantee unchanged access. Other grants can overlap, and
+direct grants are not edited. Placement descendants and linked Operations
+Runbooks may also gain or lose inherited access.
+
+**Cancel** leaves the placement untouched. **Confirm placement change**
+rechecks authority on the original graph and verifies the preview against
+the current child, both parents and grant reach. If the preview is stale,
+reload and preview again. You need effective Owner on the child or global
+Catalog Owner, write on the old parent and permission to create children
+on the new one. See [placement authorization](auth-rbac.md#existing-object-placement-is-an-access-boundary-mutation).
+
+The catalog replaces only the incoming placement in one transaction. Each
+endpoint's revision advances once. The child's `placement_move` audit event
+records the old and new edges and binds both parents to the history check.
+If the move removes your own read access, the UI returns to the old parent.
+No machine is moved and no hypervisor is contacted.
+
 ## Dependency storage
 
 `depends_on` is the only storage for the generic upstream/downstream dependency graph. If

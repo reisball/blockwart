@@ -28,9 +28,49 @@ timestamps mean "not known"; they are never replaced with an invented current
 time. Consequently, a record without `stale_after` has `is_stale=false` while
 remaining explicitly unverified when `verified_at` is null.
 
+## Verify the documented facts
+
+Open **Documentation verification** in the object detail. Readers see the
+source type, available reference and maintainer, source observation time,
+verification time and any review deadline. The reference is text, not a link
+Blockwart follows. Discover-only views omit this information. A service check
+does not verify a record, and a confirmation does not set manual health,
+run a check, resolve an incident or certify a Runbook procedure.
+
+After comparing the documented facts with the source, choose **Verified today**.
+Only an editor with object write access can confirm a valid record. The browser
+submits the current revision and CSRF token, not a replacement document or
+client timestamp. If the record changed, reopen it and review the new revision
+before confirming. The server records the UTC time, preserves the source and
+any future deadline, and clears an elapsed deadline without inventing a new
+one. The manual override protects this confirmation from subsequent imports.
+The `documentation_verified` audit event identifies the actor, object, reviewed
+and resulting revisions, confirmation time and changes to the deadline and
+override, without copying the source reference or object contents.
+
+### Which edits invalidate verification?
+
+The browser editor and full-object update/preview share these rules:
+
+- Corrections to the display label or summary are editorial. They keep the
+  source and verification date. An assessment of manual health (including
+  maintenance) is independent and also preserves them.
+- Changing kind, lifecycle, non-asset status, or kind-specific data invalidates
+  the previous verification. For example, changing a hostname, endpoint or
+  installed version changes documented facts even if the change fixes a typo.
+  Changing source type or reference also invalidates a carried-over timestamp.
+- The controlled credential locator is not metadata. Reference-content writes,
+  separate relationship and workspace records, and monitoring observations are
+  not full-object documentation edits.
+- A manual edit protects the object from import replacement. With no replacement
+  header, the source remains an attribution of origin; changing kind or replacing
+  discovered facts uses a manual source instead. An unchanged form is not a
+  confirmation. A client explicitly supplying a different verification time
+  through the provenance contract is responsible for that assertion.
+
 ## Write and import ownership
 
-Ordinary catalog writes default to `source_type=manual` and
+New catalog objects default to `source_type=manual` and
 `manual_override=true`. The override protects the entire canonical object,
 including kind, label, state, summary, data, and provenance. An import may keep
 its candidate outside the canonical record for comparison, but it must not
