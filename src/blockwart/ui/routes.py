@@ -1780,6 +1780,7 @@ def _create_error_response(
     root: bool,
 ) -> HTMLResponse:
     """Rebuild choices from current permissions, not submitted option lists."""
+    form = redact_secret_values(form)
     navigation = _detail_navigation_context(request, form["id"])
     guided = request.query_params.get("add") == "1"
     if guided:
@@ -1795,6 +1796,7 @@ def _create_error_response(
         read_access_from_request(request),
         query=navigation["q"],
         kind=navigation["kind"] or None,
+        include_references=navigation["view"] == "catalog",
         include_network_topology=(
             navigation["view"] == "topology" and navigation["topology_mode"] == "network"
         ),
@@ -2184,11 +2186,9 @@ def save_root(
             ),
         )
     except (HTTPException, ValidationError, ValueError) as exc:
-        if not can_create_root:
-            if request.query_params.get("add") != "1":
-                # Preserve the direct endpoint's early denial response.
-                raise
-            form = redact_secret_values(form)
+        if not can_create_root and request.query_params.get("add") != "1":
+            # Preserve the direct endpoint's early denial response.
+            raise
         if kind == DECISION_KIND:
             form.update(_safe_decision_form_values(decision_values))
             form["decision_docs"] = _safe_decision_form_docs(decision_docs)
