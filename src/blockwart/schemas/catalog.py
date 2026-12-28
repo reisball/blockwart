@@ -217,6 +217,15 @@ class CatalogObjectOut(CatalogObjectIn):
     record_state: Literal["valid", "corrupt"] = "valid"
     diagnostics: list[CatalogRecordDiagnostic] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def validate_catalog_data(self) -> "CatalogObjectOut":
+        # A diagnosed empty read fallback is not a proposed write. In particular
+        # it cannot satisfy the otherwise mandatory device.category contract.
+        if self.record_state == "corrupt" and self.diagnostics and not self.data:
+            return self
+        super().validate_catalog_data()
+        return self
+
 
 class CatalogObjectStubOut(BaseModel):
     visibility: Literal["stub"] = "stub"

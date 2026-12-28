@@ -490,8 +490,8 @@ class _AgentCatalogResolver:
                 search,
                 ref=_object_ref(obj),
                 object_id=obj.id,
-                label=obj.label,
-                summary=obj.summary if can_read else None,
+                label=redact_secret_values(obj.label),
+                summary=redact_secret_values(obj.summary) if can_read else None,
                 kind=obj.kind,
                 data=data if can_read else None,
             )
@@ -648,13 +648,13 @@ class _AgentCatalogResolver:
             ref=_object_ref(obj),
             id=obj.id,
             kind=obj.kind,
-            label=obj.label,
+            label=redact_secret_values(obj.label),
             status=state.status if state is not None else obj.status,
             revision=obj.revision,
-            summary=obj.summary,
+            summary=redact_secret_values(obj.summary),
             search_snippet=search_snippet(
                 kind=obj.kind,
-                summary=obj.summary,
+                summary=redact_secret_values(obj.summary),
                 data=projected_knowledge_data,
             ),
             parent=parent,
@@ -867,7 +867,7 @@ class _AgentCatalogResolver:
             ref=object_ref,
             id=obj.id,
             kind=obj.kind,
-            label=obj.label,
+            label=redact_secret_values(obj.label),
             parent=self.node(visible_parent) if visible_parent else None,
             parent_path=[
                 node
@@ -888,14 +888,14 @@ class _AgentCatalogResolver:
                 ref=object_ref,
                 id=obj.id,
                 kind=obj.kind,
-                label=obj.label,
+                label=redact_secret_values(obj.label),
             )
         return AgentAssetNode(
             capabilities=capabilities,
             ref=object_ref,
             id=obj.id,
             kind=obj.kind,
-            label=obj.label,
+            label=redact_secret_values(obj.label),
             status=obj.status,
         )
 
@@ -1055,11 +1055,11 @@ def _object_sort_key(
         # published precedence never depends on a value this reader may not
         # see. Equal ranks fall back to the stable label/id tie-breaker.
         rank = ranks.get(obj.id, RANK_UNRANKED)
-        return f"{rank:02d}", f"{obj.label.casefold()}\0{obj.id}"
+        return f"{rank:02d}", f"{redact_secret_values(obj.label).casefold()}\0{obj.id}"
     if sort == "label":
-        return obj.label.casefold(), obj.id
+        return redact_secret_values(obj.label).casefold(), obj.id
     if sort == "kind":
-        return obj.kind.casefold(), f"{obj.label.casefold()}\0{obj.id}"
+        return obj.kind.casefold(), f"{redact_secret_values(obj.label).casefold()}\0{obj.id}"
     if sort == "updated_at":
         updated_at = (
             format_rfc3339_utc(obj.updated_at) or ""
