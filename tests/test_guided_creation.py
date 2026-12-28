@@ -440,3 +440,62 @@ def test_guided_optional_sources_keep_partial_and_complete_rows(
         (source,) = json.loads(session.get(CatalogObject, "ui-root").data_json)[field]
         assert source["source_type"] == "documentation"
         assert source["title"] == "User manual"
+
+
+@pytest.mark.parametrize("root", [False, True])
+@pytest.mark.parametrize("denied", [False, True])
+def test_guided_failed_create_masks_draft(root_client, root_state, root, denied):
+    issued = root_state["admin_session" if denied else "owner_session"]
+    _login(root_client, issued)
+    draft = _ui_root_form(
+        root_state,
+        csrf_token=issued.csrf_token,
+        kind="service",
+        relation_target_ref="root" if root else "host:existing-object",
+        relation_type="hosts",
+        primary_name="Keep this name",
+        summary="redis://cache.example.invalid/draft",
+    )
+    before = _facts(root_state)
+    failed = root_client.post("/roots?add=1" if root else "/objects?add=1", data=draft)
+    assert failed.status_code == (403 if denied else 422)
+    assert _facts(root_state) == before
+    assert 'value="Keep this name"' in failed.text
+    assert draft["summary"] not in failed.text
+
+
+@pytest.mark.parametrize("root", [False, True])
+def test_guided_conflict_keeps_references_in_catalog_only(root_client, root_state, root):
+    _login(root_client, root_state["owner_session"])
+    with root_state["session_factory"].begin() as session:
+        upsert_object(
+            session,
+            _asset(
+                "test-pointer",
+                kind="credential_reference",
+                data={
+                    "schema_version": 1,
+                    "provider": "safe",
+                    "scope": {"access_type": "api"},
+                    "reference": {},
+                },
+            ),
+        )
+    draft = _ui_root_form(
+        root_state,
+        kind="service",
+        object_id="existing-object",
+        relation_target_ref="root" if root else "host:existing-object",
+        relation_type="hosts",
+    )
+    path = "/roots" if root else "/objects"
+    before = _facts(root_state)
+    for view in ("catalog", "topology"):
+        query = f"?add=1&view={view}&q=test-pointer"
+        original = root_client.get("/" + query)
+        conflict = root_client.post(path + query, data=draft)
+        assert original.status_code == 200 and conflict.status_code == 409
+        for response in (original, conflict):
+            assert response.context["total_objects"] == (2 if view == "catalog" else 1)
+            assert ("credential_reference:test-pointer" in response.text) == (view == "catalog")
+    assert _facts(root_state) == before
