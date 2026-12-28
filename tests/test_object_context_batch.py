@@ -332,11 +332,11 @@ def test_fully_concealed_request_is_deterministic(session_factory) -> None:
     ]
 
 
-def test_duplicate_ids_keep_first_position(session_factory) -> None:
+def test_duplicate_ids_keep_first_position(
+    session_factory, unrestricted_read_access
+) -> None:
     with session_factory() as session:
-        from tests.conftest import _unrestricted_read_access
-
-        access = _unrestricted_read_access(session)
+        access = unrestricted_read_access(session)
         batch = query_agent_object_contexts(
             session, access, ["alpha", "beta", "alpha", "beta", "gamma"]
         )
@@ -433,12 +433,8 @@ def test_batch_wire_byte_limit_is_inclusive_and_rejects_whole_response(
 def test_comment_loading_does_not_grow_per_requested_object(
     session_factory,
     alembic_database,
+    unrestricted_read_access,
 ) -> None:
-    with session_factory() as session:
-        from tests.conftest import _unrestricted_read_access
-
-        access = _unrestricted_read_access(session)
-
     comment_queries: list[str] = []
 
     def capture_comment_selects(
@@ -459,8 +455,8 @@ def test_comment_loading_does_not_grow_per_requested_object(
         capture_comment_selects,
     )
     try:
-        with alembic_database.sessions() as session:
-            access = _unrestricted_read_access(session)
+        with session_factory() as session:
+            access = unrestricted_read_access(session)
             single = query_agent_object_contexts(session, access, ["alpha"])
             single_comment_queries = len(comment_queries)
             comment_queries.clear()
@@ -485,12 +481,8 @@ def test_comment_loading_does_not_grow_per_requested_object(
 def test_batch_object_and_relationship_queries_do_not_grow_per_object(
     session_factory,
     alembic_database,
+    unrestricted_read_access,
 ) -> None:
-    with session_factory() as session:
-        from tests.conftest import _unrestricted_read_access
-
-        access = _unrestricted_read_access(session)
-
     select_counts: list[int] = []
 
     def count_selects(
@@ -506,8 +498,8 @@ def test_batch_object_and_relationship_queries_do_not_grow_per_object(
 
     event.listen(alembic_database.engine, "before_cursor_execute", count_selects)
     try:
-        with alembic_database.sessions() as session:
-            access = _unrestricted_read_access(session)
+        with session_factory() as session:
+            access = unrestricted_read_access(session)
             select_counts.clear()
             # Compare batches containing services so both include monitoring.
             # Host-only reads now skip the two service observation queries.
@@ -945,12 +937,27 @@ def test_chunked_oversized_body_rejected(client: TestClient) -> None:
 
 
 def test_non_batch_endpoint_not_bounded(client: TestClient) -> None:
+    child = {"id": "test-child", "kind": "system", "label": "Test", "data": {"schema_version": 1}}
+    headers = {"Content-Type": "application/json"}
+    size = _MAX_REQUEST_BYTES + 1
+    body = json.dumps(child).encode().ljust(size)
+    assert len(body) == size
     response = client.post(
         "/api/v1/objects/alpha/children",
-        json={"id": "test-child", "kind": "service", "label": "Test"},
-        headers={"Idempotency-Key": "test-test-test-eight"},
+        content=body,
+        headers={**headers, "Idempotency-Key": "test-test-test-eight"},
     )
-    assert response.status_code != 413
+    assert response.status_code == 201
+    assert response.json()["catalog_object"]["id"] == child["id"]
+    created = client.get(response.headers["location"])
+    assert created.status_code == 200
+    assert created.json()["label"] == child["label"]
+
+    batch = json.dumps({"object_ids": [child["id"]]}).encode().ljust(size)
+    assert len(batch) == len(body)
+    rejected = client.post("/api/v1/object-contexts", content=batch, headers=headers)
+    assert rejected.status_code == 413
+    assert rejected.json()["error"]["code"] == "payload_too_large"
 
 
 # ---------------------------------------------------------------------------
