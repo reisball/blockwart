@@ -108,7 +108,9 @@ Do not start an apply to probe compatibility. During apply, a mismatched
 managed container fails at `current_pointer_verified` with
 `current_runtime_layout_drift` before backup or cutover. Without a managed
 pointer, the controller checks **only the exact** `service.container_name`.
-A container found under that name causes `unmanaged_service_state`. A Compose
+A container found under that name causes `unmanaged_service_state`. Only
+confirmed absence permits a first installation. Inspection timeouts, daemon
+errors and incomplete identities stop the gate before build or backup. A Compose
 name such as `project-blockwart-1` instead of `blockwart` can go undetected,
 including when the stack has been stopped or removed for maintenance.
 In that case `--expect-current none` can pass this gate and proceed to backup
@@ -259,9 +261,9 @@ exact name and never enumerates or cleans unrelated containers.
 
 Readiness and container health are different gates. A readiness success can
 arrive before Docker/Podman records its next health probe. A `healthy` value is
-therefore accepted only when its newest probe ended strictly after readiness
-was observed; a stale healthy result is polled until the health timeout and
-then fails before cutover.
+therefore accepted only when the newest probe has exit code zero and ended
+strictly after readiness was observed. A stale, failed or incomplete probe is
+polled until the health timeout. This applies to rehearsal, cutover and rollback.
 
 ## Target compatibility and explicit upgrade
 
@@ -304,8 +306,10 @@ resume, use [forward recovery](deployment.md#backup-and-forward-recovery).
 
 The current image is pinned under a release-specific rollback tag before
 rehearsal. Only after candidate and target checks pass does cutover begin.
-It stops and removes only the configured managed container,
-then takes and verifies a final PostgreSQL archive (`cutover.dump`). Its logical
+It rechecks the full container ID recorded at preflight (or confirmed absence).
+A changed ID, even on the same image, aborts cutover. Stop and removal use
+the verified ID, not the reusable name. After confirming the name is free,
+the controller takes and verifies a final PostgreSQL archive (`cutover.dump`). Its logical
 digest, not its timestamp-dependent archive SHA-256, must match
 the snapshot proved by the candidate. A concurrent write between candidate
 proof and service stop produces `stale_live_database`; rollback uses the final
@@ -317,6 +321,18 @@ integrity gates. For both cutover and rollback the controller probes
 `http://127.0.0.1:HOST_PORT/api/health/ready` directly from the host and
 checks the expected schema and build revisions. Only the unpublished
 candidate uses an in-container readiness probe.
+
+Cutover and rollback capture the full ID returned by `create` and use it to
+`start` the service within the same timeout budget. This lets rollback identify
+the instance even if the start fails or times out after creation. Start and
+health results received at or after their deadlines cannot authorize success.
+If the new instance was renamed, containment can still stop and remove its
+confirmed ID. A name conflict blocks database restoration.
+A different occupant is never adopted for removal. After hooks, the published
+instance must still be running with that ID, the resolved image and the expected
+layout before success is recorded. If rollback cannot verify the stopped state,
+database restoration does not proceed. Failed containment checks are reported
+as unverified (`service_contained: false`), not as successful removal.
 
 Every command, poll, stop, start, cutover, rollback, and hook
 has a finite configured timeout.
