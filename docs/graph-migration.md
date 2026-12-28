@@ -119,6 +119,60 @@ links, revisions, grants, project history, reference metadata and audit rows.
 It compares original JSON text, not just parsed object equivalence.
 Reports do not include row contents or connection strings.
 
+## Reading a failed check
+
+Stop on a nonzero exit. The CLI writes a stable error code to stderr. For
+example, this identifies the **second** entry on the owning object, not the
+rejected reference or its target:
+
+~~~text
+database_migrate_graph_error=invalid_source stage=catalog_identity_and_references object_id=guide field=data.related_assets[1]
+~~~
+
+- `invalid_source`: inspect the frozen source at the reported stage.
+  `catalog_nodes_and_relationships` checks stored node types and the edge
+  collection; `catalog_identity_and_references` checks identities, revisions
+  and catalog links; `project_records_and_history` checks workspaces and
+  their history. Where safe, `object_id` and `field` identify a declared
+  reference, with zero-based list indices. A workspace path can include a
+  validated record UUID. A collection, invalid identifier or history error
+  may have no safe location. Review that stage in the source application.
+  Confirm the intended kind and target before correcting any ambiguous link;
+  the importer never guesses. Freeze again, make a new backup and prepare a
+  fresh target after changes.
+- `backup_mismatch`: the independent copy differs. Check the selected
+  databases and any listed tables. Keep writers stopped and verify a new
+  backup against the frozen source before retrying.
+- `target_not_empty`: the SQLite import requires an empty staging target.
+  Check the destination and prepare a new, dedicated one. Do not clear or
+  overwrite the existing database.
+- `migration_failed`: the coordinator could not safely report more detail
+  (for example a connection or installation failure). `failed` is the
+  outer CLI fallback for unexpected command failures. Check reachability,
+  permissions, locks and free space privately. Keep the target offline and
+  rerun the read-only check before another apply, especially if commit
+  status is uncertain.
+
+### Fehlerbehebung auf Deutsch
+
+Bei einem Fehler die Migration anhalten und das Ziel offline lassen.
+
+- `invalid_source`: `stage` grenzt die Prüfung auf Knoten und Beziehungen
+  (`catalog_nodes_and_relationships`), Identitäten und Verweise
+  (`catalog_identity_and_references`) oder Projektdaten und Verlauf
+  (`project_records_and_history`) ein. Soweit sicher, nennen `object_id`
+  und `field` das betroffene Objekt und Feld. Listen beginnen bei Index 0.
+  Andernfalls den angegebenen Bereich in der Quellanwendung prüfen.
+  Mehrdeutige Verweise nicht erraten. Nach einer bestätigten Korrektur
+  Schreibzugriffe wieder anhalten, neu sichern und ein frisches Ziel vorbereiten.
+- `backup_mismatch`: Auswahl der Datenbanken und genannte Tabellen prüfen.
+  Eine neue Sicherung der unveränderten Quelle verifizieren.
+- `target_not_empty`: Für den SQLite-Import ein eigenes, leeres Ziel
+  vorbereiten. Die vorhandene Datenbank nicht leeren oder überschreiben.
+- `migration_failed` oder `failed`: Verbindung, Rechte, Sperren und freien
+  Speicherplatz in geschützter Umgebung prüfen. Vor einem weiteren Versuch
+  die Prüfung ohne `--apply` wiederholen.
+
 ## Interrupted or repeated execution
 
 On failure, keep the target offline. A failed transaction leaves no partial

@@ -11,7 +11,7 @@ from sqlalchemy.engine import make_url
 import blockwart.models  # noqa: F401 - register every mapped table
 from blockwart.db.base import Base
 from blockwart.db.graph_history import count_unbound_audit as _unbound_audit
-from blockwart.db.graph_preflight import validate_input
+from blockwart.db.graph_preflight import PreflightError, validate_input
 from blockwart.db.graph_research import check_research_links
 from blockwart.db.graph_storage import (
     SOURCE_REVISION,
@@ -34,12 +34,15 @@ _EXTRA = {
 
 
 class MigrationError(ValueError):
-    """Only stable codes and known table names can leave the offline coordinator."""
+    """Preserve stable codes, known tables and sanitized preflight context only."""
 
-    def __init__(self, code: str, *tables: str):
+    def __init__(self, code: str, *tables: str, preflight: PreflightError | None = None):
         super().__init__(code)
         self.code = code
         self.tables = tuple(sorted(tables))
+        self.stage = preflight.stage if preflight else None
+        self.object_id = preflight.object_id if preflight else None
+        self.field = preflight.field if preflight else None
 
 
 def _connect(stack: ExitStack, url: str, *, writable: bool = False) -> Connection:
@@ -178,6 +181,8 @@ def _run(source, backup, target, *, apply):
     counts = _compare(source, backup, "backup_mismatch", check_json=True)
     try:
         validate_input(source)
+    except PreflightError as exc:
+        raise MigrationError("invalid_source", preflight=exc) from None
     except ValueError:
         raise MigrationError("invalid_source") from None
     counts["unbound_legacy_audit"] = _unbound_audit(source)

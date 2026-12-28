@@ -426,7 +426,12 @@ def _migrate_graph(*, apply: bool) -> int:
         result = migrate_graph(source, backup, target, apply=apply)
     except MigrationError as exc:
         tables = f" tables={','.join(exc.tables)}" if exc.tables else ""
-        print(f"database_migrate_graph_error={exc.code}{tables}", file=sys.stderr)
+        diagnostic = f"database_migrate_graph_error={exc.code}{tables}"
+        if exc.code == "invalid_source" and exc.stage:
+            diagnostic += f" stage={exc.stage}"
+            if exc.object_id and exc.field:
+                diagnostic += f" object_id={exc.object_id} field={exc.field}"
+        print(diagnostic, file=sys.stderr)
         return 1
     print(_compact_json({key: result[key] for key in ("status", "source", "counts")}))
     return 0
