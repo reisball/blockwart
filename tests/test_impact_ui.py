@@ -476,3 +476,34 @@ def test_switch_hidden_neighbors_match_no_relationships(switch, root_client, roo
         _connect_switch(session, "private-host", "private-router")
     # No names, counts or conditional controls distinguish concealed edges from absent ones.
     assert snapshot() == empty
+
+
+def test_impact_history_restore_rechecks_access(chain, root_client, root_state):
+    import subprocess
+
+    initial = root_client.get("/objects/provider?analysis=impact")
+    assert "service:consumer" in initial.text.split('id="impact-analysis"', 1)[1]
+    assert '/static/impact-history.js' in initial.text
+    script = root_client.get("/static/impact-history.js")
+    assert script.status_code == 200
+    with root_state["session_factory"]() as session, session.begin():
+        for grant in chain:
+            assert revoke_object_grant(session, grant_id=grant)
+    # Exercise the actual lifecycle callbacks, including a persisted back navigation.
+    probe = """
+      const events = {}, calls = [];
+      const window = { addEventListener: (key, fn) => {events[key] = fn;} };
+      const document = { body: { replaceChildren: () => calls.push("clear") } };
+      const location = { reload: () => calls.push("reload") };
+      require("node:vm").runInNewContext(require("node:fs").readFileSync(0,"utf8"),
+        {window,document,location});
+      events.pageshow({persisted:false});
+      events.pagehide({persisted:true});
+      require("node:assert/strict").deepEqual(calls, ["clear"]);
+      events.pageshow({persisted:true});
+      require("node:assert/strict").deepEqual(calls, ["clear","reload"]);
+    """
+    subprocess.run(["node", "-e", probe], input=script.content, check=True, timeout=10)
+    latest = root_client.get("/objects/provider?analysis=impact")
+    assert latest.status_code == 200 and "service:consumer" not in latest.text
+    assert '/static/impact-history.js' not in root_client.get("/objects/h").text

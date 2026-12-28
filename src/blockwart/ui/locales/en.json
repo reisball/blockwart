@@ -651,7 +651,7 @@
   "monitoring.error.timeout": "Probe timed out",
   "monitoring.error.tls_failed": "TLS validation failed",
   "monitoring.expires_at": "Measurement expiry",
-  "monitoring.expiry_gap": "The measurement expires before the next check. After expiry, service health is unknown until a current measurement arrives.",
+  "monitoring.expiry_gap": "The measurement expires before the next check. Outside maintenance, health is then unknown until a current measurement arrives.",
   "monitoring.freshness": "Freshness",
   "monitoring.freshness.fresh": "Fresh",
   "monitoring.freshness.pending": "Pending first check",

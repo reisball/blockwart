@@ -146,3 +146,35 @@ def test_read_only_collection_explanations_and_resume(
         # The explorer also carries readable services. Check only the stub's unique instant.
         assert 'id="monitoring-title"' not in stub and "2026-12-01T11:59:51" not in stub
         assert client.get("/objects/hidden").status_code == 404
+
+
+def test_pausing_is_not_an_overdue_measurement(alembic_database):
+    from test_attention_view import _page
+
+    with alembic_database.sessions.begin() as session:
+        upsert_object(
+            session,
+            _service(
+                "observed",
+                monitoring={"enabled": True},
+                endpoints=[_endpoint()],
+                health="healthy",
+            ),
+        )
+        record_service_observation(
+            session,
+            object_id="observed",
+            object_instance_id=session.get(CatalogObject, "observed").instance_id,
+            observation=MonitoringObservation(
+                provider="builtin_http",
+                state="down",
+                checked_at=NOW - timedelta(seconds=1),
+                http_status=503,
+            ),
+            now=NOW,
+        )
+    for polling, expected in [(False, []), (True, ["monitoring_observed_down"])]:
+        client = _reader(alembic_database, polling=polling, readable={"observed"})
+        with client.app.state.session_factory() as session:
+            page = _page(session, _access(readable={"observed"}), category="monitoring", now=NOW)
+            assert [item.reason_code for item in page.items] == expected

@@ -167,3 +167,60 @@ def test_pre_split_error_time_does_not_block_recovery(alembic_session_factory):
         recovered = _observe(session, state="down", checked_at=_at(-10), received_at=_at(1))
         assert recovered.state == "down" and recovered.error_code is None
         assert recovered.last_checked_at == _at(-10)
+
+
+def _legacy_timeout(session, *, replay=False):
+    from blockwart.services.monitoring import _record
+
+    upsert_object(session, _gatus_service())
+    session.commit()
+    _observe(session, state="check_error", checked_at=NOW, received_at=NOW, error_code="timeout")
+    row = session.scalar(select(ServiceObservation))
+    row.last_checked_at = NOW.replace(tzinfo=None)
+    row.last_success_at = _at(-10).replace(tzinfo=None)
+    if replay:
+        row.last_received_at = _at(60).replace(tzinfo=None)
+    session.commit()
+    return _record(row)
+
+
+def test_legacy_recovery_before_upgrade(alembic_session_factory):
+    from blockwart.domain.monitoring import monitoring_view
+
+    with alembic_session_factory() as session:
+        record = _legacy_timeout(session, replay=True)
+        view = monitoring_view(
+            data=_gatus_service().data,
+            object_id="svc",
+            catalog_health="healthy",
+            record=record,
+            now=_at(61),
+            known_gatus_sources=frozenset({"prod"}),
+        )
+        assert view["state"] == "unknown" and view["error_code"] is None
+        assert view["last_checked_at"] is None and view["last_received_at"] == _stamp(60)
+        failed = _observe(
+            session,
+            state="check_error",
+            checked_at=_at(62),
+            received_at=_at(62),
+            error_code="timeout",
+        )
+        assert failed.last_checked_at is None and failed.error_code == "timeout"
+        assert failed.last_success_at == _at(-10)
+
+
+def test_legacy_success_not_replaced_by_contradictory_replay(alembic_session_factory):
+    with alembic_session_factory() as session:
+        _legacy_timeout(session)
+        for receipt in (1, 2):
+            recovered = _observe(
+                session, state="down", checked_at=_at(-10), received_at=_at(receipt)
+            )
+            assert recovered.state != "down" and recovered.last_checked_at is None
+            assert recovered.last_success_at == _at(-10) and recovered.error_code is None
+            assert recovered.last_received_at == _at(receipt)
+        restored = _observe(session, state="healthy", checked_at=_at(-10), received_at=_at(3))
+        assert restored.state == "healthy" and restored.last_checked_at == _at(-10)
+        outage = _observe(session, state="down", checked_at=_at(-9), received_at=_at(4))
+        assert outage.state == "down" and outage.last_checked_at == _at(-9)

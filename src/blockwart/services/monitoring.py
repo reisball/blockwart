@@ -436,15 +436,33 @@ def record_service_observation(
         # any evidence, except when switching to a completely different target.
         newer_evidence = changed_target
     elif pull:
-        # Older collectors stored the local failure time as last_checked_at.
-        # It is not a measurement watermark. Respect any known later success.
-        newer_evidence |= (table.c.state == "check_error") & (
+        # A legacy failure time is not evidence. The retained success is a
+        # lower bound even after normalization: only a consistent replay may
+        # restore that exact measurement; a different result must be newer.
+        no_sample = (table.c.state == "check_error") | table.c.last_checked_at.is_(None)
+        consistent = (
             table.c.last_success_at.is_(None)
-            | (excluded.last_checked_at >= table.c.last_success_at)
+            | (excluded.last_checked_at > table.c.last_success_at)
+            | (
+                (excluded.last_checked_at == table.c.last_success_at)
+                & (excluded.state == "healthy")
+            )
+        )
+        newer_evidence = changed_target | (no_sample & consistent) | (
+            ~no_sample & (excluded.last_checked_at > table.c.last_checked_at)
         )
     # A Gatus error describes the last acquisition, not the service. A
     # successful fetch clears it even when the upstream snapshot is unchanged.
     update_error = newer_acquisition if pull else newer_evidence
+    checked = case((newer_evidence, excluded.last_checked_at), else_=table.c.last_checked_at)
+    if pull:
+        # Never pass an old failure timestamp on to another acquisition.
+        # Otherwise a fresh failure could look like a recovered legacy row.
+        checked = case(
+            (newer_evidence, excluded.last_checked_at),
+            (newer_acquisition & (table.c.state == "check_error"), None),
+            else_=table.c.last_checked_at,
+        )
     # FOR UPDATE serializes ingestion with catalog edits. Also bind the INSERT
     # to the validated instance and revision without mutating the catalog.
     live_snapshot = exists(select(CatalogObject.id).where(
@@ -471,10 +489,7 @@ def record_service_observation(
             "error_code": case(
                 (update_error, excluded.error_code), else_=table.c.error_code
             ),
-            "last_checked_at": case(
-                (newer_evidence, excluded.last_checked_at),
-                else_=table.c.last_checked_at,
-            ),
+            "last_checked_at": checked,
             "last_success_at": case(
                 (
                     newer_evidence & (excluded.state == "healthy"),

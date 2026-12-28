@@ -651,7 +651,7 @@
   "monitoring.error.timeout": "Zeitlimit der Prüfung überschritten",
   "monitoring.error.tls_failed": "TLS-Prüfung fehlgeschlagen",
   "monitoring.expires_at": "Messung gültig bis",
-  "monitoring.expiry_gap": "Die Messung verliert vor der nächsten Prüfung ihre Gültigkeit. Danach ist der Zustand des Service unbekannt, bis eine aktuelle Messung vorliegt.",
+  "monitoring.expiry_gap": "Die Messung verliert vor der nächsten Prüfung ihre Gültigkeit. Außerhalb einer Wartung ist der Zustand danach unbekannt, bis eine aktuelle Messung vorliegt.",
   "monitoring.freshness": "Aktualität",
   "monitoring.freshness.fresh": "Aktuell",
   "monitoring.freshness.pending": "Erste Prüfung ausstehend",
