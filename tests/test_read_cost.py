@@ -1,10 +1,16 @@
 """Cross-database service budgets for #359 and #360. No elapsed time assertions."""
 
+import json
+from dataclasses import replace
 from datetime import datetime
+from unittest.mock import patch
 
 import pytest
+from benchmarks.catalog import _seed
 from read_cost import measure_reads
 from sqlalchemy import insert, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 from synthetic_projection_catalog import SyntheticCatalog, synthetic_read_access
 from test_project_records import (  # noqa: F401
     alembic_session_factory,
@@ -12,11 +18,20 @@ from test_project_records import (  # noqa: F401
     pg_database_name,
 )
 
-from blockwart.models import CatalogObject, ProjectRecord, Relationship
+from blockwart.db.graph_history import GRAPH_AUDIT
+from blockwart.domain.auth import GrantScope, Role
+from blockwart.models import CatalogObject, ObjectGrant, Principal, ProjectRecord, Relationship
+from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.schemas.project_workspace import ProjectItemIn
 from blockwart.services.agent import query_agent_object_contexts, query_agent_objects_page
+from blockwart.services.audit import load_audit_details
+from blockwart.services.commands import WriteContext, create_catalog_root
+from blockwart.services.identity import create_service_account
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import list_records, read_project
+from blockwart.services.queries import get_catalog_object, query_catalog_detail
+from blockwart.services.read_access import read_access_for_principal
+from blockwart.services.v1 import query_audit_page, query_relationship_page
 from blockwart.ui.project_workspace import _hierarchy
 
 
@@ -152,3 +167,195 @@ def test_counters_detach_even_when_read_raises(alembic_session_factory):  # noqa
             raise RuntimeError("abort")
         assert session.scalar(select(CatalogObject)) is not None
         cost.check(selects=0, CatalogObject=0)
+
+
+@pytest.mark.parametrize("size", [10, 300])
+@pytest.mark.parametrize("operation", ["detail", "relationships", "audit", "create"])
+def test_object_reads_stay_local(alembic_database, size, operation):
+    """Grow disconnected components and tied event history, not the neighborhood."""
+    engine = alembic_database.engine
+    actors = _seed(engine, size)
+    key = "s0000-0"
+    if operation == "create":
+        with Session(engine) as conn, conn.begin():
+            for i in range(size // 10):
+                owner = create_service_account(conn, login=f"owner.{i}", display_name="Owner")
+                conn.add(
+                    ObjectGrant(
+                        principal_id=owner.id,
+                        object_id=f"h{i:04}",
+                        scope=GrantScope.SELF,
+                        role=Role.OWNER,
+                    )
+                )
+            conn.execute(
+                insert(ObjectGrant),
+                [
+                    dict(
+                        principal_id=actors["broad"].id,
+                        object_id=f"h{i:04}",
+                        scope=GrantScope.SUBTREE,
+                        role=Role.OWNER,
+                    )
+                    for i in range(size // 10)
+                ],
+            )
+    for scope, actor in actors.items():
+        if operation == "create" and scope != "broad":
+            continue
+        with Session(engine) as session:
+            access = read_access_for_principal(
+                session, replace(actor, service_token_audience="api")
+            )
+            if operation == "create":
+                with measure_reads(session) as cost:
+                    result = create_catalog_root(
+                        session,
+                        WriteContext.from_read_access(access, channel="api"),
+                        payload=CatalogObjectIn(
+                            id="new-host", label="New host", kind="host", data={"schema_version": 1}
+                        ),
+                        idempotency_key="fixed-root-creation",
+                        idempotency_ttl_seconds=300,
+                    )
+                assert result.catalog_object.id == "new-host" and result.changed
+                assert cost.rows <= 25, cost
+                cost.check(selects=32, CatalogObject=5, Relationship=0, AuditEvent=0)
+                # The smaller wire result must not remove any serialization locks.
+                for column, condition in (
+                    (Principal.id, Principal.id == owner.id),
+                    (ObjectGrant.id, ObjectGrant.principal_id == owner.id),
+                    (Relationship.id, Relationship.relation_type == "hosts"),
+                ):
+                    with Session(engine) as observer, pytest.raises(OperationalError) as error:
+                        observer.scalar(
+                            select(column).where(condition).with_for_update(nowait=True)
+                        )
+                    assert error.value.orig.pgcode == "55P03"
+                continue
+            if operation == "detail":
+                with measure_reads(session) as cost:
+                    obj = get_catalog_object(session, key, access)
+                assert [parent.id for parent in obj.parent_path] == (
+                    ["h0000", "y0000"] if scope == "broad" else []
+                )
+                assert obj == query_catalog_detail(session, key, access).catalog_object
+                assert cost.rows <= 5, cost
+                cost.check(selects=2, CatalogObject=3, Relationship=2, AuditEvent=0)
+                continue
+            relationships = operation == "relationships"
+            query = query_relationship_page if relationships else query_audit_page
+            limit = 1 if relationships else 3
+            for direction in ("asc", "desc"):
+                cursor = None
+                seen = []
+                for _ in range(2):
+                    with (
+                        measure_reads(session) as cost,
+                        patch(
+                            "blockwart.services.catalog.load_audit_details",
+                            wraps=load_audit_details,
+                        ) as decode,
+                    ):
+                        page = query(
+                            session,
+                            key,
+                            access,
+                            limit=limit,
+                            cursor=cursor,
+                            direction=direction,
+                            include_total=True,
+                        )
+                    assert decode.call_count == (0 if relationships else len(page.items))
+                    assert cost.rows <= limit + 5, cost
+                    cost.check(
+                        selects=6,
+                        CatalogObject=1,
+                        Relationship=limit + 1 if relationships else 0,
+                        AuditEvent=0 if relationships else limit + 1,
+                    )
+                    seen.extend(page.items)
+                    cursor = page.next_cursor
+                    if not cursor:
+                        break
+                if relationships:
+                    expected = [
+                        (f"service:s0000-{i}", "depends_on", "service:s0000-0") for i in range(1, 6)
+                    ] + [("system:y0000", "hosts", "service:s0000-0")]
+                    if scope == "restricted":
+                        expected = expected[:1]
+                    if direction == "desc":
+                        expected.reverse()
+                    assert [
+                        (item["from_ref"], item["relation_type"], item["to_ref"]) for item in seen
+                    ] == expected[:2]
+                else:
+                    expected = [i for i in range(1, size + 1) if scope == "broad" or i % 5]
+                    if direction == "desc":
+                        expected.reverse()
+                    assert [item["details"]["old_revision"] for item in seen] == expected[:6]
+                assert page.total == len(expected)
+                assert bool(cursor) == (len(seen) < len(expected))
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        {"changes": [{"field": "/data/reference/location"}]},
+        {"before": {"kind": "credential_reference"}},
+        {"after": {"data": {"reference": "opaque"}}},
+        {"object_ref": "credential_reference:former"},
+    ],
+)
+def test_audit_page_uses_only_visible_history_for_projection_and_totals(alembic_database, marker):
+    engine = alembic_database.engine
+    actors = _seed(engine, 10)
+    key, peer = "s0000-0", "s0000-1"
+    with Session(engine) as session:
+        access = read_access_for_principal(session, actors["restricted"])
+        anchor = session.get(CatalogObject, key).instance_id
+        neighbor = session.get(CatalogObject, peer).instance_id
+
+        def append(**fields):
+            session.execute(
+                insert(GRAPH_AUDIT).values(
+                    object_id=key,
+                    object_instance_id=anchor,
+                    peer_instance_ids=[],
+                    created_at=datetime(2026, 1, 1),
+                    action="update",
+                    actor="fixture",
+                    summary="update",
+                    details_json=json.dumps({"version": 1, "event": "update", **fields}),
+                )
+            )
+
+        append(**marker)
+        append(before={"data": "opaque"})
+        path = {
+            "from_ref": f"service:{key}",
+            "to_ref": f"service:{peer}",
+            "relation_type": "routes_via",
+        }
+        append(**path, path_instances={path["from_ref"]: anchor, path["to_ref"]: neighbor})
+        append(**path, path_instances={path["from_ref"]: anchor, path["to_ref"]: "retired"})
+        # JSON numbers compare by value in the canonical envelope decoder.
+        append(**path, version=1.0, path_instances={})
+        expected = query_catalog_detail(session, key, access).audit_events
+        assert len(expected) == 11 and "opaque" not in str(expected)
+        cursor = None
+        for item in expected[:2]:
+            with measure_reads(session) as cost:
+                page = query_audit_page(
+                    session,
+                    key,
+                    access,
+                    limit=1,
+                    cursor=cursor,
+                    direction="desc",
+                    include_total=True,
+                )
+            assert page.items == [item] and page.total == len(expected)
+            assert cost.loads["AuditEvent"] <= 2 and cost.rows <= 6
+            cursor = page.next_cursor
+            assert cursor

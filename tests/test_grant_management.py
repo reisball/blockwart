@@ -1081,3 +1081,117 @@ def test_ui_manages_grants_with_csrf_owner_controls_and_localized_audit(
             )
         )
         assert csrf_denial is not None
+
+
+def test_access_scales_by_object_not_viewer(grant_management_state):
+    from read_cost import measure_reads
+    from sqlalchemy import event
+
+    from blockwart.domain.auth import CatalogRole
+    from blockwart.services.commands import WriteContext
+    from blockwart.services.grant_management import query_object_access
+    from blockwart.services.identity import principal_context
+    from blockwart.services.policy import policy_for_principal
+
+    factory = grant_management_state["session_factory"]
+    ids = grant_management_state["principals"]
+    target = "grant-child"
+    with factory.begin() as session:
+        for actor, role in (("viewer", Role.EDITOR), ("candidate_a", Role.ACCESS_MANAGER)):
+            session.add(
+                ObjectGrant(
+                    principal_id=ids[actor], object_id=target, role=role, scope=GrantScope.SELF
+                )
+            )
+    counts = []
+    for size in (1, 21):
+        with factory.begin() as session:
+            for i in range(0 if size == 1 else 1, size):
+                viewer = create_service_account(
+                    session,
+                    login=f"global.{i:02}",
+                    display_name="Reader",
+                    catalog_role=CatalogRole.CATALOG_VIEWER,
+                )
+                if i == 0:
+                    for anchor, role, scope in (
+                        ("grant-root", Role.EDITOR, GrantScope.SUBTREE),
+                        (target, Role.ACCESS_MANAGER, GrantScope.SELF),
+                    ):
+                        session.add(
+                            ObjectGrant(
+                                principal_id=viewer.id, object_id=anchor, role=role, scope=scope
+                            )
+                        )
+                elsewhere = create_service_account(
+                    session, login=f"other.{i:02}", display_name="Other"
+                )
+                session.add(
+                    ObjectGrant(
+                        principal_id=elsewhere.id,
+                        object_id="grant-unrelated",
+                        role=Role.EDITOR,
+                        scope=GrantScope.SELF,
+                    )
+                )
+        with factory() as session:
+
+            def view(actor):
+                principal = principal_context(session.get(Principal, ids[actor]))
+                ctx = WriteContext(principal, policy_for_principal(session, principal.id), "api")
+                statements = []
+                conn = session.connection()
+
+                def capture(_conn, _cursor, sql, *_):
+                    statements.append(" ".join(sql.split()))
+
+                event.listen(conn, "before_cursor_execute", capture)
+                try:
+                    with measure_reads(session) as cost:
+                        result = query_object_access(session, ctx, object_id=target)
+                finally:
+                    event.remove(conn, "before_cursor_execute", capture)
+                return result, (
+                    statements.count("SELECT catalog_objects.id FROM catalog_objects"),
+                    cost.selects,
+                )
+
+            result, count = view("owner")
+            counts.append(count)
+            assert [g.principal.login for g in result.direct_grants] == [
+                "candidate.alpha",
+                "candidate.inactive",
+                "global.00",
+                "grant.viewer",
+            ]
+            assert [entry.principal.login for entry in result.effective_access] == [
+                "candidate.alpha",
+                *(f"global.{i:02}" for i in range(size)),
+                "grant.manager",
+                "grant.owner",
+                "grant.viewer",
+            ]
+            for entry in result.effective_access:
+                canonical = policy_for_principal(session, entry.principal.id)
+                assert entry.permissions == tuple(p for p in Permission if canonical.can(p, target))
+                assert [source.grant_id for source in entry.sources] == [
+                    grant.grant_id
+                    for grant in sorted(
+                        canonical.grants_for(target),
+                        key=lambda g: (
+                            g.anchor_object_id != target,
+                            g.anchor_object_id,
+                            g.grant_id,
+                        ),
+                    )
+                ]
+                assert [a.source for a in entry.global_authorities] == [
+                    a.source for a in canonical.global_authorities if a.permissions
+                ]
+            restricted, _ = view("candidate_a")
+            assert all(source.direct for e in restricted.effective_access for source in e.sources)
+            assert [e.permissions for e in restricted.effective_access] == [
+                e.permissions for e in result.effective_access
+            ]
+    assert counts[0] == counts[1], counts
+    assert counts[0][0] == 0

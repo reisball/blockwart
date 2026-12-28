@@ -324,3 +324,49 @@ def test_historical_project_override_rejects_duplicate_setting_keys(tmp_path, mo
         with pytest.raises(ui_schema.SchemaOverridesError):
             check()
     assert path.read_text() == duplicate
+
+
+def test_browse_scales_by_one_validated_override_snapshot(tmp_path, monkeypatch, alembic_database):
+    from collections import Counter
+
+    from benchmarks.catalog import _render, _seed
+    from sqlalchemy.orm import Session
+
+    from blockwart.services.queries import query_catalog_browse
+    from blockwart.services.read_access import read_access_for_principal
+
+    engine = alembic_database.engine
+    actor = _seed(engine, 30)["broad"]
+    path = tmp_path / "overrides.json"
+    monkeypatch.setenv("BLOCKWART_SCHEMA_OVERRIDES_PATH", str(path))
+    order, fields = _editable_settings("system")
+    counts = Counter()
+
+    def track(name):
+        original = getattr(ui_schema, name)
+
+        def counted(arg):
+            counts[name] += 1
+            return original(arg)
+
+        monkeypatch.setattr(ui_schema, name, counted)
+
+    track("_read_schema_overrides_document")
+    track("_parse_schema_overrides_document")
+    for label in ("First disk", "Second disk", None):
+        if label:
+            fields["hardware_storage"]["labels"]["en"] = label
+            save_editable_schema_settings("system", field_order=order, fields=fields)
+        else:
+            path.unlink()
+        counts.clear()
+        with Session(engine) as session:
+            access = read_access_for_principal(session, actor)
+            result = query_catalog_browse(session, access)
+            body = _render("browse", access, result)
+        assert [obj.id for obj in result.objects[:3]] == ["h0000", "h0001", "h0002"]
+        assert result.display_names["y0000"] == "y0000"
+        assert (b"First disk" in body) == (label == "First disk")
+        assert (b"Second disk" in body) == (label == "Second disk")
+        assert counts["_read_schema_overrides_document"] == int(bool(label)), counts
+        assert counts["_parse_schema_overrides_document"] == int(bool(label)), counts

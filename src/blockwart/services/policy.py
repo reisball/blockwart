@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -217,86 +218,105 @@ def policy_for_principal(
     principal_id: str,
     *,
     materialize_global_permissions: bool = True,
+    object_ids: set[str] | None = None,
 ) -> PolicySnapshot:
     """Build policy; activity may retain global authority without catalog IDs.
 
     The non-materialized form is only for consumers that interpret
     ``global_authorities`` directly. Generic per-object policy methods require
-    the default materialized form.
+    the default materialized form. When object_ids is supplied, even global
+    object permissions are restricted to those existing IDs; the resulting
+    snapshot must not be used for a different object or a catalog cursor.
     """
-    global_authorities = _global_authorities_for_principal(session, principal_id)
-    roots = active_grant_roots().where(ObjectGrant.principal_id == principal_id)
-    reach = grant_reach_cte(roots, name="authorized_object_reach")
-    rows = session.execute(
-        select(
-            reach.c.grant_id,
-            reach.c.anchor_object_id,
-            reach.c.object_id,
-            reach.c.role,
-            reach.c.scope,
-        )
-        .distinct()
-        .order_by(
-            reach.c.object_id,
-            reach.c.grant_id,
-        )
-    ).all()
-
-    permissions_by_object: dict[str, set[Permission]] = defaultdict(set)
-    grants_by_object: dict[str, list[EffectiveGrant]] = defaultdict(list)
-    global_permissions = frozenset(
-        permission
-        for authority in global_authorities
-        for permission in authority.permissions
-    )
-    if global_permissions and materialize_global_permissions:
-        # Global authority is computed per request over the current catalog
-        # instead of being materialized as wildcard or per-object grants. A
-        # catalog role that carries no object permission — the project creator
-        # — must not touch this projection at all, so an object it has no
-        # access to never gains an empty entry here.
-        for object_id in session.scalars(select(CatalogObject.id)).all():
-            permissions_by_object[str(object_id)].update(global_permissions)
-    for row in rows:
-        role = Role(str(row.role))
-        scope = GrantScope(str(row.scope))
-        object_id = str(row.object_id)
-        permissions_by_object[object_id].update(permissions_for_role(role))
-        grants_by_object[object_id].append(
-            EffectiveGrant(
-                grant_id=int(row.grant_id),
-                anchor_object_id=str(row.anchor_object_id),
-                object_id=object_id,
-                role=role,
-                scope=scope,
-            )
-        )
-    _add_responsibility_reference_metadata(
-        session, rows, permissions_by_object, grants_by_object,
-    )
-    return PolicySnapshot(
-        principal_id=principal_id,
-        _permissions={
-            object_id: frozenset(permissions)
-            for object_id, permissions in permissions_by_object.items()
-        },
-        _grants={
-            object_id: tuple(grants)
-            for object_id, grants in grants_by_object.items()
-        },
-        _global_authorities=global_authorities,
-    )
-
-
-def _global_authorities_for_principal(
-    session: Session,
-    principal_id: str,
-) -> tuple[GlobalAuthority, ...]:
     row = session.execute(
         select(Principal.active, Principal.catalog_role, Principal.project_creator).where(
             Principal.id == principal_id
         )
     ).first()
+    return _policies(
+        session, {principal_id: _global_authorities(row)}, object_ids=object_ids,
+        materialize_global_permissions=materialize_global_permissions,
+    )[principal_id]
+
+
+def policies_for_object(
+    session: Session, principals: Collection[Principal], object_id: str,
+) -> dict[str, PolicySnapshot]:
+    """Evaluate one known object for already loaded principals in one reach query."""
+    return _policies(
+        session, {principal.id: _global_authorities(principal) for principal in principals},
+        object_ids={object_id}, materialize_global_permissions=True,
+    )
+
+
+def _policies(
+    session: Session, authorities: dict[str, tuple[GlobalAuthority, ...]], *,
+    object_ids: set[str] | None, materialize_global_permissions: bool,
+) -> dict[str, PolicySnapshot]:
+    roots = active_grant_roots().add_columns(ObjectGrant.principal_id).where(
+        ObjectGrant.principal_id.in_(authorities)
+    )
+    reach = grant_reach_cte(roots, name="authorized_object_reach")
+    statement = select(
+        reach.c.principal_id, reach.c.grant_id, reach.c.anchor_object_id,
+        reach.c.object_id, reach.c.role, reach.c.scope,
+    )
+    if object_ids is not None:
+        # Restrict the result, never the traversal. A responsibility grant
+        # can expose metadata through a *different* reached asset.
+        reference = select(1).where(
+            CatalogObject.id.in_(object_ids), CatalogObject.kind == "credential_reference"
+        ).exists()
+        statement = statement.where(or_(
+            reach.c.object_id.in_(object_ids),
+            and_(reach.c.scope == GrantScope.RESPONSIBILITY, reference),
+        ))
+    rows = session.execute(
+        statement.distinct().order_by(reach.c.object_id, reach.c.grant_id)
+    ).all()
+
+    grants = {key: defaultdict(list) for key in authorities}
+    for row in rows:
+        if object_ids is None or row.object_id in object_ids:
+            grants[row.principal_id][row.object_id].append(EffectiveGrant(
+                grant_id=row.grant_id, anchor_object_id=row.anchor_object_id,
+                object_id=row.object_id, role=Role(row.role), scope=GrantScope(row.scope),
+            ))
+    metadata = defaultdict(list)
+    _add_responsibility_reference_metadata(session, rows, defaultdict(set), metadata)
+    if metadata:
+        owners = {row.grant_id: row.principal_id for row in rows}
+        for target, sources in metadata.items():
+            if object_ids is None or target in object_ids:
+                for source in sources:
+                    grants[owners[source.grant_id]][target].append(source)
+
+    snapshots = {}
+    global_ids = None
+    for principal_id, sources in authorities.items():
+        permissions = defaultdict(set)
+        global_permissions = frozenset(p for source in sources for p in source.permissions)
+        if global_permissions and materialize_global_permissions:
+            if global_ids is None:
+                ids = select(CatalogObject.id)
+                if object_ids is not None:
+                    ids = ids.where(CatalogObject.id.in_(object_ids))
+                global_ids = session.scalars(ids).all()
+            for key in global_ids:
+                permissions[key].update(global_permissions)
+        for key, entries in grants[principal_id].items():
+            for grant in entries:
+                permissions[key].update(permissions_for_role(grant.role))
+        snapshots[principal_id] = PolicySnapshot(
+            principal_id=principal_id,
+            _permissions={key: frozenset(values) for key, values in permissions.items()},
+            _grants={key: tuple(entries) for key, entries in grants[principal_id].items()},
+            _global_authorities=sources,
+        )
+    return snapshots
+
+
+def _global_authorities(row) -> tuple[GlobalAuthority, ...]:
     if row is None or not row.active:
         return ()
     authorities = []

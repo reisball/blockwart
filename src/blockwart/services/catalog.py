@@ -65,6 +65,7 @@ from blockwart.services.audit import (
     load_audit_details,
     render_audit_summary_english,
 )
+from blockwart.services.catalog_page import _load_neighborhood
 from blockwart.services.grant_reach import AUTHORITY_RELATION_TYPES
 from blockwart.services.policy import PolicySnapshot
 from blockwart.services.record_integrity import read_catalog_record_data
@@ -147,14 +148,8 @@ def _schemas_with_placement(
     session: Session,
     rows: list[CatalogObject],
     *,
-    all_objects: list[CatalogObject] | None = None,
+    all_objects: list[CatalogObject],
 ) -> list[CatalogObjectOut]:
-    if all_objects is None:
-        all_objects = list(
-            session.scalars(
-                select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
-            ).all()
-        )
     relationships = list(
         session.scalars(
             select(Relationship).order_by(
@@ -216,40 +211,38 @@ def _write_audit(
     )
 
 
+def audit_events_statement(object_id: str, *, policy: PolicySnapshot | None, graph: bool):
+    statement = select(AuditEvent).where(AuditEvent.object_id == object_id)
+    if graph:
+        statement = statement.join(CatalogObject, CatalogObject.id == AuditEvent.object_id).where(
+            graph_history_filter(policy)
+        )
+    return statement
+
+
+def audit_event_from_row(row: AuditEvent, *, graph: bool) -> dict[str, object]:
+    details = load_audit_details(row, graph=graph)
+    return {
+        "id": row.id,
+        "action": row.action,
+        "actor": row.actor,
+        "summary": render_audit_summary_english(row.action, details, legacy_summary=row.summary),
+        "details": details,
+        "created_at": _format_log_timestamp(row.created_at),
+    }
+
+
 def list_audit_events_for_object(
     session: Session,
     object_id: str,
     *,
     policy: PolicySnapshot | None = None,
 ) -> list[dict[str, object]]:
-    statement = (
-        select(AuditEvent)
-        .where(AuditEvent.object_id == object_id)
-        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
-    )
     graph = graph_installed(session)
-    if graph:
-        statement = statement.join(CatalogObject, CatalogObject.id == AuditEvent.object_id).where(
-            graph_history_filter(policy)
-        )
-    events: list[dict[str, object]] = []
-    for row in session.scalars(statement).all():
-        details = load_audit_details(row, graph=graph)
-        events.append(
-            {
-                "id": row.id,
-                "action": row.action,
-                "actor": row.actor,
-                "summary": render_audit_summary_english(
-                    row.action,
-                    details,
-                    legacy_summary=row.summary,
-                ),
-                "details": details,
-                "created_at": _format_log_timestamp(row.created_at),
-            }
-        )
-    return events
+    statement = audit_events_statement(object_id, policy=policy, graph=graph).order_by(
+        AuditEvent.created_at.desc(), AuditEvent.id.desc()
+    )
+    return [audit_event_from_row(row, graph=graph) for row in session.scalars(statement)]
 
 
 def _ordered_object_rows(session: Session) -> list[CatalogObject]:
@@ -305,10 +298,11 @@ def _filter_asset_state(
 
 
 def get_object(session: Session, object_id: str) -> CatalogObjectOut | None:
-    row = session.get(CatalogObject, object_id)
+    objects, edges = _load_neighborhood(session, {object_id}, context=False)
+    row = next((candidate for candidate in objects if candidate.id == object_id), None)
     if row is None:
         return None
-    return _schemas_with_placement(session, [row])[0]
+    return catalog_objects_from_snapshot([row], all_objects=objects, relationships=edges)[0]
 
 
 def list_relationships_for_object(
@@ -618,7 +612,10 @@ def plan_object_upsert(
     runs exactly this function first.
     """
     row = session.get(CatalogObject, payload.id)
-    object_kinds = current_object_kinds(session)
+    referenced = _typed_reference_object_ids(iter_typed_reference_strings(payload.data))
+    object_kinds = dict(session.execute(
+        select(CatalogObject.id, CatalogObject.kind).where(CatalogObject.id.in_(referenced))
+    ).all()) if referenced else {}
     if known_object_kinds is not None:
         object_kinds.update(known_object_kinds)
     object_kinds[payload.id] = payload.kind

@@ -4,9 +4,9 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import String, bindparam, select, text
-from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.orm import Session
+from sqlalchemy import String, and_, any_, bindparam, case, cast, func, or_, select, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Session, aliased
 
 from blockwart.db.graph_history import EDGE_ACTIONS, GRAPH_AUDIT, graph_installed
 from blockwart.domain.auth import Permission
@@ -172,6 +172,92 @@ def graph_history_filter(policy: PolicySnapshot | None):
             )
         )
     return predicate
+
+
+def _history_document():
+    # The envelope is legacy text, not a JSON column. Invalid JSON is a
+    # legacy event, not a reason to fail the whole page.
+    return case((
+        func.pg_input_is_valid(AuditEvent.details_json, "jsonb"),
+        cast(AuditEvent.details_json, JSONB),
+    ))
+
+
+def _recognized_history(details, *, graph: bool):
+    """Match load_audit_details before testing fields of a structured event."""
+    version = func.jsonb_extract_path(details, "version")
+    # JSON numeric equality matches Python's 1 == 1.0; a string "1" is
+    # legacy. The original decoder also accepts JSON true for version 1.
+    recognized = or_(
+        version == cast(AUDIT_DETAILS_VERSION, JSONB),
+        version == cast(True, JSONB),
+    )
+    if graph:
+        recognized = or_(recognized, and_(
+            AuditEvent.action == "project_record_save",
+            details["event"].astext == "project_record_save",
+            func.jsonb_typeof(version) == "number",
+            details["version"].astext.op("~")("^[1-9][0-9]*$"),
+        ))
+    return and_(
+        func.jsonb_typeof(func.jsonb_extract_path(details, "event")) == "string",
+        recognized,
+    )
+
+
+def audit_page_visibility(policy: PolicySnapshot, *, graph: bool):
+    """SQL counterpart to the detail view's additional path-instance check."""
+    details = _history_document()
+    readable = bindparam(
+        "path_readable", list(policy.authorized_ids(Permission.READ)), type_=ARRAY(String())
+    )
+
+    def current_endpoint(key):
+        endpoint = aliased(CatalogObject)
+        ref = details[key].astext
+        return select(1).where(
+            endpoint.instance_id == func.jsonb_extract_path_text(details, "path_instances", ref),
+            endpoint.kind + ":" + endpoint.id == ref,
+            endpoint.id == any_(readable),
+        ).exists()
+
+    path = and_(
+        details["relation_type"].astext.in_(PATH_RELATION_TYPES),
+        _recognized_history(details, graph=graph),
+    )
+    return case((path, and_(current_endpoint("from_ref"), current_endpoint("to_ref"))), else_=True)
+
+
+def history_has_reference(
+    session: Session, statement, kind: str, items, *, graph: bool,
+) -> bool:
+    """Check off-page evidence only for legacy/ambiguous snapshots on this page."""
+    from blockwart.services.reference_content import (
+        REFERENCE_KIND,
+        reference_audit_requires_projection,
+    )
+
+    if kind == REFERENCE_KIND or any(
+        reference_audit_requires_projection(kind, event["details"]) for event in items
+    ):
+        return True
+    if not any(
+        reference_audit_requires_projection(kind, event["details"], was_reference=True)
+        for event in items
+    ):
+        return False
+    details = _history_document()
+    # Mirror the structural reference markers, not arbitrary mentions in text.
+    marker = or_(
+        details.op("@?")('$.**.reference'),
+        details.op("@?")('$.**.kind ? (@ == "credential_reference")'),
+        details["object_ref"].astext.startswith("credential_reference:", autoescape=True),
+        details.op("@?")(
+            '$.changes[*].field ? (@ like_regex "^/*(data[./])?reference([./]|$)")'
+        ),
+    )
+    evidence = statement.where(_recognized_history(details, graph=graph), marker)
+    return bool(session.scalar(select(evidence.exists())))
 
 
 def load_audit_details(row: AuditEvent, *, graph: bool = False) -> dict[str, Any]:

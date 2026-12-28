@@ -75,6 +75,13 @@ def catalog_neighborhood(
 ) -> tuple[list[CatalogObject], list[Relationship]]:
     """Load direct context edges and at most two canonical placement levels."""
     requested = {key for key in ids if access.policy.visibility_for(key) != ObjectVisibility.NONE}
+    return _load_neighborhood(session, requested, context=context)
+
+
+def _load_neighborhood(
+    session: Session, requested: set[str], *, context: bool
+) -> tuple[list[CatalogObject], list[Relationship]]:
+    """Canonical placement input; callers must apply their own visibility policy."""
     ref = CatalogObject.kind + ":" + CatalogObject.id
     roots = select(ref).where(CatalogObject.id.in_(requested))
     hosts = Relationship.relation_type == CANONICAL_PLACEMENT_RELATION_TYPE
