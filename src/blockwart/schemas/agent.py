@@ -228,6 +228,14 @@ class ProjectAccessPreview(BaseModel):
 
 
 class AgentCatalogObjectContext(AgentCatalogObjectSummary):
+    manual_health: AssetHealth | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Stored asset health. Use this value for health in a replacement document; "
+            "the read field health can reflect a monitoring observation."
+        ),
+    )
     external_access: ProjectAccessPreview | None = None
     etag: str
     links_tag: str | None = Field(default=None, exclude_if=lambda value: value is None)

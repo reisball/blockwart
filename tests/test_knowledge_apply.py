@@ -172,7 +172,12 @@ def _custom_args(
 ) -> dict[str, object]:
     protected = tmp_path / "protected"
     protected.mkdir(mode=0o700)
-    database_url = _database(db)
+    return _batch_args(_database(db), protected / "before.zip", manifest_path, target_path)
+
+
+def _batch_args(
+    database_url: str, backup_path: Path, manifest_path: Path, target_path: Path
+) -> dict[str, object]:
     plan = build_knowledge_plan(
         load_manifest(manifest_path),
         source_root=SOURCE_ROOT,
@@ -191,8 +196,91 @@ def _custom_args(
         "implementation_commit": COMMIT,
         "implementation_tree": TREE,
         "principal_id": OWNER_ID,
-        "backup_path": protected / "before.zip",
+        "backup_path": backup_path,
     }
+
+
+@pytest.fixture
+def source_entry_batch(alembic_database, tmp_path: Path):
+    db = alembic_database
+    _database(db)
+    protected = tmp_path / "protected"
+    protected.mkdir(mode=0o700)
+
+    def batch(name: str, asset: tuple[str, str], runbook: tuple[str, str]) -> dict[str, object]:
+        # Each batch creates its own Runbook against the current shared runtime.
+        manifest = json.loads(MANIFEST_PATH.read_text().replace("demo-diagnosis", name))
+        snapshot = json.loads(TARGET_PATH.read_text().replace("demo-diagnosis", name))
+        documents = manifest["source_snapshot"]["documents"]
+        for entry, document, (source_id, entry_id) in zip(
+            manifest["entries"], documents, (asset, runbook), strict=True
+        ):
+            entry.update(source_id=source_id, entry_id=entry_id)
+            document.update(source_id=source_id, entry_ids=[entry_id])
+        with db.sessions() as session:
+            runtime = session.get(CatalogObject, "demo-runtime")
+            state = snapshot["objects"][0]
+            state["revision"] = runtime.revision
+            state["object"]["data"] = json.loads(runtime.data_json)
+        snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+        manifest_path = tmp_path / f"{name}.json"
+        target_path = tmp_path / f"{name}-target.json"
+        _write_json(manifest_path, manifest)
+        _write_json(target_path, snapshot)
+        return _batch_args(db.database_url, protected / f"{name}.zip", manifest_path, target_path)
+
+    return batch
+
+
+def test_source_entry_slashes_in_one_batch_allow_replay_and_paired_rollback(
+    alembic_database, source_entry_batch
+) -> None:
+    args = source_entry_batch("combined", ("ops/net", "check"), ("ops", "net/check"))
+    before = _snapshot(alembic_database)
+    applied = apply_knowledge(**args)
+    assert applied["changed"]
+    assert apply_knowledge(**args)["replayed"]
+    with alembic_database.sessions() as session:
+        audits = select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+        details = load_audit_details(session.scalars(audits).one())
+        assert len(set(details["source_entry_keys"])) == 2
+    assert rollback_knowledge(**_rollback_args(args, applied))["changed"]
+    after = _snapshot(alembic_database)
+    assert len(after.pop("audit_events")) == 1
+    assert before.pop("audit_events") == []
+    assert after == before
+
+
+def test_source_entry_slashes_in_separate_batches_only_conflict_on_reuse(
+    alembic_database, source_entry_batch
+) -> None:
+    first = source_entry_batch("first", ("ops/net", "check"), ("docs", "first"))
+    assert apply_knowledge(**first)["changed"]
+    second = source_entry_batch("second", ("ops", "net/check"), ("docs", "second"))
+    assert apply_knowledge(**second)["changed"]
+    assert apply_knowledge(**second)["replayed"]
+    reuse = source_entry_batch("third", ("ops/net", "check"), ("docs", "third"))
+    before = _snapshot(alembic_database)
+    with pytest.raises(KnowledgeApplyError, match="source_entry_idempotency_conflict"):
+        apply_knowledge(**reuse)
+    assert not Path(reuse["backup_path"]).exists()
+    assert _snapshot(alembic_database) == before
+
+
+def test_source_entry_legacy_audit_allows_replay(alembic_database, tmp_path: Path) -> None:
+    args = _prepare_args(tmp_path, alembic_database)
+    apply_knowledge(**args)
+    with alembic_database.sessions() as session:
+        audits = select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+        audit = session.scalars(audits).one()
+        details = load_audit_details(audit)
+        details["source_entry_keys"] = [
+            "synthetic-operator-doc/synthetic-operator-procedure",
+            "synthetic-tools/synthetic-tools-row-01",
+        ]
+        audit.details_json = json.dumps(details)
+        session.commit()
+    assert apply_knowledge(**args)["replayed"]
 
 
 def test_success_is_atomic_bounded_and_second_identical_apply_is_noop(

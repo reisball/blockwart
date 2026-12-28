@@ -353,6 +353,13 @@ deletion leaves no object or successor ETag to read. Discover-only stubs
 contain neither field, so they cannot be used to infer or attempt a write
 precondition.
 
+Build a replacement from the full `objects[0]` returned by
+`blockwart.get_object_context`, using the [REST writable fields](api-v1.md#put-apiv1objectsobject_id).
+For assets, set `object.health` from the read's `manual_health`, **not** its
+effective `health`. Do not send `manual_health` itself. For a summary-only edit
+check that the preview changes neither `/health` nor `/status`. To place the
+service in maintenance instead, explicitly set `object.health` to `maintenance`.
+
 Before a reviewed full-object update, `blockwart.preview_object_update` accepts
 the exact `object_id`, `if_match`, and complete `object` arguments of
 `blockwart.update_object`. It requires the same effective metadata/content

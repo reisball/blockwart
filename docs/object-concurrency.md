@@ -101,3 +101,12 @@ Decision and Project editors, including the Project workspace, also keep
 the submitted visible-link confirmation when you correct a validation error.
 They never issue a fresh confirmation for a draft. If the revision or visible
 links have changed, reload the object and reconcile the edit before saving.
+
+Network and installed-software editors keep the submitted revision with the
+rows returned for correction. The credential-reference metadata editor
+restores the saved, editable metadata after invalid JSON. It never includes
+protected reference content in the metadata field or echoes the rejected
+document. In all three editors the form keeps its original revision even
+when the response ETag describes a newer object. If another writer saved
+in the meantime, the corrected submission returns 412. Reload the object
+and reconcile the changes before trying again.

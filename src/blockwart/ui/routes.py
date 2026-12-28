@@ -1311,7 +1311,6 @@ def _render_object_detail(
     edit_section: str,
     can_write_enabled: bool,
     relationship_form: Mapping[str, Any] | None = None,
-    data_json_override: str | None = None,
     editor_if_match: str | None = None,
     editor_if_links_match: str | None = None,
     form_rows: Mapping[str, list[Mapping[str, Any]]] | None = None,
@@ -1441,7 +1440,6 @@ def _render_object_detail(
             device_graph=device_graph,
             network_topology=network_topology,
             relationship_form=relationship_form,
-            data_json_override=data_json_override,
             form_rows=form_rows,
         )
     )
@@ -3035,7 +3033,6 @@ def update_object(
                 else "overview"
             ),
             can_write_enabled=True,
-            data_json_override=SAFE_DATA_JSON_FALLBACK,
             editor_if_match=if_match,
             editor_if_links_match=if_links_match,
             form_rows=(
@@ -3152,6 +3149,7 @@ def update_installed_software(
             object_id,
             error=form_error(request, exc),
             edit_section="installed-software",
+            editor_if_match=if_match,
             form_rows={
                 "installed_software": redact_secret_values(submitted_rows, replacement="")
             },
@@ -3688,6 +3686,7 @@ def update_network(
             object_id,
             error=form_error(request, exc),
             edit_section="network",
+            editor_if_match=if_match,
             form_rows=redact_secret_values(submitted_rows, replacement=""),
         )
     execute_ui_command(
@@ -3919,6 +3918,7 @@ def _detail_form_error_response(
     *,
     error: str,
     edit_section: str,
+    editor_if_match: str | None = None,
     form_rows: Mapping[str, list[Mapping[str, Any]]] | None = None,
     status_code: int = 422,
 ):
@@ -3937,6 +3937,7 @@ def _detail_form_error_response(
         error=error,
         edit_section=edit_section,
         can_write_enabled=True,
+        editor_if_match=editor_if_match,
         form_rows=form_rows,
         status_code=status_code,
     )
