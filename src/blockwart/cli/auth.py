@@ -30,6 +30,7 @@ from blockwart.services.access import (
     active_catalog_owner_ids,
     create_object_grant,
     ensure_complete_owner_coverage,
+    lock_principal_rows,
 )
 from blockwart.services.identity import (
     IdentityConflict,
@@ -199,7 +200,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif args.action in {"issue-token", "rotate-token"}:
                 with transaction(session):
-                    principal = principal_by_login(session, args.login)
+                    principal = _locked_principal_by_login(session, args.login)
                     if (
                         principal is None
                         or principal.principal_type != PrincipalType.SERVICE_ACCOUNT
@@ -233,7 +234,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif args.action == "revoke-token":
                 with transaction(session):
-                    principal = principal_by_login(session, args.login)
+                    principal = _locked_principal_by_login(session, args.login)
                     if (
                         principal is None
                         or principal.principal_type != PrincipalType.SERVICE_ACCOUNT
@@ -253,7 +254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif args.action == "set-password":
                 password = _read_password(args.password_stdin)
                 with transaction(session):
-                    principal = principal_by_login(session, args.login)
+                    principal = _locked_principal_by_login(session, args.login)
                     if (
                         principal is None
                         or principal.principal_type != PrincipalType.HUMAN
@@ -271,6 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif args.action == "deactivate-principal":
                 with transaction(session):
+                    # Deactivation locks and refreshes the target in Owner-coverage order.
                     principal = principal_by_login(session, args.login)
                     if principal is None:
                         raise IdentityError("principal not found")
@@ -286,7 +288,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif args.action == "promote-admin":
                 with transaction(session):
-                    principal = principal_by_login(session, args.login)
+                    principal = _locked_principal_by_login(session, args.login)
                     if (
                         principal is None
                         or principal.principal_type != PrincipalType.HUMAN
@@ -296,8 +298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     changed = principal.platform_role != PlatformRole.ADMIN
                     if changed:
                         principal.platform_role = PlatformRole.ADMIN
-                        principal.revision += 1
-                        principal.updated_at = utc_now()
+                        _advance_principal_revision(principal)
                         record_security_event(
                             session,
                             event_type="platform_admin_promoted",
@@ -393,7 +394,7 @@ def _bootstrap_catalog_owner(session: Session, args: argparse.Namespace) -> str:
     """Select the first catalog owner locally when no active one exists."""
     changed = False
     with transaction(session):
-        principal = principal_by_login(session, args.login)
+        principal = _locked_principal_by_login(session, args.login)
         if principal is None or not principal.active:
             raise IdentityError("active principal not found")
         active_owner_ids = active_catalog_owner_ids(session)
@@ -533,6 +534,14 @@ def _expiry(seconds: int | None):
     if seconds < 300 or seconds > 31536000:
         raise IdentityError("token expiry must be between 300 and 31536000 seconds")
     return utc_now() + timedelta(seconds=seconds)
+
+
+def _locked_principal_by_login(session: Session, login: str) -> Principal | None:
+    """Refresh the account under lock before deciding or applying a CLI change."""
+    principal = principal_by_login(session, login)
+    if principal is None:
+        return None
+    return lock_principal_rows(session, (principal.id,)).get(principal.id)
 
 
 def _advance_principal_revision(principal: Principal) -> None:

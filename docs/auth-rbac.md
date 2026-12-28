@@ -215,6 +215,10 @@ Principal search uses opaque, filter-bound keyset cursors and exposes no total
 count. The browser keeps the active filters while following the exhaustive
 next-page link; REST and the read-only MCP wrapper forward the same cursor.
 
+Human and service-account logins share a normalized, case-insensitive namespace.
+If two create requests race for the same login, only one succeeds; the other
+receives the same HTTP 409 conflict as a later duplicate.
+
 Principal changes use their own positive revision and strong ETag. A service
 guard and PostgreSQL triggers prevent demotion, deactivation, or deletion of the
 last active platform admin, including concurrent writers. Credential-creating
@@ -225,7 +229,12 @@ no password or token-value operation.
 
 Protected CLI password, token, and lifecycle mutations advance the same
 principal revision as UI and REST mutations, so previously issued principal
-ETags become stale across channels.
+ETags become stale across channels. Concurrent CLI changes to one principal
+each advance its revision once; failed transactions and no-ops do not.
+Revoking a service token through REST requires the current principal ETag
+even if another request has already revoked it. A stale ETag returns 412;
+repeating with the current ETag returns `changed: false` without another
+revision or revocation event.
 
 Password work is bounded before Argon2 verification by configurable global,
 per-source, and per-account-fingerprint limits plus a per-process concurrency

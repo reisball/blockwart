@@ -1,10 +1,12 @@
 import io
 import json
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 from blockwart.cli import auth as auth_cli
@@ -264,6 +266,68 @@ def test_multi_anchor_bootstrap_rolls_back_incomplete_coverage_and_is_idempotent
             "other-root",
         }
     engine.dispose()
+
+
+def test_concurrent_cli_token_issues_advance_principal_twice(
+    auth_database, tmp_path, monkeypatch,
+) -> None:
+    database_url, engine = auth_database
+    base = ["--database-url", database_url]
+    account = ["--login", "concurrent.agent"]
+    assert auth_cli.main(
+        [*base, "create-service-account", *account, "--display-name", "Concurrent Agent"]
+    ) == 0
+
+    def issue(name):
+        return auth_cli.main([
+            *base, "issue-token", *account, "--name", name,
+            "--output-file", str(tmp_path / name),
+        ])
+
+    # Neither transaction can mutate the account before both lookups return.
+    lookup = auth_cli.principal_by_login
+    ready = Barrier(2, timeout=10)
+    initial = []
+    advances = []
+
+    def synchronized_lookup(session, login):
+        session.execute(text("SET LOCAL lock_timeout = '10s'"))
+        principal = lookup(session, login)
+        initial.append(principal.revision)
+
+        @event.listens_for(session, "after_flush")
+        def observe_revision(session, _context):
+            if principal in session.dirty:
+                advances.append(principal.revision)
+
+        ready.wait()
+        return principal
+
+    with monkeypatch.context() as patch:
+        patch.setattr(auth_cli, "principal_by_login", synchronized_lookup)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert list(pool.map(issue, ["first", "second"])) == [0, 0]
+    assert initial == [1, 1]
+    assert advances == [2, 3]
+    with Session(engine) as session:
+        assert set(session.scalars(select(ServiceToken.name))) == {"first", "second"}
+        assert session.scalar(select(Principal.revision)) == 3
+
+    # A refused output file rolls back the credential and its revision together.
+    (tmp_path / "existing").touch()
+    assert issue("existing") == 1
+    with Session(engine) as session:
+        assert session.scalar(select(Principal.revision)) == 3
+        assert set(session.scalars(select(ServiceToken.name))) == {"first", "second"}
+
+    revoke = [*base, "revoke-token", *account, "--name", "first"]
+    assert auth_cli.main(revoke) == 0
+    assert auth_cli.main(revoke) == 0
+    with Session(engine) as session:
+        assert session.scalar(select(Principal.revision)) == 4
+        assert len(session.scalars(select(SecurityEvent).where(
+            SecurityEvent.event_type == "service_token_revoked"
+        )).all()) == 1
 
 
 def test_service_token_is_written_once_to_new_mode_0600_file(
