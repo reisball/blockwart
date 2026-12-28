@@ -227,12 +227,14 @@ def record_history(
     limit: int = 50,
     cursor: str | None = None,
     snapshot: ProjectSnapshot | None = None,
+    version_number: int | None = None,
 ) -> ProjectHistoryPageOut:
     project = read_project(session, access, object_id)
     row = _record(session, project, record_id, snapshot)
-    versions = session.scalars(
-        select(ProjectRecordVersion).where(ProjectRecordVersion.entry_id == row.id)
-    ).all()
+    query = select(ProjectRecordVersion).where(ProjectRecordVersion.entry_id == row.id)
+    if version_number is not None:
+        query = query.where(ProjectRecordVersion.version == version_number)
+    versions = session.scalars(query).all()
     items = [
         ProjectRecordVersionOut(
             version=version.version,

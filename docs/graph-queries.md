@@ -141,3 +141,52 @@ or `direction=outgoing` with just `catalog.depends_on` in `relations`.
 Both views use the default node, path and time budgets above. Incomplete
 results name the limit. At maximum depth, continue from a visible linked
 object; this starts a new query, not a continuation of the old snapshot.
+
+## Project context
+
+Open **Project context** from the project, a workspace record, or a project
+or record listed under **Possible impact** on an asset. **Linked from here**
+shows up to two steps. The first step can be a project record and the
+second an asset referenced by that record. **Referring to this selection**
+shows direct incoming links in their documented direction. Open a record's
+context to see its blockers, sources or evidence even when both records
+are already one hop from the enclosing project.
+
+These are shortest paths through **current** records. A separate **Cited
+version** link opens the exact saved version, even outside the first page
+of history. A changed target is marked: subsequent steps through the current
+target are not evidence about its older version. A completed task, a proposal
+or a passing check is not acceptance. Use the record's assessment and check
+whether it needs review. The context page offers no edit or assessment action.
+
+For the same reader, use the graph GET or `blockwart.query_graph` with
+`start_ref=project:<id>`, optionally the current `record_id`, and these
+parameters:
+
+- `direction=outgoing`, `depth=2` or `direction=incoming`, `depth=1`.
+- `max_nodes=64` including the start, `max_paths=96`, `timeout_ms=2000`.
+- `relations`: catalog keys `catalog.references`, `catalog.depends_on`,
+  `catalog.uses`, `catalog.documents`, `catalog.operations_runbook_for`;
+  project keys `project.references`, `project.parent`,
+  `project.evidence_binding`, `project.applies_to`, `project.blocked_by`,
+  `project.depends_on`, `project.documents`, `project.evidence_for`,
+  `project.implements`, `project.informed_by`, `project.precedes` and
+  `project.supersedes`. Add `project.contains` only for a project start.
+
+For titles, effective statuses and assessments, use the corresponding
+workspace record read. The page reuses the existing project snapshot for
+local summaries only. Its graph budget does not cap that workspace read.
+Records in other projects link to their own workspace without loading it.
+If a large project fills the graph with workspace records, choose **Linked
+objects only** on the incomplete outgoing view. This uses the same limits and
+direction without `project.contains` (`?direction=outgoing&scope=objects`).
+It excludes links reached through contained records. Use the workspace lists
+to browse those records and open their own context. Other limits can still
+apply; narrow the next read by following a visible link.
+
+For older evidence, compare the bound requirement revision with the current
+one. Explicit reuse is shown only for the reviewed evidence version and
+requirement revision; it does not imply acceptance. An unknown external
+status is not counted as open work.
+An unavailable view or an empty visible result does not prove that the
+project has no dependencies.
