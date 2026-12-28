@@ -102,7 +102,13 @@ class ApplyRelation:
 class ApplyContract:
     targets: tuple[ApplyTarget, ...]
     relations: tuple[ApplyRelation, ...]
-    source_entry_keys: tuple[str, ...]
+    source_entry_keys: tuple[tuple[str, str], ...]
+
+    def audit_source_entry_keys(self, *, legacy: bool = False) -> list[str]:
+        # Both stable IDs permit "/" but neither permits "|". Reconstruct old
+        # claims from the manifest rather than guessing where to split them.
+        separator = "/" if legacy else "|"
+        return sorted(separator.join(pair) for pair in self.source_entry_keys)
 
 
 def apply_result_json_schema() -> dict[str, Any]:
@@ -548,9 +554,7 @@ def _materialize_contract(
                 metadata=deepcopy(relation_plan["metadata"]),
                 action=relation_plan["action"],
             )
-    source_entry_keys = tuple(
-        sorted(f"{entry.source_id}/{entry.entry_id}" for entry in manifest.entries)
-    )
+    source_entry_keys = tuple((entry.source_id, entry.entry_id) for entry in manifest.entries)
     if (
         len(source_entry_keys) > _MAX_SOURCE_ENTRIES
         or len(targets) > _MAX_TARGETS
@@ -615,7 +619,10 @@ def _transaction_preflight(
             prior["post_state_digest"] != actual
             or prior["summary"] != expected_summary
             or any(prior[key] != value for key, value in _plan_evidence(plan).items())
-            or prior["source_entry_keys"] != list(contract.source_entry_keys)
+            or prior["source_entry_keys"] not in (
+                contract.audit_source_entry_keys(),
+                contract.audit_source_entry_keys(legacy=True),
+            )
             or prior["object_ids"] != target_ids
             or prior["relationship_keys"] != sorted(edge.key for edge in contract.relations)
             or not set(target_ids).issubset(owner_grant_covered_object_ids(session, lock=False))
@@ -723,7 +730,10 @@ def _prior_apply_details(
     plan_digest: str,
     contract: ApplyContract,
 ) -> dict[str, Any] | None:
-    requested_entries = set(contract.source_entry_keys)
+    # A legacy claim still reserves every pair that could have produced it.
+    requested_entries = set(contract.audit_source_entry_keys()).union(
+        contract.audit_source_entry_keys(legacy=True)
+    )
     matching: dict[str, Any] | None = None
     for row in session.scalars(
         select(AuditEvent).where(AuditEvent.action == _APPLY_ACTION).order_by(AuditEvent.id)
@@ -877,7 +887,7 @@ def _audit_details(
         "post_state_digest": post_state_digest,
         "receipt_digest": receipt_digest,
         "relationship_keys": sorted(relation.key for relation in contract.relations),
-        "source_entry_keys": list(contract.source_entry_keys),
+        "source_entry_keys": contract.audit_source_entry_keys(),
         "summary": _result_summary(evidence, audit_delta=1),
     }
 
