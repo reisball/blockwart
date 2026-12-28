@@ -416,7 +416,10 @@ def _bootstrap_catalog_owner(session: Session, args: argparse.Namespace) -> str:
     """Select the first catalog owner locally when no active one exists."""
     changed = False
     with transaction(session):
-        principal = _locked_principal_by_login(session, args.login)
+        # Match the principal lock order used by ordinary catalog writes.
+        principal = _locked_principal_by_login(
+            session, args.login, include_active_catalog_owners=True
+        )
         if principal is None or not principal.active:
             raise IdentityError("active principal not found")
         active_owner_ids = active_catalog_owner_ids(session)
@@ -575,12 +578,16 @@ def _expiry(seconds: int | None):
     return utc_now() + timedelta(seconds=seconds)
 
 
-def _locked_principal_by_login(session: Session, login: str) -> Principal | None:
+def _locked_principal_by_login(
+    session: Session, login: str, *, include_active_catalog_owners: bool = False
+) -> Principal | None:
     """Refresh the account under lock before deciding or applying a CLI change."""
     principal = principal_by_login(session, login)
     if principal is None:
         return None
-    return lock_principal_rows(session, (principal.id,)).get(principal.id)
+    return lock_principal_rows(
+        session, (principal.id,), include_active_catalog_owners=include_active_catalog_owners
+    ).get(principal.id)
 
 
 def _advance_principal_revision(principal: Principal) -> None:

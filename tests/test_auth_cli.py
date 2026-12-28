@@ -714,6 +714,39 @@ def test_catalog_owner_recovery_is_protected_idempotent_and_grant_free(
     engine.dispose()
 
 
+def test_catalog_owner_selection_locks_owner_and_target_in_one_order(
+    auth_database, monkeypatch,
+) -> None:
+    database_url, engine = auth_database
+    base = ["--database-url", database_url]
+    for login in ("first.agent", "second.agent"):
+        assert auth_cli.main([
+            *base, "create-service-account", "--login", login, "--display-name", login,
+        ]) == 0
+    with Session(engine) as session:
+        owner, target = session.execute(
+            select(Principal.id, Principal.login).order_by(Principal.id)
+        ).all()
+    select_owner = [*base, "bootstrap-catalog-owner", "--login"]
+    assert auth_cli.main([*select_owner, owner.login]) == 0
+
+    # As in ordinary writes, the lower-ID owner must not be locked after the target.
+    locked = []
+    lock = auth_cli.lock_principal_rows
+
+    def observe(*args, **kwargs):
+        rows = lock(*args, **kwargs)
+        locked.append(list(rows))
+        return rows
+
+    monkeypatch.setattr(auth_cli, "lock_principal_rows", observe)
+    assert auth_cli.main([*select_owner, target.login]) == 1
+    assert locked[0] == [owner.id, target.id]
+    with Session(engine) as session:
+        assert session.get(Principal, target.id).revision == 1
+        assert session.get(Principal, target.id).catalog_role is None
+
+
 def test_catalog_owner_recovery_rejects_unknown_and_inactive_principals(
     auth_database,
     monkeypatch,
