@@ -1,0 +1,159 @@
+"""Seed preflight and replay use the graph that will actually persist."""
+
+import json
+
+import pytest
+from ownership_support import ensure_seed_owner
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from blockwart.domain.decisions import DecisionIntegrityError
+from blockwart.domain.relationships import RelationshipIntegrityError
+from blockwart.domain.runbooks import RunbookIntegrityError
+from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
+from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.catalog import upsert_object
+from blockwart.services.seeds import SeedImportResult, import_seed_payload
+
+
+@pytest.fixture()
+def session(alembic_session_factory):
+    with alembic_session_factory() as session:
+        ensure_seed_owner(session)
+        yield session
+
+
+def _snapshot(session: Session):
+    # Check even the caller's uncommitted transaction after a rejected batch.
+    session.flush()
+    return tuple(
+        session.execute(select(model.__table__).order_by(model.id)).all()
+        for model in (CatalogObject, Relationship, ObjectGrant, AuditEvent)
+    )
+
+
+def _seed(session, objects, *relationships):
+    return import_seed_payload(
+        session,
+        {"schema_version": 1, "objects": objects, "relationships": list(relationships)},
+        owner_principal_id=ensure_seed_owner(session),
+    )
+
+
+def _object(kind, name, **data):
+    if kind == "decision":
+        data.setdefault("decision_status", "proposed")
+    if kind == "runbook":
+        data.setdefault("runbook_status", "draft")
+        data.setdefault("approval_required", False)
+    return {"id": name, "kind": kind, "label": name, "data": {"schema_version": 1, **data}}
+
+
+@pytest.mark.parametrize("project_first", [False, True])
+@pytest.mark.parametrize("preserved_kind", ["host", "service"])
+def test_seed_project_references_effective_kind(session, project_first, preserved_kind):
+    manual = _object(preserved_kind, "demo", purpose="Keep this")
+    upsert_object(session, CatalogObjectIn.model_validate(manual))
+    service = _object("service", "demo", purpose="Imported")
+    project = _object(
+        "project", "work", category="implementation", project_status="planned",
+        related_assets=["service:demo"],
+    )
+    objects = [project, service] if project_first else [service, project]
+    objects.insert(0, _object("host", "extra"))
+    before = _snapshot(session)
+    if preserved_kind == "host":
+        with pytest.raises(RelationshipIntegrityError) as error:
+            _seed(session, objects)
+        assert error.value.code == "typed_reference_kind_mismatch"
+        assert _snapshot(session) == before
+    else:
+        assert _seed(session, objects) == SeedImportResult(2, 0)
+        assert session.get(CatalogObject, "work") is not None
+        row = session.get(CatalogObject, "demo")
+        assert json.loads(row.data_json) == manual["data"]
+        assert row.revision == 1
+
+
+@pytest.mark.parametrize("kind", ["decision", "runbook"])
+@pytest.mark.parametrize("case", ["self", "self-reversed", "cycle", "cycle-reversed"])
+def test_seed_rejects_supersession_before_writes(session, kind, case):
+    objects = [
+        _object(kind, "a", supersedes=[f"{kind}:a" if case.startswith("self") else f"{kind}:b"]),
+        _object(kind, "b", supersedes=[f"{kind}:a"]),
+    ]
+    if case.endswith("reversed"):
+        objects.reverse()
+    before = _snapshot(session)
+    expected_error = DecisionIntegrityError if kind == "decision" else RunbookIntegrityError
+    with pytest.raises(expected_error) as error:
+        _seed(session, [_object("host", "extra"), *objects])
+    suffix = "self_reference" if case.startswith("self") else "supersession_cycle"
+    assert error.value.code == f"{kind}_{suffix}"
+    assert _snapshot(session) == before
+
+
+@pytest.mark.parametrize("kind", ["decision", "runbook"])
+def test_seed_forward_chain_and_cycle_through_unlisted_peer(session, kind):
+    first = _object(kind, "a")
+    last = _object(kind, "c")
+    middle = _object(kind, "b", supersedes=[f"{kind}:a"], superseded_by=f"{kind}:c")
+    assert _seed(session, [last, middle, first]) == SeedImportResult(3, 0)
+    before = _snapshot(session)
+    expected_error = DecisionIntegrityError if kind == "decision" else RunbookIntegrityError
+    with pytest.raises(expected_error) as error:
+        _seed(session, [last, _object(kind, "a", supersedes=[f"{kind}:c"])])
+    assert error.value.code == f"{kind}_supersession_cycle"
+    assert _snapshot(session) == before
+
+    # Replacing the middle in the same batch removes the old path.
+    assert _seed(
+        session, [_object(kind, "a", supersedes=[f"{kind}:c"]), last, _object(kind, "b")]
+    ) == SeedImportResult(3, 0)
+
+
+@pytest.mark.parametrize("kind", ["decision", "runbook"])
+def test_seed_checks_preserved_supersession_links(session, kind):
+    _seed(session, [_object(kind, "a"), _object(kind, "b")])
+    manual = _object(kind, "b", supersedes=[f"{kind}:a"])
+    upsert_object(session, CatalogObjectIn.model_validate(manual))
+    before = _snapshot(session)
+    expected_error = DecisionIntegrityError if kind == "decision" else RunbookIntegrityError
+    with pytest.raises(expected_error, match="cycle"):
+        _seed(session, [_object(kind, "b"), _object(kind, "a", supersedes=[f"{kind}:b"])])
+    assert _snapshot(session) == before
+
+
+def test_seed_replay_clears_unassigned_marker(session):
+    objects = [
+        _object("host", "parent"),
+        _object("service", "child", placement={"state": "unassigned", "reason": "Pending"}),
+    ]
+    edge = {"from_ref": "host:parent", "relation_type": "hosts", "to_ref": "service:child"}
+    for count in (1, 0):
+        assert _seed(session, objects, edge) == SeedImportResult(2, count)
+        assert session.scalars(select(Relationship)).one().relation_type == "hosts"
+        assert "placement" not in json.loads(session.get(CatalogObject, "child").data_json)
+
+
+def test_seed_replay_normalizes_metadata_and_rejects_conflict_atomically(session):
+    objects = [
+        _object("device", "sensor", device={"category": "sensor"}),
+        _object("device", "antenna", device={"category": "antenna"}),
+    ]
+    edge = {
+        "from_ref": "device:sensor", "relation_type": "attached_to", "to_ref": "device:antenna",
+        "metadata": {"source_interface": " radio0 ", "link_kind": "zigbee"},
+    }
+    assert _seed(session, objects, edge) == SeedImportResult(2, 1)
+    edge["metadata"] = {"link_kind": "zigbee", "source_interface": "radio0"}
+    assert _seed(session, objects, edge) == SeedImportResult(2, 0)
+    assert json.loads(session.scalars(select(Relationship)).one().metadata_json) == edge["metadata"]
+    before = _snapshot(session)
+    objects[0]["label"] = "Discard this change"
+    objects.append(_object("host", "extra"))
+    edge["metadata"]["link_kind"] = "bluetooth"
+    with pytest.raises(RelationshipIntegrityError) as error:
+        _seed(session, objects, edge)
+    assert error.value.code == "relationship_metadata_conflict"
+    assert _snapshot(session) == before

@@ -167,6 +167,16 @@ on that database, then import the pilot **instead of** the single host:
 blockwart-seed --seed seeds/pilot_objects.yaml --owner-login example-owner
 ```
 
+On replay, a seed preserves manually maintained objects. References must match
+the kinds that will actually remain in the catalog. Decisions and Runbooks
+may refer forward within the seed, but self-links and supersession cycles
+through imported records reject the batch, including cycles via existing peers.
+
+Replaying a `hosts` relationship clears an explicit unassigned marker on the
+child. An existing relationship with equivalent normalized metadata is not
+counted as new. Conflicting metadata rejects the whole batch without replacing
+the existing relationship.
+
 The CLI uses `BLOCKWART_DATABASE_URL` unless `--database-url` is supplied.
 It can also print a database summary without importing:
 
