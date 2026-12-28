@@ -19,11 +19,27 @@ class Step:
     origin: Node
     target_version: int | None
 
+    @property
+    def previous(self) -> Node:
+        return self.target if self.incoming else self.source
+
+    @property
+    def destination(self) -> Node:
+        return self.source if self.incoming else self.target
+
+
+Path = tuple[Step, ...]
+
+
+def contextual(path: Path) -> bool:
+    """An impact proof stays contextual even after a later dependency hop."""
+    return any(step.relation not in ("catalog.hosts", "catalog.depends_on") for step in path)
+
 
 @dataclass(frozen=True, slots=True)
 class Walk:
     nodes: tuple[Node, ...]
-    paths: tuple[tuple[Step, ...], ...]
+    paths: tuple[Path, ...]
     truncated: tuple[str, ...]
 
 
@@ -50,12 +66,9 @@ def _node_key(node: Node):
 
 
 def _step_key(step: Step):
-    previous, destination = (
-        (step.target, step.source) if step.incoming else (step.source, step.target)
-    )
     return (
-        _node_key(destination),
-        _node_key(previous),
+        _node_key(step.destination),
+        _node_key(step.previous),
         step.relation,
         step.incoming,
         _node_key(step.origin),
@@ -70,38 +83,52 @@ def _check_time(deadline: float) -> None:
 
 def _candidates(
     edges: Iterable[Edge],
-    frontier: dict[Node, list[tuple[Step, ...]]],
-    visited: set[Node],
+    frontier: dict[Node, list[Path]],
+    visited: dict[Node, set[bool]],
     direction: str,
     relations: tuple[str, ...],
     limit: int,
     deadline: float,
-) -> list[Step]:
+) -> list[tuple[Step, list[Path]]]:
     # Each distinct step yields at least one path. Keep only the first K
     # steps plus an overflow witness, independent of input order or fan-out.
     _check_time(deadline)
-    best: list[Step] = []
+    impact = direction == "impact"
+    best: list[tuple[Step, list[Path]]] = []
     for edge in edges:
         _check_time(deadline)
         if relations and edge.relation not in relations:
             continue
-        if edge.source in frontier and edge.target not in visited:
+        if edge.source in frontier and _follows(direction, edge.relation, incoming=False):
             incoming = False
-        elif edge.target in frontier and edge.source not in visited:
+        elif edge.target in frontier and _follows(direction, edge.relation, incoming=True):
             incoming = True
         else:
-            continue
-        if not _follows(direction, edge.relation, incoming=incoming):
             continue
         step = Step(
             edge.source, edge.relation, edge.target, incoming, edge.origin, edge.target_version
         )
-        if limit == 1:  # Lookahead needs only existence, not an ordered result.
-            return [step]
-        index = bisect_left(best, _step_key(step), key=_step_key)
-        if index == limit or (index < len(best) and best[index] == step):
+        seen = visited.get(step.destination, ())
+        if step.destination == step.previous or (seen and not impact) or len(seen) == 2:
             continue
-        best.insert(index, step)
+        index = bisect_left(best, _step_key(step), key=lambda item: _step_key(item[0]))
+        if index == limit or (index < len(best) and best[index][0] == step):
+            continue
+        # Both endpoints may be in the same frontier. Only admit new proof
+        # classes, never a repeated node within a proof, even for lookahead.
+        prefixes = frontier[step.previous]
+        if impact:
+            prefixes = [
+                p
+                for p in prefixes
+                if contextual((*p, step)) not in seen
+                and all(hop.previous != step.destination for hop in p)
+            ]
+            if not prefixes:
+                continue
+        if limit == 1:  # Lookahead needs only existence, not an ordered result.
+            return [(step, prefixes)]
+        best.insert(index, (step, prefixes))
         if len(best) > limit:
             best.pop()
     _check_time(deadline)
@@ -134,20 +161,24 @@ def walk(
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"{name} must be an integer in {low}..{high}")
 
-    visited = {start}
+    # One node slot per identity, one shortest distance per proof class.
+    impact = direction == "impact"
+    visited = {start: {False, True} if impact else {False}}
     nodes: list[Node] = []
-    paths: list[tuple[Step, ...]] = []
-    frontier: dict[Node, list[tuple[Step, ...]]] = {start: [()]}
+    paths: list[Path] = []
+    frontier: dict[Node, list[Path]] = {start: [()]}
     try:
         for level in range(depth + 1):
             _check_time(deadline)
+            # A second impact class can fit even when every node slot is used.
+            lookahead = level == depth or (not impact and len(visited) == max_nodes)
             steps = _candidates(
                 expand(tuple(frontier)),
                 frontier,
                 visited,
                 direction,
                 relations,
-                1 if level == depth or len(visited) == max_nodes else max_paths - len(paths) + 1,
+                1 if lookahead else max_paths - len(paths) + 1,
                 deadline,
             )
             if not steps:
@@ -157,24 +188,22 @@ def walk(
 
             # Do not suppress a second predecessor discovered at this same
             # distance. Carry all equal shortest proofs into the next level.
-            following: dict[Node, list[tuple[Step, ...]]] = {}
-            for step in steps:
-                previous, destination = (
-                    (step.target, step.source) if step.incoming else (step.source, step.target)
-                )
-                for prefix in frontier[previous]:
+            following: dict[Node, list[Path]] = {}
+            for step, prefixes in steps:
+                destination = step.destination
+                for prefix in prefixes:
                     _check_time(deadline)
                     if len(paths) == max_paths:
                         return Walk(tuple(nodes), tuple(paths), ("paths",))
-                    if destination not in following:
+                    if destination not in visited:
                         if len(visited) == max_nodes:
                             return Walk(tuple(nodes), tuple(paths), ("nodes",))
-                        visited.add(destination)
+                        visited[destination] = set()
                         nodes.append(destination)
-                        following[destination] = []
                     path = (*prefix, step)
+                    visited[destination].add(impact and contextual(path))
                     paths.append(path)
-                    following[destination].append(path)
+                    following.setdefault(destination, []).append(path)
             frontier = following
     except _Exhausted as exc:
         return Walk(tuple(nodes), tuple(paths), (str(exc),))
