@@ -29,6 +29,10 @@ is described in [Quick-reference workflow](references/quick-reference.md).
 
 ## 2. Read the smallest sufficient context
 
+For dependency direction, maintenance impact, project context or a disputed
+claim, use [Graph and research workflows](references/graph-and-research.md)
+when the installed client and server support the relevant reads.
+
 - Reuse a known bare object ID; use typed `kind:id` references only where the
   published schema requests them. Never substitute a label for an ID.
 - For unresolved targets, use `blockwart.search` with `projection: compact`,

@@ -161,3 +161,92 @@ Description changes affect the [manifest digest](mcp.md#wrapperapi-contract-evid
 refresh cached catalogues after updating both ends. Neither measurement includes
 the RPC envelope or establishes which definitions a model sees, token savings
 or tool-selection accuracy. No server-side filtering is required.
+
+## Client-side working sets (#448)
+
+[Example group index](../examples/mcp/client-selection.json) for a client
+that can select definitions after discovery. This is data for a client, **not**
+a server configuration file, permission check or MCP extension. Nothing
+changes the tools returned by Blockwart. A client without selective exposure
+can keep the full catalog. Do not silently hide specialist operations it
+cannot bring back.
+
+1. Discover the **complete** list from the configured server, following any
+   continuation. Verify the complete materialized list against the wrapper
+   and API contract as described [here](mcp.md#wrapperapi-contract-evidence-and-controlled-refresh).
+   Refresh after deployment, reconnect or tool list changes. An old list with
+   the same names but different descriptions can still be stale. Use only a
+   current list for that server and principal, never cached data or rights.
+2. Keep the full definitions unchanged. Present the nine `read` entries
+   together with a directory of available groups. Match exact public names;
+   projection does not supply tools missing from discovery. Keep unknown
+   operations discoverable via the full list. A client view is **not** the
+   materialized server catalog. Passing it to the full contract checker
+   correctly reports a mismatch; do not weaken that check to accept a subset.
+3. For an edit, expose `edit` with its corresponding previews and scoped
+   schema. Rename only with the dedicated rename operation. Expose `projects`
+   for local search and pinned history, `operations` for topology, network
+   paths, device attachments or diagnostics, and `create` for catalog creation
+   and relationship maintenance. Some groups mix reads and writes. Treat
+   `access`, `remove` and `safe` separately: grants, destructive changes and
+   protected values are not normal lookup steps. For a provider name read the
+   reference metadata only. Never substitute a more powerful operation.
+4. Use the original name, description, schema and annotations of each selected
+   tool. Validate actual permissions, preserve existing content, use the right
+   ETag and replay only an identical request with the same idempotency key.
+   A denied call is not a request for another tool group or identity.
+
+The index assigns every current operation once. Zero calls in these examples
+do not establish that a tool is unnecessary. In particular:
+
+- `search` returns candidates (up to 50), `get_context` details for up to 20
+  matches. Shared filters need not mean interchangeable results.
+- `get_object_context` has the single-ID response shape. A batch of up to
+  20 known IDs has ordered results, placeholders and projection choices.
+- `search_workspaces` scopes discovery to shareable excerpts across projects.
+  Filtering it to a project does not add the metadata and field coverage of
+  `search_project_workspace`. Neither is a historical evidence read.
+- Keep graph traversal distinct from network route selection. Keep the typed
+  project actions rather than introducing a universal command parameter.
+
+### Reproduce the client comparison
+
+With the [disposable PostgreSQL prerequisite](ci.md), run
+`python -m pytest -q -s tests/test_mcp_client_selection.py tests/test_mcp_agent_workflows.py`.
+The SDK stdio handshake and authenticated HTTP test endpoint returned the same
+definitions. The full catalog passed contract comparison, a stale cached
+description did not, and fresh discovery restored agreement. That transport
+check is separate from task execution over the in-memory MCP test client.
+
+At `b31e647`, measuring compact UTF-8 tools envelopes as above:
+
+| Client view | Definitions | Envelope bytes |
+| --- | ---: | ---: |
+| Full | 51 | 75,369 |
+| Read | 9 | 13,549 |
+| Read + edit | 16 | 34,446 |
+| Read + projects | 15 | 17,648 |
+| Read + operations | 18 | 25,434 |
+
+The compact group/name index costs another 1,662 bytes. Including it, initial
+read exposure is 15,211 bytes. Adding the edit definitions in a separate
+20,908-byte envelope brings cumulative exposure to 36,119 bytes, counting
+each envelope once. A client that resends all active definitions on each turn
+has different costs. **Discovery still transfers the complete catalog.**
+
+Both full and selected clients passed the same five scripted workflows above
+with 20 calls each. Direct impact, provider metadata and runbook selection
+needed only `read`. The two write workflows added `edit`. The same nine
+operations were called: `get_context` (3), `get_object_context` (3),
+`get_object_contexts` (1), `list_project_records` (2), `describe_schema` (1),
+`preview_object_update` (1), `update_object` (3), `save_project_record` (4)
+and `act_on_project_record` (2). The runs include two intentional refusals
+and two identical retries each, no duplicate work and no new grants.
+
+The selection is supplied to the scripted client, not chosen by a model.
+These checks do not measure natural-language tool choice, token use, latency,
+or native deferred loading. They show why a simple client-side working set
+can preserve these tasks without server profiles or a dispatcher.
+
+See the separate [ordinary-language comparison](mcp-workflow-comparison.md)
+for tool choice, working-set growth, redundant reads and answer quality.
