@@ -22,6 +22,13 @@
     {% endfor %}
     <a class="button button-small button-muted" href="/objects/graph/explore?start_ref={{ object.kind }}:{{ object.id }}">{{ t("graph.open") }}</a>
   </div>
+  {% if object.kind == "network" %}
+    <p class="meta">
+      {{ t("impact.network") }}
+      {{ direct_links("attached_to", "both", "impact.attachments") }} ·
+      {{ direct_links("uplinks_to", "both", "impact.uplinks") }}
+    </p>
+  {% endif %}
   {% if analysis %}
     <p>{{ t("impact.help_" ~ analysis.mode) }}</p>
     <p class="meta">{{ t("impact.limits", depth=analysis.depth, nodes=analysis.max_nodes, paths=analysis.max_paths, ms=analysis.timeout_ms) }}</p>

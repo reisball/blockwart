@@ -145,6 +145,13 @@ does not establish independence. Only paths visible to the current reader
 can appear. Reopen the analysis to refresh it. The default detail view
 does not run a graph query.
 
+A switch can have an empty impact list and still have connected equipment.
+Neither analysis follows `attached_to` or `uplinks_to`. On network objects,
+choose **Attachments** or **Uplinks** to see documented, visible neighbors
+one hop away in either direction. The links open the graph explorer even
+when no neighbors are visible. A connection alone does not prove a service
+dependency, an outage or a route.
+
 For the same result with the same permissions, use the graph GET or
 `blockwart.query_graph` with the object's typed `start_ref` and depth 2
 (or 4 after expanding). Use `direction=impact` without a relation filter,

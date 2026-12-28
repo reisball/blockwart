@@ -385,3 +385,93 @@ def test_continue_from_visible_destination_and_back(chain, root_client, root_sta
             assert revoke_object_grant(session, grant_id=grant)
     refreshed = panel(root_client, analysis="impact")
     assert "Incomplete result" not in refreshed and "Continue here" not in refreshed
+
+
+@pytest.fixture
+def switch(chain, root_state):
+    from sqlalchemy import select
+    from test_network_topology import _network_payload
+
+    from blockwart.models import Principal
+
+    with root_state["session_factory"]() as session, session.begin():
+        viewer = session.scalar(select(Principal.id).where(Principal.login == "impact.viewer"))
+        for key, category in [("edge", "switch"), ("core", "router")]:
+            upsert_object(session, _network_payload(key, category), write_audit=False)
+            create_object_grant(
+                session, principal_id=viewer, object_id=key, role=Role.VIEWER, scope=GrantScope.SELF
+            )
+
+
+def _connect_switch(session, host, router):
+    from blockwart.services.catalog import create_relationship
+
+    create_relationship(
+        session, from_ref=f"host:{host}", relation_type="attached_to", to_ref="network:edge",
+        metadata={"link_kind": "ethernet"},
+    )
+    create_relationship(
+        session, from_ref="network:edge", relation_type="uplinks_to", to_ref=f"network:{router}",
+        metadata={"link_kind": "ethernet"},
+    )
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_switch_separates_connectivity_from_impact(switch, root_client, root_state, mixed):
+    from blockwart.services.catalog import create_relationship
+
+    with root_state["session_factory"]() as session, session.begin():
+        _connect_switch(session, "h", "core")
+        if mixed:
+            create_relationship(
+                session, from_ref="service:provider", relation_type="depends_on",
+                to_ref="network:edge",
+            )
+    out = panel(root_client, "edge", analysis="impact")
+    assert "Both analyses exclude attachments and uplinks" in out
+    assert "host:h" not in out and "network:core" not in out
+    assert "not observed outages or network routes" in out
+    if mixed:
+        assert "service:provider" in out and "service:consumer" in out and "project:p" not in out
+        assert "Operational path" in out and "Incomplete result" in out and "depth=4" in out
+        full = panel(root_client, "edge", analysis="impact", depth=4)
+        assert "project:p" in full and "Incomplete result" not in full
+    else:
+        assert "No visible paths via hosting, dependencies or references" in out
+        assert "Operational path" not in out and "Incomplete result" not in out
+    for label, relation, neighbor in [
+        ("Attachments", "attached_to", "host:h"), ("Uplinks", "uplinks_to", "network:core"),
+    ]:
+        link = _impact_link(out, label)
+        assert parse_qs(urlsplit(link).query) == {
+            "start_ref": ["network:edge"], "direction": ["both"],
+            "relation": ["catalog." + relation], "depth": ["1"],
+        }
+        graph = root_client.get(link)
+        assert graph.status_code == 200 and f'data-relation="catalog.{relation}"' in graph.text
+        assert re.findall('<h2 class="section-title">([^<]+)</h2>', graph.text) == [neighbor]
+    german = panel(root_client, "edge", analysis="prerequisites", lang="de")
+    assert "Beide Analysen lassen Anschlüsse und Uplinks aus" in german
+    assert "Keine sichtbaren Abhängigkeiten" in german
+
+
+def test_switch_hidden_neighbors_match_no_relationships(switch, root_client, root_state):
+    from test_network_topology import _network_payload
+
+    def snapshot():
+        out = panel(root_client, "edge", analysis="impact")
+        assert "No visible paths" in out
+        pages = [out]
+        for label in ("Attachments", "Uplinks"):
+            response = root_client.get(_impact_link(out, label))
+            assert response.status_code == 200 and "No visible paths" in response.text
+            pages.append(response.text)
+        return pages
+
+    empty = snapshot()
+    with root_state["session_factory"]() as session, session.begin():
+        upsert_object(session, _asset("private-host", "host"), write_audit=False)
+        upsert_object(session, _network_payload("private-router", "router"), write_audit=False)
+        _connect_switch(session, "private-host", "private-router")
+    # No names, counts or conditional controls distinguish concealed edges from absent ones.
+    assert snapshot() == empty
