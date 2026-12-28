@@ -33,10 +33,12 @@ def require_browser_read_access(
             detail="Authentication required",
             headers={"Location": "/auth"},
         )
+    # Bounded global reads check global_authorities without enumerating catalog IDs.
+    bounded = request.url.path in {"/activity", "/objects/graph/explore"}
     access = read_access_for_principal(
         session,
         principal,
-        materialize_global_permissions=request.url.path != "/activity",
+        materialize_global_permissions=not bounded,
     )
     request.state.read_access = access
     return access
