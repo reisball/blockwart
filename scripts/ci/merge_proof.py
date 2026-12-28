@@ -1,14 +1,16 @@
-"""Look up full PR proof for a public GitHub merge, without tokens or artifacts."""
+"""Look up exact PR proof for a public GitHub merge, without tokens or artifacts."""
 
 from __future__ import annotations
 
 import json
 import re
 import subprocess
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 
@@ -16,18 +18,32 @@ from urllib.request import urlopen
 class Proof:
     run_url: str
     needs_export: bool
+    profile: str = ""
 
 
 def _get(path: str) -> dict | list:
-    with urlopen(f"https://api.github.com/repos/{path}", timeout=8) as response:
-        return json.load(response)
+    for delay in (1, 2, 0):
+        try:
+            with urlopen(f"https://api.github.com/repos/{path}", timeout=8) as response:
+                return json.load(response)
+        except HTTPError as exc:
+            print(f"Merge proof lookup: HTTP {exc.code}")
+            if not delay or exc.code not in {404, 408, 429, 500, 502, 503, 504}:
+                raise
+        except (HTTPException, OSError):
+            if not delay:
+                raise
+        time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def _passed(item: dict) -> bool:
     return item["status"] == "completed" and item["conclusion"] == "success"
 
 
-def _lookup(repo: str, merge: str, base: str, head: str, tree: str, get: Callable) -> Proof | None:
+def _lookup(
+    repo: str, merge: str, base: str, head: str, tree: str, get: Callable, profile: str = ""
+) -> Proof | None:
     # A two-parent push alone need not have been merged through a pull request.
     # Run.pull_requests may already be empty after branch deletion.
     (pr,) = get(f"{repo}/commits/{merge}/pulls")
@@ -58,13 +74,25 @@ def _lookup(repo: str, merge: str, base: str, head: str, tree: str, get: Callabl
 
     run_id = int(run["id"])
     jobs = get(f"{repo}/actions/runs/{run_id}/jobs")["jobs"]
-    (full,) = [job for job in jobs if job["name"] == "full"]
-    (verify,) = [job for job in jobs if job["name"] == "verify"]
-    (classifier,) = [job for job in jobs if job["name"] == "classify"]
-    if not all(_passed(job) for job in (classifier, full, verify)):
+
+    def job(name: str) -> dict:
+        (item,) = [job for job in jobs if job["name"] == name]
+        return item
+
+    if not all(_passed(job(name)) for name in ("classify", "verify")):
         return None
-    (marker,) = [step for step in full["steps"] if step["name"].startswith("PR proof ")]
-    match = re.fullmatch(r"PR proof #([0-9]+) ([0-9a-f]{40}) export=(true|false)", marker["name"])
+    if profile:
+        proof = job("focused")
+        pattern = rf"Focused proof #([0-9]+) ([0-9a-f]{{40}}) profile={re.escape(profile)}"
+        prefix = "Focused proof "
+    else:
+        proof = job("full")
+        pattern = r"PR proof #([0-9]+) ([0-9a-f]{40}) export=(true|false)"
+        prefix = "PR proof "
+    if not _passed(proof):
+        return None
+    (marker,) = [step for step in proof["steps"] if step["name"].startswith(prefix)]
+    match = re.fullmatch(pattern, marker["name"])
     if not match or not _passed(marker) or int(match[1]) != pr["number"]:
         return None
 
@@ -76,10 +104,14 @@ def _lookup(repo: str, merge: str, base: str, head: str, tree: str, get: Callabl
         or tested["tree"]["sha"] != tree
     ):
         return None
-    return Proof(f"https://github.com/{repo}/actions/runs/{run_id}", match[3] == "false")
+    return Proof(
+        f"https://github.com/{repo}/actions/runs/{run_id}",
+        not profile and match[3] == "false",
+        profile,
+    )
 
 
-def find_proof(repo: Path, event: dict, env: dict) -> Proof | None:
+def find_proof(repo: Path, event: dict, env: dict, profile: str = "") -> Proof | None:
     """Any missing, ambiguous or unavailable proof keeps the normal full job."""
     try:
         if (
@@ -99,7 +131,7 @@ def find_proof(repo: Path, event: dict, env: dict) -> Proof | None:
         merge, tree, base, head = shape.split()
         if merge != event["after"] or merge != env["GITHUB_SHA"] or base != event["before"]:
             return None
-        return _lookup(name, merge, base, head, tree, _get)
+        return _lookup(name, merge, base, head, tree, _get, profile)
     except (
         HTTPException,
         OSError,

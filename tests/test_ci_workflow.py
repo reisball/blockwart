@@ -26,15 +26,34 @@ def test_workflow_parity_and_proof_wiring() -> None:
     config = workflow()
     # PyYAML's YAML 1.1 loader treats the Actions "on" key as boolean True.
     triggers = config.get("on", config.get(True))
-    assert triggers == {"pull_request": None, "push": {"branches": ["main"]}}
+    assert triggers == {
+        "pull_request": None,
+        "push": {"branches": ["main"]},
+        "schedule": [{"cron": "23 2 * * *"}],
+        "workflow_dispatch": None,
+    }
+    assert config["concurrency"] == {
+        "group": (
+            "blockwart-ci-${{ github.event_name }}-"
+            "${{ github.event.pull_request.number || github.run_id }}"
+        ),
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
     assert config["permissions"] == {"contents": "read"}
     jobs = config["jobs"]
-    assert set(jobs) == {"classify", "docs", "full", "merge", "verify"}
+    assert set(jobs) == {"classify", "docs", "focused", "regression", "full", "merge", "verify"}
     assert jobs["classify"]["steps"][0]["with"]["fetch-depth"] == 0
     assert jobs["classify"]["outputs"] == {
         "mode": "${{ steps.changes.outputs.mode }}",
+        "profile": "${{ steps.changes.outputs.profile }}",
+        "inventory": "${{ steps.plan.outputs.inventory }}",
         "run_export": "${{ steps.changes.outputs.run_export }}",
     }
+    plan = jobs["classify"]["steps"][-1]
+    assert plan["id"] == "plan"
+    assert plan["if"] == "steps.changes.outputs.mode == 'full'"
+    assert plan["env"]["RUN_EXPORT"] == "${{ steps.changes.outputs.run_export }}"
+    assert "python scripts/ci/regression.py plan" in plan["run"]
     for name in ("docs", "full"):
         assert jobs[name]["needs"] == "classify"
         assert jobs[name]["if"] == f"needs.classify.outputs.mode == '{name}'"
@@ -63,21 +82,53 @@ def test_workflow_parity_and_proof_wiring() -> None:
     for heavyweight in ("pip install", "pytest", "docker", "package-smoke", "container-smoke"):
         assert heavyweight not in commands
     steps = jobs["full"]["steps"]
-    proof = next(step for step in steps if "bash scripts/ci/run-tests.sh" in step.get("run", ""))
-    assert proof["env"]["RUN_EXPORT"] == "${{ needs.classify.outputs.run_export }}"
+    for name in ("focused", "regression"):
+        assert jobs[name]["needs"] == "classify"
+        assert jobs[name]["services"] == jobs["full"]["services"]
+        assert jobs[name]["env"] == jobs["full"]["env"]
+    focused = jobs["focused"]
+    assert (
+        focused["if"]
+        == "needs.classify.outputs.mode == 'focused' && github.event_name == 'pull_request'"
+    )
+    exercise, receipt = focused["steps"][-2:]
+    assert exercise["env"]["PROFILE"] == "${{ needs.classify.outputs.profile }}"
+    assert 'python scripts/ci/focus.py "$PROFILE"' in exercise["run"]
+    assert receipt["name"] == (
+        "Focused proof #${{ github.event.number }} ${{ github.sha }} "
+        "profile=${{ needs.classify.outputs.profile }}"
+    )
+    assert 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"' in receipt["run"]
+    regression = jobs["regression"]
+    assert regression["if"] == jobs["full"]["if"]
+    assert regression["timeout-minutes"] == 60
+    assert regression["strategy"] == {"fail-fast": False, "matrix": {"part": [0, 1, 2, 3]}}
+    assert regression["outputs"] == {
+        f"part{i}": "${{ steps.proof.outputs.part" + str(i) + " }}" for i in range(4)
+    }
+    proof = regression["steps"][-1]
+    assert proof["id"] == "proof"
+    assert proof["env"] == {
+        "RUN_EXPORT": "${{ needs.classify.outputs.run_export }}",
+        "EXPECTED_INVENTORY": "${{ needs.classify.outputs.inventory }}",
+        "PART": "${{ matrix.part }}",
+    }
+    script = proof["run"]
+    launch = script.index('python scripts/ci/regression.py run "$PART"')
+    assert script.index('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"') < launch
+    assert 'BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL"' in script
+    setup = script.index("pg_bin=$(./scripts/ci/pg-client.sh --provision)")
+    assert setup < script.index('export PATH="$pg_bin:$PATH"') < launch
+    assert "ln -s" not in script
+    assert script.index('if [ "$PART" = 0 ]') < script.index('--export-bao "$proof/bao"')
+    assert script.index('BLOCKWART_TEST_BAO_BINARY="$proof/bao"') < script.index("fi\n") < launch
+    assert launch < script.index('echo "part$PART=passed" >> "$GITHUB_OUTPUT"')
     full = "\n".join(step.get("run", "") for step in steps)
-    launch = full.index("bash scripts/ci/run-tests.sh")
-    assert full.index("update_openapi_contract.py --check") < launch
-    assert full.index("node tests/test_create_field_order.js") < launch
-    assert 'BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL"' in proof["run"]
-    setup = full.index('pg_bin=$(./scripts/ci/pg-client.sh --provision)')
-    assert setup < full.index('export PATH="$pg_bin:$PATH"') < launch
-    assert "BLOCKWART_CI_PG_WORKDIR" not in full
-    assert "ln -s" not in proof["run"]
-    assert launch < full.index("./scripts/ci/package-smoke.sh")
-    assert launch < full.index("./scripts/ci/container-smoke.sh")
-    assert '--export-bao "$proof/bao"' in proof["run"]
-    assert 'BLOCKWART_TEST_BAO_BINARY="$proof/bao"' in proof["run"]
+    assert "BLOCKWART_CI_PG_WORKDIR" not in full + script
+    package = full.index("./scripts/ci/package-smoke.sh")
+    assert full.index("update_openapi_contract.py --check") < package
+    assert full.index("node tests/test_create_field_order.js") < package
+    assert package < full.index("docker build") < full.index("./scripts/ci/container-smoke.sh")
     marker = steps[-1]
     assert marker["if"] == "github.event_name == 'pull_request'"
     assert marker["name"] == (
@@ -90,40 +141,73 @@ def test_workflow_parity_and_proof_wiring() -> None:
     assert 'if [[ "${RUN_EXPORT:-}" == false ]]; then' in runner
     gate = jobs["verify"]
     assert gate["if"] == "always()"
-    assert set(gate["needs"]) == {"classify", "docs", "full", "merge"}
+    assert set(gate["needs"]) == {"classify", "docs", "full", "merge", "focused", "regression"}
     assert gate["steps"][0]["env"] == {
         "CLASSIFY_RESULT": "${{ needs.classify.result }}",
         "MODE": "${{ needs.classify.outputs.mode }}",
         "DOCS_RESULT": "${{ needs.docs.result }}",
         "FULL_RESULT": "${{ needs.full.result }}",
         "MERGE_RESULT": "${{ needs.merge.result }}",
+        "FOCUSED_RESULT": "${{ needs.focused.result }}",
+        "REGRESSION_RESULT": "${{ needs.regression.result }}",
+        "PARTS": ":".join("${{ needs.regression.outputs.part" + str(i) + " }}" for i in range(4)),
     }
 
 
 def test_required_verify_fails_closed_for_every_job_outcome() -> None:
     shell = workflow()["jobs"]["verify"]["steps"][0]["run"]
     outcomes = ("success", "failure", "cancelled", "skipped", "")
-    for mode, classifier, docs, full, merge in itertools.product(
-        ("docs", "full", "merge", "", "unknown"), outcomes, outcomes, outcomes, outcomes
-    ):
-        result = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", shell],
-            env={
-                **os.environ,
-                "MODE": mode,
-                "CLASSIFY_RESULT": classifier,
-                "DOCS_RESULT": docs,
-                "FULL_RESULT": full,
-                "MERGE_RESULT": merge,
-            },
-            capture_output=True,
-        )
-        expected = classifier == "success" and (docs, full, merge) == {
-            "docs": ("success", "skipped", "skipped"),
-            "full": ("skipped", "success", "skipped"),
-            "merge": ("skipped", "skipped", "success"),
-        }.get(mode)
-        assert (result.returncode == 0) == expected, (mode, classifier, docs, full, merge)
+    # Batch the actual shell in a loop, rather than starting 93,750 processes.
+    # A non-whitespace delimiter preserves missing results, including the mode.
+    expected = {
+        "docs": ("success", "skipped", "skipped", "skipped", "skipped"),
+        "full": ("skipped", "skipped", "skipped", "success", "success"),
+        "merge": ("skipped", "success", "skipped", "skipped", "skipped"),
+        "focused": ("skipped", "skipped", "success", "skipped", "skipped"),
+    }
+    cases = []
+    parts = ["passed"] * 4
+    for mode in (*expected, "", "unknown"):
+        for classifier, *jobs in itertools.product(outcomes, repeat=6):
+            success = classifier == "success" and tuple(jobs) == expected.get(mode)
+            cases.append("|".join((mode, classifier, *jobs, ":".join(parts), str(int(success)))))
+    for index in range(4):
+        for fault in ("", "failed", "skipped", "cancelled"):
+            incomplete = parts.copy()
+            incomplete[index] = fault
+            cases.append(
+                "|".join(("full", "success", *expected["full"], ":".join(incomplete), "0"))
+            )
+    wrapper = r"""
+    checked=0
+    while IFS='|' read -r MODE CLASSIFY_RESULT DOCS_RESULT MERGE_RESULT \
+        FOCUSED_RESULT FULL_RESULT REGRESSION_RESULT PARTS expected; do
+        if gate; then ok=1; else ok=0; fi
+        if [ "$ok" != "$expected" ]; then
+            echo "Incorrect decision on case $checked: $MODE $CLASSIFY_RESULT $PARTS" >&2
+            exit 2
+        fi
+        checked=$((checked+1))
+    done
+    echo "$checked"
+    """
+    result = subprocess.run(
+        [
+            "bash",
+            "--noprofile",
+            "--norc",
+            "-e",
+            "-o",
+            "pipefail",
+            "-c",
+            "gate() {\n" + shell + "\n}\n" + wrapper,
+        ],
+        input="\n".join(cases) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == str(len(cases)) == "93766"
 
 
 def test_real_prose_only_push_runs_the_actual_lightweight_commands(tmp_path: Path) -> None:

@@ -130,38 +130,76 @@ cluster. Preinstall the tools on runners without that access.
 Remove only your example server after
 testing with `docker stop blockwart-dev-postgres`.
 
-## Conservative Documentation Path
+## Choosing a CI proof
 
-Both hosts keep the required check named **`verify`**. The workflow is always
-created for pull requests and pushes to `main`; it has no workflow-level path
-exclusions. A small `classify` job selects `docs`, `full` or `merge`, then the final
-`verify` job aggregates their results with `if: always()`.
+Both hosts retain the required **`verify`** check. Pull requests and pushes to
+`main` always create a workflow. New revisions supersede older runs **of the
+same PR only**. Manual dispatch (including pre-release validation) and the
+nightly schedule at 02:23 UTC select full verification. For a release, run
+the manual workflow **on the intended revision**, check its SHA and require
+a passing full run. Dispatch does not build a release or deploy anything.
 
-Eligibility is an **exact audited allowlist**, currently only these root files:
+The dependency-free decision uses exact sets in
+[`focus.py`](../scripts/ci/focus.py) and [the classifier](../scripts/ci/classify_changes.py).
+Do not infer safety from a file extension. Recheck packaging and consumers
+before adding a path or changing how a listed file is used.
 
-- `CONTRIBUTING.md`
-- `SECURITY.md`
+- **Docs**: contributor/security-reporting prose (`CONTRIBUTING.md`,
+  `SECURITY.md`) or changes confined to the audited user guides. Guides
+  copied into images receive content checks, **not** a fresh image build.
+  Do not list release evidence, package metadata or executable examples as guides.
+- **Focused / client**: the specific skill guides, client selection example
+  and its test from #459. Exercise the selection, full MCP workflows, manifest
+  and project instructions. Only this profile allows new named files.
+- **Focused / presentation**: existing app/explorer styles. Check key and
+  placeholder parity, stylesheet and personalized caching, instruction
+  paragraph formatting, rendering, field ordering, UI access, project
+  context and graph views.
+- **Focused / graph**: graph navigation script, styles and three display
+  templates, optionally together with their two guides and presentation
+  assets. Include path traversal, query limits and client parity checks.
+  Authorization handlers, Python services and shared templates are not listed.
+- **Full**: every other change, including the CI itself, mixed profiles,
+  auth, shared code, packaging, lock files, migration, configuration, unknown
+  paths and uncertain Git history. The DE/EN catalogs supply text asserted
+  across features; `docs/runbooks.md` contains schema-checked examples.
+  Both require full verification. New profiles exclude file deletions,
+  renames, symlinks, submodules and executable files. The original two root
+  prose files still permit deletions and renames within that pair.
 
-These files are contributor/security-reporting prose, not runtime inputs,
-package metadata, image contents, or executable contract-test inputs. They are
-absent from the current wheel and source distribution and from Docker `COPY`
-inputs. Do not expand the allowlist based only on a Markdown suffix or directory.
-Re-audit packaging, runtime/script/test consumers and contracts before adding a
-file or changing how an allowlisted file is consumed.
+Focused PRs use the locked install and PostgreSQL 17. They run workflow
+parity, routing, lint and field-order checks and compare the selected JUnit
+report with an independent collection, rejecting skipped or missing cases.
+They do **not** attest to the entire product, container, exporter or wheel.
+Reproduce after configuring the disposable database described above:
 
-`README.md` supplies package metadata. All of `docs/` is copied into the image,
-and some pages are contract-test inputs. Therefore **every change under `docs/`
-(including this page), `README.md`, `CHANGELOG.md` (release evidence), examples,
-application code, migrations, dependencies, build/CI configuration, generated
-contracts, or any unknown path requires full verification**. Mixed changes do too.
-The merge path below can reuse that verification, not waive it.
-Only regular, non-executable allowlisted files qualify. Prose additions and
-deletions are eligible; renames examine both old and new paths, so renaming
-between prose and any unlisted path runs full verification.
+```bash
+python scripts/ci/focus.py guides
+python scripts/ci/focus.py client
+python scripts/ci/focus.py presentation
+python scripts/ci/focus.py graph
+```
+
+### Measurement (#503)
+
+The ten successful PRs immediately before #502 took a median 28m55s;
+the combined backend smoke and pytest step accounted for 88% of aggregate
+elapsed time. Replaying the 40 most recent first-parent merges through #502
+selected client for #459 and full for the other 39, including #424, #460
+and #502. File selection alone cannot fix full-run latency.
+
+The client command on the combined change set took 48s for 72 tests; the
+presentation command took 4m53s for 196 tests and the graph profile took
+5m07s for 262 tests. These local diagnostics
+include disposable PostgreSQL startup and teardown but not hosted queue,
+checkout, install or the final gate. The under-two-minute docs and three-
+to-eight-minute focused goals are targets, not timing assertions. Compare
+workflow creation through completion and individual job durations; parallel
+jobs may spend more total runner time even when elapsed time drops.
 
 ### Historical exporter proof
 
-Within the full job only, the standalone Gitea cutover exporter tests may be
+Within full verification, the standalone Gitea cutover exporter tests may be
 omitted on a PR whose complete changes are confined to the audited UI assets
 and prose in `EXPORT_UNRELATED` (see `scripts/ci/classify_changes.py`). This
 does not bypass any product test, workflow parity or artifact proof. The
@@ -171,28 +209,31 @@ changes to Python, tests, dependencies or CI, and all full pushes to main
 retain the exporter. Reproduce independently with
 `python -m pytest -q tests/test_gitea_migration_export.py`.
 
-### Reusing a full PR proof on main
+### Reusing an exact PR proof on main
 
 An ordinary two-parent merge into a public GitHub repository can reuse the
-full test run without a second application build. The PR job records its
-number, checked-out test merge SHA and exporter selection in a successful
+tested result without a second application build. The PR job records its
+number, checked-out test merge SHA and exporter selection or focused profile in a successful
 final step. The PR head alone is **not** the tested revision. On a main
 push, `scripts/ci/merge_proof.py` checks the merged PR, the unique successful
 first-attempt pull request run of this workflow for that head, successful
-classify/full/verify jobs, and the proof step. It resolves the test merge
+classification, verification, matching proof job and marker. A focused marker
+can only be used for the same independently selected profile, never a full proof. It resolves the test merge
 commit and requires exactly the same ordered parents (previous main, PR head)
 and Git tree as the pushed merge. A different commit message or timestamp is OK.
 
 The main run links the original proof in the classification summary. Its
 `merge` job verifies the checkout SHA, workflow parity and routing tests.
-When the PR omitted the historical exporter, main runs its standalone suite
+When an otherwise full PR omitted the historical exporter, main runs its standalone suite
 and checks its JUnit report against collection via
 `python scripts/ci/check_evidence.py --exporter-only`. No new package or
 container is built for distribution. A passing merge check is not a release
 artifact or evidence that a container was rebuilt with the main SHA.
 
 The lookup reads public GitHub REST metadata without credentials or additional
-workflow permissions. If unavailable, rate limited, missing, ambiguous or
+workflow permissions. Transient network errors, HTTP 404/408/429 and selected
+server errors get up to two retries with short delays. If unavailable, rate
+limited, missing, ambiguous or
 inconsistent, it keeps the full run. This also applies to direct pushes,
 rebases, squashes, changed bases, older PRs without the marker, fork PRs,
 private repositories and Gitea. The existing audited prose path is unchanged.
@@ -225,6 +266,7 @@ application suite, wheel build, Docker build or smoke tests**. It sets up Python
 ```bash
 cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
 python scripts/ci/check_docs.py
+python scripts/ci/focus.py guides
 python -m unittest discover -s tests/ci -p 'test_*.py' -v
 ```
 
@@ -236,8 +278,9 @@ The regression suite builds disposable local Git histories to exercise PR and
 push ranges, merged/diverged PRs, mixed changes, renames, deletions, file modes,
 missing/shallow history, malformed events and fallback behavior.
 
-`verify` succeeds only when classification succeeded, the selected job succeeded
-and both unselected jobs were skipped. A failed, cancelled, unexpectedly skipped or
+`verify` succeeds only when classification succeeded, all selected jobs succeeded
+and all unselected jobs were skipped. Full runs must also provide all four
+individual partition receipts. A failed, cancelled, unexpectedly skipped or
 missing required job, or a missing/unknown mode, is never accepted. Expected
 heavy-job skipping on the docs path is distinguished from missing required
 proof. Whole-workflow cancellation likewise cannot supply a successful required
@@ -255,7 +298,8 @@ actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
 ```
 
 The workflow tests execute the actual required-gate shell across all combinations
-of classifier/docs/full/merge outcomes, and execute the actual lightweight shell in a
+of routing and proof outcomes (93,750 combinations plus 16 malformed or
+missing partition results), and execute the actual lightweight shell in a
 disposable repository after a concrete prose-only push. This is local routing
 and command proof, not a claim that a hosted GitHub/Gitea run has completed.
 
@@ -434,13 +478,13 @@ time only as a local diagnostic. Never use wall-clock timing as a CI threshold.
 
 ### Required execution evidence and test isolation
 
-The full job runs the field-order JavaScript assertions directly and requires
+Full verification runs the field-order JavaScript assertions directly and requires
 the Node-backed event test. It reuses the executable already verified during
 the pinned optional backend image build. The native tests start disposable
 loopback instances with fresh data, not a deployed service. Five audit cases
 cover session expiry, audit failures, lost responses and pre-send outcomes;
 five maintenance cases exercise restart and interrupted initialization.
-The full job also requires the PostgreSQL archive recovery cases for clean
+Full verification also requires the PostgreSQL archive recovery cases for clean
 installation and both legacy backends, interrupted installation and explicit
 staging. SQLite files serve only as offline import fixtures, never as the
 application database. These checks are required on **every full run**, in
@@ -455,16 +499,34 @@ fail the proof. Reports are temporary and not published. For a local subset, pla
 supports optional prerequisites; retain skip reasons and do not claim a full
 proof for that run.
 
-The full job runs two pytest processes on the same runner, each with a
-private temporary directory, cache and report. Both workers and the independent
-collection ignore `PYTEST_ADDOPTS` and configured `addopts` so that, for example,
-`--setup-plan` cannot replace test execution. One runs the whole files in
-`scripts/ci/parallel-tests.txt`, selected using the module timings from #376
-and subsequent profiling. The other discovers all remaining tests, including
-new files, and runs the archive recovery and native backend groups. Keep shared
-external resources in that second group. Both exit codes must be successful
-before the two reports are checked against the independent collection.
-For serial diagnosis use `python -m pytest -q -ra` with the same prerequisites.
+On the full path, plan the complete test inventory once in `classify`.
+Run the contract, package and container checks alongside a four-job
+regression matrix, each with its own PostgreSQL service. Test counts and
+database fixture use estimate load; they do not decide eligibility. Each
+partition independently reconstructs the plan and verifies the same digest
+over all case identities, exporter policy and assignments. Missing, duplicate
+or overlapping assignments fail. Only partition 0 needs the real native
+backend. The faster parallel group from `scripts/ci/parallel-tests.txt` and
+the remaining tests each retain one worker per runner. New files go into
+the remaining group, which keeps shared external resources apart from the
+parallel group. Both workers must pass, with private caches and temporary
+directories. Collection and execution ignore pytest subset options.
+
+For matrix reproduction use the same test dependencies and PostgreSQL 17
+client tools as above. Provide the verified binary from the native smoke
+via `BLOCKWART_TEST_BAO_BINARY` on partition 0. Use a separate disposable
+database service per concurrent partition.
+
+```bash
+export RUN_EXPORT=true
+python scripts/ci/regression.py plan
+# Set EXPECTED_INVENTORY to the printed inventory digest.
+python scripts/ci/regression.py run 0  # repeat with 1, 2 and 3
+```
+
+The two-process `bash scripts/ci/run-tests.sh` remains the single-runner
+alternative. For serial diagnosis use `python -m pytest -q -ra` with the same
+prerequisites.
 
 Both workers use PostgreSQL. The standard Alembic fixture clones an empty
 graph database migrated once per pytest process. Each case opens its own
