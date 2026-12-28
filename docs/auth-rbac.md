@@ -822,6 +822,11 @@ service-scoped call. It never assigns `catalog_owner` or `write` on the service.
 
 ## Grant management
 
+Direct grant timestamps use RFC3339 UTC, regardless of the database session's
+timezone. A new assignment has matching `created_at` and `updated_at` values.
+Changing its role or scope updates only `updated_at`. Existing timestamps
+continue to be interpreted as UTC.
+
 An actor needs effective `manage_access` on the anchor object to list, create,
 update, or revoke its direct grants. Owner grants have an additional invariant:
 an actor needs a current local/inherited Owner source **or** global
