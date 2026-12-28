@@ -23,6 +23,7 @@ from blockwart.domain.relationships import (
     dependency_relationships_from_data,
     endpoint_descriptor_map,
     object_kind_map,
+    parse_reference,
     validate_data_references,
     validate_relationship,
     validate_relationship_collection,
@@ -145,7 +146,18 @@ def _apply_seed(
         validate_data_references(obj.data, kinds, object_id=obj.id)
     _validate_supersession(session, writes)
     if raw_relationships:
-        endpoints = endpoint_descriptor_map(effective.values())
+        # Preserved legacy objects outside these edges need not meet today's
+        # write schema. Validate the effective rows for both ends of each edge.
+        endpoint_ids = {
+            parse_reference(ref, location=field).object_id
+            for item in raw_relationships
+            if isinstance(item, dict)
+            for field in ("from_ref", "to_ref")
+            if isinstance(ref := item.get(field), str) and ref
+        }
+        endpoints = endpoint_descriptor_map(
+            effective[key] for key in sorted(endpoint_ids) if key in effective
+        )
         relationships = [_validate_relationship(item, endpoints) for item in raw_relationships]
         validate_relationship_collection(relationships, endpoints)
     else:

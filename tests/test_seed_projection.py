@@ -75,6 +75,32 @@ def test_seed_project_references_effective_kind(session, project_first, preserve
         assert row.revision == 1
 
 
+@pytest.mark.parametrize("direct", [False, True])
+def test_seed_validates_legacy_row_only_as_a_relationship_endpoint(session, direct):
+    decision = _object("decision", "legacy")
+    # Insert the pre-upgrade representation directly. Rewriting a modern
+    # decision would advance its revision before the seed even runs.
+    row = CatalogObject(
+        id="legacy", kind="decision", label="legacy", status="active",
+        data_json='{"schema_version": 1}',
+    )
+    session.add(row)
+    before = _snapshot(session)
+    objects = [decision, _object("host", "parent"), _object("service", "child")]
+    edge = {"from_ref": "host:parent", "relation_type": "hosts", "to_ref": "service:child"}
+    if direct:
+        edge.update(from_ref="decision:legacy", relation_type="related_to")
+        with pytest.raises(RelationshipIntegrityError) as error:
+            _seed(session, objects, edge)
+        assert error.value.code == "invalid_endpoint_data"
+        assert _snapshot(session) == before
+    else:
+        assert _seed(session, objects, edge) == SeedImportResult(2, 1)
+        session.refresh(row)
+        assert json.loads(row.data_json) == {"schema_version": 1}
+        assert row.revision == 1
+
+
 @pytest.mark.parametrize("kind", ["decision", "runbook"])
 @pytest.mark.parametrize("case", ["self", "self-reversed", "cycle", "cycle-reversed"])
 def test_seed_rejects_supersession_before_writes(session, kind, case):
