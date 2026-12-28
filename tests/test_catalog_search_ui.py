@@ -24,6 +24,7 @@ def catalog_reader(root_client, root_state, request):
         viewer = create_human_principal(
             session, login="catalog.reader", display_name="Reader", password="sample-read-only-1"
         )
+        root_state["reader_id"] = viewer.id
         browser = issue_browser_session(session, principal_id=viewer.id, ttl_seconds=3600)
         for key, label, location in (
             ("edge-7", "East wing", "Büro Lindenhalle"),
@@ -39,6 +40,10 @@ def catalog_reader(root_client, root_state, request):
                     data={
                         "schema_version": 1,
                         "network": {"location": location, "manufacturer": "Fabrikant"},
+                        "endpoints": [{"type": "https", "host": "example.test", "port": 8443}],
+                        "ports": [{"port": 5432, "protocol": "tcp"}],
+                        "hardware": {"manufacturer": "RackCo", "model": "PowerEdge"},
+                        "platform": "LXC",
                         "purpose": "Bildspeicher",
                         "labels": ["Frühdienst"],
                         "sources": ["DoNotIndex"],
@@ -114,6 +119,11 @@ async def test_catalog_search_across_surfaces(catalog_reader, root_client, root_
         ("Büro archive", []),
         ("Regional archive", both),
         ("Fabrikant", both),
+        ("8443", both),
+        ("5432", both),
+        ("LXC", both),
+        ("PowerEdge", both),
+        ("RackCo", both),
         ("Bildspeicher", both),
         ("Frühdienst", both),
         ("DoNotIndex", []),
@@ -130,3 +140,59 @@ async def test_catalog_search_across_surfaces(catalog_reader, root_client, root_
     ):
         await _compare(root_client, root_state, agent, q, expected)
     await _compare(root_client, root_state, agent, "Büro", [], kind="system")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("catalog_reader", [Role.VIEWER, Role.DISCOVERER], indirect=True)
+async def test_device_model_search(catalog_reader, root_client, root_state, agent):
+    with root_state["session_factory"]() as session, session.begin():
+        upsert_object(
+            session,
+            _asset(
+                "meter",
+                kind="device",
+                data={
+                    "schema_version": 1,
+                    "device": {
+                        "category": "sensor",
+                        "manufacturer": "Shelly",
+                        "model": "Plus 1PM",
+                    },
+                },
+            ),
+            write_audit=False,
+        )
+        browser_id = root_state["reader_id"]
+        for principal in (browser_id, root_state["scoped_id"]):
+            create_object_grant(
+                session,
+                principal_id=principal,
+                object_id="meter",
+                role=catalog_reader,
+                scope=GrantScope.SELF,
+            )
+    for term in ("Shelly", "Plus 1PM"):
+        await _compare(
+            root_client,
+            root_state,
+            agent,
+            term,
+            ["meter"] if catalog_reader == Role.VIEWER else [],
+            kind="device",
+        )
+
+
+@pytest.mark.parametrize("catalog_reader", [Role.VIEWER], indirect=True)
+def test_normalized_exact_match_selects_asset(catalog_reader, root_client, root_state):
+    with root_state["session_factory"]() as session, session.begin():
+        upsert_object(session, _asset("annex", label="Annex West wing"), write_audit=False)
+        create_object_grant(
+            session,
+            principal_id=root_state["reader_id"],
+            object_id="annex",
+            role=catalog_reader,
+            scope=GrantScope.SELF,
+        )
+    web = root_client.get("/", params={"q": "Ｗest   wing"})
+    assert {obj.id for obj in web.context["objects"]} == {"annex", "edge-8"}
+    assert web.context["selected_asset_ref"] == "host:edge-8"

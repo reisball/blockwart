@@ -261,11 +261,13 @@ The `relevance` order publishes this fixed precedence, best first:
 2. exact normalized label;
 3. the term inside the ID or the label;
 4. a structured domain field: hostnames, network addresses, endpoint host,
-   URL, and capability, plus Decision `decision`, Runbook `purpose`, and
+   URL, capability and decimal port numbers (both `endpoints[].port` and
+   `ports[].port`), plus Decision `decision`, Runbook `purpose`, and
    Project `current_summary` and `objective`;
 5. the top-level summary;
 6. another explicitly allowlisted bounded field: `network.location`,
    `network.manufacturer`, `network.model`, `installed_software[].name`,
+   `platform`, hardware and device manufacturer/model,
    `owner`, asset `purpose` and `labels[]` (operator tags), Decision
    `context`, `rationale`, `consequences`, and
    `alternatives`, Runbook `in_scope`, `out_of_scope`, `approval_requirement`,
@@ -282,14 +284,15 @@ normalized substring in **one** field: `Büro Lindenhalle` can match a
 location, but words from a location and a summary are not joined.
 Discover-only entries match identity, never details. A blank query leaves
 only the selected filters. Use the kind filter, not a kind name as free text.
-The browser preserves its grouped tree and browse order, not relevance
-pagination. A visible ancestor may help locate a matching child; it is not
-an extra hit. Navigation totals describe the visible catalog, not the result.
+The filtered browser table lists hits in browse order, without grouping or
+relevance pagination. The unfiltered table groups assets. In `view=topology`,
+visible ancestors or children may provide context without counting as extra
+hits. Navigation totals describe the visible catalog, not the result.
 
 Previously the browser also matched arbitrary serialized keys, data and
-provenance, but missed escaped characters. Asset purpose and the UI's
-`labels[]` remain useful operator fields, so REST and MCP now match them
-too, at the lowest tier. Generic `tags` extensions, port notes, nested
+provenance, but missed escaped characters. The shared search retains numeric
+ports, platform and model fields, asset purpose and the UI's `labels[]`.
+Use the structured `port` filter for an exact port rather than a substring. Generic `tags` extensions, port notes, nested
 access-method purposes, JSON keys and import bookkeeping are not search
 fields. A secondary match does not make that field a snippet.
 
