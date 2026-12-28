@@ -241,6 +241,7 @@
   "research.links.apply": "Verweis speichern",
   "research.links.create": "Aufgabe erstellen und Verweis speichern",
   "research.links.invalid": "Prüfe Verweisart, Projekt-ID, Seiten-UUID, Version und Ziel.",
+  "research.links.upgrade": "Forschungsverweise benötigen ein Datenbank-Upgrade.",
   "research.links.invalid_cursor": "Diese Seite ist nicht mehr verfügbar. Öffne die Liste erneut.",
   "research.overview": "Vergleiche Befunde auf Wissensseiten. Verknüpfe eine offene Frage über „Basiert auf“ mit einer Idee oder einem Vergleich. Es entstehen keine Aufträge oder Entscheidungen.",
   "research.create": "Neue Forschungsseite",

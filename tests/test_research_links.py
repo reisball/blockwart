@@ -8,13 +8,14 @@ import pytest
 from catalog_root_support import root_client, root_state  # noqa: F401
 from instance_support import replace_instance
 from sqlalchemy import text
-from test_project_records import _auth, _create_project, _etag, _save
-from test_project_research import API, body, page, study  # noqa: F401
+from test_project_records import _auth, _browser, _create_project, _etag, _save
+from test_project_research import API, body, mcp, page, study  # noqa: F401
 
 from blockwart.domain.auth import GrantScope, Role
 from blockwart.services import research_links
 from blockwart.services.access import create_object_grant, revoke_object_grant
 from blockwart.services.commands import CommandConflict
+from blockwart.services.identity import issue_service_token
 
 
 def path(project="work"):
@@ -364,3 +365,59 @@ def test_changed_external_basis_surfaces_affected_answer_without_rewriting_it(st
     assert historical["home"]["title"] == "Narrow conclusion"
     assert historical["home"]["current_title"] == "Scope clarified"
     assert links(c, s, answer, direction="outgoing", version=2).json()["items"] == []
+
+
+def test_original_graph_keeps_old_clients_and_declines_extension_until_upgrade(shared):
+    c, s, matrix, clients = shared
+    with s["session_factory"]() as session:
+        session.execute(text("DROP TABLE project_research_links"))
+        session.execute(text("DROP FUNCTION graph_check_research_instances()"))
+        session.commit()
+    assert c.get(API + "/record/" + matrix["id"], headers=_auth(s["owner_token"])).is_success
+    etag = _etag(c, s, "portal")
+    for result in (
+        links(c, s, matrix),
+        send(c, s, "portal", command(matrix, clients["portal"], preview=True)),
+        send(c, s, "portal", command(matrix, clients["portal"])),
+    ):
+        assert result.status_code == 409 and "upgrade" in result.text
+    assert _etag(c, s, "portal") == etag
+    _browser(c, s)
+    page_url = "/projects/work/workspace/research-links/" + matrix["id"]
+    result = c.get(page_url + "?lang=de")
+    assert result.status_code == 409 and "Datenbank-Upgrade" in result.text
+
+
+def test_same_mcp_reader_loses_peer_after_revocation(shared):
+    c, s, matrix, clients = shared
+    cite_both(*shared)
+    grant(s, "portal")
+    approval = grant(s, "work")
+    with s["session_factory"]() as session, session.begin():
+        token = issue_service_token(
+            session, principal_id=s["scoped_id"], name="link-reader", audience="mcp"
+        ).value
+
+    def outgoing():
+        return mcp(
+            c,
+            {"owner_mcp_token": token},
+            "get_project_record",
+            object_id="portal",
+            record_id=clients["portal"]["id"],
+            link_direction="outgoing",
+        )
+
+    (link,) = outgoing()["items"]
+    assert link["source"]["title"] == matrix["data"]["title"]
+    incoming = mcp(
+        c,
+        {"owner_mcp_token": token},
+        "get_project_record",
+        record_id=matrix["id"],
+        link_direction="incoming",
+        limit=1,
+    )
+    assert incoming == {"items": [link], "next_cursor": None}
+    revoke(s, approval)
+    assert outgoing() == {"items": [], "next_cursor": None}

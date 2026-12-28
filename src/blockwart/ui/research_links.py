@@ -11,6 +11,11 @@ from blockwart.db.session import read_only_transaction, transaction
 from blockwart.schemas.research_links import LinkDirection, ResearchLinkIn
 from blockwart.services.commands import CommandNotFound, CommandValidationFailed
 from blockwart.services.pagination import InvalidCursor
+from blockwart.services.research_links import (
+    ResearchUpgradeRequired,
+    list_research_links,
+    save_research_link,
+)
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.rendering import templates
@@ -35,8 +40,6 @@ def research_links_ui(
     cursor: Annotated[str | None, Query(max_length=2048)] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ):
-    from blockwart.services.research_links import list_research_links
-
     translations = translation_context(request)
     try:
         page = list_research_links(
@@ -49,6 +52,8 @@ def research_links_ui(
             cursor=cursor,
             limit=limit,
         )
+    except ResearchUpgradeRequired as exc:
+        raise HTTPException(409, translations["t"]("research.links.upgrade")) from exc
     except CommandNotFound as exc:
         raise HTTPException(404, "Resource not found") from exc
     except InvalidCursor as exc:
@@ -77,8 +82,6 @@ def save_research_link_ui(
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
 ):
-    from blockwart.services.research_links import save_research_link
-
     context = ui_write_context(request, read_access_from_request(request))
     translations = translation_context(request)
     try:

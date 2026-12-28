@@ -22,6 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Bundle, Session, aliased
 
+from blockwart.db.graph_research import research_links_installed
 from blockwart.domain.auth import Permission
 from blockwart.domain.project_research import Idea, read_page
 from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordVersion
@@ -71,6 +72,15 @@ _LINKS = table(
     column("created_at"),
 )
 _L = _LINKS.c
+
+
+class ResearchUpgradeRequired(CommandConflict):
+    """The original graph is readable but has no citation extension yet."""
+
+
+def _require_extension(session):
+    if not research_links_installed(session):
+        raise ResearchUpgradeRequired("Research links require a database upgrade")
 
 
 def _endpoint(project_id, record, version, pinned):
@@ -144,6 +154,7 @@ def list_research_links(
     anchor = _record(session, project, record_id)
     if anchor.kind not in {"page", "item"}:
         raise CommandNotFound("Record not found")
+    _require_extension(session)
     scope = dict(
         resource="research_links",
         sort="peer",
@@ -289,6 +300,7 @@ def save_research_link(
     entry = read_page(data)
     if not entry or (payload.relation == "promote" and not isinstance(entry, Idea)):
         raise CommandValidationFailed("Cite a research page or promote an idea")
+    _require_extension(session)
     now = datetime.now(UTC).replace(tzinfo=None)
     replay = None
     if not payload.preview:

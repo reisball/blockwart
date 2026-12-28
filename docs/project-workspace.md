@@ -10,6 +10,8 @@ legacy adoption and opt-in repository observations while preserving the original
 For ideas, source revisions, comparison cells and provisional recommendations, see
 [Research in the workspace](project-research.md). This opt-in page format reuses the
 existing page, search, history and record-detail operations.
+For versioned citations across projects or explicitly promoting an idea,
+see [Research links](project-research-links.md).
 
 ## Compatibility and persistence
 

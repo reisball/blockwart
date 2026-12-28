@@ -241,6 +241,7 @@
   "research.links.apply": "Save link",
   "research.links.create": "Create task and save link",
   "research.links.invalid": "Check the link type, project ID, page UUID, version and destination.",
+  "research.links.upgrade": "Research links require a database upgrade.",
   "research.links.invalid_cursor": "This page is no longer available. Open the list again.",
   "research.overview": "Use pages to compare evidence. Link an open question to an idea or comparison with “Informed by”. No assignments or decisions are generated.",
   "research.create": "New research page",

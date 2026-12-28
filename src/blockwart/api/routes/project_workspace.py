@@ -51,7 +51,11 @@ from blockwart.services.project_workspace import (
     search_workspace,
 )
 from blockwart.services.read_access import ReadAccess
-from blockwart.services.research_links import list_research_links, save_research_link
+from blockwart.services.research_links import (
+    ResearchUpgradeRequired,
+    list_research_links,
+    save_research_link,
+)
 
 router = APIRouter(prefix="/projects/{object_id}/workspace")
 Db = Annotated[Session, Depends(get_session)]
@@ -65,6 +69,8 @@ def _read(command):
         return command()
     except CommandNotFound as exc:
         raise HTTPException(404, "Resource not found") from exc
+    except ResearchUpgradeRequired as exc:
+        raise HTTPException(409, str(exc)) from exc
     except InvalidCursor as exc:
         raise HTTPException(400, "Invalid cursor") from exc
     except CommandValidationFailed as exc:
