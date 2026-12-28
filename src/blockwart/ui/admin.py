@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -21,6 +21,7 @@ from blockwart.domain.auth import (
     PrincipalType,
     Role,
 )
+from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import CatalogObject
 from blockwart.schemas.admin import (
     SERVICE_TOKEN_MAX_TTL_SECONDS,
@@ -36,6 +37,8 @@ from blockwart.services.principal_management import (
     ManagedPrincipalPreconditionRequired,
     PlatformAdminDenied,
     PlatformAdminReauthenticationDenied,
+    PrincipalAdminDetail,
+    PrincipalTokenView,
     create_managed_principal,
     create_managed_principal_grant,
     issue_managed_service_token,
@@ -371,6 +374,91 @@ def set_principal_project_creator_from_ui(
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
 
 
+type RotationExpiry = Literal["keep", "none", "replace"]
+
+
+def _rotation_target(
+    request: Request, session: Session, principal_id: str, name: str
+) -> tuple[PrincipalAdminDetail, PrincipalTokenView]:
+    access = read_access_from_request(request)
+    detail = _execute_admin_ui(
+        session,
+        lambda: query_principal_detail(session, access, principal_id=principal_id),
+        write=False,
+    )
+    token = next((item for item in detail.service_tokens if item.name == name), None)
+    if token is None:
+        raise HTTPException(status_code=404, detail="Service token not found")
+    return detail, token
+
+
+def _rotation_deadline(
+    token: PrincipalTokenView, expiry: RotationExpiry, expires_at: datetime | None
+) -> datetime | None:
+    if expiry == "replace":
+        # datetime-local is explicitly labelled UTC. Only new deadlines have TTL bounds.
+        if expires_at is None or expires_at.tzinfo is not None:
+            raise ValueError
+        seconds = (expires_at - utc_now()).total_seconds()
+        if not SERVICE_TOKEN_MIN_TTL_SECONDS <= seconds <= SERVICE_TOKEN_MAX_TTL_SECONDS:
+            raise ValueError
+        return expires_at
+    if expires_at is not None:
+        raise ValueError
+    if expiry == "keep" and token.expires_at is not None:
+        # The admin projection is RFC 3339 UTC with microseconds; storage is naive UTC.
+        return datetime.fromisoformat(token.expires_at).replace(tzinfo=None)
+    return None
+
+
+@router.post(
+    "/{principal_id}/tokens/preview",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def preview_principal_token_rotation(
+    request: Request,
+    principal_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    name: Annotated[str, Form(max_length=128)],
+    if_match: Annotated[str, Form()],
+    audience: Annotated[Literal["api", "mcp"], Form()],
+    expiry: Annotated[RotationExpiry, Form()],
+    expires_at: Annotated[datetime | None, Form()] = None,
+) -> HTMLResponse:
+    detail, token = _rotation_target(request, session, principal_id, name)
+    if detail.principal.etag != if_match:
+        return _render_principal_detail(
+            request, session, principal_id, status_code=412,
+            error=translation_context(request)["t"]("validation.revision"),
+        )
+    try:
+        deadline = _rotation_deadline(token, expiry, expires_at)
+        if deadline is not None and deadline <= utc_now():
+            raise ValueError
+    except ValueError:
+        return _render_principal_detail(
+            request, session, principal_id, status_code=422,
+            error=translation_context(request)["t"]("admin.token.invalid_expiry"),
+        )
+    return templates.TemplateResponse(
+        request,
+        "token_rotation.html",
+        context={
+            "principal": detail.principal,
+            "token": token,
+            "audience": audience,
+            "expiry": expiry,
+            "deadline": format_rfc3339_utc(deadline),
+            "expires_at": expires_at,
+            "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
+            "idempotency_key": f"ui-token-{uuid4()}",
+            **translation_context(request),
+        },
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 @router.post(
     "/{principal_id}/tokens",
     response_class=HTMLResponse,
@@ -386,6 +474,8 @@ def issue_principal_token_from_ui(
     idempotency_key: Annotated[str, Form(max_length=128)],
     rotate: Annotated[Literal["0", "1"], Form()],
     audience: Annotated[Literal["api", "mcp"] | None, Form()] = None,
+    expiry: Annotated[RotationExpiry | None, Form()] = None,
+    expires_at: Annotated[datetime | None, Form()] = None,
     expires_in_seconds: Annotated[
         int | None,
         Form(
@@ -396,11 +486,20 @@ def issue_principal_token_from_ui(
 ) -> HTMLResponse:
     access = read_access_from_request(request)
     try:
-        expires_at = (
-            utc_now() + timedelta(seconds=expires_in_seconds)
-            if expires_in_seconds is not None
-            else None
-        )
+        if rotate == "1" and expires_in_seconds is None:
+            # Never trust a hidden copy of the old expiry. The write below checks
+            # the same principal revision and refuses stale confirmations.
+            _, token = _rotation_target(request, session, principal_id, name)
+            expires_at = _rotation_deadline(token, expiry or "keep", expires_at)
+            request_expiry = expiry or "keep"
+            if expiry == "replace" and expires_at is not None:
+                request_expiry = expires_at.isoformat()
+        else:
+            if expiry is not None or expires_at is not None:
+                raise ValueError
+            if expires_in_seconds is not None:
+                expires_at = utc_now() + timedelta(seconds=expires_in_seconds)
+            request_expiry = f"ttl:{expires_in_seconds}" if expires_in_seconds else "none"
         result = _execute_admin_ui(
             session,
             lambda: issue_managed_service_token(
@@ -417,11 +516,7 @@ def issue_principal_token_from_ui(
                 rotate=rotate == "1",
                 idempotency_key=idempotency_key,
                 idempotency_ttl_seconds=request.app.state.settings.idempotency_ttl_seconds,
-                idempotency_request_expiry=(
-                    f"ttl:{expires_in_seconds}"
-                    if expires_in_seconds is not None
-                    else "none"
-                ),
+                idempotency_request_expiry=request_expiry,
             ),
         )
     except (OverflowError, ValueError):

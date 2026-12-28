@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="{{ locale }}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="data:," />
+    <title>Blockwart · {{ t("admin.token.preview") }}</title>
+    <script>if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";</script>
+    {% include "_app_stylesheet.html" %}
+    <script src="/static/theme.js?v=054" defer></script>
+  </head>
+  <body>
+    <main class="page">
+      <section class="panel">
+        <h1>{{ t("admin.token.preview") }}</h1>
+        <p>{{ principal.display_name }} (<code>{{ principal.login }}</code>) · {{ t("admin.token.name") }}: <strong>{{ token.name }}</strong></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>{{ t("admin.token.operation") }}</th>
+              <th>{{ t("admin.token.audience") }}</th>
+              <th>{{ t("admin.token.expiration") }}</th>
+            </tr></thead>
+            <tbody>
+              <tr>
+                <th scope="row">{{ t("admin.token.before") }}</th>
+                <td><code>{{ token.audience }}</code></td>
+                <td>{{ token.expires_at or t("admin.token.no_expiration") }}</td>
+              </tr>
+              <tr>
+                <th scope="row">{{ t("admin.token.after") }}</th>
+                <td><code>{{ audience }}</code></td>
+                <td>{{ deadline or t("admin.token.no_expiration") }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>{{ t("admin.token.rotation_hint") }}</p>
+        <form class="form-grid" method="post" action="/admin/principals/{{ principal.id }}/tokens" autocomplete="off">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <input type="hidden" name="if_match" value="{{ principal.etag }}" />
+          <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}" />
+          <input type="hidden" name="name" value="{{ token.name }}" />
+          <input type="hidden" name="rotate" value="1" />
+          <input type="hidden" name="audience" value="{{ audience }}" />
+          <input type="hidden" name="expiry" value="{{ expiry }}" />
+          {% if expires_at %}
+          <input type="hidden" name="expires_at" value="{{ expires_at.isoformat() }}" />
+          {% endif %}
+          <label>{{ t("admin.reauthenticate") }}
+            <input name="current_admin_password" type="password" maxlength="1024" autocomplete="current-password" required />
+          </label>
+          <div class="button-row">
+            <button type="submit">{{ t("admin.token.confirm") }}</button>
+            <a class="button button-muted" href="/admin/principals/{{ principal.id }}#service-tokens">{{ t("asset.cancel") }}</a>
+          </div>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Generator
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from test_project_management_ui import BrowserForm
 
 from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
 from blockwart.domain.auth import GrantScope, PlatformRole, Role
+from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.main import create_app
 from blockwart.models import (
     BrowserSession,
@@ -28,6 +32,7 @@ from blockwart.services.identity import (
     create_service_account,
     issue_browser_session,
     issue_service_token,
+    utc_now,
 )
 from blockwart.ui.security import AUTH_CSRF_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME
 
@@ -727,6 +732,209 @@ def test_admin_ui_discloses_new_service_token_only_in_direct_response(
     assert "private, no-store" in response.headers["cache-control"]
     assert "Copy this value now" in response.text
     assert f"bwst_{token}" not in reload.text
+
+
+class _TokenForms(BrowserForm):
+    """Read each real POST form, including selected or first-option defaults."""
+
+    def __init__(self, response):
+        assert response.status_code == 200
+        self.forms = []
+        super().__init__(response.text)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "form":
+            form = dict(attrs)
+            self.action = form.get("action", "")
+            self.selected = form.get("method") == "post" and "/tokens" in self.action
+            self.values = {}
+            self.choices = {}
+        else:
+            super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag == "select" and self.selected:
+            self.choices[self.control[1]] = {value for value, _ in self.options}
+        if tag == "form" and self.selected:
+            self.forms.append((self.action, self.data(), self.choices))
+        super().handle_endtag(tag)
+
+    def choose(self, suffix, name, **edits):
+        (selected,) = [
+            form for form in self.forms
+            if form[0].endswith(suffix) and form[1]["name"] == name
+        ]
+        path, data, choices = selected
+        for key, value in edits.items():
+            assert key in data
+            if key in choices:
+                assert value in choices[key]
+            data[key] = value
+        return path, data
+
+
+def _rotation_page(client, state, *, audience="mcp", deadline=None):
+    target_id = state["target_id"]
+    with state["session_factory"]() as session, transaction(session):
+        issue_service_token(session, principal_id=target_id, name="another")
+        issue_service_token(
+            session, principal_id=target_id, name="selected", audience=audience,
+            expires_at=deadline, now=utc_now() - timedelta(days=2),
+        )
+    _login(client, state["admin_session"])
+    return client.get(f"/admin/principals/{target_id}")
+
+
+def _token_settings(state):
+    with state["session_factory"]() as session:
+        return session.execute(
+            select(ServiceToken.audience, ServiceToken.expires_at, ServiceToken.rotated_at)
+            .where(ServiceToken.principal_id == state["target_id"], ServiceToken.name == "selected")
+        ).one()
+
+
+def _visible_rows(response):
+    return [
+        " ".join(re.sub(r"<[^>]*>", " ", row).split())
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", response.text, re.DOTALL)
+    ]
+
+
+@pytest.mark.parametrize("audience", ("mcp", "api"))
+def test_rendered_token_rotation_preserves_settings(
+    principal_admin_ui_client, principal_admin_ui_state, audience
+):
+    client, state = principal_admin_ui_client, principal_admin_ui_state
+    # Less than the minimum *new* lifetime, including nonzero fractional seconds.
+    deadline = None
+    if audience == "mcp":
+        deadline = (utc_now() + timedelta(minutes=3)).replace(microsecond=912345)
+    expiry = format_rfc3339_utc(deadline) or "No expiration"
+    page = _rotation_page(client, state, audience=audience, deadline=deadline)
+    forms = _TokenForms(page)
+    path, settings = forms.choose("/tokens/preview", "selected")
+    assert any(
+        row.startswith("selected ") and f"{audience} {expiry}" in row
+        for row in _visible_rows(page)
+    )
+    assert settings["audience"] == audience
+    assert settings["expiry"] == "keep"
+    assert settings["expires_at"] == ""
+    assert "current_admin_password" not in settings
+    _, creation = forms.choose("/tokens", "")
+    assert creation["rotate"] == "0" and creation["audience"] == "api"
+
+    preview = client.post(path, data=settings)
+    confirm, data = _TokenForms(preview).choose("/tokens", "selected")
+    assert f"Before {audience} {expiry}" in _visible_rows(preview)
+    assert f"After {audience} {expiry}" in _visible_rows(preview)
+    assert data["current_admin_password"] == ""
+    assert data["rotate"] == "1"
+    assert "Copy this value now" not in preview.text
+
+    data["current_admin_password"] = PASSWORD
+    response = client.post(confirm, data=data)
+    assert response.status_code == 200
+    assert "private, no-store" in response.headers["cache-control"]
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "Copy this value now" in response.text
+    value = response.text.split("<pre><code>", 1)[1].split("</code>", 1)[0]
+    assert value.startswith("bwst_")
+    replay = client.post(confirm, data=data)
+    assert replay.status_code == 200
+    assert value not in replay.text
+    assert value not in client.get(page.url).text
+
+    stored_audience, stored_expiry, rotated_at = _token_settings(state)
+    assert (stored_audience, stored_expiry) == (audience, deadline)
+    assert rotated_at is not None
+    with state["session_factory"]() as session:
+        assert session.get(Principal, state["target_id"]).revision == 2
+        other = session.scalar(select(ServiceToken).where(ServiceToken.name == "another"))
+        assert other is not None and other.rotated_at is None
+
+
+@pytest.mark.parametrize("expiry", ("none", "replace"))
+def test_rendered_token_rotation_previews_changes_and_cancels(
+    principal_admin_ui_client, principal_admin_ui_state, expiry
+):
+    client, state = principal_admin_ui_client, principal_admin_ui_state
+    old = utc_now() + timedelta(days=1)
+    new = (utc_now() + timedelta(days=2)).replace(microsecond=0) if expiry == "replace" else None
+    page = _rotation_page(client, state, deadline=old)
+    before = _principal_update_snapshot(state)
+    path, settings = _TokenForms(page).choose(
+        "/tokens/preview", "selected",
+        audience="api", expiry=expiry, expires_at=new.isoformat() if new else "",
+    )
+    preview = client.post(path, data=settings)
+    rows = _visible_rows(preview)
+    assert f"Before mcp {format_rfc3339_utc(old)}" in rows
+    assert f"After api {format_rfc3339_utc(new) or 'No expiration'}" in rows
+    cancel = re.search(r'<a [^>]*href="([^"]+)"[^>]*>Cancel</a>', preview.text)
+    assert cancel and client.get(cancel[1]).status_code == 200
+    assert _principal_update_snapshot(state) == before
+    assert _token_settings(state) == ("mcp", old, None)
+
+    preview = client.post(path, data=settings)
+    confirm, data = _TokenForms(preview).choose("/tokens", "selected")
+    data["current_admin_password"] = PASSWORD
+    assert client.post(confirm, data=data).status_code == 200
+    assert _token_settings(state)[:2] == ("api", new)
+
+
+def test_rendered_rotation_does_not_replace_an_expired_deadline_implicitly(
+    principal_admin_ui_client, principal_admin_ui_state
+):
+    client, state = principal_admin_ui_client, principal_admin_ui_state
+    deadline = utc_now() - timedelta(days=1)
+    client.headers["accept-language"] = "de"
+    page = _rotation_page(client, state, deadline=deadline)
+    path, settings = _TokenForms(page).choose("/tokens/preview", "selected")
+    denied = client.post(path, data=settings)
+    assert denied.status_code == 422
+    assert "Prüfe den Ablauf" in denied.text
+    assert _token_settings(state) == ("mcp", deadline, None)
+
+
+def test_rendered_token_rotation_retains_guards(
+    principal_admin_ui_client, principal_admin_ui_state
+):
+    client, state = principal_admin_ui_client, principal_admin_ui_state
+    deadline = utc_now() + timedelta(days=1)
+    page = _rotation_page(client, state, deadline=deadline)
+    path, settings = _TokenForms(page).choose("/tokens/preview", "selected")
+    before = _principal_update_snapshot(state)
+    for overrides, status in (
+        ({"csrf_token": "invalid"}, 403),
+        ({"if_match": '"rev-0"'}, 412),
+        ({"expiry": "replace"}, 422),
+        ({"expiry": "replace", "expires_at": utc_now().isoformat()}, 422),
+        ({"expiry": "replace", "expires_at": (utc_now() + timedelta(days=366)).isoformat()}, 422),
+        ({"expires_at": deadline.isoformat()}, 422),
+    ):
+        assert client.post(path, data=settings | overrides).status_code == status
+
+    preview = client.post(path, data=settings)
+    confirm, data = _TokenForms(preview).choose("/tokens", "selected")
+    data["current_admin_password"] = PASSWORD
+    for overrides, status in (
+        ({"csrf_token": "invalid"}, 403),
+        ({"current_admin_password": "wrong"}, 403),
+        ({"if_match": '"rev-0"'}, 412),
+        ({"expiry": "replace", "expires_at": utc_now().isoformat()}, 422),
+    ):
+        denied = client.post(confirm, data=data | overrides)
+        assert denied.status_code == status
+        assert "Copy this value now" not in denied.text
+
+    ordinary = state["ordinary_session"]
+    _login(client, ordinary)
+    for action, fields in ((path, settings), (confirm, data)):
+        denied = client.post(action, data=fields | {"csrf_token": ordinary.csrf_token})
+        assert denied.status_code == 403
+    assert _principal_update_snapshot(state) == before
+    assert _token_settings(state) == ("mcp", deadline, None)
 
 
 def test_admin_ui_rotation_without_audience_preserves_mcp_audience(

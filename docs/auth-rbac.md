@@ -142,6 +142,19 @@ IDs, labels, and counts are not released. Owner-grant changes still require an
 effective Owner grant or Global Catalog Owner authority and use the shared object ETag, last-owner, and
 self-lockout checks.
 
+On a service account, **Issue new token** is separate from rotation. In the
+**Service tokens** table, find the name, audience and absolute UTC expiration
+(or **No expiration**). Open **Rotate existing token** on that row. The
+defaults keep the audience and exact deadline, even when less than five
+minutes remain. To change the deadline, choose **Set new deadline** and enter
+a UTC time 5 minutes to 365 days ahead at confirmation, or explicitly choose
+**No expiration**. An expired deadline cannot be kept.
+
+**Review token rotation** compares the current and proposed settings without
+issuing a token. **Cancel** returns to the list without changes. Confirm with
+your current admin password to invalidate the old value and activate the
+replacement. Copy the replacement immediately; it is displayed only once.
+
 Principal search uses opaque, filter-bound keyset cursors and exposes no total
 count. The browser keeps the active filters while following the exhaustive
 next-page link; REST and the read-only MCP wrapper forward the same cursor.
