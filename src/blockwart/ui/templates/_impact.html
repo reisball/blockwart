@@ -8,7 +8,7 @@
 {%- endmacro %}
 <section class="panel" id="impact-analysis" aria-labelledby="impact-title">
   <div class="panel-head">
-    <h2 class="section-title" id="impact-title">{{ t("impact.title") }}</h2>
+    <h2 class="section-title" id="impact-title" tabindex="-1">{{ t("impact.title") }}</h2>
     {% if analysis %}<a href="{{ detail_href }}#impact-analysis">{{ t("impact.close") }}</a>{% endif %}
   </div>
   <div class="button-row">
