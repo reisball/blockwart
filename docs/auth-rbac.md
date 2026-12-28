@@ -101,6 +101,27 @@ password rotation, principal deactivation, explicit revocation, and absolute
 expiry invalidate standard and remembered sessions identically. A later visit
 to `/auth` clears stale identity and CSRF cookies with the same security flags.
 
+### Change your own password
+
+In **Settings → Change password** (**Einstellungen → Passwort ändern**), enter
+your current password and the new one. The new password must have at least
+12 characters and fit within 1024 UTF-8 bytes. **Cancel** returns to settings
+without submitting either password.
+
+Only a signed-in human with a local password sees this option. The browser
+form posts to `/settings/password` with session-bound CSRF protection. It
+reauthenticates the current account under the login attempt limits and takes
+no target account from the form or URL. No admin role is required. A failed
+check leaves the password and sessions unchanged.
+
+On success **all** browser sessions for this account end, including this
+browser and any remembered sessions. A sign-in already in progress either
+finishes first and has its session revoked, or waits and checks the new
+password. Sign in again with the new password. Other accounts are unaffected.
+
+If you have forgotten your current password, ask an administrator to use the
+separate password reset in principal management.
+
 ## Role axes
 
 Blockwart stores independent authorization axes on a principal:
@@ -141,6 +162,41 @@ objects on which the acting admin currently has `manage_access`; hidden object
 IDs, labels, and counts are not released. Owner-grant changes still require an
 effective Owner grant or Global Catalog Owner authority and use the shared object ETag, last-owner, and
 self-lockout checks.
+
+Under **Direct assignments**, select the object, role and scope, then
+**Preview selection**. For an existing assignment, use **Update** or **Review
+revocation**. The preview shows this assignment's contribution, not the
+account's combined rights. It lists only objects where you can manage access,
+without totals for hidden objects. This is a display limit, not a limit on the
+grant: a subtree follows current and future placements. Owner responsibility
+also reaches assigned Operations Runbooks and adds only metadata visibility
+(Viewer) on linked credential references.
+
+For an inactive account, both columns show what the stored and proposed
+assignments would grant **if the account were reactivated**. Neither grants
+access while the account is inactive. A revocation preview shows which
+objects the stored assignment would no longer cover.
+
+Two shortcuts cover common tasks without delegating broader editing or
+ownership. **Read this branch** previews a single `viewer/subtree` grant;
+**Rename this object** previews `renamer/self`. A shortcut replaces both
+manual selections for the chosen object. Neither saves a grant. Confirm the
+displayed role and scope or cancel.
+
+The preview records the selected object's revision before refreshing your
+permissions and calculating reach. If the revision changes during those
+checks, start a new preview. Confirmation checks the object ETag and the
+account's active/inactive status in the grant transaction. If either
+differs from the preview, review the assignment again before confirming.
+A preview does not reserve access or freeze the graph.
+After saving, check **Effective permissions** for the combined direct,
+inherited and global sources. Revoking one source does not remove other access.
+
+Use **Project creator capability** to allow root-project creation independently
+of catalog access. The legacy `project_creator` catalog role is selectable only
+when already assigned. It can be kept, replaced or cleared separately; disabling
+the independent capability does not revoke a legacy role or a catalog owner's
+root-creation authority.
 
 On a service account, **Issue new token** is separate from rotation. In the
 **Service tokens** table, find the name, audience and absolute UTC expiration

@@ -13,6 +13,9 @@ from blockwart.config import Settings
 from blockwart.db.session import transaction
 from blockwart.services.identity import (
     BROWSER_SESSION_MODE_REMEMBER,
+    MAX_PASSWORD_BYTES,
+    MIN_PASSWORD_LENGTH,
+    IdentityError,
     authenticate_browser_session,
     authenticate_password,
     browser_session_mode,
@@ -25,16 +28,27 @@ from blockwart.services.identity import (
     verify_browser_csrf,
 )
 from blockwart.services.login_protection import LoginProtector
+from blockwart.services.principal_management import (
+    PrincipalManagementError,
+    can_change_own_password,
+    change_own_password,
+)
 from blockwart.services.token_failure_buckets import resolve_service_token_source
+from blockwart.ui.form_errors import FormRoute, form_error
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     AUTH_SESSION_COOKIE_NAME,
     LOGIN_CHALLENGE_COOKIE_NAME,
+    read_access_from_request,
+    require_browser_write_csrf,
 )
 
 router = APIRouter(prefix="/auth", tags=["ui"], include_in_schema=False)
+
+# Mounted under the authenticated UI router, not the public sign-in routes.
+password_router = APIRouter(prefix="/settings", route_class=FormRoute)
 
 REMEMBER_FORM_FIELD = "remember"
 REMEMBER_FORM_VALUE = "on"
@@ -117,17 +131,7 @@ def login(
     challenge_cookie = request.cookies.get(LOGIN_CHALLENGE_COOKIE_NAME)
     with protector.acquire_password_attempt(source=source, login=login) as attempt:
         if not attempt.allowed:
-            if attempt.event_due:
-                with transaction(session):
-                    record_security_event(
-                        session,
-                        event_type="password_authentication_throttled",
-                        outcome="denied",
-                        channel="ui",
-                        request_id=request_id,
-                        details={"reason": "rate_limited"},
-                    )
-            return _rate_limited_response(request, settings=settings)
+            return _password_attempt_denied(request, session, event_due=attempt.event_due)
 
         with transaction(session):
             challenge_valid = consume_login_challenge(
@@ -161,6 +165,7 @@ def login(
                     session,
                     login=login,
                     password=password,
+                    for_browser_session=True,
                     channel="ui",
                     request_id=request_id,
                 )
@@ -308,6 +313,84 @@ def logout(
     return response
 
 
+def _password_form(
+    request: Request,
+    session: Session,
+    *,
+    error: str | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    i18n = translation_context(request)
+    access = read_access_from_request(request)
+    if not can_change_own_password(session, access):
+        raise HTTPException(403, i18n["t"]("settings.password.unavailable"))
+    return templates.TemplateResponse(
+        request,
+        "change_password.html",
+        context={
+            "login": access.principal.login,
+            "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
+            "minimum": MIN_PASSWORD_LENGTH,
+            "maximum": MAX_PASSWORD_BYTES,
+            "error": error,
+            **i18n,
+        },
+        status_code=status_code,
+    )
+
+
+@password_router.get("/password", response_class=HTMLResponse)
+def password_page(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+) -> HTMLResponse:
+    return _password_form(request, session)
+
+
+@password_router.post(
+    "/password",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def change_password_from_ui(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_password: Annotated[str, Form(max_length=MAX_PASSWORD_BYTES)],
+    new_password: Annotated[str, Form(max_length=MAX_PASSWORD_BYTES)],
+):
+    access = read_access_from_request(request)
+    translate = translation_context(request)["t"]
+    settings = _settings(request)
+    with _login_protector(request).acquire_password_attempt(
+        source=_request_source(request), login=access.principal.login
+    ) as attempt:
+        if not attempt.allowed:
+            return _password_attempt_denied(request, session, event_due=attempt.event_due)
+        try:
+            with transaction(session):
+                changed = change_own_password(
+                    session,
+                    access,
+                    current_password=current_password,
+                    new_password=new_password,
+                    request_id=request_correlation_id(request),
+                )
+        except IdentityError as exc:
+            error = form_error(request, exc, fallback="validation.invalid")
+            return _password_form(request, session, error=error, status_code=422)
+        except PrincipalManagementError:
+            return _password_form(
+                request, session, error=translate("validation.revision"), status_code=412
+            )
+    if not changed:
+        return _password_form(
+            request, session, error=translate("settings.password.incorrect"), status_code=403
+        )
+    response = RedirectResponse(url="/auth?notice=password-changed", status_code=303)
+    _delete_identity_cookies(response, settings=settings)
+    return response
+
+
 def _auth_response(
     request: Request,
     *,
@@ -334,6 +417,25 @@ def _auth_response(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+def _password_attempt_denied(
+    request: Request,
+    session: Session,
+    *,
+    event_due: bool,
+) -> HTMLResponse:
+    if event_due:
+        with transaction(session):
+            record_security_event(
+                session,
+                event_type="password_authentication_throttled",
+                outcome="denied",
+                channel="ui",
+                request_id=request_correlation_id(request),
+                details={"reason": "rate_limited"},
+            )
+    return _rate_limited_response(request, settings=_settings(request))
 
 
 def _rate_limited_response(

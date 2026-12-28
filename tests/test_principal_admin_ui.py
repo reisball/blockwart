@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 from collections.abc import Generator
 from datetime import timedelta
 
@@ -27,12 +28,14 @@ from blockwart.models import (
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
 from blockwart.services.catalog import upsert_object
+from blockwart.services.commands import revision_etag
 from blockwart.services.identity import (
     create_human_principal,
     create_service_account,
     issue_browser_session,
     issue_service_token,
     utc_now,
+    verify_password,
 )
 from blockwart.ui.security import AUTH_CSRF_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME
 
@@ -1197,3 +1200,33 @@ def test_admin_ui_labels_assignment_controls_and_announces_sensitive_feedback(
     assert success.status_code == 200
     assert 'role="status"' in success.text
     assert 'aria-live="polite"' in success.text
+
+
+def test_admin_password_reset_remains_separate(principal_admin_ui_client, principal_admin_ui_state):
+    client, state = principal_admin_ui_client, principal_admin_ui_state
+    admin = state["admin_session"]
+    target = state["ordinary_session"]
+    _login(client, admin)
+    settings = client.get("/settings")
+    assert 'href="/settings/password"' in settings.text
+    assert 'href="/admin/principals"' in settings.text
+    path = f"/admin/principals/{target.principal.id}"
+    assert f'action="{path}/password"' in client.get(path).text
+    new_password = secrets.token_urlsafe(24)
+    reset = client.post(
+        f"{path}/password",
+        data={
+            "csrf_token": admin.csrf_token,
+            "if_match": revision_etag(target.principal.revision),
+            "current_admin_password": PASSWORD,
+            "new_password": new_password,
+        },
+        follow_redirects=False,
+    )
+    assert reset.status_code == 303
+    assert reset.headers["location"] == path
+    with state["session_factory"]() as session:
+        assert session.get(BrowserSession, target.session_id).revoked_at is not None
+        assert session.get(BrowserSession, admin.session_id).revoked_at is None
+        credential = session.get(PasswordCredential, target.principal.id)
+        assert verify_password(credential.password_hash, new_password)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
@@ -15,11 +16,14 @@ from blockwart.api.deps import get_session
 from blockwart.api.errors import request_correlation_id
 from blockwart.db.session import DatabaseTransactionError, transaction
 from blockwart.domain.auth import (
+    REFERENCE_CONTENT_ROLES,
     CatalogRole,
     GrantScope,
+    Permission,
     PlatformRole,
     PrincipalType,
     Role,
+    permissions_for_role,
 )
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import CatalogObject
@@ -27,8 +31,22 @@ from blockwart.schemas.admin import (
     SERVICE_TOKEN_MAX_TTL_SECONDS,
     SERVICE_TOKEN_MIN_TTL_SECONDS,
 )
+from blockwart.services.commands import (
+    CommandAuthorizationDenied,
+    CommandConflict,
+    CommandNotFound,
+    WriteContext,
+    revision_etag,
+)
+from blockwart.services.grant_management import (
+    actor_can_manage_owner_grants,
+    preview_grant_scope,
+)
+from blockwart.services.grant_reach import RESPONSIBILITY_KINDS
 from blockwart.services.identity import IdentityError, utc_now
+from blockwart.services.ownership import object_owner_coverage
 from blockwart.services.pagination import InvalidCursor
+from blockwart.services.policy import EffectiveGrant, _add_responsibility_reference_metadata
 from blockwart.services.principal_management import (
     CatalogOwnerDenied,
     ManagedPrincipalConflict,
@@ -56,6 +74,7 @@ from blockwart.services.principal_management import (
     update_managed_principal,
     update_managed_principal_grant,
 )
+from blockwart.services.read_access import read_access_for_principal
 from blockwart.ui.form_errors import FormRoute, form_error
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.rendering import templates
@@ -585,6 +604,175 @@ def revoke_principal_token_from_ui(
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
 
 
+# Presets resolve to a single ordinary grant, never a new authority.
+_GRANT_PRESETS = {
+    "read_tree": (Role.VIEWER, GrantScope.SUBTREE),
+    "rename": (Role.RENAMER, GrantScope.SELF),
+}
+
+
+def _preview_roles(
+    session: Session,
+    context: WriteContext,
+    *,
+    object_id: str,
+    role: Role | str,
+    scope: GrantScope | str,
+    stored: bool = False,
+) -> dict[str, Role]:
+    """Project a single assignment, independent of whether the account is active."""
+    try:
+        preview = preview_grant_scope(session, context, object_id=object_id, role=role, scope=scope)
+    except CommandConflict as exc:
+        # Malformed legacy grants confer nothing but must remain removable.
+        if stored and exc.code == "invalid_reference_content_grant":
+            return {}
+        raise
+    assert preview.role is not None
+    roles = {item.id: preview.role for item in preview.affected_objects}
+    if preview.scope == GrantScope.RESPONSIBILITY:
+        # Owner reach deliberately excludes credential references. Reuse the policy's
+        # metadata projection with one prospective source, not a persisted grant.
+        sources = [
+            EffectiveGrant(0, preview.object_id, item.id, preview.role, preview.scope)
+            for item in preview.affected_objects
+        ]
+        metadata = defaultdict(list)
+        _add_responsibility_reference_metadata(session, sources, defaultdict(set), metadata)
+        roles.update((key, grants[0].role) for key, grants in metadata.items())
+    return roles
+
+
+def _manageable_objects(session: Session, ids: frozenset[str]):
+    return session.execute(
+        select(CatalogObject.id, CatalogObject.kind, CatalogObject.label, CatalogObject.revision)
+        .where(CatalogObject.id.in_(ids))
+        .order_by(CatalogObject.kind, func.lower(CatalogObject.label), CatalogObject.id)
+    ).all() if ids else []
+
+
+@router.post(
+    "/{principal_id}/grants/preview",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def preview_principal_grant(
+    request: Request,
+    principal_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    operation: Annotated[Literal["create", "update", "revoke"], Form()],
+    object_id: Annotated[str, Form(max_length=128)],
+    grant_id: Annotated[int | None, Form()] = None,
+    if_match: Annotated[str, Form()] = "",
+    role: Annotated[str, Form(max_length=32)] = "",
+    scope: Annotated[str, Form(max_length=16)] = "",
+    preset: Annotated[str, Form(max_length=32)] = "",
+) -> HTMLResponse:
+    access = read_access_from_request(request)
+    detail = _execute_admin_ui(
+        session,
+        lambda: query_principal_detail(session, access, principal_id=principal_id),
+        write=False,
+    )
+
+    def error(status: int, key: str) -> HTMLResponse:
+        return _render_principal_detail(
+            request, session, principal_id, status_code=status,
+            error=translation_context(request)["t"](key),
+        )
+
+    if not access.policy.can(Permission.MANAGE_ACCESS, object_id):
+        return error(404, "validation.not_found")
+    previous = None
+    if operation != "create":
+        previous = next((
+            grant for grant in detail.direct_grants
+            if grant.grant_id == grant_id and grant.object_id == object_id
+        ), None)
+        if previous is None:
+            return error(404, "validation.not_found")
+
+    # Pin the anchor before refreshing visibility and computing reach. The
+    # request policy can predate a child already covered by this revision.
+    anchor_revision = previous.object_revision if previous else session.scalar(
+        select(CatalogObject.revision).where(CatalogObject.id == object_id)
+    )
+    access = read_access_for_principal(session, access.principal)
+    request.state.read_access = access  # Error pages must use the same permissions.
+    manageable = access.policy.authorized_ids(Permission.MANAGE_ACCESS)
+    if anchor_revision is None or object_id not in manageable:
+        return error(404, "validation.not_found")
+
+    if previous:
+        if if_match != previous.object_etag:
+            return error(412, "validation.object_revision")
+    elif not detail.principal.active:
+        return error(409, "validation.inactive")
+
+    if preset:
+        if operation != "create" or preset not in _GRANT_PRESETS:
+            return error(422, "validation.grant")
+        role, scope = _GRANT_PRESETS[preset]
+    if operation == "revoke":
+        role = scope = ""
+    context = ui_write_context(request, access)
+    if role == Role.OWNER or (previous and previous.role == Role.OWNER):
+        if not actor_can_manage_owner_grants(context, object_id=object_id):
+            return error(403, "grant.error.owner_required_to_manage_owner_grants")
+        if object_owner_coverage(session, object_id, lock=False).ownerless:
+            return error(403, "grant.error.object_has_no_owner_use_adoption_flow")
+
+    # Effective access is empty for inactive accounts. Compare assignments instead,
+    # including the reach that would return on reactivation.
+    before, after = {}, {}
+    try:
+        if previous:
+            before = _preview_roles(
+                session, context, object_id=object_id,
+                role=previous.role, scope=previous.scope, stored=True,
+            )
+        if operation != "revoke":
+            after = _preview_roles(
+                session, context, object_id=object_id, role=role, scope=scope,
+            )
+    except (ValueError, CommandConflict):
+        return error(422, "validation.grant")
+    except CommandAuthorizationDenied:
+        return error(403, "validation.denied")
+    except CommandNotFound:
+        return error(404, "validation.not_found")
+
+    # Never render an unfiltered preview, even a total or an omitted count.
+    visible = manageable.intersection({object_id} | before.keys() | after.keys())
+    objects = _manageable_objects(session, visible)
+    anchor = next((item for item in objects if item.id == object_id), None)
+    if anchor is None:
+        return error(404, "validation.not_found")
+    if anchor.revision != anchor_revision:
+        return error(412, "validation.object_revision")
+    return templates.TemplateResponse(
+        request,
+        "principal_grant_preview.html",
+        context={
+            "principal": detail.principal,
+            "global_authorities": detail.global_authorities,
+            "anchor": anchor,
+            "etag": revision_etag(anchor_revision),
+            "previous": previous,
+            "operation": operation,
+            "role": role,
+            "scope": scope,
+            "reach": [(item, before.get(item.id), after.get(item.id)) for item in objects],
+            "permissions": {
+                r: tuple(p for p in Permission if p in permissions_for_role(r)) for r in Role
+            },
+            "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
+            **translation_context(request),
+        },
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 @router.post(
     "/{principal_id}/grants",
     response_class=HTMLResponse,
@@ -598,6 +786,8 @@ def create_principal_grant_from_ui(
     role: Annotated[str, Form(max_length=32)],
     scope: Annotated[str, Form(max_length=16)],
     if_match: Annotated[str, Form()],
+    # Creation always requires an active account, including direct submissions.
+    principal_state: Annotated[Literal["active"], Form()] = "active",
 ) -> HTMLResponse:
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
@@ -614,6 +804,7 @@ def create_principal_grant_from_ui(
                 role=Role(role),
                 scope=GrantScope(scope),
                 expected_revision=if_match,
+                expected_principal_state=principal_state,
             ),
         )
     except (HTTPException, ValueError) as exc:
@@ -641,6 +832,7 @@ def update_principal_grant_from_ui(
     role: Annotated[str, Form(max_length=32)],
     scope: Annotated[str, Form(max_length=16)],
     if_match: Annotated[str, Form()],
+    principal_state: Annotated[str, Form(max_length=8)] = "",
 ) -> HTMLResponse:
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
@@ -658,6 +850,7 @@ def update_principal_grant_from_ui(
                 role=Role(role),
                 scope=GrantScope(scope),
                 expected_revision=if_match,
+                expected_principal_state=principal_state,
             ),
         )
     except (HTTPException, ValueError) as exc:
@@ -683,6 +876,7 @@ def revoke_principal_grant_from_ui(
     session: Annotated[Session, Depends(get_session)],
     object_id: Annotated[str, Form(max_length=128)],
     if_match: Annotated[str, Form()],
+    principal_state: Annotated[str, Form(max_length=8)] = "",
 ) -> HTMLResponse:
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
@@ -698,6 +892,7 @@ def revoke_principal_grant_from_ui(
                 object_id=object_id,
                 grant_id=grant_id,
                 expected_revision=if_match,
+                expected_principal_state=principal_state,
             ),
         )
     except HTTPException as exc:
@@ -726,12 +921,12 @@ def _render_principal_detail(
         lambda: query_principal_detail(session, access, principal_id=principal_id),
         write=False,
     )
-    manageable_ids = access.policy.authorized_ids("manage_access")
-    manageable_objects = session.scalars(
-        select(CatalogObject)
-        .where(CatalogObject.id.in_(manageable_ids))
-        .order_by(CatalogObject.kind, func.lower(CatalogObject.label), CatalogObject.id)
-    ).all() if manageable_ids else []
+    manageable_ids = access.policy.authorized_ids(Permission.MANAGE_ACCESS)
+    manageable_objects = _manageable_objects(session, manageable_ids)
+    context = ui_write_context(request, access)
+    owner_targets = {
+        key for key in manageable_ids if actor_can_manage_owner_grants(context, object_id=key)
+    }
     response = templates.TemplateResponse(
         request,
         "principal_detail.html",
@@ -741,6 +936,15 @@ def _render_principal_detail(
             "manageable_objects": manageable_objects,
             "roles": tuple(Role),
             "scopes": tuple(GrantScope),
+            "presets": _GRANT_PRESETS,
+            "owner_targets": owner_targets,
+            "reference_roles": REFERENCE_CONTENT_ROLES,
+            "responsibility_kinds": RESPONSIBILITY_KINDS,
+            "has_reference": any(o.kind == "credential_reference" for o in manageable_objects),
+            "has_responsibility": any(
+                o.id in owner_targets and o.kind in RESPONSIBILITY_KINDS
+                for o in manageable_objects
+            ),
             "platform_roles": tuple(PlatformRole),
             "catalog_roles": tuple(CatalogRole),
             "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),

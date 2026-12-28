@@ -109,6 +109,7 @@ from blockwart.services.grant_management import (
     update_managed_grant,
 )
 from blockwart.services.pagination import InvalidCursor
+from blockwart.services.principal_management import can_change_own_password
 from blockwart.services.project_access_preview import project_access_previews
 from blockwart.services.project_chronology import (
     add_project_chronology_entry,
@@ -133,6 +134,7 @@ from blockwart.services.release_monitoring import (
     query_release_overview,
     release_monitoring_settings,
 )
+from blockwart.ui.auth import password_router
 from blockwart.ui.form_errors import FormRoute, LocalizedFormError, form_error
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
@@ -256,6 +258,7 @@ router = APIRouter(
     include_in_schema=False,
     dependencies=[Depends(require_browser_read_access)],
 )
+router.include_router(password_router)
 
 
 def _index_template_context(
@@ -1256,7 +1259,10 @@ def schema_settings(
 
 
 @router.get("/settings", response_class=HTMLResponse)
-def settings_hub(request: Request):
+def settings_hub(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+):
     access = read_access_from_request(request)
     i18n = translation_context(request)
     return templates.TemplateResponse(
@@ -1264,6 +1270,7 @@ def settings_hub(request: Request):
         "settings.html",
         context={
             "title": i18n["t"]("settings.title"),
+            "can_change_password": can_change_own_password(session, access),
             "is_platform_admin": access.principal.is_admin,
             **i18n,
         },

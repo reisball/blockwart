@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from queue import Queue
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
@@ -30,6 +33,9 @@ from blockwart.services.identity import (
     utc_now,
     verify_browser_csrf,
 )
+from blockwart.services.principal_management import change_own_password
+from blockwart.services.read_access import read_access_for_principal
+from blockwart.ui import auth
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     AUTH_SESSION_COOKIE_NAME,
@@ -440,3 +446,79 @@ def test_invalidated_remember_sessions_fail_and_clear_stale_cookies(
             details = json.loads(event.details_json)
             assert details["standard_count"] == 0
             assert details["remember_count"] == 1
+
+
+def _wait_for_overlap(owner, backend, peer):
+    """Keep the first transaction open until the second waits on it or finishes."""
+    pid = backend.get(timeout=10)
+    blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+    deadline = time.monotonic() + 10
+    while not peer.done() and not owner.scalar(blocked, {"pid": pid}):
+        assert time.monotonic() < deadline, "Concurrent transaction did not reach the overlap"
+        time.sleep(0.01)
+
+
+def _change_password(session, principal):
+    return change_own_password(
+        session,
+        read_access_for_principal(session, principal),
+        current_password=PASSWORD,
+        new_password=ROTATED_PASSWORD,
+    )
+
+
+@pytest.mark.parametrize("remember", (None, "on"))
+def test_login_checks_the_committed_password_after_an_overlapping_change(
+    remember_session_state, monkeypatch, remember
+):
+    session_factory, principal = remember_session_state
+    backend = Queue()
+    authenticate = auth.authenticate_password
+
+    def track_login(session, **kwargs):
+        backend.put(session.scalar(text("SELECT pg_backend_pid()")))
+        return authenticate(session, **kwargs)
+
+    monkeypatch.setattr(auth, "authenticate_password", track_login)
+    with TestClient(_app(session_factory), base_url="https://testserver") as client:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with session_factory() as session, transaction(session):
+                assert _change_password(session, principal)
+                login = pool.submit(_login, client, remember=remember)
+                _wait_for_overlap(session, backend, login)
+            assert login.result(timeout=10).status_code == 401
+        assert AUTH_SESSION_COOKIE_NAME not in client.cookies
+    with session_factory() as session:
+        assert session.scalar(select(BrowserSession.id)) is None
+
+
+@pytest.mark.parametrize("remember", (None, "on"))
+def test_password_change_revokes_a_login_that_is_still_committing(
+    remember_session_state, monkeypatch, remember
+):
+    session_factory, principal = remember_session_state
+    backend = Queue()
+    change = None
+
+    def rotate():
+        with session_factory() as session, transaction(session):
+            backend.put(session.scalar(text("SELECT pg_backend_pid()")))
+            return _change_password(session, principal)
+
+    def issue_while_changing(session, **kwargs):
+        nonlocal change
+        issued = issue_browser_session(session, **kwargs)
+        # The session has been flushed but is not yet visible to another transaction.
+        change = pool.submit(rotate)
+        _wait_for_overlap(session, backend, change)
+        return issued
+
+    monkeypatch.setattr(auth, "issue_browser_session", issue_while_changing)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with TestClient(_app(session_factory), base_url="https://testserver") as client:
+            assert _login(client, remember=remember).status_code == 303
+        assert change is not None and change.result(timeout=10)
+    with session_factory() as session:
+        row = session.scalars(select(BrowserSession)).one()
+        assert row.principal_id == principal.id
+        assert row.revoked_at is not None
