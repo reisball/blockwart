@@ -15,6 +15,19 @@ For reproductions with the current exporter, a short page alone does not
 indicate completion. Where a total is optional and absent, the exporter reads
 until an empty page and rejects repeated nonempty pages.
 
+Both capture passes and offline validation also check consistency within each
+capture, independently of the expected counts and file hashes:
+
+- Issue index and detail records must agree on shared migration fields, including
+  state and title. Detail-only fields and classified display differences are allowed.
+- Embedded attachment references must resolve to a consistent download on the
+  same item. Repeated references count once per UUID. Each declared byte size
+  must match the downloaded and archived file, including zero; size is optional.
+- A review comment's declared review ID must match its enclosing review.
+- A combined commit status response must contain as many statuses as its
+  optional `total_count` declares. A partial response stops export; `null`
+  statuses with a zero total and unavailable endpoints remain supported.
+
 ## Required Inputs And Stop Conditions
 
 Before any cutover window, require all of the following:
