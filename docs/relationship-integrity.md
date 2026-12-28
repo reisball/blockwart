@@ -78,7 +78,17 @@ After a conflict, reload and inspect the current link before retrying.
 Placement has no standalone removal: the child would be left without its
 parent and could lose inherited access.
 
+The relationship delete command matches only the directed triplet. If legacy
+metadata cannot be read or validated, deletion returns empty metadata and the
+audit event marks `metadata_invalid: true` without copying the invalid content.
+The normal permission, revision and Owner-coverage checks still apply.
+
 ### Changing a recorded placement
+
+Assigning a previously unassigned child removes its explicit placement marker
+in the same revision as the new `hosts` edge. The relationship audit records
+the transition from unassigned to assigned. Creating a child with a parent
+stores it as assigned from its first revision.
 
 On the **system or service** that has already moved, open **Relationships →
 Change placement** under its incoming `hosts` link. Choose a new host (or, for

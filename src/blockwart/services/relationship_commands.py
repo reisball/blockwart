@@ -13,6 +13,7 @@ from blockwart.domain.auth import (
     Role,
 )
 from blockwart.domain.network_routes import PATH_RELATION_TYPES
+from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE
 from blockwart.domain.relationships import (
     RelationshipIntegrityError,
     canonical_relationship_metadata_json,
@@ -40,6 +41,7 @@ from blockwart.services.command_support import (
     WriteContext,
     _bump_object_revision,
     _canonical_relationship_metadata,
+    _change,
     _claim_object_revision,
     _require_permission,
     _resolve_expected_revision,
@@ -134,11 +136,29 @@ def create_object_relationship(
             expected_revision=expected_revision,
         )
     old_revision = target.revision
-    new_revision = _claim_object_revision(
-        session,
-        object_id=target.id,
-        expected_revision=expected_revision,
-    )
+    placement = relation_type == CANONICAL_PLACEMENT_RELATION_TYPE
+    if placement:
+        # Keep the precondition stable while the catalog stages placement data
+        # and both revision increments in the same ORM flush. A separate SQL
+        # claim and data UPDATE would advance the child clock twice.
+        instances = {target.instance_id, peer.instance_id}
+        locked = session.scalars(
+            select(CatalogObject)
+            .where(CatalogObject.id.in_([target.id, peer.id]))
+            .order_by(CatalogObject.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+        if {row.instance_id for row in locked} != instances or target.revision != expected_revision:
+            raise CommandPreconditionFailed("object revision changed")
+        child = target if target.id == to_ref.partition(":")[2] else peer
+        previous_data = child.data_json
+    else:
+        new_revision = _claim_object_revision(
+            session,
+            object_id=target.id,
+            expected_revision=expected_revision,
+        )
     try:
         create_relationship(
             session,
@@ -147,11 +167,19 @@ def create_object_relationship(
             to_ref=to_ref,
             metadata=canonical_metadata,
             write_audit=False,
-            touch_revisions=False,
+            touch_revisions=placement,
         )
     except RelationshipIntegrityError as exc:
         raise CommandConflict(str(exc)) from exc
-    peer_revision = _bump_object_revision(session, peer.id)
+    changes = []
+    if placement:
+        new_revision = target.revision
+        peer_revision = peer.revision
+        if child.data_json != previous_data:
+            changes.append(_change("placement.state", "unassigned", "assigned"))
+    else:
+        peer_revision = _bump_object_revision(session, peer.id)
+        set_committed_value(target, "revision", new_revision)
     _write_command_audit(
         session,
         context,
@@ -166,7 +194,7 @@ def create_object_relationship(
             "to_ref": to_ref,
             "metadata": canonical_metadata,
         },
-        changes=[],
+        changes=changes,
         extra={
             "from_ref": from_ref,
             "relation_type": relation_type,
@@ -175,8 +203,6 @@ def create_object_relationship(
             "affected_revisions": {peer.id: peer_revision},
         },
     )
-    # The SQL CAS already persisted this revision; do not schedule a second ORM UPDATE.
-    set_committed_value(target, "revision", new_revision)
     return _relationship_result(
         target,
         from_ref=from_ref,
@@ -318,10 +344,6 @@ def delete_object_relationship(
     )
     if relationship is None:
         raise CommandNotFound("relationship not found")
-    canonical_metadata = relationship_metadata(
-        relationship,
-        relation_type=relation_type,
-    )
     if relation_type in AUTHORITY_RELATION_TYPES:
         lock_owner_coverage_state(
             session,
@@ -353,15 +375,18 @@ def delete_object_relationship(
         )
         if relationship is None:
             raise CommandNotFound("relationship not found")
-        canonical_metadata = relationship_metadata(
-            relationship,
-            relation_type=relation_type,
-        )
-    if relation_type in AUTHORITY_RELATION_TYPES:
         _require_authority_relationship(
             session, context, from_ref=from_ref, to_ref=to_ref,
             relation_type=relation_type, attaching=False,
         )
+    # Only the final, authorized row is relevant. Metadata is optional
+    # evidence, never a precondition for removing this exact triplet.
+    metadata_invalid = False
+    try:
+        canonical_metadata = relationship_metadata(relationship, relation_type=relation_type)
+    except (ValueError, RecursionError):
+        canonical_metadata = {}
+        metadata_invalid = True
     old_revision = target.revision
     new_revision = _claim_object_revision(
         session,
@@ -402,6 +427,7 @@ def delete_object_relationship(
             "relation_type": relation_type,
             "to_ref": to_ref,
             "metadata": canonical_metadata,
+            **({"metadata_invalid": True} if metadata_invalid else {}),
             "affected_revisions": {peer.id: peer_revision},
         },
     )
