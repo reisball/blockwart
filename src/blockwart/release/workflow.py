@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import shutil
 import sys
@@ -835,10 +834,11 @@ class ReleaseWorkflow:
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
                 )
-                restored_digest, failed_database_preserved = restore_live_database(
+                restored_digest, _ = restore_live_database(
                     backup_path=state.backup_path(self.paths),
                     database_url=state.database_url,
                     evidence_path=state.failed_database_path(self.paths),
+                    on_preserved=lambda: evidence.update(failed_database_preserved=True),
                     expected_sha256=state.backup.backup_sha256,
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
@@ -849,18 +849,18 @@ class ReleaseWorkflow:
                         gate="rollback_database_restored",
                     )
                 evidence["database_restored"] = True
-                evidence["failed_database_preserved"] = failed_database_preserved
             self._restore_previous_service(gates=gates, state=state, evidence=evidence)
             with gates.gate("rollback_pointers_restored"):
                 self._restore_pointers(state)
                 evidence["pointers_restored"] = True
         except ReleaseError as exc:
+            evidence["rollback_error"] = {"gate": exc.gate, "code": exc.code}
+            state.rollback_evidence = evidence
             contained, containment_error = self._contain_failed_service(state)
             evidence["service_contained"] = contained
             if containment_error is not None:
                 evidence["containment_error"] = containment_error
-            evidence["rollback_error"] = {"gate": exc.gate, "code": exc.code}
-            state.rollback_evidence = evidence
+            self._capture_failure_pointers(state, diagnostics)
             raise ReleaseRollbackError(
                 exc.code, gate=exc.gate, original_code=failure.code
             ) from exc
@@ -1101,7 +1101,25 @@ class ReleaseWorkflow:
             ) else "rollback_containment_failed"
         except ReleaseError as exc:
             code = exc.code
+        except Exception:
+            # Even an unexpected runtime error must not mask the rollback failure.
+            code = "rollback_containment_failed"
         return False, {"gate": gate, "code": code}
+
+    def _capture_failure_pointers(
+        self, state: _ApplyState, diagnostics: list[dict[str, str]]
+    ) -> None:
+        # The rollback target is already recorded in the evidence. Snapshot the
+        # actual pair before releasing the writer lock, not when reporting later.
+        try:
+            expected = state.current or state.previous or state.committed_current
+            if expected and not self.store.pointer_path(CURRENT_POINTER).is_file():
+                raise ReleaseError("pointer_state_unknown")
+            state.current = self.store.read_pointer(CURRENT_POINTER)
+            state.previous = self.store.read_pointer(PREVIOUS_POINTER)
+        except (ReleaseError, OSError):
+            state.current = state.previous = None
+            diagnostics.append({"gate": "rollback_pointers", "code": "pointer_state_unknown"})
 
     def _restore_pointers(self, state: _ApplyState) -> None:
         if not state.pointer_mutation_started:
@@ -1139,10 +1157,9 @@ class ReleaseWorkflow:
         last_code = f"{prefix}_readiness_timeout"
         while True:
             remaining = deadline - self.clock.monotonic()
-            probe_timeout = max(
-                1,
-                min(self.spec.timeouts.command_seconds, math.ceil(max(remaining, 0))),
-            )
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
+            probe_timeout = min(self.spec.timeouts.command_seconds, remaining)
             if candidate_container is not None:
                 result = self.engine.execute(
                     candidate_container,
@@ -1156,6 +1173,9 @@ class ReleaseWorkflow:
                     timeout_seconds=probe_timeout,
                 )
             observed_at = self.clock.now()
+            remaining = deadline - self.clock.monotonic()
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
             if result.ok:
                 payload = _parse_probe_json(result.stdout)
                 if payload is not None and payload.get("ok") is True:
@@ -1179,9 +1199,7 @@ class ReleaseWorkflow:
                     )
                 if payload is not None and isinstance(payload.get("error_code"), str):
                     last_code = f"{prefix}_not_ready"
-            if self.clock.monotonic() >= deadline:
-                raise ReleaseError(last_code, gate=gate)
-            self.clock.sleep(self.spec.timeouts.poll_interval_seconds)
+            self.clock.sleep(min(self.spec.timeouts.poll_interval_seconds, remaining))
 
     def _await_health(
         self,

@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -310,6 +311,7 @@ def restore_live_database(
     expected_sha256: str,
     gate: str,
     timeout_seconds: int = 300,
+    on_preserved: Callable[[], None] | None = None,
 ) -> tuple[str, bool]:
     """Stage before touching the stopped database; replace public in ONE transaction.
 
@@ -331,6 +333,10 @@ def restore_live_database(
         run("pg_restore", "--file=-", timeout=timeout_seconds, gate=gate, source=source, output=sql)
         sql.seek(0)
         _archive(database_url, evidence_path, gate=gate, timeout=timeout_seconds)
+        # This attempt has durably published the archive, even if replay or
+        # verification below fails. A file's presence alone cannot prove this.
+        if on_preserved is not None:
+            on_preserved()
         run(
             "psql",
             "-X",
