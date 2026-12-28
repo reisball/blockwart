@@ -32,7 +32,8 @@ HTML. It does not drive a graphical browser.
   checkpoint and preprocessing check still passes. The semantic runs completed
   but contradicted the frontal-only remedy here. Neither is PM acceptance.
 - **Q5 — Who cites this version?** Open **Used by** on *Collection platforms*.
-  The portal cites v1 and needs review. Evaluation cites v2 and is current.
+  The portal cites v1; the page is now at v2. Evaluation cites that same v2.
+  This compares page versions only, not the evidence behind them.
   On the revised finding *Manual review claim narrowed*, only the portal
   cites the original v1. Its earlier title remains visible. Open that pin
   or follow the citation back from the proposal. Neither project copies

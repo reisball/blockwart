@@ -122,7 +122,9 @@ def test_browser_pinned_backlinks_cursor_and_affected_answers(study):  # noqa: F
         assert "No visible links" in c.get(out).text
         saved = c.post(path, data=apply, follow_redirects=False)
         assert saved.status_code == 303 and saved.headers["location"] == out
-        assert "No review needed" in c.get(out).text
+        screen = c.get(out).text
+        assert "The cited page version is unchanged." in screen
+        assert "No review needed" not in screen
     changed = act(c, s, material, changes={"title": "Revised DGS", "lifecycle": "superseded"})
     assert changed.is_success, changed.text
     refs = LINKS + "/" + material["id"]
@@ -255,3 +257,82 @@ def test_history_discards_data_and_never_resubmits_preview():
         }
     """
     subprocess.run(["node", "-e", script, STATIC_DIR / "research-links.js"], check=True, timeout=10)
+
+
+def test_link_version_is_not_an_evidence_check(study):  # noqa: F811
+    from test_project_experiments import observation_fields, run_fields, search
+    from test_project_research import mcp
+    from test_research_links import command, links, send
+
+    c, s = study
+    hypothesis = page(c, s, "Viewpoint", body("hypothesis", scope="Two passages"))
+    protocol, material = source(c, s, "Protocol"), source(c, s, "Material")
+    run = page(
+        c, s, "Run", body("run", **run_fields(protocol, material)), hypothesis, protocol, material
+    )
+    observation = page(c, s, "Measurement", body("observation", **observation_fields()), run)
+    answer = page(
+        c, s, "Original answer", body("answer", **answer_fields(observation)),
+        hypothesis, observation,
+    )
+    workspace, home = _destination(c, s, "pilot")
+    assert send(c, s, "pilot", command(answer, {"id": home})).is_success
+    assert act(
+        c,
+        s,
+        observation,
+        changes={"body": body("observation", **observation_fields(measurement=1))},
+    ).is_success
+
+    def compare_versions(version):
+        c.cookies.clear()
+        incoming = links(c, s, answer).json()
+        assert incoming == mcp(
+            c, s, "get_project_record", record_id=answer["id"], link_direction="incoming"
+        )
+        (link,) = incoming["items"]
+        assert link["source"]["version"] == 1 and link["source"]["current_version"] == version
+        assert link["needs_review"] is (version != 1)
+        record = read(c, s, answer)
+        assert record == mcp(c, s, "get_project_record", record_id=answer["id"])
+        assert record["version"] == version and record["context"]["research"]["needs_review"]
+        assert record["data"]["body"] == answer["data"]["body"]
+        assert [hit["id"] for hit in search(c, s)["items"]] == [answer["id"]]
+
+    compare_versions(1)
+    target = workspace + "/research-links/" + home + "?direction=outgoing"
+    current = UI + "/record/" + answer["id"]
+    check = UI + "?kind=page&q=research%3Achanges"
+    _browser(c, s)
+    for lang, status, scope, action in [
+        (
+            "en",
+            "The cited page version is unchanged.",
+            "This comparison does not check the evidence behind an answer.",
+            "Check evidence for answers",
+        ),
+        (
+            "de",
+            "Die Version der zitierten Seite ist unverändert.",
+            "Dieser Vergleich prüft nicht die Belege einer Antwort.",
+            "Belege für Antworten prüfen",
+        ),
+    ]:
+        screen = html.unescape(c.get(target + "&lang=" + lang).text)
+        assert status in screen and scope in screen
+        assert f'href="{check}">{action}</a>' in screen
+        assert current in c.get(check).text
+    c.cookies.clear()
+    assert act(c, s, answer, changes={"title": "Renamed answer"}).is_success
+    compare_versions(2)
+    _browser(c, s)
+    for lang, linked, latest in [
+        ("en", "Linked version", "Current version"),
+        ("de", "Verknüpfte Version", "Aktuelle Version"),
+    ]:
+        screen = c.get(target + "&lang=" + lang).text
+        assert f'href="{current}?version=1">{linked} 1 · Original answer' in screen
+        assert f'href="{current}">{latest} 2 · Renamed answer' in screen
+    assert "Original answer" in c.get(current + "?version=1").text
+    assert "Renamed answer" in c.get(current).text
+    assert read(c, s, answer)["version"] == 2

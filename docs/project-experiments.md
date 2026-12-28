@@ -73,6 +73,36 @@ keeps the UUID and revision. Only the role is added in the body, keyed by that U
   The evidence role does not change observation interpretation or imply a
   dependency, task, decision, summary update or requirement acceptance.
 
+### Answer size
+
+Each of the five text fields allows up to 1,000 characters, but the **entire
+page body** must fit in 4,000 Unicode code points. This includes the format
+prefix, compact JSON structure, escaped quotes, backslashes and line breaks,
+evidence roles, reviewed versions and any adoption origin. The title and
+ordinary relations are separate. If the answer fields, including reviewed
+versions, stay unchanged, a title-only edit preserves the original body and
+any extra whitespace or escaping from REST or MCP. Check the review selections
+first: when newer evidence is available, the editor leaves the previous
+acknowledgement unchecked. Changing those selections requires a reassessment.
+
+The editor shows the remaining budget and updates it locally as you type
+when scripts are enabled. If the total is too large, the server shows how
+far over the limit you are and returns the filled-in form, even without
+scripts. If no evidence role was selected, the form also flags that omission.
+Choose the missing roles and shorten the text to fit. The rejected draft stays
+in that response only: it creates no revision and is not saved for later retrieval.
+
+When adopting a report line, the selector previews the cited revision even
+if the report has changed. If you leave the report version blank, the selector
+shows the current report and the version field stays blank. Saving the new
+answer captures that revision.
+
+A selected evidence revision stays checked even if someone else has already
+reassessed the answer or updated its citations. The form flags outdated
+selections without acknowledging any newer revision for you. It keeps the
+original project version: if it conflicts, copy your draft and reopen the
+editor to review the changes before saving.
+
 Example inner JSON (substitute real authorized record UUIDs and include the
 hypothesis and both evidence pins in the page's ordinary relations):
 
