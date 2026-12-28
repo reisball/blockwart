@@ -56,6 +56,12 @@ and certificate validation remain bound to `api.github.com`. Connect and total
 deadlines, header count and size, body size, response encoding, User-Agent, and
 accepted JSON fields are fixed and bounded.
 
+Informational responses such as `103 Early Hints` consume the same header and
+time budgets as the final response. Only the final headers supply the ETag.
+A short fixed-length body fails the check without replacing the cached release
+or advancing last success, even if the JSON parses. A `304 Not Modified`
+confirmation has no body to read.
+
 An accepted result must be HTTP 200 JSON with one bounded `tag_name`,
 `draft=false`, `prerelease=false`, and a valid `published_at`. Blockwart stores
 only tag, normalized comparison value, publish time, ETag, HTTP status, stable

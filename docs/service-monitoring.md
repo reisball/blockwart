@@ -181,6 +181,12 @@ enforce bounded connect and total deadlines plus response-header limits, and
 store no header, body, resolver text, socket text, TLS text, exception text, or
 upstream error string. Public and operator results use only controlled codes.
 
+The HTTP readers wait for a final status after informational responses such as
+`103 Early Hints`. All response header blocks share the same 32 KiB and 64-field
+limits. Each read uses the time left on the original deadline, even when the
+peer keeps sending bytes. A protocol switch (`101`) or EOF before the final
+headers fails the check. The built-in probe stops at the final header terminator.
+
 ## Scheduling and operations
 
 When `BLOCKWART_MONITORING_POLLER_ENABLED=true`, each web process runs a small
