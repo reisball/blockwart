@@ -1047,3 +1047,46 @@ def test_shrink_checks_verified_sibling_and_legacy_runtime(
     path.write_text(header + east + west, encoding="utf-8")
     assert cli.main(args) == 0
     assert _catalog(alembic_database)[ObjectGrant] == before[ObjectGrant]
+
+@pytest.mark.parametrize("change", ["service", "runtime", "three_to_two"])
+def test_shrink_rejects_unverifiable_legacy_survivor(
+    tmp_path, alembic_database, capsys, change,
+):
+    with alembic_database.sessions() as session:
+        ensure_seed_owner(session)
+        session.commit()
+    path = tmp_path / "TOOLS.md"
+    args = [
+        "--tools", str(path), "--database-url", alembic_database.database_url,
+        "--apply", "--owner-login", SEED_OWNER_LOGIN,
+    ]
+    header = "|Name|Type|IP:Port|\n|---|---|---|\n"
+    east = "|App (East)|CT 120|east.example.test:8080|\n"
+    survivors = "|App (West)|CT 120|west.example.test:8443|\n"
+    if change == "three_to_two":
+        survivors += "|App (North)|CT 120|north.example.test:8081|\n"
+    path.write_text(header + east + survivors, encoding="utf-8")
+    assert cli.main(args) == 0
+    with alembic_database.sessions() as session:
+        for row in session.scalars(select(CatalogObject)):
+            data = json.loads(row.data_json)
+            if row.kind == "service":
+                del data["import_notes"]["source_entry_fingerprint"]
+            if change == "service" and row.id == "ct-120-2_app":
+                row.summary = "Manually edited service"
+            elif change == "runtime" and row.id == "ct-120-2":
+                data["related_services"] = []
+            else:
+                row.data_json = json.dumps(data)
+                continue
+            provenance = json.loads(row.provenance_json)
+            provenance["manual_override"] = True
+            row.provenance_json = json.dumps(provenance)
+            row.data_json = json.dumps(data)
+        session.commit()
+    capsys.readouterr()
+    before = _catalog(alembic_database)
+    path.write_text(header + survivors, encoding="utf-8")
+    assert cli.main(args) == 1
+    assert capsys.readouterr().err == "markdown_import_error=invalid_placement\n"
+    assert _catalog(alembic_database) == before

@@ -109,8 +109,7 @@ class MarkdownImportPlan:
     coverage_snapshot: SourceSnapshot
     explicit_children: frozenset[str]
     ambiguous_ids: frozenset[str]
-    colliding_service_ids: frozenset[str]
-    single_service_ids: dict[tuple[str, str], str]
+    service_groups: dict[tuple[str, str], tuple[str, ...]]
 
 
 class MarkdownPlacementError(ValueError):
@@ -352,12 +351,7 @@ def build_tools_import_plan(
         coverage_snapshot=coverage_snapshot,
         explicit_children=explicit_children,
         ambiguous_ids=frozenset(ambiguous_ids & seen_ids),
-        colliding_service_ids=frozenset(
-            service for group in service_groups.values() if len(group) > 1 for service in group
-        ),
-        single_service_ids={
-            key: group[0] for key, group in service_groups.items() if len(group) == 1
-        },
+        service_groups={key: tuple(group) for key, group in service_groups.items()},
     )
 
 
@@ -838,37 +832,43 @@ def _check_service_identities(
     objects: list[CatalogObjectIn],
     existing_kinds: Mapping[str, str],
 ) -> None:
-    if not plan.single_service_ids and not plan.colliding_service_ids:
-        return
-    # A group can shrink to one row while the other imported pairs remain.
-    # _unique_id adds a numeric suffix to the runtime, not the service slug.
-    siblings: dict[str, str] = {}
-    for object_id, kind in existing_kinds.items():
-        if kind != "service":
-            continue
-        runtime, _, slug = object_id.partition("_")
-        target = plan.single_service_ids.get((runtime, slug))
-        if target is None:
-            base, _, suffix = runtime.rpartition("-")
-            if suffix.isdecimal():
-                target = plan.single_service_ids.get((base, slug))
-        if target and target != object_id:
-            siblings[object_id] = target
-
-    if not siblings and not plan.colliding_service_ids:
+    if not plan.service_groups:
         return
     planned = {obj.id: obj for obj in objects}
-    check = set(plan.colliding_service_ids)
+    check: set[str] = set()
+    for group in plan.service_groups.values():
+        if len(group) > 1:
+            check.update(group)
+
+    # _unique_id numbers runtimes, not service slugs. Only old pairs outside
+    # the current plan can be displaced by a shrink, including N -> N-1.
+    siblings: dict[str, tuple[str, ...]] = {}
+    for object_id, kind in existing_kinds.items():
+        if kind != "service" or object_id in planned:
+            continue
+        runtime, _, slug = object_id.partition("_")
+        group = plan.service_groups.get((runtime, slug))
+        if group is None:
+            base, _, suffix = runtime.rpartition("-")
+            if suffix.isdecimal():
+                group = plan.service_groups.get((base, slug))
+        if group:
+            siblings[object_id] = group
+
     alternatives: dict[str, list[CatalogObject]] = {}
     if siblings:
         for row in session.scalars(select(CatalogObject).where(CatalogObject.id.in_(siblings))):
-            target = planned[siblings[row.id]]
-            if _same_import_source(row, target, for_update=False):
-                # Creating a new pair would duplicate a displaced survivor.
-                if target.id not in existing_kinds:
+            group = siblings[row.id]
+            if not _same_import_source(row, planned[group[0]], for_update=False):
+                continue
+            for target in group:
+                # A new pair could duplicate an already displaced survivor.
+                if target not in existing_kinds:
                     raise MarkdownPlacementError
-                check.add(target.id)
-                alternatives.setdefault(target.id, []).append(row)
+                check.add(target)
+                alternatives.setdefault(target, []).append(row)
+    if not check:
+        return
 
     # Check every colliding source row before updating either end of a pair.
     previous = session.scalars(select(CatalogObject).where(CatalogObject.id.in_(check)))
@@ -883,10 +883,28 @@ def _check_service_identities(
         # A legacy projection can lose both the qualifier and the endpoint.
         # Do not assign a first fingerprint based on row order alone.
         if "source_entry_fingerprint" not in notes and any(
-            _same_service_entry(session, other, imported, runtime)
+            _could_be_survivor(session, other, imported, runtime)
             for other in alternatives[row.id]
         ):
             raise MarkdownPlacementError
+
+
+def _could_be_survivor(
+    session: Session, other: CatalogObject, imported: CatalogObjectIn,
+    expected: CatalogObjectIn | None,
+) -> bool:
+    # A hand edit can erase the only distinguishing feature of a legacy
+    # pair. Its changed projection cannot disprove the original identity.
+    notes = load_catalog_data(other.id, other.data_json).data.get("import_notes")
+    if not isinstance(notes, dict) or "source_entry_fingerprint" not in notes:
+        runtime = session.get(CatalogObject, other.id.partition("_")[0])
+        for member in (other, runtime):
+            if member is None:
+                return True
+            provenance, valid = load_provenance(member.provenance_json)
+            if not valid or provenance.manual_override:
+                return True
+    return _same_service_entry(session, other, imported, expected)
 
 
 def _same_service_entry(
