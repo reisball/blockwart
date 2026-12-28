@@ -433,7 +433,10 @@ non-placement links. Select `self` for ownership of the anchor only, or
 `responsibility` for the broader reach above. New Owner assignments on a service
 still default to `responsibility`. Review the selected scope and affected objects
 before saving. Repeating the scope preview keeps the selected recipient.
-Editing an existing grant always starts with its stored scope.
+Editing an existing grant always starts with its stored scope. Even after an
+edit conflict, **Preview selection** opens the read-only preview on the object
+page. Searching for a recipient and previewing a scope preserve the explorer
+filters and return selection.
 REST and MCP grant creation continue to require an explicit scope; automatic
 Owner/self on object creation and ownerless adoption are unchanged.
 
