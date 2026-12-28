@@ -26,6 +26,7 @@ from blockwart.domain.read_projection import (
     ProjectionProfile,
     ProjectionSection,
 )
+from blockwart.domain.references import MAX_OBJECT_ID_LENGTH, OBJECT_ID_PATTERN
 from blockwart.domain.relationship_projection import (
     metadata_json_schema,
     metadata_union_json_schema,
@@ -345,13 +346,8 @@ class V1ActivityPageOut(BaseModel):
 # any authorization lookup; concealed and missing ids stay indistinguishable
 # because the rejection is a whole-request validation error, not a per-item
 # status.
-OBJECT_ID_PATTERN = r"^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$"
 _OBJECT_ID_RE = re.compile(OBJECT_ID_PATTERN)
 MAX_BATCH_OBJECT_IDS = 20
-# The canonical catalog object-id maximum length, applied to every requested
-# id so a single 1,000,000-character id is rejected at the shared REST/Pydantic
-# contract and MCP JSON input schema before any authorization lookup.
-MAX_OBJECT_ID_LENGTH = 128
 # A bounded whole-response size guard. When the serialized batch exceeds this
 # many bytes the route returns one stable 413 payload_too_large error instead
 # of truncating an item, because every returned detail item must remain

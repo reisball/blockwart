@@ -198,7 +198,10 @@ data or schema write.
 
 Object data may contain typed references in documented fields such as credential references,
 runbook targets, or related projects. All writers validate those references against the same
-catalog identity map.
+catalog identity map. In free text, only a complete `kind:id` string with a valid catalog ID
+is treated as a reference. For example, `host:missing` must resolve, while
+`service: maintenance window` and multiline YAML starting with `network:` remain text.
+Declared reference fields reject malformed IDs instead of treating them as prose.
 
 ## Kind changes and deletion
 
@@ -230,6 +233,10 @@ Success reports the current revision and zero diagnostics. Failures use stable c
 `invalid_relationship_direction`, `duplicate_relationship`,
 `multiple_placement_parents`, `invalid_relationship_metadata`,
 `multiple_primary_relationships`, `relationship_cycle`, and `obsolete_data_dependencies`.
+
+The check reports unreadable object documents individually at `catalog_objects[id]`
+and continues checking independent relationships. References to an unreadable
+row are not reported as missing; recheck dependent edges after repairing that row.
 
 Historical Alembic revision `20260801_0013` validates the complete existing
 catalog and relationship set and gives existing edges `{}` metadata. The

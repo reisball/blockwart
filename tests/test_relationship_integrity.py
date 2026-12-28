@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from blockwart.domain.relationships import (
     RELATIONSHIP_TYPES,
     RelationshipIntegrityError,
     diagnose_relationship_integrity,
+    iter_typed_reference_strings,
     validate_relationship_metadata,
 )
 from blockwart.models import AuditEvent, CatalogObject, Relationship
@@ -19,6 +21,7 @@ from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import (
     create_relationship,
     delete_object,
+    get_object,
     relationship_diagnostics,
     upsert_object,
 )
@@ -722,3 +725,106 @@ def test_pure_diagnostics_find_metadata_violations_and_device_cycles() -> None:
     }
 
     assert codes == {"relationship_cycle", "secret_relationship_metadata"}
+
+
+def test_reference_shaped_prose_round_trips_but_exact_references_resolve(session: Session):
+    prose = "service: maintenance window"
+    yaml = "network:\n  name: staging"
+    _add_object(session, "web-1_a", "host")
+    session.flush()
+    docs = {
+        "decision": {
+            "decision_status": "proposed",
+            "context": prose,
+            "applies_to": ["host:web-1_a"],
+        },
+        "runbook": {
+            "runbook_status": "draft",
+            "approval_required": False,
+            "purpose": prose,
+            "steps": [
+                {"id": "read", "description": prose, "command": yaml, "expected_effect": prose}
+            ],
+        },
+    }
+    for kind, data in docs.items():
+        document = CatalogObjectIn(id=kind, kind=kind, label=kind, data=data)
+        upsert_object(session, document)
+        session.expire_all()
+        saved = get_object(session, kind)
+        assert saved.data == data
+        assert saved.record_state == "valid"
+    assert relationship_diagnostics(session) == []
+    with pytest.raises(RelationshipIntegrityError) as error:
+        upsert_object(
+            session,
+            CatalogObjectIn(
+                id="missing-ref",
+                kind="decision",
+                label="Missing",
+                data={"decision_status": "proposed", "context": "host:missing"},
+            ),
+        )
+    assert error.value.code == "dangling_typed_reference"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "host:",
+        "host: missing",
+        "host:wrong!",
+        "host:a\n",
+        "host:x-",
+        "host:" + "a" * 129,
+    ],
+)
+def test_reference_shaped_text_is_not_accepted_in_declared_fields(value):
+    with pytest.raises(ValidationError, match="applies_to"):
+        CatalogObjectIn(
+            id="choice",
+            kind="decision",
+            label="Choice",
+            data={
+                "decision_status": "proposed",
+                "applies_to": [value],
+            },
+        )
+    assert list(iter_typed_reference_strings([value, "host:x", "host:web-1_a"])) == [
+        "host:x",
+        "host:web-1_a",
+    ]
+
+
+def test_diagnostics_isolate_unreadable_objects_without_false_missing_endpoints():
+    objects = [
+        {"id": "one", "kind": "host", "data_json": '{"private-marker"'},
+        {"id": "two", "kind": "service", "data_json": "[]"},
+        {"id": "web", "kind": "service", "data_json": '{"target":"host:one"}'},
+        {"id": "db", "kind": "service", "data_json": "{}"},
+    ]
+    edges = [
+        dict(id=1, from_ref="host:one", relation_type="hosts", to_ref="service:web"),
+        dict(id=2, from_ref="service:web", relation_type="depends_on", to_ref="service:two"),
+        dict(id=3, from_ref="service:web", relation_type="hosts", to_ref="service:db"),
+    ]
+    result = diagnose_relationship_integrity(objects, edges)
+    assert result == diagnose_relationship_integrity(reversed(objects), reversed(edges))
+    assert [(item.code, item.location, item.object_refs) for item in result] == [
+        ("invalid_object_json", "catalog_objects[one]", ("host:one",)),
+        ("invalid_object_json", "catalog_objects[two]", ("service:two",)),
+        ("invalid_relationship_direction", "relationships[3]", ("service:web", "service:db")),
+    ]
+    assert "private-marker" not in repr(result)
+
+
+@pytest.mark.parametrize("kind", ["device", "network"])
+def test_diagnostics_isolate_bad_category_alongside_malformed_json(kind):
+    rows = [
+        {"id": "bad", "kind": kind, "data_json": json.dumps({kind: {"category": []}})},
+        {"id": "broken", "kind": "host", "data_json": "{"},
+    ]
+    assert [(item.code, item.location) for item in diagnose_relationship_integrity(rows, [])] == [
+        ("invalid_endpoint_data", "catalog_objects[bad]"),
+        ("invalid_object_json", "catalog_objects[broken]"),
+    ]
