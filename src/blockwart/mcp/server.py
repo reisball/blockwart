@@ -2439,6 +2439,8 @@ def call_tool(
     write_operation = not TOOL_DEFINITIONS[name]["annotations"]["readOnlyHint"]
     if name == "blockwart.credential_safe" and args["action"] in {"read", "history"}:
         write_operation = False
+    if name == "blockwart.save_project_record" and args["record"]["kind"] == "research_link":
+        write_operation = not args["record"].get("preview", True)
     fetch = fetcher or (
         lambda path, params: fetch_json(
             path,

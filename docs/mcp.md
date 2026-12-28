@@ -58,6 +58,10 @@ use JSON; accepted notifications have no result. There is no long-lived
 GET stream or DELETE endpoint (405), no issued session ID, and any supplied
 `Mcp-Session-Id` is refused (404). Tools, schemas and errors are shared with
 stdio; calls run through the same authenticated v1 routes in-process.
+Successful HTTP admission alone does not write token-use timestamps. The
+dispatched v1 route accounts for ordinary token use, so object update and
+rename previews stay read-only across both transports. Invalid credentials
+still use normal failure accounting.
 
 The admission dependency must remain active until response processing ends.
 This requires [FastAPI 0.118.0 or later](https://fastapi.tiangolo.com/advanced/advanced-dependencies/).
@@ -831,7 +835,11 @@ The stdio wrapper reports API timeouts, disconnects and incomplete HTTP response
 `upstream_unavailable` with a correlation ID. For writes the outcome is unknown: the
 server may already have applied the change. Verify the result before retrying; never
 replay blindly or substitute a new idempotency key. The wrapper does not retry.
-`--doctor` reports an unknown API status if it cannot retrieve the metadata.
+For `save_project_record` with `kind=research_link`, only `preview=false`
+carries this warning; the default and explicit previews do not commit.
+`--doctor` reports an unknown API status if it cannot retrieve a valid
+metadata object, including when a successful response contains non-object
+JSON. Local and runtime catalog evidence remain available.
 
 Object-write and relationship tool validation failures (`blockwart.create_root`,
 `blockwart.create_child`, `blockwart.update_object`, `blockwart.preview_object_update`,
