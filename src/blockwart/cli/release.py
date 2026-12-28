@@ -108,6 +108,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(canonical_json_text(report) if args.format == "json" else _summary(report))
     if report["error"] is not None:
         print(f"release_error={report['error']}", file=sys.stderr)
+        if report["error"] == "target_research_links_upgrade_required":
+            print(
+                "release_hint=Pause writers, verify a full backup and rehearse the upgrade. "
+                "Run blockwart-db upgrade separately on the target graph as its schema owner, "
+                "then retry the release.",
+                file=sys.stderr,
+            )
     return outcome.exit_code
 
 

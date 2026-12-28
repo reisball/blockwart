@@ -227,10 +227,48 @@ therefore accepted only when its newest probe ended strictly after readiness
 was observed; a stale healthy result is polled until the health timeout and
 then fails before cutover.
 
+## Target compatibility and explicit upgrade
+
+A successful rehearsal upgrades **only the restored copy**. Both an earlier
+0.3 graph and one with research links can report `20261223_0034`. Neither the
+image revision, `blockwart-db check` nor readiness proves that the target
+supports links.
+
+On a new apply, after candidate cleanup and **before stopping the managed
+service**, the `target_capabilities` gate opens the database named by
+`service.environment_file` (the same URL used for backup). It checks the
+actual revision and, on the application search path, the presence and layout
+of `project_research_links` using the upgrade's layout check. The probe runs
+in a PostgreSQL read-only transaction under the command timeout. A dry run
+only **plans** this gate. Neither path installs anything on the target.
+
+A failed gate leaves the current service and pointers alone; no automatic
+rollback runs because cutover has not started. Keep the report and archive.
+
+- `target_research_links_upgrade_required`: for an existing 0.3 graph, pause
+  writers, take and verify an independent full backup and rehearse on an
+  isolated restoration. Follow [Upgrading an existing 0.3 graph](graph-migration.md#upgrading-an-existing-03-graph).
+  As schema owner, explicitly point `BLOCKWART_DATABASE_URL` at the intended
+  target and run the selected version's **`blockwart-db upgrade`** separately.
+  Do not edit the revision marker.
+- `target_capabilities_unverified`, `target_capabilities_timeout` or
+  `target_schema_mismatch`: verify the connection, owner, search path,
+  revision and table layout. Resolve the cause before retrying; do not
+  treat an unknown or incompatible schema as permission to install one.
+
+Confirm `SELECT to_regclass('project_research_links') IS NOT NULL;` on the
+target, then repeat `release --apply` with the verified current pointer. This
+takes a **new** backup and repeats rehearsal and the target check. Keep writers
+paused through verification. Release rollback uses the cutover snapshot, not
+the independent pre-upgrade backup. To undo the explicit upgrade before writes
+resume, restore the latter with the matching application version. After writes
+resume, use [forward recovery](deployment.md#backup-and-forward-recovery).
+
 ## Cutover and rollback
 
-After candidate success, the current image is pinned under a release-specific
-rollback tag. Cutover stops and removes only the configured managed container,
+The current image is pinned under a release-specific rollback tag before
+rehearsal. Only after candidate and target checks pass does cutover begin.
+It stops and removes only the configured managed container,
 then takes and verifies a final PostgreSQL archive (`cutover.dump`). Its logical
 digest, not its timestamp-dependent archive SHA-256, must match
 the snapshot proved by the candidate. A concurrent write between candidate

@@ -211,6 +211,7 @@ class ReleaseWorkflow:
                     "candidate_readiness",
                     "candidate_health",
                     "candidate_cleanup",
+                    "target_capabilities",
                     "cutover_service_stopped",
                     "cutover_database_snapshot",
                     "cutover_service_started",
@@ -428,6 +429,8 @@ class ReleaseWorkflow:
                     self._release_candidate(state)
                     staging.close()
 
+        with gates.gate("target_capabilities"):
+            self._verify_target_capabilities(state)
         try:
             self._cutover(gates=gates, state=state)
             self._run_hooks(gates=gates, state=state)
@@ -566,6 +569,36 @@ class ReleaseWorkflow:
                 not_before=state.candidate_readiness.observed_at,
                 prefix="candidate",
             )
+
+    def _verify_target_capabilities(self, state: _ApplyState) -> None:
+        """Rehearsal may have extended the copy without advancing its revision."""
+        gate = "target_capabilities"
+        if state.database_url != self._database_url():
+            raise ReleaseError("environment_drift", gate=gate)
+        # Bound the entire inspection (including connection setup), without
+        # inheriting ambient libpq settings or passing the URL in argv.
+        result = self.runner.run(
+            (
+                sys.executable,
+                "-P",
+                "-m",
+                "blockwart.release.target",
+                self.spec.expected_schema_revision,
+            ),
+            context={
+                "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+                "BLOCKWART_DATABASE_URL": state.database_url,
+            },
+            timeout_seconds=self.spec.timeouts.command_seconds,
+        )
+        if result.timed_out:
+            raise ReleaseError("target_capabilities_timeout", gate=gate)
+        if result.ok and result.stdout == "research_links_missing\n":
+            raise ReleaseError("target_research_links_upgrade_required", gate=gate)
+        if result.ok and result.stdout == "revision_mismatch\n":
+            raise ReleaseError("target_schema_mismatch", gate=gate)
+        if not result.ok or result.stdout != "compatible\n":
+            raise ReleaseError("target_capabilities_unverified", gate=gate)
 
     def _cutover(self, *, gates: GateLog, state: _ApplyState) -> None:
         """Replace the running service and prove the new release, fail-closed."""
