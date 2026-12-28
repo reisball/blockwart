@@ -12,6 +12,7 @@ import blockwart.models  # noqa: F401 - register every mapped table
 from blockwart.db.base import Base
 from blockwart.db.graph_history import count_unbound_audit as _unbound_audit
 from blockwart.db.graph_preflight import validate_input
+from blockwart.db.graph_research import check_research_links
 from blockwart.db.graph_storage import (
     SOURCE_REVISION,
     _unique_keys,
@@ -63,12 +64,23 @@ def _layout(conn: Connection, *, target: bool = False) -> bool:
     expected = set(_TABLES) | {"alembic_version"}
     if graph:
         expected.add("graph_types")
+        if "project_research_links" in names:
+            expected.add("project_research_links")
     if "alembic_version" not in names or conn.exec_driver_sql(
         "SELECT version_num FROM alembic_version"
     ).scalars().all() != [SOURCE_REVISION]:
         raise MigrationError("unsupported_revision")
     if names != expected:
         raise MigrationError("unexpected_schema", *(_TABLES.keys() - names))
+    if "project_research_links" in names:
+        # Earlier graphs have no extension. Never install it on a retry
+        # or silently accept writes absent from the frozen source.
+        try:
+            check_research_links(conn)
+        except ValueError:
+            raise MigrationError("unexpected_schema", "project_research_links") from None
+        if conn.exec_driver_sql("SELECT 1 FROM project_research_links LIMIT 1").first():
+            raise MigrationError("target_mismatch", "project_research_links")
     columns = inspector.get_multi_columns()
     bad = []
     for name, table in _TABLES.items():

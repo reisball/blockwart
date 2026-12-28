@@ -21,8 +21,9 @@ Never point test tooling at deployment data.
 - **Existing 0.2 catalog (SQLite or PostgreSQL):** use the
   [offline migration](graph-migration.md) and [cutover checks](#offline-cutover-from-02).
   Do not initialize, stamp, seed or upgrade the original in place.
-- **Already converted:** provide the verified PostgreSQL target URL. Check
-  [readiness](#liveness-and-readiness); never initialize a replacement
+- **Already converted:** provide the verified PostgreSQL target URL. For a
+  graph predating research links, follow the [explicit 0.3 upgrade](graph-migration.md#upgrading-an-existing-03-graph).
+  Check [readiness](#liveness-and-readiness); never initialize a replacement
   database in response to a connection or schema failure.
 
 ## Deployment decisions
@@ -462,7 +463,8 @@ Do not put connection strings on the command line.
    Resolve discrepancies before proceeding. Require readiness including
    `graph=ok` and `authorization=ok`.
 3. Compare counts, object identities, revisions, representative graph paths,
-   grants, Project versions, comments and audit history with recorded evidence.
+   grants, Project versions, research links, comments and audit history with
+   recorded evidence.
    Verify permitted and denied reads through existing UI, API and MCP clients.
    Authentication can write even during read tests. Use an isolated copy for
    those checks. Reconcile external dependencies separately.

@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from blockwart.db.graph_history import install_graph_history
+from blockwart.db.graph_research import install_research_links
 from blockwart.db.graph_types import builtin_types, node_type_key
 from blockwart.domain.relationships import EndpointDescriptor, validate_relationship_collection
 
@@ -259,6 +260,7 @@ def install_graph_storage(conn: Connection) -> None:
     conn.exec_driver_sql(_EDGES)
     install_graph_history(conn)
     conn.exec_driver_sql(_LINK_INDEXES)
+    install_research_links(conn)
 
 
 # Only candidate lookups: the pinned domain schema and access policy still

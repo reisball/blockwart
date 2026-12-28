@@ -9,6 +9,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, make_url
 
 from blockwart.config import get_settings
+from blockwart.db.graph_research import check_research_links, install_research_links
 from blockwart.db.graph_storage import SOURCE_REVISION, check_graph_types, install_graph_storage
 from blockwart.db.session import build_engine, build_read_only_engine
 
@@ -34,7 +35,7 @@ class OfflineMigrationRequired(DatabaseMigrationError):
 
 
 def _initialize_postgres(engine, config: Config, *, import_target: bool = False) -> str:
-    """Never install into a populated schema or commit a partial bootstrap."""
+    """Bootstrap an empty database or extend a verified graph transactionally."""
     with engine.begin() as conn:
         tables = set(inspect(conn).get_table_names())
         if tables:
@@ -48,6 +49,11 @@ def _initialize_postgres(engine, config: Config, *, import_target: bool = False)
                 install_graph_storage(conn)
         if MigrationContext.configure(conn).get_current_heads() != (SOURCE_REVISION,):
             raise DatabaseMigrationError("Unexpected database revision")
+        if tables:
+            if "project_research_links" in tables:
+                check_research_links(conn)
+            else:
+                install_research_links(conn)
     return SOURCE_REVISION
 
 

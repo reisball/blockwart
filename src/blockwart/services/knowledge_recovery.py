@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from blockwart.db.base import Base
+from blockwart.db.graph_research import check_research_links, research_links_installed
 from blockwart.db.graph_storage import check_graph_types
 
 
@@ -22,17 +23,24 @@ class KnowledgeApplyError(RuntimeError):
         self.database_replaced = database_replaced
 
 
-def _tables() -> list[str]:
+def _tables(session: Session) -> list[str]:
     # Identifiers come only from the application, never from an archive.
-    return sorted({*Base.metadata.tables, "alembic_version", "graph_types"})
+    # An earlier graph and its same-schema archives have no research links.
+    tables = {*Base.metadata.tables, "alembic_version", "graph_types"}
+    if research_links_installed(session):
+        tables.add("project_research_links")
+    return sorted(tables)
 
 
 def check_layout(session: Session) -> None:
     conn = session.connection()
-    if sorted(inspect(conn).get_table_names()) != _tables():
+    tables = _tables(session)
+    if sorted(inspect(conn).get_table_names()) != tables:
         raise KnowledgeApplyError("postgresql_graph_required")
     try:
         check_graph_types(conn)
+        if "project_research_links" in tables:
+            check_research_links(conn)
     except ValueError as exc:
         raise KnowledgeApplyError("postgresql_graph_required") from exc
     if (
@@ -57,7 +65,7 @@ def check_layout(session: Session) -> None:
 def lock_catalog(session: Session) -> None:
     # Take all locks before the first snapshot-dependent read (READ COMMITTED).
     # Readers may continue; never wait behind a writer with stale evidence.
-    tables = ", ".join(_tables())
+    tables = ", ".join(_tables(session))
     try:
         session.execute(text(f"LOCK TABLE {tables} IN EXCLUSIVE MODE NOWAIT"))
     except OperationalError as exc:
@@ -69,7 +77,7 @@ def lock_catalog(session: Session) -> None:
 
 def write_archive(session: Session, path: Path) -> None:
     with ZipFile(path, "w") as archive, session.connection().connection.cursor() as cursor:
-        for name in _tables():
+        for name in _tables(session):
             with archive.open(name, "w", force_zip64=True) as output:
                 cursor.copy_expert(f"COPY {name} TO STDOUT", output)
 
@@ -78,9 +86,10 @@ def stage_archive(session: Session, path: Path) -> None:
     # LIKE does not copy triggers or FKs. Generated columns are recomputed by
     # PostgreSQL; keys and CHECKs are verified here, live FKs before commit.
     with ZipFile(path) as archive, session.connection().connection.cursor() as cursor:
-        if archive.namelist() != _tables():
+        tables = _tables(session)
+        if archive.namelist() != tables:
             raise KnowledgeApplyError("backup_state_mismatch")
-        for name in _tables():
+        for name in tables:
             cursor.execute(
                 f"CREATE TEMP TABLE ka_{name} (LIKE {name} INCLUDING GENERATED "
                 "INCLUDING CONSTRAINTS INCLUDING INDEXES) ON COMMIT DROP"
@@ -92,7 +101,7 @@ def stage_archive(session: Session, path: Path) -> None:
 def database_digest(session: Session, *, staged: bool = False, audit_id: int | None = None) -> str:
     """Bind the complete graph, history, auth and jobs, independent of physical row order."""
     digest = hashlib.sha256(b"blockwart:knowledge:postgresql:v1\n")
-    for name in _tables():
+    for name in _tables(session):
         source = f"pg_temp.ka_{name}" if staged else name
         digest.update(name.encode("ascii") + b"\0")
         columns = session.execute(
