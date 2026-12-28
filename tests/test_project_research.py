@@ -503,3 +503,49 @@ def test_ordinary_project_keeps_prose_and_workflows(root_client, root_state):
     _browser(c, s)
     screen = c.get(UI + "?kind=page")
     assert "New prose" in screen.text and "research_type" not in screen.text
+
+def test_research_and_project_context_keep_the_same_pin_after_source_edit(study):
+    c, s = study
+    source = page(c, s, "Initial manual", body("source", identifier="print-01", retrieved_at=NOW))
+    subject = page(c, s, "Local prototype", body("subject"))
+    claim = page(
+        c,
+        s,
+        "Manual mentions recording",
+        body(
+            "finding",
+            criterion="Recording",
+            result="yes",
+            grade="source_backed",
+            observed_at=NOW,
+            scope="Manual",
+            limitations="Not tested",
+        ),
+        subject,
+        source,
+    )
+    changed = act(
+        c,
+        s,
+        source,
+        changes={
+            "title": "Revised manual",
+            "body": body("source", identifier="print-02", retrieved_at=NOW),
+        },
+    )
+    assert changed.is_success, changed.text
+    _browser(c, s)
+    context = "/projects/work/context?record_id=" + claim["id"]
+    source_path = UI + "/record/" + source["id"]
+    finding = c.get(UI + "/record/" + claim["id"])
+    assert context in finding.text and source_path + "?version=1" in finding.text
+    graph = c.get(context)
+    assert "Revised manual" in graph.text and "Referenced content has changed" in graph.text
+    assert source_path + "?cited_version=1#history" in graph.text
+    history = c.get(source_path + "?cited_version=1").text.split('id="history"')[1]
+    pinned = c.get(source_path + "?version=1")
+    assert pinned.status_code == 200 and "blockwart-research/v1" not in pinned.text
+    for view in (history, pinned.text):
+        assert "Initial manual" in view and "print-01" in view
+        assert "Revised manual" not in view and "print-02" not in view
+    assert "print-02" in c.get(source_path).text
