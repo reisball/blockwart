@@ -28,6 +28,9 @@ from release_support import (
     spec_document,
 )
 
+from blockwart.cli import release as release_cli
+from blockwart.db.migrations import upgrade_database
+from blockwart.release import target
 from blockwart.release.canonical import (
     canonical_json_bytes,
     canonical_json_text,
@@ -437,6 +440,7 @@ def test_apply_completes_candidate_and_cutover(tmp_path: Path, release_db) -> No
         "candidate_runtime_layout",
         "candidate_readiness",
         "candidate_health",
+        "target_capabilities",
         "cutover_service_stopped",
         "cutover_service_started",
         "cutover_runtime_layout",
@@ -800,6 +804,146 @@ def test_candidate_never_touches_the_live_database(tmp_path: Path, release_db) -
     assert contents(installation.database_url) == before
 
 
+def _research_schema(url: str) -> tuple[str, bool]:
+    with connect(url) as db:
+        revision, installed = db.exec_driver_sql(
+            "SELECT version_num, to_regclass('project_research_links') IS NOT NULL "
+            "FROM alembic_version"
+        ).one()
+        return revision, installed
+
+
+def _pre_extension_graph(url: str) -> None:
+    with connect(url) as db:
+        db.exec_driver_sql("DROP TABLE project_research_links")
+        db.exec_driver_sql("DROP FUNCTION graph_check_research_instances()")
+
+
+def test_rehearsal_upgrade_cannot_substitute_for_target_upgrade(
+    tmp_path: Path, release_db, pg_url_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pre_extension_graph(release_db)
+    # An unrelated default connection would incorrectly pass the gate.
+    other = pg_url_factory()
+    assert upgrade_database(other) == SCHEMA_REVISION
+    monkeypatch.setenv("BLOCKWART_DATABASE_URL", other)
+    installation = Installation(tmp_path, release_db)
+    previous = installation.seed_running_release()
+    before = contents(release_db)
+    rehearsals = []
+
+    def observe_rehearsal(_digest: str) -> None:
+        candidate = next(
+            c for c in installation.host.containers.values() if "-candidate-" in c.name
+        )
+        rehearsals.append(_research_schema(candidate.database_url(candidate=True)))
+
+    installation.host.candidate_start_side_effect = observe_rehearsal
+    plan = installation.workflow.plan()
+    assert plan.outcome == OUTCOME_PLANNED
+    assert not rehearsals and not list(installation.layout["backups"].iterdir())
+    assert all("blockwart.release.target" not in call for call in installation.host.calls)
+    assert _research_schema(release_db) == (SCHEMA_REVISION, False)
+
+    result = installation.workflow.apply(expect_current=previous.release_id)
+    assert rehearsals == [(SCHEMA_REVISION, True)]
+    assert gate(result.report, "candidate_cleanup")["status"] == "passed"
+    assert result.outcome == OUTCOME_FAILED
+    assert result.report["error"] == "target_research_links_upgrade_required"
+    assert gate(result.report, "target_capabilities")["status"] == "failed"
+    assert gate(plan.report, "target_capabilities")["status"] == "planned"
+    assert "cutover_service_stopped" not in gate_names(result.report)
+    assert result.report["rollback"] is None
+    assert installation.host.containers["blockwart"].image == OLD_IMAGE
+    assert installation.workflow.store.read_pointer(CURRENT_POINTER) == previous
+    assert _research_schema(release_db) == (SCHEMA_REVISION, False)
+    assert contents(release_db) == before
+    validate(result.report, json_schema("report"))
+    assert release_db not in canonical_json_text(result.report)
+
+    # A separate, explicit operator upgrade leaves the marker unchanged.
+    assert upgrade_database(release_db) == SCHEMA_REVISION
+    assert _research_schema(release_db) == (SCHEMA_REVISION, True)
+    retry = installation.workflow.apply(expect_current=previous.release_id)
+    assert retry.outcome == OUTCOME_SUCCEEDED
+    assert rehearsals == [(SCHEMA_REVISION, True)] * 2
+    names = gate_names(retry.report)
+    assert names.index("candidate_cleanup") < names.index("target_capabilities")
+    assert names.index("target_capabilities") < names.index("cutover_service_stopped")
+    assert gate(retry.report, "cutover_database_snapshot")["status"] == "passed"
+    assert installation.host.containers["blockwart"].image == NEW_IMAGE
+    assert contents(release_db) == before
+
+
+def test_first_release_explains_separate_target_upgrade(
+    tmp_path: Path, release_db, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _pre_extension_graph(release_db)
+    installation = Installation(tmp_path, release_db)
+    spec = tmp_path / "spec.json"
+    spec.write_text(installation.spec.model_dump_json(), encoding="utf-8")
+    monkeypatch.setattr(release_cli, "SubprocessCommandRunner", lambda: installation.host)
+    monkeypatch.setattr(release_cli, "SystemClock", lambda: installation.clock)
+
+    code = release_cli.main(["release", "--spec", str(spec), "--apply", "--expect-current", "none"])
+
+    assert code == EXIT_FAILED
+    output = capsys.readouterr()
+    assert json.loads(output.out)["error"] == "target_research_links_upgrade_required"
+    assert "blockwart-db upgrade" in output.err
+    assert release_db not in output.out + output.err
+    assert not installation.host.containers
+    assert _research_schema(release_db) == (SCHEMA_REVISION, False)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (
+            "ALTER TABLE project_research_links DROP COLUMN author_id",
+            "target_capabilities_unverified",
+        ),
+        ("UPDATE alembic_version SET version_num = 'other_revision'", "target_schema_mismatch"),
+    ],
+)
+def test_incompatible_target_after_rehearsal_fails_before_stop(
+    tmp_path: Path, release_db, change: str, code: str
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    previous = installation.seed_running_release()
+
+    def change_target(_digest: str) -> None:
+        with connect(release_db) as db:
+            db.exec_driver_sql(change)
+
+    installation.host.candidate_start_side_effect = change_target
+    result = installation.workflow.apply(expect_current=previous.release_id)
+
+    assert result.report["error"] == code
+    assert gate(result.report, "candidate_health")["status"] == "passed"
+    assert gate(result.report, "target_capabilities")["status"] == "failed"
+    assert "cutover_service_stopped" not in gate_names(result.report)
+    assert result.report["rollback"] is None
+    assert installation.host.containers["blockwart"].image == OLD_IMAGE
+    assert installation.workflow.store.read_pointer(CURRENT_POINTER) == previous
+    assert release_db not in canonical_json_text(result.report)
+
+
+def test_target_layout_check_uses_read_only_transaction(
+    release_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    check_layout = target.check_research_links
+    observed = []
+
+    def inspect(conn) -> None:
+        observed.append(conn.exec_driver_sql("SHOW transaction_read_only").scalar_one())
+        check_layout(conn)
+
+    monkeypatch.setattr(target, "check_research_links", inspect)
+    assert target.check_target(release_db, SCHEMA_REVISION) == "compatible"
+    assert observed == ["on"]
+
+
 def test_candidate_migration_failure_stops_before_cutover(tmp_path: Path, release_db) -> None:
     installation = Installation(tmp_path, release_db, image={"migration_ok": False})
     installation.seed_running_release()
@@ -904,6 +1048,7 @@ def test_live_database_drift_after_candidate_preserves_new_writes_and_aborts(
 
     assert outcome.outcome == OUTCOME_ROLLED_BACK
     assert outcome.report["error"] == "stale_live_database"
+    assert gate(outcome.report, "target_capabilities")["status"] == "passed"
     assert gate(outcome.report, "cutover_database_snapshot")["status"] == "failed"
     assert installation.host.containers["blockwart"].image == OLD_IMAGE
     assert row_count(installation.database_url) == 4
@@ -969,6 +1114,7 @@ def test_every_post_cutover_failure_restores_the_previous_pair(
     assert outcome.outcome == OUTCOME_ROLLED_BACK
     assert outcome.exit_code == EXIT_ROLLED_BACK
     assert report["error"] == code
+    assert gate(report, "target_capabilities")["status"] == "passed"
     assert gate(report, failing_gate)["status"] == "failed"
     assert report["rollback"]["triggered_by"] == {"gate": failing_gate, "code": code}
     assert report["rollback"]["previous_release_id"] == PREVIOUS_RELEASE_ID

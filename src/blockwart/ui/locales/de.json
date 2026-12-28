@@ -135,6 +135,8 @@
   "impact.records": "Projekteinträge",
   "impact.direct": "Direkt",
   "impact.indirect": "Indirekt",
+  "impact.operational": "Betriebspfad",
+  "impact.context": "Kontext",
   "impact.proofs": "Kürzeste Pfade: {count} · Schritte: {hops}",
   "impact.catalog.hosts": "hostet",
   "impact.catalog.depends_on": "benötigt",
