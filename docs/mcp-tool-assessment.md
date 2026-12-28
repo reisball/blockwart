@@ -247,3 +247,6 @@ The selection is supplied to the scripted client, not chosen by a model.
 These checks do not measure natural-language tool choice, token use, latency,
 or native deferred loading. They show why a simple client-side working set
 can preserve these tasks without server profiles or a dispatcher.
+
+See the separate [ordinary-language comparison](mcp-workflow-comparison.md)
+for tool choice, working-set growth, redundant reads and answer quality.
