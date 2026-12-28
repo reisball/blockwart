@@ -20,7 +20,39 @@ from blockwart.services.grant_management import actor_can_manage_owner_grants
 from blockwart.services.grant_reach import OPERATIONS_RUNBOOK_RELATION
 from blockwart.services.graph import visible_relationships
 from blockwart.services.queries import CatalogDetailReadModel
-from blockwart.ui.object_fields import PATH_RELATIONS
+from blockwart.ui.object_fields import ATTACHMENT_RELATION_TYPE, PATH_RELATIONS
+
+# Placement must never be split into a delete followed by an add. Keep the
+# specialized attachment and whole-list path actions on their own routes.
+REMOVABLE_RELATIONS = RELATIONSHIP_RULES.keys() - {
+    CANONICAL_PLACEMENT_RELATION_TYPE, ATTACHMENT_RELATION_TYPE, *PATH_RELATIONS,
+}
+
+
+def removal_actions(
+    context: WriteContext, detail: CatalogDetailReadModel,
+) -> dict[tuple[str, str, str], str]:
+    obj = detail.catalog_object
+    actions = {}
+    for edge in detail.relationships:
+        source, relation, target = edge["from_ref"], edge["relation_type"], edge["to_ref"]
+        if relation == ATTACHMENT_RELATION_TYPE:
+            action = "detach"  # also available at the parent, as before
+        elif source != f"{obj.kind}:{obj.id}":
+            continue
+        elif relation in PATH_RELATIONS:
+            action = "remove-path"
+        elif relation in REMOVABLE_RELATIONS:
+            if relation == OPERATIONS_RUNBOOK_RELATION and not all(
+                actor_can_manage_owner_grants(context, object_id=detail.object_map[ref].id)
+                for ref in (source, target)
+            ):
+                continue
+            action = "remove"
+        else:
+            continue
+        actions[source, relation, target] = action
+    return actions
 
 
 @dataclass

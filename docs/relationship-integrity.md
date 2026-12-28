@@ -62,6 +62,22 @@ If no target is eligible, the form explains this without naming hidden objects.
 The write command rechecks permissions, revision and graph constraints,
 including cycles through objects outside the visible graph.
 
+### Correcting a catalog link
+
+On the source object's **Relationships** panel, expand **Remove relationship**
+and check the direction, both typed references and the effect before confirming.
+**Cancel** returns to the detail view without writing. Removing a dependency
+changes the paths used by impact analysis, not a service's component links.
+Other paths between the objects may still exist. You can also detach an
+attachment from its parent. Removing a membership or route link removes the
+entire list for that pair. These are catalog changes, not device commands.
+
+The form submits the exact triplet and the displayed object's revision.
+A successful removal records the change and advances both endpoint revisions.
+After a conflict, reload and inspect the current link before retrying.
+Placement has no standalone removal: the child would be left without its
+parent and could lose inherited access.
+
 ## Dependency storage
 
 `depends_on` is the only storage for the generic upstream/downstream dependency graph. If

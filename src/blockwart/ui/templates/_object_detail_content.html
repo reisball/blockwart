@@ -1927,6 +1927,7 @@
               <a class="button button-small" href="{{ detail_edit_hrefs['relationship-add'] }}">{{ t("detail.add") }}</a>
             {% endif %}
           </div>
+          {% from "_relationship_removal.html" import removal with context %}
           {% if edit_section == "relationships" and error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
           {% if relationships %}
             {% for direction, items in relationship_groups.items() %}
@@ -1946,14 +1947,12 @@
                     {% for port in relationship.service_ports %}
                       <span class="badge">{{ port.label }} {{ port.value }}</span>
                     {% endfor %}
-                    {% if can_write and relationship.relation_type == "attached_to" %}
-                      <form class="relationship-detach-form" method="post" action="/objects/{{ object.id }}/relationships/detach?{{ detail_query_string }}">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                        <input type="hidden" name="if_match" value="{{ object_etag }}" />
-                        <input type="hidden" name="from_ref" value="{{ relationship.from_ref }}" />
-                        <input type="hidden" name="to_ref" value="{{ relationship.to_ref }}" />
-                        <button class="button button-small button-muted" type="submit" aria-label="{{ t('device.detach_named', name=relationship.other_label) }}">{{ t("device.detach") }}</button>
-                      </form>
+                    {% if can_write %}
+                      {% if relationship.relation_type == "hosts" %}
+                        <p class="meta">{{ t("relationship.placement_invariant") }}</p>
+                      {% elif edit_section != "relationship-add" or relationship.relation_type not in ("member_of", "routes_via") %}
+                        {{ removal(relationship.from_ref, relationship.relation_type, relationship.to_ref, object_etag) }}
+                      {% endif %}
                     {% endif %}
                   </li>
                 {% endfor %}

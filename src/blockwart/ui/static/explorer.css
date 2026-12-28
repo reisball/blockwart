@@ -1962,9 +1962,10 @@ button.map-node {
   margin-top: 10px;
 }
 
-.relationship-detach-form {
-  display: inline-flex;
-  margin-left: 8px;
+.relationship-removal > summary {
+  margin-top: 0.5rem;
+  cursor: pointer;
+  font-weight: 700;
 }
 
 .checkbox-label {
