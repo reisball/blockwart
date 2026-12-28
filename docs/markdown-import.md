@@ -190,7 +190,10 @@ a stable ID. A snapshot collected before destinations were included may
 also show drift on the first new collection. For colliding hosted services,
 replay with an older label-only fingerprint requires matching stored source
 references and network details on the service and its runtime before the
-importer can refresh that fingerprint.
+importer can refresh that fingerprint. An unchanged row can also match the
+older first-address rendering of a multi-address service. Reimport repairs
+that rendering on writable objects. Manual overrides remain protected; their
+edited fields do not invalidate an otherwise unchanged fingerprint.
 
 ## Apply
 

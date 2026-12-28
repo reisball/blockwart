@@ -1374,3 +1374,53 @@ def test_legacy_network_link_requires_matching_pair(inventory, alembic_database)
     with alembic_database.sessions() as session:
         data = json.loads(session.get(CatalogObject, "ct-120_demo").data_json)
         assert data["import_notes"]["source_entry_fingerprint"] == current
+
+
+@pytest.mark.parametrize("case", ["upgrade", "edited_service", "edited_runtime"])
+def test_collision_replay_preserves_source_identity(inventory, alembic_database, case):
+    path, args, apply, _ = inventory
+    path.write_text(
+        "|Name|Type|IP:Port|Access|\n|---|---|---|---|\n"
+        "|App (East)|CT 120|192.0.2.10:22 · 192.0.2.20:8080|SSH · Web|\n"
+        "|App (West)|CT 120|192.0.2.11:22 · 192.0.2.21:8080|SSH · Web|\n",
+        encoding="utf-8",
+    )
+    assert cli.main([*args, *apply]) == 0
+    with alembic_database.sessions() as session:
+        service = session.get(CatalogObject, "ct-120_app")
+        runtime = session.get(CatalogObject, "ct-120")
+        data = json.loads(service.data_json)
+        host = json.loads(runtime.data_json)
+        if case == "upgrade":
+            # Older versions inferred every endpoint from the first address.
+            data["endpoints"][0]["url"] = "http://192.0.2.10:8080"
+            data["access_methods"][0]["endpoint"] = "http://192.0.2.10:8080"
+            del host["ports"][0]["ip"]
+        else:
+            edited = service if case == "edited_service" else runtime
+            provenance = json.loads(edited.provenance_json)
+            provenance["manual_override"] = True
+            edited.provenance_json = json.dumps(provenance)
+            if edited is service:
+                data["endpoints"] = []
+            else:
+                host["ports"] = []
+        service.data_json = json.dumps(data)
+        runtime.data_json = json.dumps(host)
+        session.commit()
+    before = _catalog(alembic_database)
+    for _ in range(2):
+        assert cli.main([*args, *apply]) == 0
+        after = _catalog(alembic_database)
+        assert after[ObjectGrant] == before[ObjectGrant]
+        assert after[Relationship] == before[Relationship]
+        objects = {row.id: json.loads(row.data_json) for row in after[CatalogObject]}
+        if case == "upgrade":
+            assert objects["ct-120"]["ports"][0]["ip"] == "192.0.2.10"
+            app = objects["ct-120_app"]
+            assert app["endpoints"][0]["url"] == "http://192.0.2.20:8080"
+            assert app["access_methods"][0]["endpoint"] == "http://192.0.2.20:8080"
+        elif case == "edited_service":
+            assert objects["ct-120_app"] == data
+        else:
+            assert objects["ct-120"] == host
