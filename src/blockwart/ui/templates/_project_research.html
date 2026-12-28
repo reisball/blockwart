@@ -15,10 +15,15 @@
 <section class="panel stack" id="research">
   {% if research.type %}
     <h2>{{ t('research.' ~ research.type) }}</h2>
+    {% if research.type in ['source','observation','run','hypothesis','finding','subject'] %}
+      <a href="/projects/{{ object.id }}/workspace?kind=page&amp;q=research%3Achanges%3A{{ record.id }}">{{ t('research.affected') }}</a>
+    {% endif %}
     {% if research.type == 'idea' %}
       <p>{{ t('research.' ~ research.state) }} · {{ research.reason }}</p>
     {% elif research.type == 'finding' %}
       <h3>{{ research.criterion }}</h3>{{ claim(research) }}
+    {% elif research.type in ['answer','run','observation','hypothesis'] %}
+      {% include "_experiment.html" %}
     {% elif research.type == 'comparison' %}
       <p>{{ t('research.matrix_help') }}</p>
       {% set subject = request.query_params.get('subject') %}
@@ -65,18 +70,18 @@
         {% endfor %}
       </dl>
     {% endif %}
+  {% endif %}
     {% if research.citations %}
       <h3>{{ t('research.citations') }}</h3>
       <ul>{% for link in research.citations %}
         {% set origin_line = research.origin.line if research.origin and research.origin.page_id == link.id else none %}
-        <li>{{ cite(link, line=origin_line) }}{% if origin_line %} · {{ t('research.line') }} {{ research.origin.line }}{% endif %}</li>
+        <li>{{ t("research." ~ link.role) }}: {{ cite(link, line=origin_line) }}{% if origin_line %} · {{ t('research.line') }} {{ research.origin.line }}{% endif %}</li>
       {% endfor %}</ul>
     {% endif %}
-  {% endif %}
   {% if research.backlinks %}
     <h3>{{ t('research.backlinks') }}</h3>
     <ul>{% for link in research.backlinks %}
-      <li>{{ cite(link, true) }}{% if link.status %} · {{ t('project.records.option.' ~ link.status) }}{% endif %}</li>
+      <li>{{ t("research." ~ link.role) }}: {{ cite(link, true) }}{% if link.status %} · {{ t('project.records.option.' ~ link.status) }}{% endif %}</li>
     {% endfor %}</ul>
     {% if research.has_more_backlinks %}<p>{{ t('research.limited') }}</p>{% endif %}
   {% endif %}

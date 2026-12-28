@@ -53,6 +53,7 @@ from blockwart.services.commands import (
 )
 from blockwart.services.pagination import paginate_items
 from blockwart.services.policy import policy_for_principal
+from blockwart.services.project_experiments import review_filter, review_search
 from blockwart.services.project_research import search_text
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.read_access import ReadAccess
@@ -574,6 +575,17 @@ def search_workspace(
 ) -> ProjectSearchPageOut:
     project = read_project(session, access, object_id)
     term = normalize_search_text(q)
+    if review_filter(term):
+        snapshot = snapshot or ProjectSnapshot(session, project.instance_id)
+        snapshot.check(project.instance_id)
+        hits = list(review_search(session, snapshot, term))
+    else:
+        hits = _text_hits(session, access, project, snapshot, term)
+    return _search_page(hits, access, project, term, limit, cursor)
+
+
+def _text_hits(session, access, project, snapshot, term):
+    object_id = project.id
     hits = []
     # Search all curated canonical fields, not unknown imported extension payloads.
     from blockwart.domain.object_schema import BUILTIN_SCHEMAS
@@ -632,7 +644,11 @@ def search_workspace(
         )
         for row in comments
     )
-    hits = [hit for hit in hits if not term or term in (normalize_search_text(hit.text) or "")]
+    return [hit for hit in hits if not term or term in (normalize_search_text(hit.text) or "")]
+
+
+def _search_page(hits, access, project, term, limit, cursor):
+    object_id = project.id
     page = paginate_items(
         hits,
         key=lambda hit: (hit.kind, hit.id),
