@@ -38,7 +38,7 @@ from blockwart.release.canonical import (
 )
 from blockwart.release.errors import ReleaseError
 from blockwart.release.postgres import CANDIDATE_URL
-from blockwart.release.runtime import SubprocessCommandRunner
+from blockwart.release.runtime import CommandResult, SubprocessCommandRunner
 from blockwart.release.schemas import json_schema
 from blockwart.release.source import SourceEvidence
 from blockwart.release.spec import parse_spec, runtime_layout_digest
@@ -1620,3 +1620,331 @@ def test_empty_database_never_bootstrapped_by_release(tmp_path: Path, pg_url_fac
     assert not list(installation.layout["backups"].iterdir())
     with connect(url) as db:
         assert db.exec_driver_sql("SELECT to_regclass('alembic_version')").scalar_one() is None
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+def test_service_inspection_failure_is_not_first_install(
+    tmp_path: Path, release_db, monkeypatch, timeout
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    host = installation.host
+    inspect = host._container_inspect
+
+    def fail_inspection(command, arguments):
+        if arguments[-1] == "blockwart":
+            return CommandResult(command, 1, "", "daemon unavailable", timed_out=timeout)
+        return inspect(command, arguments)
+
+    monkeypatch.setattr(host, "_container_inspect", fail_inspection)
+    outcome = installation.workflow.apply(expect_current="none")
+    assert gate(outcome.report, "current_pointer_verified")["status"] == "failed"
+    assert not any(c[1] == "build" for c in host.calls)
+    assert "database_backup" not in gate_names(outcome.report)
+
+
+@pytest.mark.parametrize("seed", [False, True])
+def test_service_name_taken_during_rehearsal(tmp_path: Path, release_db, seed) -> None:
+    installation = Installation(tmp_path, release_db)
+    host = installation.host
+    if seed:
+        installation.seed_running_release()
+    host.candidate_start_side_effect = lambda _: host.start_container("blockwart", OLD_IMAGE)
+
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID if seed else "none")
+    assert outcome.outcome == OUTCOME_FAILED
+    assert gate(outcome.report, "cutover_service_stopped")["status"] == "failed"
+    assert "cutover_database_snapshot" not in gate_names(outcome.report)
+    assert not any(c[1] == "stop" for c in host.calls)
+    assert host.containers["blockwart"].image == OLD_IMAGE
+
+
+@pytest.mark.parametrize("during", ["stop", "rollback"])
+def test_name_reuse_never_removes_another_service(
+    tmp_path: Path, release_db, monkeypatch, during
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+    host = installation.host
+    predecessor = host.containers["blockwart"].container_id
+    run = host._container
+    other = None
+
+    def replace(command):
+        nonlocal other
+        result = run(command)
+        if other is None and (
+            (during == "stop" and command[1] == "stop")
+            or (during == "rollback" and command[1] == "exec" and command[-1] == "integrity")
+        ):
+            host.start_container("blockwart", OLD_IMAGE)
+            other = host.containers["blockwart"]
+        return result
+
+    if during == "rollback":
+        installation.new_image.service_integrity_ok = False
+    monkeypatch.setattr(host, "_container", replace)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert other is not None and host.containers.get("blockwart") is other
+    assert outcome.outcome == OUTCOME_ROLLBACK_FAILED
+    assert not outcome.report["rollback"]["service_contained"]
+    assert "rollback_database_restored" not in gate_names(outcome.report)
+    if during == "stop":
+        assert "cutover_database_snapshot" not in gate_names(outcome.report)
+    assert [c[-1] for c in host.calls if c[1] == "stop"] == [predecessor]
+    assert not any(
+        c[1] == "rm" and c[-1] in ("blockwart", other.container_id) for c in host.calls
+    )
+
+
+@pytest.mark.parametrize("phase", ["cutover", "rollback", "before_contain", "after_contain"])
+def test_inconclusive_inspection_stops_release_gate(
+    tmp_path: Path, release_db, monkeypatch, phase
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+    host = installation.host
+    inspect = host._container_inspect
+    installation.new_image.service_check_ok = False
+    installation.old_image.service_check_ok = False
+
+    def inspect_at_gate(command, arguments):
+        if arguments[-1] == "blockwart":
+            checks = sum(c[1] == "exec" and c[-1] == "check" for c in host.calls)
+            if (
+                (phase == "cutover" and host.build_context_entries and checks == 0)
+                or (phase == "rollback" and checks == 1)
+                or (phase == "before_contain" and checks == 2)
+                or (phase == "after_contain" and checks == 2 and "blockwart" not in host.containers)
+            ):
+                return CommandResult(command, 1, "", "daemon unavailable")
+        return inspect(command, arguments)
+
+    monkeypatch.setattr(host, "_container_inspect", inspect_at_gate)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    if phase in {"cutover", "rollback"}:
+        assert gate(outcome.report, f"{phase}_service_stopped")["status"] == "failed"
+        assert not any(g.startswith(f"{phase}_database") for g in gate_names(outcome.report))
+    else:
+        assert outcome.outcome == OUTCOME_ROLLBACK_FAILED
+        assert not outcome.report["rollback"]["service_contained"]
+        assert outcome.report["rollback"]["containment_error"]["gate"] == "rollback_containment"
+
+
+@pytest.mark.parametrize("phase", ["candidate", "cutover", "rollback", "recover"])
+@pytest.mark.parametrize("exit_code", [1, None])
+def test_latest_probe_must_succeed(
+    tmp_path: Path, release_db, monkeypatch, phase, exit_code
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+    host = installation.host
+    health = host._health_payload
+    if phase == "rollback":
+        installation.new_image.service_check_ok = False
+    attempts = 0
+
+    def with_probe(container):
+        nonlocal attempts
+        payload = health(container)
+        candidate = "-candidate-" in container.name
+        if (
+            (phase in {"candidate", "recover"} and candidate)
+            or (phase == "cutover" and not candidate and container.image == NEW_IMAGE)
+            or (phase == "rollback" and container.image == OLD_IMAGE)
+        ):
+            attempts += 1
+            if phase != "recover" or attempts == 1:
+                payload["Log"].insert(0, {"End": "2020-01-01T00:00:00Z", "ExitCode": 0})
+                if exit_code is None:
+                    del payload["Log"][-1]["ExitCode"]
+                else:
+                    payload["Log"][-1]["ExitCode"] = exit_code
+                    payload["FailingStreak"] = 1
+        return payload
+
+    monkeypatch.setattr(host, "_health_payload", with_probe)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    if phase == "recover":
+        assert outcome.outcome == OUTCOME_SUCCEEDED and attempts == 2
+    else:
+        assert gate(outcome.report, f"{phase}_health")["status"] == "failed"
+        if phase == "candidate":
+            assert "cutover_service_stopped" not in gate_names(outcome.report)
+
+
+@pytest.mark.parametrize("change", ["exit", "image", "none"])
+def test_service_rechecked_after_successful_hook(
+    tmp_path: Path, release_db, monkeypatch, change
+) -> None:
+    hook = tmp_path / "verify.sh"
+    hook.write_text("#!/bin/sh\n", encoding="utf-8")
+    installation = Installation(
+        tmp_path, release_db, spec={"hooks": [{"name": "verify", "argv": [str(hook)]}]}
+    )
+    installation.seed_running_release()
+    host = installation.host
+    run_hook = host._hook
+
+    def after_hook(command, context):
+        result = run_hook(command, context)
+        if change == "exit":
+            host.containers["blockwart"].status = "exited"
+        if change == "image":
+            host.containers["blockwart"].image = OLD_IMAGE
+        return result
+
+    monkeypatch.setattr(host, "_hook", after_hook)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    history = installation.workflow.store.read_history()
+    successes = [
+        item for item in history
+        if item["release_id"] == installation.workflow.release_id
+        and item["outcome"] == OUTCOME_SUCCEEDED
+    ]
+    if change == "none":
+        assert outcome.outcome == OUTCOME_SUCCEEDED
+        assert len(successes) == 1
+    else:
+        assert outcome.outcome == OUTCOME_ROLLED_BACK
+        assert gate(outcome.report, "pointers_committed")["status"] == "failed"
+        assert not successes
+        assert installation.workflow.store.read_pointer(CURRENT_POINTER).release_id == (
+            PREVIOUS_RELEASE_ID
+        )
+
+
+@pytest.mark.parametrize("phase", ["cutover", "rollback"])
+@pytest.mark.parametrize("timeout", [False, True])
+def test_service_start_failure_after_creation(
+    tmp_path: Path, release_db, monkeypatch, phase, timeout
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+    host = installation.host
+    if phase == "rollback":
+        installation.new_image.service_check_ok = False
+    run = host._container
+    leftover = None
+
+    def fail_after_create(command):
+        nonlocal leftover
+        result = run(command)
+        if command[1] == "start" or (
+            command[1:3] == ("run", "--detach") and "blockwart" in command
+        ):
+            service = host.containers["blockwart"]
+            if service.image == (NEW_IMAGE if phase == "cutover" else OLD_IMAGE):
+                leftover = service.container_id
+                service.status = "running" if timeout else "created"
+                return CommandResult(command, 1, "", "start interrupted", timed_out=timeout)
+        return result
+
+    monkeypatch.setattr(host, "_container", fail_after_create)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert leftover is not None
+    assert gate(outcome.report, f"{phase}_service_started")["status"] == "failed"
+    assert any(c[1] == "rm" and c[-1] == leftover for c in host.calls)
+    if phase == "cutover":
+        assert outcome.outcome == OUTCOME_ROLLED_BACK
+        assert host.containers["blockwart"].image == OLD_IMAGE
+    else:
+        assert outcome.outcome == OUTCOME_ROLLBACK_FAILED
+        assert outcome.report["rollback"]["service_contained"]
+        assert "blockwart" not in host.containers
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+def test_renamed_start_timeout_contains_only_the_created_id(
+    tmp_path: Path, release_db, monkeypatch, occupied
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+    host = installation.host
+    run = host._container
+    created = replacement = None
+
+    def rename_on_start(command):
+        nonlocal created, replacement
+        result = run(command)
+        if command[1] == "start" and created is None:
+            created = host.containers.pop("blockwart")
+            created.name = "renamed"
+            host.containers["renamed"] = created
+            if occupied:
+                host.start_container("blockwart", OLD_IMAGE)
+                replacement = host.containers["blockwart"]
+            return CommandResult(command, 124, "", "", timed_out=True)
+        return result
+
+    monkeypatch.setattr(host, "_container", rename_on_start)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert outcome.outcome == OUTCOME_ROLLBACK_FAILED
+    assert "rollback_database_restored" not in gate_names(outcome.report)
+    assert created is not None and "renamed" not in host.containers
+    assert any(c[1] == "rm" and c[-1] == created.container_id for c in host.calls)
+    assert host.containers.get("blockwart") is replacement
+    assert outcome.report["rollback"]["service_contained"] is not occupied
+    if occupied:
+        assert not any(
+            c[1] in {"rm", "stop"} and c[-1] in {"blockwart", replacement.container_id}
+            for c in host.calls
+        )
+
+
+def test_create_and_start_share_fractional_deadline(
+    tmp_path: Path, release_db, monkeypatch
+) -> None:
+    installation = Installation(tmp_path, release_db, spec={"timeouts": {"cutover_seconds": 1}})
+    installation.seed_running_release()
+    host = installation.host
+    run = host.run
+    budgets = []
+
+    def delayed(argv, *, timeout_seconds, context=None):
+        result = run(argv, timeout_seconds=timeout_seconds, context=context)
+        if not budgets and argv[1] == "create":
+            installation.clock.advance(0.8)
+        if not budgets and argv[1] == "start":
+            budgets.append(timeout_seconds)
+            installation.clock.advance(0.7)
+        return result
+
+    monkeypatch.setattr(host, "run", delayed)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert outcome.outcome == OUTCOME_ROLLED_BACK
+    assert outcome.report["rollback"]["triggered_by"]["code"] == "cutover_timeout"
+    assert budgets == pytest.approx([0.2])
+
+
+@pytest.mark.parametrize("late_inspection", [False, True])
+def test_health_cannot_pass_after_deadline(
+    tmp_path: Path, release_db, monkeypatch, late_inspection
+) -> None:
+    installation = Installation(
+        tmp_path, release_db,
+        spec={"timeouts": {"health_seconds": 45, "poll_interval_seconds": 20}},
+    )
+    installation.seed_running_release()
+    installation.new_image.candidate_health = (
+        ("starting", None), ("starting", None), ("healthy", "fresh")
+    ) if late_inspection else (
+        ("starting", None), ("starting", None), ("starting", None), ("healthy", "fresh")
+    )
+    host = installation.host
+    run = host.run
+    budgets = []
+
+    def inspect(argv, *, timeout_seconds, context=None):
+        result = run(argv, timeout_seconds=timeout_seconds, context=context)
+        if "{{json .State.Health}}" in argv:
+            budgets.append(timeout_seconds)
+            if late_inspection and len(budgets) == 3:
+                installation.clock.advance(6)
+        return result
+
+    monkeypatch.setattr(host, "run", inspect)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert outcome.outcome == OUTCOME_FAILED
+    assert gate(outcome.report, "candidate_health")["status"] == "failed"
+    assert "cutover_service_stopped" not in gate_names(outcome.report)
+    assert budgets == pytest.approx([45, 25, 5])
