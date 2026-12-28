@@ -909,6 +909,7 @@ def list_v1_object_comments(
     "/objects/{object_id}/comments",
     response_model=CommentCommandOut,
     status_code=201,
+    responses={200: {"model": CommentCommandOut, "description": "Idempotent replay"}},
 )
 def create_v1_object_comment(
     object_id: str,
@@ -1011,6 +1012,7 @@ def create_v1_release_check(
     "/projects/{object_id}/chronology",
     response_model=ProjectChronologyCommandOut,
     status_code=201,
+    responses={200: {"model": ProjectChronologyCommandOut, "description": "Idempotent replay"}},
     summary="Append one curated Project chronology entry",
 )
 def create_v1_project_chronology(
