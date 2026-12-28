@@ -1036,10 +1036,10 @@ TOOLS: list[JSON] = [
     {
         "name": "blockwart.create_root",
         "description": (
-            "Create a disconnected root. Active MCP service token, idempotency key and "
-            "catalog_owner required, or project_creator for projects only (no global rights). "
-            "No catalog role change. Returns Owner/self, revision, ETag and replay status. "
-            f"Use {SCHEMA_TOOL_NAME}."
+            "Create a disconnected root with an active MCP service token and idempotency "
+            "key. Requires catalog_owner or, only for object.kind=project, project_creator "
+            "(no global rights). No catalog role change. Returns Owner/self, revision, "
+            f"ETag and replay status. Use {SCHEMA_TOOL_NAME}."
         ),
         "inputSchema": {
             "type": "object",
@@ -1204,11 +1204,11 @@ TOOLS: list[JSON] = [
     {
         "name": SERVICE_CREDENTIAL_REFERENCE_TOOL,
         "description": (
-            "Atomically create reference metadata and append it to one service access method "
-            "using if_match and an idempotency key. Requires create_credential_reference on "
-            "service; write or creation rights alone do not suffice. No placement, edge, "
-            "secret values or system access. Returns Owner/self, link and both ETags. Use "
-            f"{SCHEMA_TOOL_NAME}."
+            "Atomically append new reference metadata to one service access method using "
+            "if_match and an idempotency key. Requires create_credential_reference on the "
+            "service (credential_reference_creator, owner or catalog_owner); create_child, "
+            "create_root or write alone is insufficient. No placement, edge, secret values "
+            f"or system access. Returns Owner/self, link and both ETags. Use {SCHEMA_TOOL_NAME}."
         ),
         "inputSchema": {
             "type": "object",

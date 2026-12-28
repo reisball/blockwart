@@ -154,7 +154,7 @@ saved. This workload is not a forecast for other clients or catalogues.
 
 All 51 names, annotations and validation rules remain in the full catalogue.
 Only description strings changed relative to `41e97d9`. The SDK tools envelope
-went from 82,208 to 75,290 bytes: dump each tool with
+went from 82,208 to 75,369 bytes: dump each tool with
 `model_dump(mode="json", by_alias=True, exclude_none=True)`, then encode
 `{"tools": tools}` with compact separators and `ensure_ascii=False` as UTF-8.
 Description changes affect the [manifest digest](mcp.md#wrapperapi-contract-evidence-and-controlled-refresh);
