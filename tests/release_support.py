@@ -20,11 +20,13 @@ from typing import Any
 from pg_template import database
 from sqlalchemy import create_engine
 
-from blockwart.release.postgres import run
+from blockwart.db.migrations import DatabaseMigrationError, upgrade_database
+from blockwart.release.postgres import CANDIDATE_URL, run
 from blockwart.release.runtime import (
     PACKAGED_SCHEMA_PROBE,
     READINESS_PROBE,
     CommandResult,
+    SubprocessCommandRunner,
 )
 from blockwart.release.spec import ReleaseSpec, parse_spec
 
@@ -88,12 +90,16 @@ class FakeImage:
             values.append(f"BLOCKWART_BUILD_REVISION={self.build_revision}")
         return values
 
-    def readiness_payload(self, *, candidate: bool) -> Any:
+    def readiness_payload(self, *, candidate: bool, database_url: str) -> Any:
         value = self.candidate_readiness if candidate else self.service_readiness
         if value == "ok":
+            with connect(database_url) as db:
+                revision = db.exec_driver_sql(
+                    "SELECT version_num FROM alembic_version"
+                ).scalar_one()
             return {
                 "ok": True,
-                "revision": self.packaged_head,
+                "revision": revision,
                 "build_revision": self.build_revision,
                 "error_code": None,
             }
@@ -110,6 +116,18 @@ class FakeContainer:
     environment: tuple[str, ...] = ()
     restart_policy: str = "no"
     network_mode: str = "default"
+
+    def database_url(self, *, candidate: bool) -> str:
+        env = dict(item.split("=", 1) for item in self.environment)
+        url = env["BLOCKWART_DATABASE_URL"]
+        if not candidate:
+            return url
+        # Map only the isolated socket bind back to its host-side test server.
+        assert self.network_mode == "none" and url == CANDIDATE_URL
+        socket = next(
+            src for _, src, dst, rw in self.mounts if dst == "/run/blockwart-pg" and not rw
+        )
+        return url.replace("/run/blockwart-pg", socket)
 
 
 @dataclass
@@ -179,11 +197,15 @@ class FakeHost:
             return self._git(command)
         if command[0] in {"docker", "podman"}:
             return self._container(command)
+        if command[:4] == (sys.executable, "-P", "-m", "blockwart.release.target"):
+            return SubprocessCommandRunner().run(
+                command, timeout_seconds=timeout_seconds, context=context
+            )
         if command[:4] == (sys.executable, "-I", "-c", READINESS_PROBE):
             for container in self.containers.values():
                 binding = ("8000/tcp", "127.0.0.1", command[4])
                 if binding in container.published_ports:
-                    return self._readiness(command, self.images[container.image], candidate=False)
+                    return self._readiness(command, container, candidate=False)
             return _result(command, 1, "", "port not published")
         return self._hook(command, context)
 
@@ -374,9 +396,14 @@ class FakeHost:
         if trailing[:2] == ["blockwart-db", "upgrade"] and image.migration_timeout:
             return CommandResult(command, 124, "", "", timed_out=True)
         if trailing[:2] == ["blockwart-db", "upgrade"]:
-            result = _result(command, 0 if image.migration_ok else 1, "", "")
+            migrated = image.migration_ok
+            if migrated:
+                try:
+                    upgrade_database(self.containers[name].database_url(candidate=True))
+                except DatabaseMigrationError:
+                    migrated = False
             self.containers.pop(name, None)
-            return result
+            return _result(command, 0 if migrated else 1, "", "")
         if trailing[:2] == ["blockwart-db", "check"]:
             result = _result(command, 0 if image.candidate_check_ok else 1, "", "")
             self.containers.pop(name, None)
@@ -430,9 +457,11 @@ class FakeHost:
         )
 
     def _readiness(
-        self, command: tuple[str, ...], image: FakeImage, *, candidate: bool
+        self, command: tuple[str, ...], container: FakeContainer, *, candidate: bool
     ) -> CommandResult:
-        payload = image.readiness_payload(candidate=candidate)
+        payload = self.images[container.image].readiness_payload(
+            candidate=candidate, database_url=container.database_url(candidate=candidate)
+        )
         if payload == "never":
             return _result(command, 1, "", "probe failed")
         return _ok(command, json.dumps(payload, sort_keys=True))
@@ -446,7 +475,7 @@ class FakeHost:
         candidate = "-candidate-" in name
         trailing = list(arguments[2:])
         if trailing == ["python", "-c", READINESS_PROBE, "8000"]:
-            return self._readiness(command, image, candidate=candidate)
+            return self._readiness(command, container, candidate=candidate)
         if trailing[:2] == ["blockwart-db", "check"]:
             return _result(command, 0 if image.service_check_ok else 1, "", "")
         if trailing[:2] == ["blockwart-db", "integrity"]:
