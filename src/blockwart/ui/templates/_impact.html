@@ -16,6 +16,7 @@
   </div>
   <div class="button-row">
     {% if analysis %}
+      <script src="/static/impact-history.js" defer></script>
       <button type="button" class="button button-small button-muted" data-impact-back hidden>{{ t("impact.previous") }}</button>
     {% endif %}
     {% for mode in ["impact", "prerequisites"] %}

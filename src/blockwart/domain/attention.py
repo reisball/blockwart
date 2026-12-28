@@ -892,6 +892,8 @@ def _derive_monitoring(candidate, evaluated, emit) -> None:
     diagnostic = monitoring.get("diagnostic")
     if isinstance(diagnostic, str):
         emit(candidate, "endpoint_target_unresolved", detail_code=diagnostic)
+    if monitoring.get("collection_paused"):
+        return
     last_checked_at = monitoring.get("last_checked_at")
     if candidate.health == "maintenance":
         # Declared maintenance is authoritative: it silences the observed

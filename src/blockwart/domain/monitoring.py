@@ -751,8 +751,20 @@ def monitoring_view(
     if matching is not None and config.provider == "gatus" and matching.state == "check_error":
         # A first failed pull (including legacy rows stamped at failure time)
         # carries a collection outcome, not a service state or observation time.
+        # Before receipt and evidence were separated, a successful replay
+        # advanced only the receipt. A later receipt than the legacy failure
+        # means the pull recovered, not that it failed again.
+        recovered = (
+            matching.last_checked_at is not None
+            and matching.last_received_at is not None
+            and _aware(matching.last_received_at) > _aware(matching.last_checked_at)
+        )
         matching = replace(
-            matching, state="unknown", last_received_at=matching.acquired_at, last_checked_at=None
+            matching,
+            state="unknown",
+            last_received_at=matching.acquired_at,
+            last_checked_at=None,
+            error_code=None if recovered else matching.error_code,
         )
 
     def deadline(instant: datetime | None) -> datetime | None:
