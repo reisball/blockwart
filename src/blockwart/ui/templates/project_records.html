@@ -8,6 +8,10 @@
 <body><main class="page stack">
 <header><a href="/projects/{{ object.id }}">← {{ object.label }}</a><h1>{{ t('project.records.title') }}</h1></header>
 <nav class="button-row" aria-label="{{ t('project.records.title') }}">{% for tab in ['item', 'page', 'access', 'repository'] %}<a class="button{% if tab != kind %} button-muted{% endif %}" href="?kind={{ tab }}"{% if tab == kind %} aria-current="page"{% endif %}>{{ t('project.records.kind.' ~ tab) }}</a>{% endfor %}<a class="button button-muted" href="#overview">{{ t('project.pm.overview') }}</a></nav>
+{% if can_write and kind == 'item' %}
+  {% from "_research_link_form.html" import link_form with context %}
+  <div class="panel">{{ link_form() }}</div>
+{% endif %}
 {% if research_enabled %}
 <section class="panel stack" id="research">
   <h2>{{ t('research.title') }}</h2>

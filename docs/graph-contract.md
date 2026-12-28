@@ -232,7 +232,20 @@ publication and version handoff; SQLite never executes this DDL.
   stored generated JSONB columns provide typed access without changing
   canonical text comparisons or allowing separate writes. Like the source
   tables, these columns are internal: do not expose raw rows as graph results.
-  Project links remain derived from the record under its pinned schema.
+  Ordinary same-project links remain derived from the record under its
+  pinned schema.
+- Research provenance is separate from those links and from operational
+  impact. The append-only `project_research_links` table records the citing
+  record or promotion target (`home`) and the cited record or original idea
+  (`source`). Both ends pin a project instance, record UUID and immutable
+  version. The forward primary key includes both pins and the relation
+  (`cite` or `promote`); a reverse index supports backlinks. Only a promotion
+  may mark `created_task`. Its partial unique index allows one generated
+  task per destination instance and original idea, even across revisions.
+  Actor and timestamp belong to the link. The database checks each record's
+  instance on insert and both pins against record history, not live public
+  project IDs. Deleting or recreating a project cannot rebind the history.
+  These rows grant no access. See the [upgrade procedure](graph-migration.md#upgrading-an-existing-03-graph).
 - The relationship registry replaces the fixed name list. Ordered endpoint
   pairs are checked by equality (JSONB containment ignores array order).
   Composite foreign keys bind each typed reference to its original instance.

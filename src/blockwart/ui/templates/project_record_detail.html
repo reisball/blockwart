@@ -13,6 +13,23 @@
 <!doctype html><html lang="{{ locale }}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>{{ record.short_code }} · {{ record.data.title }}</title>{% include "_app_stylesheet.html" %}</head><body><main class="page stack">
 <header><a href="/projects/{{ object.id }}/workspace?kind={{ record.kind }}">← {{ object.label }} · {{ t('project.records.title') }}</a><h1>{{ record.short_code }} · {{ record.data.title }}</h1><p>{{ t('project.records.option.' ~ record.data.get('item_type', record.kind)) }} · v{{ record.version }}{% if record.data.get('item_type') == 'requirement' %} · {{ t('project.pm.requirement_revision') }} {{ record.requirement_revision }}{% endif %}</p></header>
 <nav class="button-row"><a href="/projects/{{ object.id }}/context?record_id={{ record.id }}">{{ t('context.title') }}</a>{% if can_write %}<a class="button" href="/projects/{{ object.id }}/workspace?kind={{ record.kind }}&amp;edit_id={{ record.id }}#editor">{{ t('detail.edit') }}</a>{% if record.kind == 'item' %}<a class="button" href="/projects/{{ object.id }}/workspace?kind=item&amp;parent_id={{ record.id }}#editor">{{ t('project.pm.add_child') }}</a>{% endif %}{% endif %}<a href="#events">{{ t('project.pm.events') }}</a><a href="#history">{{ t('project.records.history') }}</a></nav>
+{% if record.kind in ['item', 'page'] %}
+  {% set links = '/projects/' ~ object.id ~ '/workspace/research-links/' ~ record.id %}
+  <section class="panel stack" id="research-links">
+    <h2>{{ t('research.links.title') }}</h2>
+    <p class="preserve-lines">{{ t('research.links.identity') }}: <code>{{ object.id }}</code> · <code>{{ record.id }}</code> · v{{ record.version }}</p>
+    <nav class="button-row" aria-label="{{ t('research.links.title') }}">
+      <a href="{{ links }}">{{ t('research.links.incoming') }}</a>
+      <a href="{{ links }}?direction=outgoing">{{ t('research.links.outgoing') }}</a>
+    </nav>
+    {% if research and research.type %}<p>{{ t('research.links.from_source') }} <a href="/projects">{{ t('project.workspace.overview_title') }}</a></p>{% endif %}
+    {% if can_write %}
+      {% from "_research_link_form.html" import link_form with context %}
+      {{ link_form(home=record) }}
+      {% if research and research.type == 'idea' %}{{ link_form(idea=record) }}{% endif %}
+    {% endif %}
+  </section>
+{% endif %}
 {% include "_project_research.html" %}
 <section class="panel">{% if not research or not research.type %}<div class="comment-body">{{ body }}</div>{% endif %}<dl>{% if record.kind == 'item' %}<dt>{{ t('project.pm.effective_status') }}</dt><dd>{{ t('project.records.option.' ~ record.effective_status) if record.effective_status else t('project.pm.unknown') }}</dd>{% endif %}{% for field in ['status', 'priority', 'assignee', 'assignee_principal_id', 'due_at', 'blocked_reason', 'mandatory', 'archived', 'lifecycle', 'status_authority', 'review_after', 'purpose', 'account', 'credential_reference', 'sync_enabled'] if field in record.data %}<dt>{{ t('project.pm.local_status') if field == 'status' else t('project.records.field.' ~ field) }}</dt><dd>{% if record.data[field] is boolean %}{{ t('project.pm.yes') if record.data[field] else t('project.pm.no') }}{% elif field in ['status', 'priority', 'lifecycle', 'status_authority'] %}{{ t('project.records.option.' ~ record.data[field]) }}{% else %}{{ record.data[field] or '—' }}{% endif %}</dd>{% endfor %}</dl>
 {% if record.data.get('parent_id') %}<p>{{ t('project.records.field.parent_id') }}: {% set parent = by_id.get(record.data.parent_id) %}{% if parent %}{{ record_link(parent) }}{% else %}{{ t('project.pm.missing_parent') }}{% endif %}</p>{% endif %}

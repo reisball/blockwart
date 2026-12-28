@@ -11,14 +11,38 @@ a downgrade. See the [graph contract](graph-contract.md). Do not point the
 For a **new** catalog, point `BLOCKWART_DATABASE_URL` at a dedicated empty
 PostgreSQL database and explicitly run `blockwart-db upgrade`. The base schema
 and graph storage commit together. If installation fails, resolve the cause and
-retry on the still-empty database. An already converted database is checked,
-not reseeded. The server start command does not initialize PostgreSQL.
+retry on the still-empty database. An already converted database is never
+reseeded. The server start command does not initialize PostgreSQL.
 Complete principal and owner setup before opening traffic.
 
 Do **not** use this command to convert an existing 0.2 database. The legacy
 revision marker alone does not establish that graph storage is present.
 Use the verified offline workflow below instead. A separately prepared import
 target is not a ready application database.
+
+## Upgrading an existing 0.3 graph
+
+For a PostgreSQL graph installed before research links, pause writers, take
+and [verify a full backup](deployment.md#backup-and-forward-recovery), and
+rehearse on an isolated restoration. With `BLOCKWART_DATABASE_URL` pointing
+at the intended graph, run **`blockwart-db upgrade`** as the schema owner.
+It verifies the registry and base revision and adds the empty
+`project_research_links` table, indexes and triggers in one transaction.
+It does not rewrite records, history or graph declarations. A failure rolls
+back the extension. Resolve the cause before retrying. Repeating the command
+checks the existing table layout and preserves any links.
+
+The Alembic revision stays at `20261223_0034`. Neither `blockwart-db check`
+nor graph readiness distinguishes these installations. Check for the table
+with `SELECT to_regclass('project_research_links') IS NOT NULL;` on the
+application search path. Confirm the upgrade before enabling link writes.
+A successful candidate rehearsal upgrades only the candidate copy.
+
+Keep the pre-upgrade backup. For rollback before writes resume, restore it
+with the matching application version. After new writes, use forward recovery.
+Full PostgreSQL backups include the links. Knowledge Apply data-only archives
+are bound to their original table set: do not use a pre-extension archive
+against an upgraded graph or vice versa.
 
 ## Prepare independent copies
 
@@ -101,7 +125,10 @@ On failure, keep the target offline. A failed transaction leaves no partial
 import. If the connection dropped at commit, do not assume failure: run the
 read-only check with the same three inputs. A matching completed target reports
 `already_migrated`; applying again does not recopy it. A mismatch stops the
-operation. Investigate it rather than overwriting the target. For a new attempt
+operation. The new table is target-only and initially empty; even a new link
+alone invalidates a repeat comparison. An older matching graph without that
+table remains unchanged on retry; use the explicit 0.3 upgrade above.
+Investigate discrepancies rather than overwriting the target. For a new attempt
 after changing source data, make a new backup and prepare a fresh target.
 Never merge two installations by rerunning this command.
 

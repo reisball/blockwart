@@ -168,12 +168,15 @@ It wraps the object-authorized v1 API:
 - blockwart.get_object_contexts -> POST /api/v1/object-contexts
 - blockwart.list_projects -> GET /api/v1/projects
 - blockwart.get_project_record -> GET /api/v1/projects/{object_id}/workspace/record/{record_id}
+  (with `link_direction`: GET /api/v1/projects/{object_id}/workspace/research-links/{record_id})
 - blockwart.get_project_overview -> GET /api/v1/projects/{object_id}/workspace/overview
 - blockwart.list_project_record_events -> GET /api/v1/projects/{object_id}/workspace/events/{record_id}
 - blockwart.act_on_project_record -> POST /api/v1/projects/{object_id}/workspace/actions/{record_id}
 - blockwart.import_project_legacy -> POST /api/v1/projects/{object_id}/workspace/import-legacy
 - blockwart.list_project_records -> GET /api/v1/projects/{object_id}/workspace/{kind}
 - blockwart.save_project_record -> POST or PUT /api/v1/projects/{object_id}/workspace/{kind}[/{record_id}]
+  (with `kind=research_link`: POST /api/v1/projects/{object_id}/workspace/research-links;
+  [preview and commit](project-research-links.md))
 - blockwart.list_project_record_history -> GET /api/v1/projects/{object_id}/workspace/history/{record_id}
 - blockwart.search_project_workspace -> GET /api/v1/projects/{object_id}/workspace/search
 - blockwart.search_workspaces -> GET /api/v1/workspace/search
