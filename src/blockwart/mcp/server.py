@@ -9,7 +9,7 @@ import os
 import re
 from http.client import HTTPException as HTTPProtocolError
 from pathlib import Path
-from typing import Any, get_args
+from typing import Annotated, Any, get_args
 from typing import get_args as _get_type_args
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -22,6 +22,7 @@ from jsonschema.exceptions import ValidationError
 from jsonschema.protocols import Validator
 from jsonschema.validators import validator_for
 from mcp.server.lowlevel import NotificationOptions, Server
+from pydantic import Field, TypeAdapter
 
 from blockwart import __version__
 from blockwart.config import Settings
@@ -121,14 +122,20 @@ from blockwart.mcp.tool_support import (
 )
 from blockwart.schemas.catalog import OBJECT_LABEL_MAX_LENGTH, ObjectKind
 from blockwart.schemas.project_workspace import (
-    RECORD_ADAPTER,
     ItemStatus,
     ItemType,
     ProjectActionIn,
+    ProjectRecordIn,
     RecordKind,
     RelationIn,
 )
 from blockwart.schemas.projects import ProjectChronologyKind
+from blockwart.schemas.research_links import LinkDirection, ResearchLinkIn
+
+# Research links are commands, not a new workspace collection or replacement kind.
+SAVE_RECORD_ADAPTER = TypeAdapter(
+    Annotated[ProjectRecordIn | ResearchLinkIn, Field(discriminator="kind")]
+)
 
 ALL_OBJECT_KINDS: tuple[str, ...] = get_args(ObjectKind)
 PROJECT_CHRONOLOGY_KINDS: tuple[str, ...] = get_args(ProjectChronologyKind)
@@ -1566,14 +1573,17 @@ TOOLS.extend(
                 "retries). record_id means full replacement of original fields; prefer "
                 "act_on_project_record for edits. New credential references need "
                 "create_credential_reference, existing ones need read. Metadata only, never "
-                "secrets. No legacy list migration."
+                "secrets. No legacy list migration. "
+                "kind=research_link: omit record_id; cite or promote a source version to "
+                "home_record_id or (promote only) new_task_title. Preview by default; set "
+                "preview=false only to commit."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "object_id": {"type": "string", "minLength": 1},
                     "record_id": {"type": "string", "minLength": 1, "maxLength": 36},
-                    "record": RECORD_ADAPTER.json_schema(),
+                    "record": SAVE_RECORD_ADAPTER.json_schema(),
                     "if_match": {"type": "string", "pattern": '^"rev-[1-9][0-9]*"$'},
                     "idempotency_key": PROJECT_IDEMPOTENCY_KEY_SCHEMA,
                 },
@@ -1655,9 +1665,17 @@ for _name, _description, _properties, _required in [
         (
             "Read by UUID or stable short code within the project. Use record_etag unchanged as "
             "if_match for act_on_project_record, not save_project_record. Check existing "
-            "relations before patching and read back to verify."
+            "relations before patching and read back to verify. "
+            "Set link_direction to list research links instead; only then use limit "
+            "(default 20), cursor or version."
         ),
-        {"record_id": {"type": "string", "minLength": 1}},
+        {
+            "record_id": {"type": "string", "minLength": 1},
+            "link_direction": {"type": "string", "enum": list(get_args(LinkDirection))},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            "cursor": {"type": "string", "maxLength": 2048},
+            "version": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        },
         ["record_id"],
     ),
     (

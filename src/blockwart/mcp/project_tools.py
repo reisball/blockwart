@@ -7,6 +7,7 @@ from blockwart.mcp.tool_support import (
     Fetcher,
     Handler,
     Requester,
+    ToolInputError,
     _required_string,
 )
 
@@ -52,6 +53,17 @@ def project_record(name: str, args: JSON, fetch: Fetcher, request: Requester) ->
     root = f"/api/v1/projects/{quote(args['object_id'], safe='')}/workspace"
     record_id = quote(args.get("record_id", ""), safe="")
     if name == "blockwart.get_project_record":
+        if "link_direction" in args:
+            return fetch(
+                f"{root}/research-links/{record_id}",
+                {
+                    "direction": args["link_direction"],
+                    "limit": args.get("limit", 20),
+                    **{key: args[key] for key in ("cursor", "version") if key in args},
+                },
+            )
+        if {"limit", "cursor", "version"} & args.keys():
+            raise ToolInputError("limit, cursor and version require link_direction")
         payload = fetch(f"{root}/record/{record_id}", {})
     elif name == "blockwart.get_project_overview":
         payload = fetch(f"{root}/overview", {})
@@ -85,10 +97,15 @@ def project_record(name: str, args: JSON, fetch: Fetcher, request: Requester) ->
 def save_project_record(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
     root = f"/api/v1/projects/{quote(args['object_id'], safe='')}/workspace"
     record = args["record"]
+    collection = record["kind"]
+    if collection == "research_link":
+        if "record_id" in args:
+            raise ToolInputError("research_link does not accept record_id")
+        collection = "research-links"
     suffix = f"/{quote(args['record_id'], safe='')}" if args.get("record_id") else ""
     return request(
         "PUT" if suffix else "POST",
-        f"{root}/{record['kind']}{suffix}",
+        f"{root}/{collection}{suffix}",
         record,
         {
             "If-Match": args["if_match"],
