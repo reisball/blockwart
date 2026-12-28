@@ -277,7 +277,7 @@
       }
     </script>
     {% include "_app_stylesheet.html" %}
-    <link rel="stylesheet" href="/static/explorer.css?v=011" />
+    <link rel="stylesheet" href="/static/explorer.css?v=012" />
     <script>
       window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
       window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|tojson }};
@@ -329,8 +329,8 @@
     </script>
     <script src="/static/theme.js?v=054" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
-    <script src="/static/index.js?v=065" defer></script>
-    <script src="/static/detail.js?v=004" defer></script>
+    <script src="/static/index.js?v=066" defer></script>
+    <script src="/static/detail.js?v=005" defer></script>
   </head>
   <body class="explorer-body explorer-{{ view }}">
     <header class="explorer-topbar">
@@ -369,7 +369,7 @@
           <circle cx="11" cy="11" r="6.5"></circle>
           <path d="m16 16 4 4"></path>
         </svg>
-        <input name="q" type="search" value="{{ q }}" placeholder="{{ t('search.placeholder') }}" autocomplete="off" spellcheck="false" />
+        <input name="q" type="search" value="{{ q }}" aria-label="{{ t('search.submit') }}" placeholder="{{ t('search.placeholder') }}" autocomplete="off" spellcheck="false" />
         <button type="submit">{{ t("search.submit") }}</button>
       </form>
 
@@ -377,12 +377,12 @@
         <a class="icon-button" href="/settings" aria-label="{{ t('nav.settings') }}">⚙</a>
         {% if can_create_root %}
           <a class="primary-button" href="/?{{ detail_query_string }}&create_root=1" aria-label="{{ t('asset.create_root') }}">
-            ＋ <span class="asset-create-full">{{ t("asset.create_root") }}</span><span class="asset-create-short">{{ t("asset.create_short") }}</span>
+            ＋ {{ t("asset.create_root") }}
           </a>
         {% endif %}
         {% if can_create %}
           <a class="primary-button" href="/?{{ detail_query_string }}&create=1" aria-label="{{ t('asset.create') }}">
-            ＋ <span class="asset-create-full">{{ t("asset.create") }}</span><span class="asset-create-short">{{ t("asset.create_short") }}</span>
+            ＋ {{ t("asset.create") }}
           </a>
         {% endif %}
       </div>
@@ -555,6 +555,9 @@
           {% if detail_mode %}
             {% include "_object_detail_content.html" %}
           {% else %}
+          {% if request.query_params.get("notice") == "object-deleted" %}
+            <p class="notice" role="status">{{ t("delete.success") }}</p>
+          {% endif %}
           <header class="content-heading">
             <div>
               <p class="eyebrow">{{ t("catalog.eyebrow") }}</p>
@@ -578,7 +581,7 @@
             {% endif %}
           </div>
 
-          <div class="table-wrap">
+          <div class="table-wrap" role="region" aria-label="{{ t('catalog.title') }}" tabindex="0">
             <table class="asset-table">
               <thead>
                 <tr>

@@ -88,6 +88,7 @@
       <span>{{ object.kind }}:{{ object.id }}</span>
     </div>
   </header>
+  {% if edit_section == "delete" and error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
   {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
   {% if object.visibility == "stub" %}
     <div class="page detail-grid integrated-detail-grid">
@@ -159,13 +160,37 @@
                   {% endfor %}
                 </select>
               </label>
-              <label>{{ t("asset.status") }}
-                <select name="status">
+              {% if object.lifecycle %}
+                <label>{{ t("asset.lifecycle") }}
+                  <select name="lifecycle" required aria-describedby="lifecycle-help">
+                    {% for value in asset_lifecycles %}
+                      <option value="{{ value }}"{% if value == object.lifecycle %} selected{% endif %}>{{ t("lifecycle." ~ value) }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <small id="lifecycle-help">{{ t("asset.lifecycle_help") }}</small>
+                <label>{{ t("asset.manual_health") }}
+                  <select name="health" required aria-describedby="manual-health-help">
+                    {% for value in asset_health_values %}
+                      <option value="{{ value }}"{% if value == object.health %} selected{% endif %}>{{ t("health." ~ value) }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <small id="manual-health-help">{{ t("asset.maintenance_effect") }} {{ t("asset.maintenance_end") }}</small>
+                {% if monitoring and monitoring.enabled %}
+                  <p class="meta">{{ t("monitoring.observed_state") }}: {{ t("monitoring.state." ~ monitoring.observed_state) }} ({{ t("monitoring.freshness." ~ monitoring.freshness) }}) · {{ t("monitoring.effective_health") }}: {{ t("health." ~ (monitoring.effective_health or "unknown")) }}</p>
+                {% endif %}
+              {% endif %}
+              <label>{{ t("asset.legacy_status") if object.lifecycle else t("asset.status") }}
+                <select {% if object.lifecycle %}disabled aria-describedby="legacy-status-help"{% else %}name="status"{% endif %}>
                   {% for object_status in object_statuses %}
                     <option value="{{ object_status }}"{% if object_status == object.status %} selected{% endif %}>{{ t("status." ~ object_status) }}</option>
                   {% endfor %}
                 </select>
               </label>
+              {% if object.lifecycle %}
+                <small id="legacy-status-help">{{ t("asset.legacy_status_help") }}</small>
+              {% endif %}
               {% if ui_schema.supports_platform %}
                 <label>{{ t("asset.platform") }}
                   <select name="platform">
@@ -224,8 +249,18 @@
                   <span>{{ t("asset.type") }}</span>
                   <strong>{{ t("kind." ~ object.kind) }}</strong>
                 </div>
+                {% if object.lifecycle %}
+                  <div class="overview-label">
+                    <span>{{ t("asset.lifecycle") }}</span>
+                    <strong>{{ t("lifecycle." ~ object.lifecycle) }}</strong>
+                  </div>
+                  <div class="overview-label">
+                    <span>{{ t("asset.manual_health") }}</span>
+                    <strong>{{ t("health." ~ object.health) }}</strong>
+                  </div>
+                {% endif %}
                 <div class="overview-label">
-                  <span>{{ t("asset.status") }}</span>
+                  <span>{{ t("asset.legacy_status") if object.lifecycle else t("asset.status") }}</span>
                   <strong>{{ t("status." ~ object.status) }}</strong>
                 </div>
                 {% if object.environment and schema_fields_by_key.environment.visible_in_detail %}
@@ -246,6 +281,9 @@
                 </div>
               </div>
             </div>
+            {% if object.lifecycle == "active" and object.health == "maintenance" %}
+              <p class="notice">{{ t("asset.maintenance_effect") }}</p>
+            {% endif %}
             <div class="overview-times">
               <div class="fact fact-small">
                 <div class="fact-label">{{ t("detail.created_at")|upper }}</div>
@@ -263,11 +301,19 @@
             </div>
           {% endif %}
           {% if can_delete and edit_section != "overview" %}
-            <form class="button-row" method="post" action="/objects/{{ object.id }}/delete">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-              <input type="hidden" name="if_match" value="{{ object_etag }}" />
-              <button class="button button-small button-muted" type="submit">{{ t("permission.delete") }}</button>
-            </form>
+            <details data-object-delete>
+              <summary class="button button-small button-muted" id="delete-object">{{ t("permission.delete") }}…</summary>
+              <form method="post" action="/objects/{{ object.id }}/delete">
+                <p><strong>{{ object.label }}</strong> · {{ t("kind." ~ object.kind) }} · <code>{{ object.kind }}:{{ object.id }}</code></p>
+                <p>{{ t("delete.warning") }}</p>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <input type="hidden" name="if_match" value="{{ object_etag }}" />
+                <div class="button-row">
+                  <a class="button button-muted" href="{{ detail_href }}#delete-object" data-delete-cancel>{{ t("detail.cancel") }}</a>
+                  <button class="button" type="submit" name="confirm_delete" value="{{ object.id }}">{{ t("delete.confirm") }}</button>
+                </div>
+              </form>
+            </details>
           {% endif %}
         </section>
 
@@ -1939,6 +1985,7 @@
               <a class="button button-small" href="{{ detail_edit_hrefs['relationship-add'] }}">{{ t("detail.add") }}</a>
             {% endif %}
           </div>
+          {% from "_relationship_removal.html" import removal with context %}
           {% if edit_section == "relationships" and error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
           {% if relationships %}
             {% for direction, items in relationship_groups.items() %}
@@ -1958,14 +2005,12 @@
                     {% for port in relationship.service_ports %}
                       <span class="badge">{{ port.label }} {{ port.value }}</span>
                     {% endfor %}
-                    {% if can_write and relationship.relation_type == "attached_to" %}
-                      <form class="relationship-detach-form" method="post" action="/objects/{{ object.id }}/relationships/detach?{{ detail_query_string }}">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                        <input type="hidden" name="if_match" value="{{ object_etag }}" />
-                        <input type="hidden" name="from_ref" value="{{ relationship.from_ref }}" />
-                        <input type="hidden" name="to_ref" value="{{ relationship.to_ref }}" />
-                        <button class="button button-small button-muted" type="submit" aria-label="{{ t('device.detach_named', name=relationship.other_label) }}">{{ t("device.detach") }}</button>
-                      </form>
+                    {% if can_write %}
+                      {% if relationship.relation_type == "hosts" %}
+                        <p class="meta">{{ t("relationship.placement_invariant") }}</p>
+                      {% elif edit_section != "relationship-add" or relationship.relation_type not in ("member_of", "routes_via") %}
+                        {{ removal(relationship.from_ref, relationship.relation_type, relationship.to_ref, object_etag) }}
+                      {% endif %}
                     {% endif %}
                   </li>
                 {% endfor %}
@@ -1978,123 +2023,7 @@
             {% if error %}
               <div class="error" role="alert">{{ error }}</div>
             {% endif %}
-            {% if can_write and object.kind == "service" and object.record_state == "valid" %}
-              <form id="dependency-editor" class="form-grid relation-form" method="post" action="{{ detail_post_urls.relationships }}">
-                <h3>{{ t("coverage.add") }}</h3>
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                <input type="hidden" name="if_match" value="{{ relationship_form.if_match if relationship_form.relation_type == 'depends_on' else object_etag }}" />
-                <input type="hidden" name="direction" value="outbound" />
-                <input type="hidden" name="relation_type" value="depends_on" />
-                <label>{{ object.label }} {{ t("impact.catalog.depends_on") }}
-                  <select name="target_ref" required>
-                    <option value="">{{ t("relationship.target") }}</option>
-                    {% for target in relationship_targets if target.visibility == "detail" and target.record_state == "valid" and target.kind in dependency_kinds %}
-                      {% set target_ref = target.kind ~ ":" ~ target.id %}
-                      <option value="{{ target_ref }}" {% if relationship_form.relation_type == "depends_on" and relationship_form.target_ref == target_ref %}selected{% endif %}>{{ t("kind." ~ target.kind) }} · {{ target.label }} · {{ target.id }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                <div class="button-row">
-                  <button type="submit">{{ t("relationship.save") }}</button>
-                  <a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
-                </div>
-              </form>
-            {% endif %}
-            {% include "_network_relationships.html" %}
-            <form class="form-grid relation-form" method="post" action="{{ detail_post_urls.relationships }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-              <input type="hidden" name="if_match" value="{{ object_etag }}" />
-              <h3>{{ t("relationship.create") }}</h3>
-              {% if object.kind == "device" %}
-                <input type="hidden" name="direction" value="outbound" />
-                <input type="hidden" name="relation_type" value="attached_to" />
-                <label>{{ t("device.attachment_parent") }}
-                  <select name="target_ref" required>
-                    {% for target in device_attachment_targets %}
-                      {% set target_ref = target.kind ~ ":" ~ target.id %}
-                      <option value="{{ target_ref }}" {% if relationship_form.target_ref == target_ref %}selected{% endif %}>{{ t("kind." ~ target.kind) }} · {{ target.label }} · {{ target.id }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                {% if not device_attachment_targets %}<p class="meta">{{ t("device.no_attachment_targets") }}</p>{% endif %}
-                <label>{{ t("device.link_kind") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <select name="link_kind">
-                    <option value="">{{ t("device.none_link_kind") }}</option>
-                    {% for link_kind in device_link_kinds %}
-                      <option value="{{ link_kind }}" {% if relationship_form.link_kind == link_kind %}selected{% endif %}>{{ t("device.link_kind." ~ link_kind) }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                <label>{{ t("device.source_interface") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <input name="source_interface" value="{{ relationship_form.source_interface or '' }}" maxlength="128" autocomplete="off" />
-                </label>
-                <label>{{ t("device.target_interface_or_port") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <input name="target_interface_or_port" value="{{ relationship_form.target_interface_or_port or '' }}" maxlength="128" autocomplete="off" />
-                </label>
-                <label class="checkbox-label">
-                  <input type="checkbox" name="primary" value="true" {% if relationship_form.primary %}checked{% endif %} />
-                  <span>{{ t("device.primary_help") }}</span>
-                </label>
-                <label>{{ t("device.note") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <textarea name="note" maxlength="512">{{ relationship_form.note or '' }}</textarea>
-                </label>
-              {% elif can_edit_network_links %}
-                <input type="hidden" name="direction" value="outbound" />
-                <input type="hidden" name="relation_type" value="uplinks_to" />
-                <label>{{ t("network_topology.uplink_target") }}
-                  <select name="target_ref" required>
-                    {% for target in network_uplink_targets %}
-                      {% set target_ref = target.kind ~ ":" ~ target.id %}
-                      <option value="{{ target_ref }}" {% if relationship_form.target_ref == target_ref %}selected{% endif %}>{{ target.label }} · {{ target.id }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                {% if not network_uplink_targets %}<p class="meta">{{ t("network_topology.no_uplink_targets") }}</p>{% endif %}
-                <label>{{ t("device.link_kind") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <select name="link_kind">
-                    <option value="">{{ t("device.none_link_kind") }}</option>
-                    {% for link_kind in device_link_kinds %}
-                      <option value="{{ link_kind }}" {% if relationship_form.link_kind == link_kind %}selected{% endif %}>{{ t("device.link_kind." ~ link_kind) }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                <label>{{ t("network_topology.mode") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <select name="mode">
-                    <option value="">{{ t("network_topology.none_mode") }}</option>
-                    {% for link_mode in network_link_modes %}
-                      <option value="{{ link_mode }}" {% if relationship_form.mode == link_mode %}selected{% endif %}>{{ t("network_topology.link_mode_" ~ link_mode) }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                <label>{{ t("device.source_interface") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <input name="source_interface" value="{{ relationship_form.source_interface or '' }}" maxlength="128" autocomplete="off" />
-                </label>
-                <label>{{ t("device.target_interface_or_port") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <input name="target_interface_or_port" value="{{ relationship_form.target_interface_or_port or '' }}" maxlength="128" autocomplete="off" />
-                </label>
-                <label class="checkbox-label">
-                  <input type="checkbox" name="primary" value="true" {% if relationship_form.primary %}checked{% endif %} />
-                  <span>{{ t("network_topology.primary_help") }}</span>
-                </label>
-                <label>{{ t("device.note") }} <span class="field-optional">{{ t("form.optional") }}</span>
-                  <textarea name="note" maxlength="512">{{ relationship_form.note or '' }}</textarea>
-                </label>
-              {% else %}
-                <input type="hidden" name="direction" value="{{ 'inbound' if object.kind == 'service' else 'outbound' }}" />
-                <input type="hidden" name="relation_type" value="hosts" />
-                <label>{{ t("relationship.target") }}
-                  <select name="target_ref" required>
-                    {% for target in relationship_targets %}
-                      <option value="{{ target.kind }}:{{ target.id }}" {% if object.kind == "service" and loop.first %}selected{% endif %}>{{ target.kind }} · {{ target.label }} · {{ target.id }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-              {% endif %}
-              <div class="button-row">
-                <button type="submit" {% if object.kind == "device" and not device_attachment_targets %}disabled{% elif can_edit_network_links and not network_uplink_targets %}disabled{% endif %}>{{ t("device.attach") if object.kind == "device" else t("relationship.save") }}</button>
-                <a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
-              </div>
-            </form>
+            {% include "_relationship_editors.html" %}
           {% endif %}
         </section>
 

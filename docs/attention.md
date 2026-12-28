@@ -139,6 +139,27 @@ deliberately reported in exactly one place: `mapped_stale` coverage is object
 provenance and belongs to `provenance`; declared maintenance suppresses the
 observed monitoring incident and is reported once as `lifecycle_maintenance`.
 
+## Start and end maintenance in the browser
+
+Open a host, system, network, device or service and choose **Overview → Edit**.
+Keep **Lifecycle** set to **Active**, set **Manual health** to **Maintenance**
+and save. Check the saved values in Overview and the **Declared maintenance**
+entry in **Needs attention**. **Planned** and **Retired** are lifecycle changes,
+not a way to silence an incident.
+
+Maintenance applies to this asset only. For a monitored service it takes
+precedence over the observed state in effective health and suppresses observed
+incidents in Needs attention. The last observation and its freshness remain
+visible. To end maintenance, save another manual health value (**Unknown** if
+not assessed). Effective health and attention then reflect the current evidence
+again: for example, a fresh **Down** observation still takes effect even if the
+manual value is **Healthy**.
+
+The saved status for older clients is read-only here: both **Maintenance** and
+**Down** on an active asset map to **Inactive**. Older forms can still post
+`status` alone. Changing it from `active` to `inactive` means `planned` with
+`unknown` health; reposting an unchanged status preserves both dimensions.
+
 ## Not an incident
 
 An intentional state must never be published as a problem:

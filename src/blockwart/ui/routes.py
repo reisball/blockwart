@@ -66,6 +66,7 @@ from blockwart.schemas.catalog import (
     OBJECT_KINDS as ATTENTION_OBJECT_KINDS,
 )
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.access import LastOwnerError
 from blockwart.services.activity import (
     ActivityQueryError,
     query_activity_page,
@@ -113,6 +114,7 @@ from blockwart.services.project_workspace import item_summary
 from blockwart.services.queries import (
     CatalogBrowseReadModel,
     object_id_from_ref,
+    primary_name_value,
     query_catalog_browse,
     query_catalog_detail,
     query_device_graph,
@@ -205,6 +207,11 @@ from blockwart.ui.project_forms import (
     safe_project_form_rows,
     safe_project_form_values,
     submitted_project_controls,
+)
+from blockwart.ui.relationships import (
+    REMOVABLE_RELATIONS,
+    relationship_editors,
+    removal_actions,
 )
 from blockwart.ui.rendering import templates
 from blockwart.ui.runbook_forms import (
@@ -1335,6 +1342,15 @@ def _render_object_detail(
             form_rows=form_rows,
         )
     )
+    if can_write_enabled:
+        write_context = ui_write_context(request, access)
+        context["removal_actions"] = removal_actions(write_context, detail_read_model)
+        if edit_section == "relationship-add":
+            editors = relationship_editors(session, write_context, detail_read_model)
+            context["path_editors"] = [e for e in editors if e.relation in PATH_RELATIONS]
+            context["relationship_editors"] = [
+                e for e in editors if e.relation not in PATH_RELATIONS
+            ]
     if (detail_read_model.catalog_object.kind == "project"
             and detail_read_model.catalog_object.visibility == "detail"):
         context["external_access"] = project_access_previews(
@@ -2182,6 +2198,41 @@ def remove_path_relationship(
     to_ref: Annotated[str, Form()],
     if_match: Annotated[str, Form()] = "",
 ):
+    return _remove_outgoing_relationship(
+        request, object_id, session, from_ref, relation_type, to_ref, if_match, path_only=True,
+    )
+
+
+@router.post(
+    "/objects/{object_id}/relationships/remove",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def remove_relationship(
+    request: Request,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    from_ref: Annotated[str, Form()],
+    relation_type: Annotated[str, Form()],
+    to_ref: Annotated[str, Form()],
+    if_match: Annotated[str, Form()] = "",
+):
+    return _remove_outgoing_relationship(
+        request, object_id, session, from_ref, relation_type, to_ref, if_match, path_only=False,
+    )
+
+
+def _remove_outgoing_relationship(
+    request: Request,
+    object_id: str,
+    session: Session,
+    from_ref: str,
+    relation_type: str,
+    to_ref: str,
+    if_match: str,
+    *,
+    path_only: bool,
+):
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
     execute_ui_command(
@@ -2194,8 +2245,9 @@ def remove_path_relationship(
     source = get_object(session, object_id)
     if source is None:
         raise HTTPException(404, "Resource not found")
-    if relation_type not in PATH_RELATIONS or from_ref != f"{source.kind}:{source.id}":
-        raise HTTPException(422, "Unsupported path relationship")
+    allowed = PATH_RELATIONS if path_only else REMOVABLE_RELATIONS
+    if relation_type not in allowed or from_ref != f"{source.kind}:{source.id}":
+        raise HTTPException(422, "Unsupported outgoing relationship")
     if not access.policy.can(Permission.READ, object_id_from_ref(to_ref)):
         raise HTTPException(404, "Resource not found")
     try:
@@ -2212,18 +2264,22 @@ def remove_path_relationship(
                 expected_revision=if_match or None,
             ),
         )
-    except HTTPException as exc:
+    except (HTTPException, LastOwnerError) as exc:
+        # A runbook cannot lose its last owner. The command transaction has
+        # already rolled back the attempted change.
+        conflict = exc if isinstance(exc, HTTPException) else HTTPException(409)
         return _render_object_detail(
             request,
             session,
             object_id,
-            error=form_error(request, exc),
+            error=form_error(request, conflict),
             edit_section="relationships",
             can_write_enabled=True,
-            status_code=exc.status_code,
+            status_code=conflict.status_code,
         )
+    notice = "path-removed" if path_only else "relationship-removed"
     return RedirectResponse(
-        url=f"{_detail_redirect_url(request, object_id)}&notice=path-removed",
+        url=f"{_detail_redirect_url(request, object_id)}&notice={notice}",
         status_code=303,
     )
 
@@ -2486,6 +2542,8 @@ def update_object(
     primary_name: Annotated[str | None, Form()] = None,
     kind: Annotated[str | None, Form()] = None,
     status: Annotated[str | None, Form()] = None,
+    lifecycle: Annotated[str | None, Form()] = None,
+    health: Annotated[str | None, Form()] = None,
     platform: Annotated[str | None, Form()] = None,
     environment: Annotated[str | None, Form()] = None,
     summary: Annotated[str | None, Form()] = None,
@@ -2615,6 +2673,17 @@ def update_object(
             if target_kind == "credential_reference"
             else get_ui_schema(target_kind)
         )
+        if (
+            (lifecycle is not None or health is not None)
+            and data_json is None
+            and target_kind == existing_object.kind
+        ):
+            # A state edit reposts the displayed hostname (or fallback label)
+            # and textarea line breaks as CRLF. Neither is an intentional edit.
+            if primary_name == primary_name_value(existing_object):
+                primary_name = None
+            if summary is not None and summary.replace("\r\n", "\n") == existing_object.summary:
+                summary = None
         primary_value = None
         if primary_name is not None or hostname is not None or label is not None:
             primary_value = (primary_name or hostname or label or "").strip()
@@ -2731,6 +2800,8 @@ def update_object(
             kind=target_kind,
             label=primary_value or label or existing_object.label,
             status=status or existing_object.status or "active",
+            lifecycle=lifecycle,
+            health=health,
             summary=existing_object.summary if summary is None else summary or None,
             data=data,
         )
@@ -3616,20 +3687,32 @@ def delete_object_from_ui(
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
     if_match: Annotated[str, Form()],
+    confirm_delete: Annotated[str, Form()],
 ):
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
-    execute_ui_command(
-        session,
-        context,
-        lambda: delete_catalog_object(
+    if confirm_delete != object_id:
+        raise HTTPException(status_code=422, detail="Invalid deletion confirmation")
+    try:
+        execute_ui_command(
             session,
             context,
-            object_id=object_id,
-            expected_revision=if_match,
-        ),
-    )
-    return RedirectResponse(url="/", status_code=303)
+            lambda: delete_catalog_object(
+                session,
+                context,
+                object_id=object_id,
+                expected_revision=if_match,
+            ),
+        )
+    except HTTPException as exc:
+        key = {412: "delete.stale", 409: "delete.blocked"}.get(exc.status_code)
+        if key is None:
+            raise
+        return _detail_form_error_response(
+            request, session, object_id, edit_section="delete",
+            error=translation_context(request)["t"](key), status_code=exc.status_code,
+        )
+    return RedirectResponse(url="/?notice=object-deleted", status_code=303)
 
 
 def _detail_form_error_response(
@@ -3907,6 +3990,7 @@ def _relationship_notice(request: Request) -> str | None:
         "relationship-detached": "device.notice.detached",
         "relationship-noop": "device.notice.noop",
         "relationship-saved": "relationship.notice.saved",
+        "relationship-removed": "relationship.notice.removed",
         "path-removed": "network_path.removed",
     }.get(notice)
     if key is None:
