@@ -25,6 +25,7 @@ from blockwart.models import (
     CatalogObject,
     IdempotencyRecord,
     ObjectGrant,
+    PasswordCredential,
     Principal,
     ServiceToken,
 )
@@ -606,6 +607,7 @@ def create_managed_principal_grant(
     role: Role | str,
     scope: GrantScope | str,
     expected_revision: int | str | None,
+    expected_principal_state: str | None = None,
 ) -> GrantCommandResult:
     return create_managed_grant(
         session,
@@ -615,6 +617,7 @@ def create_managed_principal_grant(
         role=role,
         scope=scope,
         expected_revision=expected_revision,
+        expected_principal_state=expected_principal_state,
     )
 
 
@@ -628,6 +631,7 @@ def update_managed_principal_grant(
     role: Role | str,
     scope: GrantScope | str,
     expected_revision: int | str | None,
+    expected_principal_state: str | None = None,
 ) -> GrantCommandResult:
     return update_managed_grant(
         session,
@@ -637,6 +641,7 @@ def update_managed_principal_grant(
         role=role,
         scope=scope,
         expected_revision=expected_revision,
+        expected_principal_state=expected_principal_state,
         expected_principal_id=principal_id,
     )
 
@@ -649,6 +654,7 @@ def revoke_managed_principal_grant(
     object_id: str,
     grant_id: int,
     expected_revision: int | str | None,
+    expected_principal_state: str | None = None,
 ) -> GrantCommandResult:
     return revoke_managed_grant(
         session,
@@ -656,6 +662,7 @@ def revoke_managed_principal_grant(
         object_id=object_id,
         grant_id=grant_id,
         expected_revision=expected_revision,
+        expected_principal_state=expected_principal_state,
         expected_principal_id=principal_id,
     )
 
@@ -917,6 +924,53 @@ def set_managed_project_creator(
         ),
         changed=True,
     )
+
+
+
+def can_change_own_password(session: Session, access: ReadAccess) -> bool:
+    """Only a human browser identity with an existing local credential is eligible."""
+    actor = access.principal
+    return actor.principal_type == PrincipalType.HUMAN and session.scalar(
+        select(PasswordCredential.principal_id).where(PasswordCredential.principal_id == actor.id)
+    ) is not None
+
+
+def change_own_password(
+    session: Session,
+    access: ReadAccess,
+    *,
+    current_password: str,
+    new_password: str,
+    request_id: str | None = None,
+) -> bool:
+    """Reauthenticate the browser actor, never a caller-selected target."""
+    actor = access.principal
+    verified = authenticate_password(
+        session,
+        login=actor.login,
+        password=current_password,
+        channel="ui",
+        request_id=request_id,
+    )
+    if verified is None or verified.id != actor.id:
+        # Keep the redacted authentication failure in the caller's transaction.
+        return False
+    # A concurrent reset must not be overwritten using an earlier verification.
+    _claim_principal_revision(
+        session,
+        principal_id=actor.id,
+        expected_revision=actor.revision,
+        principal_type=PrincipalType.HUMAN,
+    )
+    set_human_password(
+        session,
+        principal_id=actor.id,
+        password=new_password,
+        channel="ui",
+        request_id=request_id,
+        actor_principal_id=actor.id,
+    )
+    return True
 
 
 def reset_managed_human_password(

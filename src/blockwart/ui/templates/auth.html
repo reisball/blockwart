@@ -48,6 +48,9 @@
             <button type="submit">{{ t("auth.logout") }}</button>
           </form>
         {% elif login_challenge %}
+          {% if request.query_params.get("notice") == "password-changed" %}
+            <p role="status">{{ t("settings.password.changed") }}</p>
+          {% endif %}
           <h2 class="section-title">{{ t("auth.login_title") }}</h2>
           <form class="form-grid" method="post" action="/auth/login" autocomplete="off">
             <input type="hidden" name="login_challenge" value="{{ login_challenge }}" />

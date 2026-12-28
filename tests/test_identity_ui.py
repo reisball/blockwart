@@ -1,5 +1,9 @@
+import json
+import logging
 import re
+import secrets
 from collections.abc import Generator
+from urllib.parse import quote_plus
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,8 +14,22 @@ from blockwart.api.deps import get_session
 from blockwart.config import Settings
 from blockwart.db.session import transaction
 from blockwart.main import create_app
-from blockwart.models import BrowserSession, LoginChallenge, SecurityEvent
-from blockwart.services.identity import create_human_principal
+from blockwart.models import (
+    AuditEvent,
+    BrowserSession,
+    LoginChallenge,
+    PasswordCredential,
+    Principal,
+    SecurityEvent,
+)
+from blockwart.services.identity import (
+    authenticate_browser_session,
+    create_human_principal,
+    create_service_account,
+    issue_browser_session,
+    issue_service_token,
+    verify_password,
+)
 from blockwart.ui.auth import (
     AUTH_CSRF_COOKIE_NAME,
     AUTH_SESSION_COOKIE_NAME,
@@ -348,3 +366,220 @@ def test_login_challenge_issuance_is_bounded_before_database_write(
     assert 'name="login"' not in second.text
     with session_factory() as session:
         assert len(session.scalars(select(LoginChallenge)).all()) == 1
+
+
+def _sign_in(client, password=PASSWORD):
+    return client.post(
+        "/auth/login",
+        data={
+            "login": "browser.user",
+            "password": password,
+            "login_challenge": _hidden(client.get("/auth"), "login_challenge"),
+        },
+        follow_redirects=False,
+    )
+
+
+def _assert_private_passwords(session_factory, caplog, responses, *passwords):
+    outputs = [caplog.text]
+    for response in responses:
+        outputs.extend((str(response.request.url), str(response.headers), response.text))
+        assert response.headers["cache-control"].endswith("no-store")
+    with session_factory() as session:
+        assert session.scalar(select(AuditEvent)) is None
+        for event in session.scalars(select(SecurityEvent)):
+            outputs.extend(str(getattr(event, col.name)) for col in SecurityEvent.__table__.columns)
+    for password in passwords:
+        for output in outputs:
+            assert password not in output
+            assert quote_plus(password) not in output
+
+
+@pytest.mark.parametrize(
+    ("locale", "title", "warning", "success"),
+    [
+        ("en", "Change password", "including this one", "Password changed."),
+        ("de", "Passwort ändern", "auch diese", "Passwort geändert."),
+    ],
+)
+def test_settings_change_only_own_password_and_end_all_sessions(
+    identity_client, identity_session_factory, caplog, locale, title, warning, success
+):
+    caplog.set_level(logging.INFO)
+    client = identity_client
+    session_factory, principal = identity_session_factory
+    other_password = secrets.token_urlsafe(24)
+    new_password = secrets.token_urlsafe(24)
+    with session_factory() as session, transaction(session):
+        remembered = issue_browser_session(
+            session, principal_id=principal.id, remember=True, ttl_seconds=86400
+        )
+        other = create_human_principal(
+            session, login="other.user", display_name="Other", password=other_password
+        )
+        unrelated = issue_browser_session(session, principal_id=other.id, ttl_seconds=3600)
+
+    assert _sign_in(client).status_code == 303
+    current = client.cookies[AUTH_SESSION_COOKIE_NAME]
+    settings = client.get(f"/settings?lang={locale}")
+    assert 'href="/settings/password"' in settings.text
+    assert 'href="/admin/principals"' not in settings.text
+    form = client.get("/settings/password")
+    assert title in form.text and warning in form.text
+    assert 'method="post" action="/settings/password"' in form.text
+    assert form.text.count('type="password"') == 2
+    assert 'autocomplete="current-password"' in form.text
+    assert 'autocomplete="new-password"' in form.text
+    assert 'name="principal_id"' not in form.text
+    assert 'name="login"' not in form.text
+
+    changed = client.post(
+        "/settings/password",
+        data={
+            "csrf_token": _hidden(form, "csrf_token"),
+            "current_password": PASSWORD,
+            "new_password": new_password,
+            "principal_id": other.id,
+            "login": other.login,
+        },
+        follow_redirects=False,
+    )
+    assert changed.status_code == 303
+    assert AUTH_SESSION_COOKIE_NAME not in client.cookies
+    assert AUTH_CSRF_COOKIE_NAME not in client.cookies
+    page = client.get(changed.headers["location"])
+    assert page.url.path == "/auth"
+    assert success in page.text
+    assert 'action="/auth/login"' in page.text
+    with session_factory() as session:
+        assert authenticate_browser_session(session, value=current) is None
+        assert authenticate_browser_session(session, value=remembered.value) is None
+        assert authenticate_browser_session(session, value=unrelated.value).id == other.id
+        unrelated_hash = session.get(PasswordCredential, other.id).password_hash
+        assert verify_password(unrelated_hash, other_password)
+        assert session.get(Principal, principal.id).revision == principal.revision + 1
+        assert session.get(Principal, other.id).revision == other.revision
+        event = session.scalars(
+            select(SecurityEvent).where(SecurityEvent.event_type == "password_credential_rotated")
+        ).one()
+        assert event.principal_id == principal.id
+        assert event.channel == "ui" and event.outcome == "success"
+        assert json.loads(event.details_json) == {"actor_principal_id": principal.id}
+    assert _sign_in(client).status_code == 401
+    assert _sign_in(client, new_password).status_code == 303
+    _assert_private_passwords(
+        session_factory, caplog, [settings, form, changed, page], PASSWORD, new_password
+    )
+
+
+@pytest.mark.parametrize(
+    ("locale", "cancel", "incorrect", "short", "long", "invalid"),
+    [
+        ("en", "Cancel", "current password is incorrect", "at least 12", "too long", "Check the"),
+        ("de", "Abbrechen", "aktuelle Passwort ist falsch", "mindestens 12", "zu lang", "Prüfe"),
+    ],
+)
+def test_cancel_and_reject_password_change_without_disclosure(
+    identity_client, identity_session_factory, caplog,
+    locale, cancel, incorrect, short, long, invalid,
+):
+    caplog.set_level(logging.INFO)
+    client = identity_client
+    session_factory, principal = identity_session_factory
+    assert _sign_in(client).status_code == 303
+    session_cookie = client.cookies[AUTH_SESSION_COOKIE_NAME]
+    form = client.get(f"/settings/password?lang={locale}")
+    link = re.search(rf'<a [^>]*href="([^"]+)">{cancel}</a>', form.text)
+    assert link and link[1] == "/settings"
+    assert client.get(link[1]).status_code == 200
+    csrf = _hidden(form, "csrf_token")
+    candidate = secrets.token_urlsafe(24)
+    wrong = secrets.token_urlsafe(24)
+    tiny = secrets.token_urlsafe(6)
+    too_many_bytes = "ü" * 513
+    too_many_chars = "x" * 1025
+    for changes, status, message in (
+        ({"csrf_token": "invalid"}, 403, None),
+        ({"current_password": wrong}, 403, incorrect),
+        ({"new_password": tiny}, 422, short),
+        ({"new_password": too_many_bytes}, 422, long),
+        ({"current_password": too_many_chars}, 422, invalid),
+        ({"new_password": too_many_chars}, 422, invalid),
+    ):
+        data = {"csrf_token": csrf, "current_password": PASSWORD, "new_password": candidate}
+        data.update(changes)
+        rejected = client.post("/settings/password", data=data, follow_redirects=False)
+        assert rejected.status_code == status
+        if message:
+            alert = re.search(r'role="alert">([^<]+)</div>', rejected.text)
+            assert alert and message in alert[1]
+        _assert_private_passwords(
+            session_factory, caplog, [rejected], data["current_password"], data["new_password"]
+        )
+    assert client.cookies[AUTH_SESSION_COOKIE_NAME] == session_cookie
+    assert client.cookies[AUTH_CSRF_COOKIE_NAME] == csrf
+    with session_factory() as session:
+        assert authenticate_browser_session(session, value=session_cookie).id == principal.id
+        assert session.get(Principal, principal.id).revision == principal.revision
+        stored_hash = session.get(PasswordCredential, principal.id).password_hash
+        assert verify_password(stored_hash, PASSWORD)
+        events = session.scalars(select(SecurityEvent)).all()
+        assert any(
+            e.event_type == "password_authentication" and e.outcome == "failure" for e in events
+        )
+        assert not any(e.event_type == "password_credential_rotated" for e in events)
+
+
+def test_password_settings_require_local_human_browser_session(
+    identity_client, identity_session_factory
+):
+    client = identity_client
+    session_factory, principal = identity_session_factory
+    with session_factory() as session, transaction(session):
+        service = create_service_account(session, login="service.user", display_name="Service")
+        token = issue_service_token(session, principal_id=service.id, name="synthetic")
+    form = {"current_password": PASSWORD, "new_password": secrets.token_urlsafe(24)}
+    for headers in ({}, {"Authorization": f"Bearer {token.value}"}):
+        for response in (
+            client.get("/settings", headers=headers, follow_redirects=False),
+            client.get("/settings/password", headers=headers, follow_redirects=False),
+            client.post("/settings/password", headers=headers, data=form, follow_redirects=False),
+        ):
+            assert response.status_code == 303
+            assert response.headers["location"] == "/auth"
+    assert _sign_in(client).status_code == 303
+    with session_factory() as session, transaction(session):
+        session.delete(session.get(PasswordCredential, principal.id))
+    assert "/settings/password" not in client.get("/settings").text
+    assert client.get("/settings/password").status_code == 403
+    form["csrf_token"] = client.cookies[AUTH_CSRF_COOKIE_NAME]
+    assert client.post("/settings/password", data=form).status_code == 403
+    with session_factory() as session:
+        assert session.get(PasswordCredential, principal.id) is None
+
+
+def test_password_change_shares_sign_in_attempt_limits(identity_client, identity_session_factory):
+    client = identity_client
+    session_factory, principal = identity_session_factory
+    assert _sign_in(client).status_code == 303
+    form = {
+        "csrf_token": client.cookies[AUTH_CSRF_COOKIE_NAME],
+        "current_password": secrets.token_urlsafe(24),
+        "new_password": secrets.token_urlsafe(24),
+    }
+    settings = client.app.state.settings
+    for _ in range(settings.auth_login_account_attempt_limit - 1):
+        assert client.post("/settings/password", data=form).status_code == 403
+    form["current_password"] = PASSWORD
+    for _ in range(2):
+        denied = client.post("/settings/password", data=form, follow_redirects=False)
+        assert denied.status_code == 429
+        assert denied.headers["retry-after"] == str(settings.auth_login_rate_window_seconds)
+    with session_factory() as session:
+        assert session.get(Principal, principal.id).revision == principal.revision
+        event = session.scalars(
+            select(SecurityEvent).where(
+                SecurityEvent.event_type == "password_authentication_throttled"
+            )
+        ).one()
+        assert event.outcome == "denied"

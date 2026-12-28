@@ -481,6 +481,14 @@ def adopt_ownerless_object(
     )
 
 
+def _check_reviewed_principal_state(target: Principal | None, expected: str | None) -> None:
+    """Compare the preview with the refreshed, locked row before any change or no-op."""
+    if target is None or expected is None:
+        return
+    if expected != ("active" if target.active else "inactive"):
+        raise CommandPreconditionFailed("grant principal state changed")
+
+
 def create_managed_grant(
     session: Session,
     context: WriteContext,
@@ -490,6 +498,7 @@ def create_managed_grant(
     role: Role | str,
     scope: GrantScope | str,
     expected_revision: int | str | None,
+    expected_principal_state: str | None = None,
 ) -> GrantCommandResult:
     _require_manage_access(
         session,
@@ -519,6 +528,7 @@ def create_managed_grant(
         roles=(resolved_role,),
     )
     target = locked_principals.get(principal_id)
+    _check_reviewed_principal_state(target, expected_principal_state)
     if target is None or not target.active:
         raise CommandConflict("active principal not found")
     revision = _expected_revision(expected_revision)
@@ -587,6 +597,7 @@ def update_managed_grant(
     scope: GrantScope | str,
     expected_revision: int | str | None,
     expected_principal_id: str | None = None,
+    expected_principal_state: str | None = None,
 ) -> GrantCommandResult:
     row = _require_manage_access(
         session,
@@ -631,6 +642,7 @@ def update_managed_grant(
     if row.revision != revision:
         raise CommandPreconditionFailed("object revision changed")
     target = locked_principals.get(grant.principal_id)
+    _check_reviewed_principal_state(target, expected_principal_state)
     if target is None:
         raise CommandConflict("grant principal does not exist")
     if grant.role == resolved_role and grant.scope == resolved_scope:
@@ -710,6 +722,7 @@ def revoke_managed_grant(
     grant_id: int,
     expected_revision: int | str | None,
     expected_principal_id: str | None = None,
+    expected_principal_state: str | None = None,
 ) -> GrantCommandResult:
     row = _require_manage_access(
         session,
@@ -751,6 +764,7 @@ def revoke_managed_grant(
     if row.revision != revision:
         raise CommandPreconditionFailed("object revision changed")
     target = locked_principals.get(grant.principal_id)
+    _check_reviewed_principal_state(target, expected_principal_state)
     if target is None:
         raise CommandConflict("grant principal does not exist")
     before = _grant_snapshot(grant)

@@ -34,6 +34,7 @@ from blockwart.services.access import (
     LastCatalogOwnerError,
     ensure_principal_deactivation_preserves_owner_coverage,
     lock_owner_coverage_state,
+    lock_principal_rows,
 )
 
 LOGIN_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{1,126}[a-z0-9]$")
@@ -283,6 +284,7 @@ def authenticate_password(
     *,
     login: str,
     password: str,
+    for_browser_session: bool = False,
     channel: str = "ui",
     request_id: str | None = None,
     now: datetime | None = None,
@@ -297,8 +299,12 @@ def authenticate_password(
         if normalized_login
         else None
     )
+    if for_browser_session and principal is not None:
+        # Password changes update this row before revoking sessions. Hold it
+        # through session issuance and read a fresh credential after any wait.
+        principal = lock_principal_rows(session, (principal.id,)).get(principal.id)
     credential = (
-        session.get(PasswordCredential, principal.id)
+        session.get(PasswordCredential, principal.id, populate_existing=for_browser_session)
         if principal is not None
         else None
     )

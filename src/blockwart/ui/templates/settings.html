@@ -41,6 +41,18 @@
           </div>
         </section>
 
+        {% if can_change_password %}
+          <section class="panel" aria-labelledby="settings-password-title">
+            <div class="panel-head">
+              <div>
+                <h2 class="section-title" id="settings-password-title">{{ t("settings.password.title") }}</h2>
+                <p class="meta">{{ t("settings.password.sessions") }}</p>
+              </div>
+              <a class="button button-small" href="/settings/password">{{ t("settings.open") }}</a>
+            </div>
+          </section>
+        {% endif %}
+
         <section class="panel" aria-labelledby="settings-schema-title">
           <div class="panel-head">
             <div>
