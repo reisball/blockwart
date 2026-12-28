@@ -208,7 +208,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         source_uri=args.source_uri,
                         observed_at=plan.coverage_snapshot.collected_at,
                         previous_snapshot=load_current_snapshot(session),
-                        mapped_object_ids=workspace_import_object_ids(session),
+                        mapped_object_ids=workspace_import_object_ids(session, tools_path),
                     )
                     snapshot_info = record_source_snapshot(
                         session,

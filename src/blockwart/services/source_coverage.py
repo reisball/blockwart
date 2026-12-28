@@ -132,8 +132,9 @@ def record_source_snapshot(
     )
     session.add(snapshot_row)
     session.flush()
-    for entry in sorted(validated.entries, key=lambda item: item.key):
-        entry_row = SourceEntryRow(
+    entries = sorted(validated.entries, key=lambda item: item.key)
+    entry_rows = [
+        SourceEntryRow(
             snapshot_id=snapshot_row.id,
             source_uri=entry.source_uri,
             entry_id=entry.entry_id,
@@ -146,8 +147,13 @@ def record_source_snapshot(
             source_fingerprint=entry.source_fingerprint,
             observed_at=_parse_timestamp(entry.observed_at),
         )
-        session.add(entry_row)
-        session.flush()
+        for entry in entries
+    ]
+    # Let the ORM batch inserts and populate generated IDs on the matching
+    # instances before queuing any mapping that references them.
+    session.add_all(entry_rows)
+    session.flush()
+    for entry, entry_row in zip(entries, entry_rows, strict=True):
         for mapping in sorted(entry.mappings, key=lambda item: (item.object_id, item.role)):
             session.add(
                 SourceEntryMappingRow(

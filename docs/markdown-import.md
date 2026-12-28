@@ -172,6 +172,18 @@ blockwart-import-markdown \
   --record-coverage
 ~~~
 
+Keep the same `--tools` path for subsequent applies and collections, including
+custom names such as `inventory.md`. New coverage mappings, ordinary updates
+and cleanup use the recorded import path, not a filename match. The legacy
+`workspace_markdown_import` marker remains an explicit exception for older
+imports without a path. Manually overridden objects are not candidates.
+Give each inventory its own stable `--source-uri`: this URI and the entry ID
+identify historical coverage evidence independently of the local path.
+
+If a row is unmapped, apply the reviewed inventory and record it again.
+Recording rechecks empty mappings against eligible catalog objects but keeps
+existing import fingerprints, so recording alone cannot clear source drift.
+
 Only the stable source URI and entry ID, classification/intent/reason,
 fingerprints, timestamps, presence, and explicit object mappings are recorded.
 Markdown rows, source excerpts, credentials, arbitrary reference content, and
