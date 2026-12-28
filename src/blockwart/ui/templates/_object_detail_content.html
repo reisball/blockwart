@@ -1003,6 +1003,7 @@
                 {% endif %}
               {% endif %}
             </div>
+            <p class="notice">{{ t("monitoring.collection." ~ monitoring_collection) }}</p>
             {% if edit_section == "monitoring" %}
               {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
               {% if monitoring.diagnostic %}<div class="error" role="status">{{ t("monitoring.diagnostic." ~ monitoring.diagnostic) }}</div>{% endif %}
@@ -1045,7 +1046,9 @@
                 <div><dt>{{ t("monitoring.effective_health") }}</dt><dd>{{ t("health." ~ (monitoring.effective_health or "unknown")) }}</dd></div>
                 <div><dt>{{ t("monitoring.state") }}</dt><dd>{{ t("monitoring.state." ~ monitoring.state) }}</dd></div>
                 <div><dt>{{ t("monitoring.observed_state") }}</dt><dd>{{ t("monitoring.state." ~ monitoring.observed_state) }}</dd></div>
-                <div><dt>{{ t("monitoring.freshness") }}</dt><dd>{{ t("monitoring.freshness." ~ monitoring.freshness) }}</dd></div>
+                {% if monitoring_collection == "active" or monitoring.last_checked_at %}
+                  <div><dt>{{ t("monitoring.freshness") }}</dt><dd>{{ t("monitoring.freshness." ~ monitoring.freshness) }}</dd></div>
+                {% endif %}
                 <div><dt>{{ t("monitoring.http_status") }}</dt><dd>{{ monitoring.http_status or t("asset.no_value") }}</dd></div>
                 <div><dt>{{ t("monitoring.latency") }}</dt><dd>{% if monitoring.latency_ms is not none %}{{ monitoring.latency_ms }} ms{% else %}{{ t("asset.no_value") }}{% endif %}</dd></div>
                 <div><dt>{{ t("monitoring.last_checked_at") }}</dt><dd>{{ monitoring.last_checked_at or t("asset.no_value") }}</dd></div>

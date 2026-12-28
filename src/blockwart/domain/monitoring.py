@@ -691,6 +691,7 @@ def monitoring_view(
     default_interval_seconds: int = DEFAULT_MONITORING_INTERVAL_SECONDS,
     jitter_seconds: int = 0,
     known_gatus_sources: frozenset[str] = frozenset(),
+    collection_paused: bool = False,
 ) -> dict[str, Any]:
     """Build the one authorized monitoring projection every surface shares.
 
@@ -789,6 +790,11 @@ def monitoring_view(
         now=now,
         expires_at=evidence_expires_at,
     )
+    # Do not publish a live verdict or promise a next check when this app
+    # cannot collect. Keep the underlying record intact for history and resume.
+    collecting = config.enabled and not collection_paused
+    if not collecting and freshness == "fresh":
+        freshness = "stale"
     state = effective_state(matching, freshness)
     return {
         "enabled": config.enabled,
@@ -813,7 +819,7 @@ def monitoring_view(
             matching.last_success_at if matching is not None else None
         ),
         "next_due_at": format_rfc3339_utc(
-            matching.next_due_at if matching is not None else None
+            matching.next_due_at if collecting and matching is not None else None
         ),
         "effective_health": effective_health(
             catalog_health=catalog_health,

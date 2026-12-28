@@ -276,6 +276,16 @@ def monitoring_target_fingerprint(
     return sha256(material.encode()).hexdigest()
 
 
+def application_collection_paused(session: Session) -> bool:
+    """Only a bound app can say whether its automatic checks are off.
+
+    Standalone readers (e.g. observation importers) have no application poller;
+    their local environment cannot establish the running application's state.
+    """
+    settings = session.info.get("blockwart.monitoring")
+    return settings is not None and not settings.poller_enabled
+
+
 def monitoring_projection(
     *,
     kind: str,
@@ -284,6 +294,7 @@ def monitoring_projection(
     catalog_health: str | None,
     observations: ObservationIndex,
     now: datetime,
+    collection_paused: bool | None = None,
     settings: MonitoringSettings | None = None,
 ) -> dict[str, Any] | None:
     """Return the one shared monitoring read model, or ``None`` for non-services."""
@@ -291,6 +302,8 @@ def monitoring_projection(
     if kind != "service":
         return None
     resolved = settings or MonitoringSettings()
+    if collection_paused is None:
+        collection_paused = settings is not None and not settings.poller_enabled
     config = read_monitoring_config(
         data,
         default_interval_seconds=resolved.default_interval_seconds,
@@ -313,6 +326,7 @@ def monitoring_projection(
         default_interval_seconds=resolved.default_interval_seconds,
         jitter_seconds=resolved.jitter_seconds,
         known_gatus_sources=resolved.known_gatus_sources,
+        collection_paused=collection_paused,
     )
 
 

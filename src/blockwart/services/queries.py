@@ -43,6 +43,7 @@ from blockwart.services.catalog import (
 )
 from blockwart.services.comments import query_comment_page
 from blockwart.services.monitoring import (
+    application_collection_paused,
     current_monitoring_settings,
     load_observation_index,
     monitoring_projection,
@@ -449,6 +450,7 @@ def build_monitoring_index(
     """
 
     settings = current_monitoring_settings(session)
+    collection_paused = application_collection_paused(session)
     readable_service_ids = [
         catalog_object.id
         for catalog_object in objects
@@ -470,6 +472,7 @@ def build_monitoring_index(
             catalog_health=catalog_object.health,
             observations=observations,
             now=reference,
+            collection_paused=collection_paused,
             settings=settings,
         )
         if view is not None:
