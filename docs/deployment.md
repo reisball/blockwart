@@ -73,7 +73,7 @@ below. Supply the password through a TTY or `--password-stdin`. Stop on any erro
 export BLOCKWART_DATABASE_URL='postgresql+psycopg2:///blockwart'
 blockwart-db upgrade
 blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner
-blockwart-seed --seed "$HOME/first-host.yaml" --owner-login example-owner
+(cd "$HOME" && blockwart-seed --seed first-host.yaml --owner-login example-owner)
 ```
 
 A seed or Markdown import never creates an ownerless object: without a valid
@@ -140,7 +140,11 @@ a deliberate demo on a separate, disposable database.
   Retry the same reviewed file and login on the verified target. A repeat
   processes the existing imported ID (`seed_update`, not another host or
   grant); the count is processed objects, not just inserts. Review changes
-  before rerunning: imported values can be updated.
+  before rerunning: imported values can be updated. Objects marked as
+  manual overrides are skipped (`seed_skip_manual_override`, zero processed
+  for a single skipped host); inspect the saved host instead of assuming
+  the YAML replaced it. The seed path becomes the source reference: the
+  package example uses a relative filename to avoid personal path details.
 - **Unexpected startup failure:** stop and verify the database host, name
   and configuration used for every command before making any changes. If
   the wrong target was selected, restore the intended connection and

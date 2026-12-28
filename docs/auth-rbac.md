@@ -942,7 +942,7 @@ Owner-coverage invariant used by startup and readiness.
 
 On a fresh, still-empty catalog, bootstrap first and seed afterwards. With
 `--catalog-owner`, `--object-id` may then be omitted: the command creates only
-the first identity, and the following `blockwart-seed --owner-login kai` gives
+the first identity. Then `blockwart-seed --seed FILE --owner-login kai` gives
 that principal a direct `Owner/self` grant on every object it creates. An
 anchor-free bootstrap is refused on a non-empty catalog or without
 `--catalog-owner`, and startup still reports `owner_catalog_empty` until the
