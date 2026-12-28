@@ -1341,7 +1341,11 @@ def test_rollback_requires_active_catalog_owner(tmp_path: Path, alembic_database
     [
         ("SELECT 1/0", "rollback_database_restored_failed"),
         (
-            "SET LOCAL search_path = public; DELETE FROM catalog_objects WHERE id = 'object-0'",
+            # The ready fixture owns every object. Remove its grant first so
+            # this transaction reaches the digest check, not an FK failure.
+            "SET LOCAL search_path = public; "
+            "DELETE FROM object_grants WHERE object_id = 'object-0'; "
+            "DELETE FROM catalog_objects WHERE id = 'object-0'",
             "rollback_database_digest_mismatch",
         ),
     ],
