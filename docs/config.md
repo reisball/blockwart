@@ -157,10 +157,11 @@ explicitly anonymous/public-only. See [Project management](project-management.md
 ## Example Seed Import
 
 The example catalog seed lives at `seeds/pilot_objects.yaml`. Its hostnames,
-addresses, identities, and credential references are fictional. Use the
-packaged CLI only after initializing the new PostgreSQL catalog and creating
-an active owner principal. Follow [local bootstrap](deployment.md#local-package-run)
-through owner creation, then import once with that login:
+addresses, identities, and credential references are fictional. Use only a
+**separate, empty, disposable demo database**, never your real catalog.
+Set the demo PostgreSQL URL explicitly and verify the target. Follow the
+[local bootstrap](deployment.md#local-package-run) only through owner creation
+on that database, then import the pilot **instead of** the single host:
 
 ```bash
 blockwart-seed --seed seeds/pilot_objects.yaml --owner-login example-owner
