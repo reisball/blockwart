@@ -104,7 +104,15 @@ record, author ID/display snapshot, server origin/time. Discussion and assessmen
 project chronology or technical audit. Event/history pagination has project/access/filter-bound
 cursors. Deleting/recreating a catalog project ID cannot expose former-instance discussions.
 Workspace lists and details read records and their events in one database statement, so an
-assessment cannot appear alongside a record version that predates it.
+assessment cannot appear alongside a record version that predates it. Nested reviews share
+completed checks only within that snapshot and evaluation time. When assessing a record, one
+ordered event list supplies reuse decisions, effective work status and child assessments.
+
+Standalone history and event reads count all filtered matches and fetch at most one page plus
+a lookahead row in the same SQL statement. Only returned rows undergo reference projection.
+History runs newest version first; events run oldest first, breaking timestamp ties by event ID.
+An event cursor is bound to the selected kind. An explicit historical version selects that
+version, not the current contents of the record.
 
 Legacy POST/PUT require project `If-Match: "rev-N"` and retain full-replacement semantics for
 original fields. A legacy client omitting newly introduced PM fields preserves those fields.
@@ -167,7 +175,9 @@ list fingerprint, author/time and authority transition. Identical text in two po
 two explicit occurrences. A stale selection cannot import another entry. Non-adopting projects
 stay usable, and no automatic interpretation of titles or chronology occurs.
 
-A `documents`/`informed_by` link captures the referenced record version. Later changes make the
+A `documents`/`informed_by` link captures the referenced record version. Under the project
+write lock, validation checks distinct (target ID, version) pairs in batches of up to 500.
+An unchanged link retains its original pin. Later changes make the
 claim *possibly stale*; they do not rewrite a task/page or assume semantic contradiction.
 Different component/E2E scopes can remain valid simultaneously. Refresh the link version only
 following an explicit text/result review. Pages have current/historical/superseded lifecycle and

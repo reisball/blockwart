@@ -349,3 +349,77 @@ def test_browser_next_page_stays_relative_behind_untrusted_tls_proxy(root_client
     assert second.status_code == 200, second.text
     assert first.context["page"].items[0].id != second.context["page"].items[0].id
     assert second.context["next_url"] is None
+
+
+def _local_ids(client, state, term):
+    response = client.get(
+        "/api/v1/projects/work/workspace/search",
+        params={"q": term},
+        headers=_auth(state["owner_token"]),
+    )
+    assert response.status_code == 200, response.text
+    return [hit["id"] for hit in response.json()["items"]]
+
+
+def test_current_item_prose_parity(root_client, root_state):  # noqa: F811
+    from test_project_management import act, evidence
+
+    c, s = root_client, root_state
+    for project in ("work", "other"):
+        _create_project(c, s["owner_token"], project)
+    _made(c, s, "other", "item", description="ElsewhereOnly")
+    task = _made(c, s, "work", "item", description="PastOnly", blocked_reason="BlockedOnly")
+    assert act(c, s, task, changes={"description": "PresentOnly"}).status_code == 200
+    req = _made(
+        c,
+        s,
+        "work",
+        "item",
+        item_type="requirement",
+        requirement={
+            "original": "BaselineOnly",
+            "change_reason": "RevisionOnly",
+            "source_url": "https://example.org/requirementOnly",
+        },
+        criteria=[{"id": "component", "description": "CriterionOnly"}],
+    )
+    proof = evidence(
+        c,
+        s,
+        req,
+        subject="SubjectOnly",
+        scope="ScopeOnly",
+        limitations="LimitsOnly",
+        source_url="https://example.org/proofOnly",
+    )
+    with s["session_factory"]() as session, transaction(session):
+        row = session.get(ProjectRecord, proof["id"])
+        data = json.loads(row.data_json)
+        data["evidence"]["extra"] = "NestedOnly"
+        row.data_json = json.dumps(data)
+    for expected, terms in (
+        ([], ("PastOnly", "ElsewhereOnly", "NestedOnly")),
+        ([task["id"]], ("PresentOnly", "BlockedOnly")),
+        ([req["id"]], ("CriterionOnly", "BaselineOnly", "RevisionOnly", "requirementOnly")),
+        ([proof["id"]], ("SubjectOnly", "ScopeOnly", "LimitsOnly", "proofOnly")),
+    ):
+        for term in terms:
+            across = _find(c, s, term, project_id="work", kind="item")
+            assert [hit["id"] for hit in across["items"]] == expected, term
+            assert _local_ids(c, s, term) == expected, term
+
+
+def test_project_field_values(root_client, root_state):  # noqa: F811
+    c, s = root_client, root_state
+    _create_project(c, s["owner_token"], "work")
+    with s["session_factory"]() as session, transaction(session):
+        project = session.get(CatalogObject, "work")
+        data = json.loads(project.data_json)
+        data["next_actions"] = ["Review\nspec", 'Check "draft" notes', "Review\nspec again"]
+        data["sources"] = [{"title": "ArchiveMarker", "extra": {"note": "UnknownOnly"}}]
+        project.data_json = json.dumps(data)
+    assert _local_ids(c, s, "Review spec") == ["next_actions"]
+    assert _local_ids(c, s, 'Check "draft"') == ["next_actions"]
+    assert _local_ids(c, s, "ArchiveMarker") == ["sources"]
+    for term in ("UnknownOnly", "extra", "title"):
+        assert _local_ids(c, s, term) == []

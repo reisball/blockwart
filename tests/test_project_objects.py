@@ -35,7 +35,12 @@ from blockwart.domain.ui_schema import (
     save_editable_schema_settings,
     ui_schema_payload,
 )
-from blockwart.mcp.server import QUERY_FILTER_PROPERTIES, describe_schema_payload
+from blockwart.mcp.server import (
+    QUERY_FILTER_PROPERTIES,
+    call_tool,
+    describe_schema_payload,
+    encode_query,
+)
 from blockwart.models import AuditEvent, CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
@@ -1271,19 +1276,58 @@ def test_migration_cli_dry_run_is_read_only_and_apply_is_separate(
 
 def test_rest_agent_and_mcp_share_project_filters(root_client, root_state) -> None:  # noqa: F811
     headers = {"Authorization": f"Bearer {root_state['owner_token']}"}
-    query = {
-        "project_category": "research",
-        "project_status": "planned",
-        "related_object": "system:example",
-    }
-    for path in (
-        "/api/v1/objects",
-        "/api/v1/context",
-        "/api/agent/search",
-        "/api/agent/context",
-    ):
-        response = root_client.get(path, headers=headers, params=query)
+    with root_state["session_factory"]() as session, transaction(session):
+        for target in ("example", "other"):
+            upsert_object(session, _asset(target))
+        for name, category, status, target in (
+            ("match", "research", "planned", "example"),
+            ("category-miss", "implementation", "planned", "example"),
+            ("status-miss", "research", "cancelled", "example"),
+            ("related-miss", "research", "planned", "other"),
+        ):
+            upsert_object(
+                session,
+                _project(
+                    name, category, project_status=status, related_assets=[f"system:{target}"]
+                ),
+            )
+
+    def fetch(path, params):
+        response = root_client.get(
+            path,
+            params=encode_query(params),
+            headers={
+                "Authorization": f"Bearer {root_state['owner_mcp_token']}",
+                "X-Blockwart-Channel": "mcp",
+            },
+        )
         assert response.status_code == 200, response.text
+        return response.json()
+
+    category = {"project_category": "research"}
+    status = {"project_status": "planned"}
+    related = {"related_object": "system:example"}
+    for filters, expected in (
+        (category, {"match", "status-miss", "related-miss"}),
+        (status, {"match", "category-miss", "related-miss"}),
+        (related, {"match", "category-miss", "status-miss"}),
+        (category | status | related, {"match"}),
+        ({"project_category": "migration"}, set()),
+    ):
+        query = {"limit": 10, **filters}
+        for path, field in (
+            ("/api/v1/objects", "items"),
+            ("/api/v1/context", "items"),
+            ("/api/agent/search", "results"),
+            ("/api/agent/context", "objects"),
+        ):
+            response = root_client.get(path, headers=headers, params=query)
+            assert response.status_code == 200, response.text
+            assert {row["id"] for row in response.json()[field]} == expected, (path, filters)
+        for tool, field in (("blockwart.search", "results"), ("blockwart.get_context", "objects")):
+            result = call_tool(tool, query, fetcher=fetch)
+            payload = json.loads(result["content"][0]["text"])
+            assert {row["id"] for row in payload[field]} == expected, (tool, filters)
 
     for path in ("/api/v1/objects", "/api/agent/search"):
         rejected = root_client.get(

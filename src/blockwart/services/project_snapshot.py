@@ -24,6 +24,7 @@ class ProjectSnapshot:
     def __init__(self, session: Session, instance_id: str):
         self.instance_id = instance_id
         self.now = datetime.now(UTC)
+        self.review_checks: dict[str, bool] = {}
         # READ COMMITTED gives each statement its own snapshot. A full join on
         # false returns each filtered record or event exactly once, without
         # repeating a record's payload for every entry in its discussion.
