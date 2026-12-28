@@ -1,6 +1,7 @@
-"""Questions 1–4 and 6 of #377 on one synthetic project, read as viewers."""
+"""All six questions of #377 on a shared synthetic workspace, read as viewers."""
 
 from collections import Counter
+from uuid import uuid4
 
 from catalog_root_support import root_client, root_state  # noqa: F401
 from test_project_experiments import (
@@ -11,8 +12,9 @@ from test_project_experiments import (
     source,
 )
 from test_project_management import act, make, read
-from test_project_records import _auth, _browser
+from test_project_records import _auth, _browser, _create_project, _etag, _save
 from test_project_research import API, NOW, UI, body, citations, mcp, page, study  # noqa: F401
+from test_research_links import command, links
 
 from blockwart.domain.auth import GrantScope, Role
 from blockwart.services.access import create_object_grant
@@ -55,11 +57,12 @@ def _platforms(c, s):
             basis,
         )
 
+    claim = finding("Manual describes review", alpha, manual, 1, "yes", "source_backed")
     selected = citations(
         idea,
         alpha,
         beta,
-        finding("Manual describes review", alpha, manual, 1, "yes", "source_backed"),
+        claim,
         finding("Review missing in demo", alpha, log, 1, "no", "observed"),
         finding("Repository returned 404", alpha, log, 2, "no", "observed"),
         finding("Prompted only", beta, log, 0, "partial", "inferred"),
@@ -82,6 +85,7 @@ def _platforms(c, s):
         c, s, "Will a partner accept samples?", item_type="question", relations=citations(proposal)
     )
     assert act(c, s, manual, changes={"title": "Manual 2.0"}).is_success
+    return matrix, claim
 
 
 def _camera(c, s):
@@ -385,10 +389,84 @@ def _check_camera(c, s, question):
         assert _pin(old) in screen and _pin(current) in screen and "Corrected manifest" in screen
 
 
+def _reuse(c, owner, matrix, claim):
+    for project, version in (("portal", 1), ("evaluation", 2)):
+        _create_project(c, owner["owner_token"], project)
+        row = _save(
+            c,
+            owner,
+            {
+                "kind": "page",
+                "title": f"{project} proposal",
+                "body": "Consider reuse; no approval.",
+            },
+            project=project,
+        ).json()["record"]
+        with owner["session_factory"]() as db:
+            for principal in (owner["scoped_id"], owner["human_admin_id"]):
+                create_object_grant(
+                    db,
+                    object_id=project,
+                    principal_id=principal,
+                    role=Role.VIEWER,
+                    scope=GrantScope.SELF,
+                )
+            db.commit()
+        for source_record in (matrix, claim):
+            if source_record is claim and project != "portal":
+                continue
+            request = command(source_record, row, source_version=version)
+            options = dict(
+                object_id=project, if_match=_etag(c, owner, project), idempotency_key=uuid4().hex
+            )
+            proposal = mcp(
+                c, owner, "save_project_record", **options, record={**request, "preview": True}
+            )
+            assert proposal["preview"] and proposal["home"]["record_id"] == row["id"]
+            receipt = mcp(c, owner, "save_project_record", **options, record=request)
+            assert receipt["source"]["version"] == version and not receipt["preview"]
+            assert mcp(c, owner, "save_project_record", **options, record=request)["replayed"]
+    assert act(c, owner, claim, changes={"title": "Manual review claim narrowed"}).is_success
+
+
+def _check_reuse(c, s, matrix, claim):
+    for source_record, expected in (
+        (matrix, {"portal": (1, True), "evaluation": (2, False)}),
+        (claim, {"portal": (1, True)}),
+    ):
+        result = links(c, s, source_record, limit=2).json()
+        assert result == mcp(
+            c,
+            s,
+            "get_project_record",
+            record_id=source_record["id"],
+            link_direction="incoming",
+            limit=2,
+        )
+        assert not result["next_cursor"]
+        screen = _screen(
+            c, s, UI + "/research-links/" + source_record["id"], direction="incoming", limit=2
+        )
+        assert {
+            item["home"]["project_id"]: (item["source"]["version"], item["needs_review"])
+            for item in result["items"]
+        } == expected
+        for item in result["items"]:
+            origin, home = item["source"], item["home"]
+            assert origin["current_version"] == 2
+            assert origin["title"] in screen and origin["current_title"] in screen
+            assert f"{UI}/record/{origin['record_id']}?version={origin['version']}" in screen
+            assert home["title"] in screen
+            assert f"/projects/{home['project_id']}/workspace/record/{home['record_id']}" in screen
+        if source_record is claim:
+            assert "evaluation proposal" not in screen
+
+
 def test_research_questions_across_viewer_channels(study, monkeypatch):  # noqa: F811
     c, owner = study
-    _platforms(c, owner)
+    matrix, claim = _platforms(c, owner)
     _camera(c, owner)
+    _reuse(c, owner, matrix, claim)
     s = _viewers(owner)
     calls, sizes = Counter(), Counter()
 
@@ -416,5 +494,7 @@ def test_research_questions_across_viewer_channels(study, monkeypatch):  # noqa:
         assert f"{UI}/record/{item['id']}" in screen and data["title"] in screen
         questions[data["title"]] = {"id": item["id"], "title": data["title"]}
     _check_camera(c, s, questions["Is angle sufficient?"])
-    print("Journey GETs:", dict(calls), "HTTP body bytes:", dict(sizes))
     assert calls == {"UI": 11, "REST": 11, "mcp": 11}
+    _check_reuse(c, s, matrix, claim)
+    print("Journey GETs:", dict(calls), "HTTP body bytes:", dict(sizes))
+    assert calls == {"UI": 13, "REST": 13, "mcp": 13}

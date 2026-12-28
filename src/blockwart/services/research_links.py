@@ -6,9 +6,21 @@ import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Integer, String, column, select, table, tuple_
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Integer,
+    String,
+    case,
+    cast,
+    column,
+    func,
+    select,
+    table,
+    tuple_,
+)
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Bundle, Session, aliased
 
 from blockwart.domain.auth import Permission
 from blockwart.domain.project_research import Idea, read_page
@@ -71,6 +83,25 @@ def _endpoint(project_id, record, version, pinned):
         current_version=record.version,
         current_title=data["title"],
         current_lifecycle="archived" if data.get("archived") else data.get("lifecycle", "current"),
+    )
+
+
+def _projection(name, project, record, pin):
+    """Project titles and version metadata, not report bodies or embedded links."""
+    current = cast(record.data_json, JSON)
+    history = cast(pin.data_json, JSON)
+    return Bundle(
+        name,
+        project.id.label("project_id"),
+        record.id.label("record_id"),
+        pin.version.label("version"),
+        history["title"].as_string().label("title"),
+        record.version.label("current_version"),
+        current["title"].as_string().label("current_title"),
+        case(
+            (current["archived"].as_boolean(), "archived"),
+            else_=func.coalesce(current["lifecycle"].as_string(), "current"),
+        ).label("current_lifecycle"),
     )
 
 
@@ -138,7 +169,12 @@ def list_research_links(
     )
     order = (peer_id, _L.home_version, _L.source_version, _L.relation)
     query = (
-        select(home.id, source.id, h, s, hp, sp, _L.relation, _L.created_task)
+        select(
+            _projection("citing", home, h, hp),
+            _projection("cited", source, s, sp),
+            _L.relation,
+            _L.created_task,
+        )
         .select_from(_LINKS)
         .join(home, home.instance_id == _L.home_instance)
         .join(source, source.instance_id == _L.source_instance)
@@ -157,7 +193,6 @@ def list_research_links(
         )
         .order_by(*order)
         .limit(limit + 1)
-        .execution_options(populate_existing=True)
     )
     if version is not None:
         query = query.where(anchor_version == version)
@@ -166,13 +201,13 @@ def list_research_links(
     rows = session.execute(query).all()
     items = [
         ResearchLinkOut(
-            home=_endpoint(hid, hr, hv.version, json.loads(hv.data_json)),
-            source=_endpoint(sid, sr, sv.version, json.loads(sv.data_json)),
+            home=ResearchEndpointOut.model_validate(citing, from_attributes=True),
+            source=ResearchEndpointOut.model_validate(cited, from_attributes=True),
             relation=relation,
             created_task=created,
-            needs_review=sv.version != sr.version,
+            needs_review=cited.version != cited.current_version,
         )
-        for hid, sid, hr, sr, hv, sv, relation, created in rows[:limit]
+        for citing, cited, relation, created in rows[:limit]
     ]
     token = None
     if len(rows) > limit:

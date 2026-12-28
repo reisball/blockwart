@@ -168,8 +168,11 @@ def test_hidden_peer_does_not_affect_window_search_history_or_replay(shared):
     def issue(data):
         return send(c, s, "portal", data, token=reader, key=key, etag=etag)
 
+    # Compare complete envelopes with the same caller-supplied correlation id.
+    c.headers["X-Correlation-ID"] = str(uuid4())
     hidden = issue({**payload, "preview": True})
     absent = issue({**payload, "preview": True, "source_project_id": "missing"})
+    del c.headers["X-Correlation-ID"]
     assert hidden.status_code == absent.status_code == 404 and hidden.json() == absent.json()
     read_grant = grant(s, "work")
     assert issue({**payload, "preview": True}).is_success
@@ -322,3 +325,42 @@ def test_authority_record_kinds_and_stale_preview(shared):
     _save(c, s, {"kind": "item", "title": "Unrelated"}, project="portal").raise_for_status()
     assert send(c, s, "portal", payload, etag=etag).status_code == 412
     assert links(c, s, matrix).json()["items"] == []
+
+
+def test_changed_external_basis_surfaces_affected_answer_without_rewriting_it(study):
+    from test_project_experiments import answer_fields, source
+    from test_project_management import act, read
+
+    c, s = study
+    _create_project(c, s["owner_token"], "evidence", category="research")
+    claim = page(c, s, "Frontal alone", body("hypothesis", scope="Two passages"))
+    premise = source(c, s, "Paired evaluation")
+    answer = page(
+        c, s, "Narrow conclusion", body("answer", **answer_fields(premise)), claim, premise
+    )
+    before = read(c, s, answer)
+    external = _save(
+        c,
+        s,
+        {"kind": "page", "title": "External protocol", "body": premise["data"]["body"]},
+        project="evidence",
+    ).json()["record"]
+    payload = command(external, answer, source_project_id="evidence")
+    assert send(c, s, "work", payload).is_success
+    assert _save(
+        c,
+        s,
+        {**external["data"], "title": "Corrected protocol"},
+        record_id=external["id"],
+        project="evidence",
+    ).is_success
+    backlinks = links(c, s, external, project="evidence", version=1).json()
+    (affected,) = backlinks["items"]
+    assert affected["needs_review"] and affected["home"]["record_id"] == answer["id"]
+    assert affected["source"]["current_title"] == "Corrected protocol"
+    assert read(c, s, answer) == before
+    assert act(c, s, answer, changes={"title": "Scope clarified"}).is_success
+    historical = links(c, s, answer, direction="outgoing", version=1).json()["items"][0]
+    assert historical["home"]["title"] == "Narrow conclusion"
+    assert historical["home"]["current_title"] == "Scope clarified"
+    assert links(c, s, answer, direction="outgoing", version=2).json()["items"] == []
