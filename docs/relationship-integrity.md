@@ -171,6 +171,12 @@ A kind change changes the object's typed reference. Blockwart therefore blocks t
 any relationship or JSON typed reference still uses the old reference. Callers must update those
 references explicitly in a separate reviewed operation before retrying the kind change.
 
+In the catalog overview, **Delete…** opens a confirmation with the label,
+kind and ID. Check all three: deleting the object is different from removing
+one relationship. Cancel without submitting, or confirm the specific object
+and revision. With JavaScript, Escape also cancels and returns focus. If a
+concurrent edit is reported, review the new state before trying again.
+
 Deletion follows the same fail-closed contract. Blockwart blocks deletion while any incoming,
 outgoing, or JSON typed reference exists; it does not silently cascade or orphan data. After the
 caller explicitly removes the references, deleting the now-unreferenced object retains its audit

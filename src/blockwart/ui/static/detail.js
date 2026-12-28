@@ -1,4 +1,29 @@
 (() => {
+  const deletion = document.querySelector("[data-object-delete]");
+  if (deletion) {
+    const cancel = (event) => {
+      event.preventDefault();
+      deletion.open = false;
+      deletion.querySelector("summary").focus();
+    };
+    deletion.querySelector("[data-delete-cancel]").addEventListener("click", cancel);
+    deletion.addEventListener("keydown", (event) => {
+      if (deletion.open && event.key === "Escape") cancel(event);
+    });
+    let submitted = false;
+    deletion.querySelector("form").addEventListener("submit", (event) => {
+      if (!deletion.open || submitted || event.submitter?.name !== "confirm_delete") {
+        event.preventDefault();
+        return;
+      }
+      submitted = true;
+    });
+    window.addEventListener("pageshow", () => {
+      submitted = false;
+      deletion.open = false;
+    });
+  }
+
   const editableFields = (row) =>
     Array.from(row.querySelectorAll("input:not([type='hidden']), select, textarea"));
 
