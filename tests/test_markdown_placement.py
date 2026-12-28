@@ -778,3 +778,77 @@ def test_typed_credential_notes_fail_during_planning_without_values(
     for flags in ([], ["--apply", "--replace", "--owner-login", SEED_OWNER_LOGIN]):
         assert cli.main(["--tools", str(path), *flags]) == 1
         assert capsys.readouterr() == ("", "markdown_import_error=invalid_payload\n")
+
+
+@pytest.mark.parametrize(
+    ("header", "adjacent", "damaged"),
+    [
+        ("Name|Type|Usage|Notes", "Owner|Department|Team|Region", "oops|bad|---|---"),
+        ("Name|Type|Usage|Notes", "Owner|Department|Team|Region", "oops|bad|:---:|---:"),
+        ("Name|Type|Usage|Notes", "Owner|Department|Team|Region", "oops|bad|:---:|-"),
+        ("Name|Type|Usage|Ref|Skill", "A|B|C|D|E", "oops|bad|:---:|---|-"),
+        ("Name|Type|Usage|Ref|Skill", "A|B|C|D|E", "oops|bad|:---:|---| "),
+        ("Status|Typ|System|Nutzung|Ref|Skill", "A|B|C|D|E|F", "---|oops|bad|---|---|-"),
+        ("Status|Typ|System|Nutzung|Ref|Skill", "A|B|C|D|E|F", "---|oops|bad|---|---|x"),
+        (
+            "System|Typ|IP:Port|Status|Access|Auth|Nutzung|Ref|Skill",
+            "A|B|C|D|E|F|G|H|I",
+            "oops|bad|---|---|---|---| - | - | - ",
+        ),
+    ],
+)
+def test_damaged_detail_markers_stop_preview_and_apply(
+    tmp_path, capsys, monkeypatch, header, adjacent, damaged,
+):
+    path = tmp_path / "TOOLS.md"
+    separator = "|---" * len(header.split("|")) + "|"
+    path.write_text(
+        f"|{header}|\n{separator}\n|{adjacent}|\n|{damaged}|\n", encoding="utf-8",
+    )
+    monkeypatch.setattr(cli, "upgrade_database", lambda *_: pytest.fail("unexpected migration"))
+    monkeypatch.setattr(cli, "build_engine", lambda *_: pytest.fail("unexpected database"))
+    for extra in ([], ["--apply", "--create-schema", "--owner-login", SEED_OWNER_LOGIN]):
+        assert cli.main(["--tools", str(path), "--replace", *extra]) == 1
+        assert capsys.readouterr() == (
+            "", "markdown_import_error=malformed_table_row line=4 invalid_separator\n"
+        )
+
+
+def test_damaged_detail_markers_leave_existing_catalog_intact(
+    tmp_path, alembic_database, capsys,
+):
+    with alembic_database.sessions() as session:
+        ensure_seed_owner(session)
+        session.commit()
+    path = _tools(tmp_path)
+    args = [
+        "--tools", str(path), "--database-url", alembic_database.database_url,
+        "--apply", "--owner-login", SEED_OWNER_LOGIN,
+    ]
+    assert cli.main(args) == 0
+    capsys.readouterr()
+    before = _catalog(alembic_database)
+    assert all(before.values())
+    path.write_text(
+        "|Name|Type|Usage|Notes|\n|---|---|---|---|\n"
+        "|Owner|Department|Team|Region|\n|oops|bad|---|---|\n",
+        encoding="utf-8",
+    )
+    result = cli.main([*args, "--replace"])
+    assert _catalog(alembic_database) == before
+    assert result == 1
+    assert capsys.readouterr() == (
+        "", "markdown_import_error=malformed_table_row line=4 invalid_separator\n"
+    )
+
+
+def test_plain_detail_marker_with_placeholders_is_data(tmp_path):
+    path = tmp_path / "TOOLS.md"
+    path.write_text(
+        "|Name|Type|Usage|Notes|Ref|Skill|\n|---|---|---|---|---|---|\n"
+        "|Box|Host|---|-||-|\n",
+        encoding="utf-8",
+    )
+    plan = build_tools_import_plan(path)
+    assert plan.source_rows == 1
+    assert [obj["id"] for obj in plan.payload["objects"]] == ["box"]

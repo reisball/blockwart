@@ -101,8 +101,10 @@ of dashes and colons. A damaged separator such as `|---|---|oops|bad|`
 therefore stops the import regardless of table width. Use empty cells or
 a single `-` for missing details, including on activity rows and drafts
 with a blank type. A row containing only markers and blanks is not data.
-Longer dash markers such as `---` or `:--:` are allowed as details only
-alongside a name and type, and never in a majority of columns.
+With both a name and a type, one detail may consist of two or more
+dashes (for example `|Box|Host|---|-|`). Two such cells or a dash marker
+with a colon (such as `:---:`) make the row ambiguous. The import stops
+before replacement, even if other columns are blank.
 
 Repeated headers and bare heading pairs such as `Typ | System` still require
 a separator. Under `Name | Type | Usage`, `Type | System | Font management`
@@ -256,8 +258,10 @@ darf nicht nur aus Bindestrichen und Doppelpunkten bestehen. So stoppen auch
 beschädigte Trennzeilen wie `|---|---|oops|bad|` den Import. Für fehlende
 Details sind leere Zellen und einzelne `-` erlaubt, auch bei Aktivitäten
 und Entwürfen ohne Typ. Zeilen nur aus Markierungen und Leerfeldern sind
-keine Daten. Längere Strichmarkierungen wie `---` oder `:--:` sind als
-Details nur neben Name und Typ und nie in der Mehrheit der Spalten zulässig.
+keine Daten. Bei ausgefülltem Namen und Typ darf ein Detailfeld aus zwei oder mehr
+Bindestrichen bestehen (etwa `|Box|Host|---|-|`). Zwei solche Felder oder
+eine Strichmarkierung mit Doppelpunkt (etwa `:---:`) machen die Zeile
+mehrdeutig. Der Import stoppt vor dem Ersetzen, auch bei weiteren leeren Feldern.
 
 Wiederholte Kopfzeilen und reine
 Spaltenpaare wie `Typ | System` benötigen eine Trennzeile. Unter

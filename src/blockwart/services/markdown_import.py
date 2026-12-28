@@ -899,11 +899,13 @@ def _is_damaged_separator(header: list[str], cells: list[str]) -> bool:
     if re.fullmatch(r"[-:]+", label) or re.fullmatch(r"[-:]+", typ):
         return True
 
-    # Empty cells and single dashes in details are ordinary placeholders.
-    # Longer markers can be literal details alongside a name and type,
-    # unless they dominate the row even with both identity cells damaged.
-    markers = sum(1 for cell in cells if "-" in cell and re.fullmatch(r"[-:]{2,}", cell))
-    return markers > len(cells) // 2 or (markers > 0 and not (label and typ))
+    # Blank cells and single dashes are ordinary placeholders. Extra columns
+    # must not dilute evidence of a damaged separator. Only one plain run of
+    # dashes can be a literal detail alongside a name and type.
+    markers = [cell for cell in cells if "-" in cell and re.fullmatch(r"[-:]{2,}", cell)]
+    if not markers:
+        return False
+    return len(markers) > 1 or ":" in markers[0] or not (label and typ)
 
 
 def _is_adjacent_header(
