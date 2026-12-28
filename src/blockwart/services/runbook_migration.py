@@ -290,6 +290,7 @@ def apply_runbook_migration_plan(session: Session, plan: RunbookMigrationPlan) -
         )
     except RelationshipIntegrityError as exc:
         raise RunbookMigrationError("runbook references changed after planning") from exc
+    plan_digest = plan.plan_digest if plan.changes else None
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
         row = locked.get(change.object_id)
@@ -319,7 +320,7 @@ def apply_runbook_migration_plan(session: Session, plan: RunbookMigrationPlan) -
             actor="runbook-migration",
             details={
                 "object_ref": f"runbook:{row.id}",
-                "plan_digest": plan.plan_digest,
+                "plan_digest": plan_digest,
             },
         )
     session.flush()

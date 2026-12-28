@@ -849,9 +849,15 @@ def record_manifest_snapshot(
     return result
 
 
+def _canonical_target_evidence(evidence: TargetEvidence) -> dict[str, Any]:
+    payload = evidence.model_dump(mode="json")
+    payload["targets"].sort(key=lambda item: item["object_id"])
+    return payload
+
+
 def target_evidence_digest(evidence: TargetEvidence) -> str:
-    payload = evidence.model_dump(mode="json", exclude={"target_snapshot_digest"})
-    payload["targets"] = sorted(payload["targets"], key=lambda item: item["object_id"])
+    payload = _canonical_target_evidence(evidence)
+    del payload["target_snapshot_digest"]
     return _domain_digest("target-evidence", payload)
 
 
@@ -1032,7 +1038,7 @@ def _verify_record_contract(
     retained_ids = {item.object_id for item in retained.targets}
     if planned_ids != retained_ids:
         raise SourceCoverageManifestError("incomplete_target_evidence")
-    if plan.target_evidence != retained:
+    if _canonical_target_evidence(plan.target_evidence) != _canonical_target_evidence(retained):
         raise SourceCoverageManifestError("stale_target_evidence")
     if not plan.result["record_ready"]:
         raise SourceCoverageManifestError("record_blocked")

@@ -64,9 +64,16 @@ supporting hard links and fsync. Both the archive and its JSON receipt are
 synced, published without overwriting existing files and protected with
 mode `0400`. Keep the pair together, and retain the result digests separately.
 If a failed attempt left files behind, preserve them for inspection and
-choose a new path for the retry. The same transaction performs optimistic object updates and relationship creation, checks
-the exact planned deltas, owner coverage, comments, and relationship
-integrity, and writes one bounded audit record. Audit evidence contains only
+choose a new path for the retry.
+
+Apply validates all reviewed targets under lock, but skips object writes for
+canonically unchanged payloads. Differences in JSON formatting alone never
+advance a revision. Creating a relationship can still advance its endpoint
+revisions independently of the object change count.
+
+The same transaction checks the planned deltas, owner coverage, comments, and
+relationship integrity. It finalizes one bounded audit record using the ID
+returned by the insert, even if older records have higher IDs. Audit evidence contains only
 digests, counts, IDs, and typed relationship identities. Each identity holds
 its endpoint references and relation type plus a domain-separated digest of
 canonical metadata; canonical metadata and mapped values are never included.
@@ -120,6 +127,10 @@ exact old revisions, only the `catalog_revision_advance` update trigger is
 suspended and re-enabled inside that locked transaction. Graph identity and
 foreign-key constraints stay enabled. Sequence numbers are never rewound;
 gaps after a rollback or failed write are normal.
+
+The rollback summary counts the object writes and new relationships reversed
+from the paired apply. Its evidence lists all reviewed targets and relationships,
+including unchanged ones.
 
 The complete pre-Apply logical state must match before a bounded rollback
 audit is added. Only then can a single commit publish the result. A fresh

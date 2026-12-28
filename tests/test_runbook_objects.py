@@ -29,6 +29,7 @@ from blockwart.main import create_app
 from blockwart.mcp.server import QUERY_FILTER_PROPERTIES, describe_schema_payload
 from blockwart.models import AuditEvent, CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services import runbook_migration
 from blockwart.services.agent import get_agent_object_context, search_agent_objects
 from blockwart.services.catalog import upsert_object
 from blockwart.services.commands import CommandNotFound, WriteContext, update_catalog_object
@@ -530,6 +531,46 @@ def test_runbook_migration_is_digest_bound_lossless_atomic_and_idempotent(
         with transaction(session):
             assert apply_runbook_migration_plan(session, rerun) == 0
         assert session.get(CatalogObject, "legacy").revision == 2
+
+
+def test_runbook_migration_hashes_each_after_document_once(
+    alembic_session_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mapping = {}
+    with alembic_session_factory() as session:
+        with transaction(session):
+            for name in ("first", "second", "third"):
+                before = {"schema_version": 1, "old_notes": [name]}
+                session.add(
+                    CatalogObject(
+                        id=name, kind="runbook", label=name, status="active",
+                        data_json=json.dumps(before),
+                    )
+                )
+                mapping[name] = {
+                    "expected_data_sha256": runbook_data_sha256(before),
+                    "data_patch": {"runbook_status": "draft", "approval_required": False},
+                }
+        plan = build_runbook_migration_plan(session, mapping)
+        expected = build_runbook_migration_plan(session, mapping).plan_digest
+        mapping["second"]["data_patch"]["purpose"] = "Inspect the second system."
+        changed = build_runbook_migration_plan(session, mapping)
+        assert not changed.diagnostics and changed.plan_digest != expected
+
+        hashed = []
+
+        def track_hash(data):
+            hashed.append(data)
+            return runbook_data_sha256(data)
+
+        monkeypatch.setattr(runbook_migration, "runbook_data_sha256", track_hash)
+        with transaction(session):
+            assert apply_runbook_migration_plan(session, plan) == 3
+        assert hashed == [change.after for change in plan.changes]
+        events = session.scalars(
+            select(AuditEvent).where(AuditEvent.action == "runbook_normalize")
+        )
+        assert [json.loads(row.details_json)["plan_digest"] for row in events] == [expected] * 3
 
 
 def test_runbook_migration_rejects_stale_and_unsafe_plans(

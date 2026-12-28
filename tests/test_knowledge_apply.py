@@ -26,6 +26,7 @@ from blockwart.models import (
 )
 from blockwart.services import knowledge_apply as knowledge_apply_service
 from blockwart.services.audit import add_audit_event, load_audit_details
+from blockwart.services.catalog import create_relationship
 from blockwart.services.knowledge_apply import (
     ApplyRelation,
     KnowledgeApplyError,
@@ -38,10 +39,12 @@ from blockwart.services.knowledge_apply import (
 from blockwart.services.knowledge_planning import (
     build_knowledge_plan,
     canonical_json_bytes,
+    domain_digest,
     load_manifest,
     load_target_snapshot,
     target_snapshot_digest,
 )
+from blockwart.services.knowledge_recovery import database_digest
 from blockwart.services.ownership import ownerless_object_ids
 
 EXAMPLE_ROOT = Path(__file__).resolve().parents[1] / "examples" / "knowledge-plan"
@@ -241,6 +244,106 @@ def _batch_args(
     }
 
 
+def _compact_target_batch(db, tmp_path: Path, *, mixed=False, new_edge=False):
+    _database(db)
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    snapshot = json.loads(TARGET_PATH.read_text())
+    asset, runbook = manifest["entries"]
+    asset["field_mappings"][0].update(target_path="data.schema_version", value=1)
+    if mixed:
+        runbook.update(
+            provenance_state="preserve_existing",
+            field_mappings=[
+                {
+                    "source_locator": "title",
+                    "target_path": "label",
+                    "evidence": "explicit",
+                    "value": "Reviewed diagnosis",
+                }
+            ],
+        )
+        with db.sessions() as session, session.begin():
+            snapshot["objects"][1] = _existing_runbook(session)
+            edge = snapshot["relationships"][0]
+            create_relationship(
+                session,
+                from_ref=edge["from_ref"],
+                relation_type=edge["relation_type"],
+                to_ref=edge["to_ref"],
+            )
+            edge["present"] = True
+            for state in snapshot["objects"]:
+                state["revision"] = session.get(CatalogObject, state["object"]["id"]).revision
+        if new_edge:
+            runbook["relations"].append({**runbook["relations"][0], "relation_type": "uses"})
+            snapshot["relationships"].append({**edge, "relation_type": "uses", "present": False})
+    else:
+        runbook.update(
+            disposition="ignored", target=None, field_mappings=[], relations=[],
+            provenance_state="not_applicable",
+        )
+        snapshot["objects"].pop()
+        snapshot["relationships"] = []
+    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+    manifest_path = tmp_path / "manifest.json"
+    target_path = tmp_path / "target.json"
+    _write_json(manifest_path, manifest)
+    _write_json(target_path, snapshot)
+    protected = tmp_path / "protected"
+    protected.mkdir(mode=0o700)
+    return _batch_args(db.database_url, protected / "before.zip", manifest_path, target_path)
+
+
+def test_compact_target_apply_preserves_stored_row(alembic_database, tmp_path: Path) -> None:
+    args = _compact_target_batch(alembic_database, tmp_path)
+    before = _snapshot(alembic_database)["catalog_objects"]
+    applied = apply_knowledge(**args)
+    assert applied["summary"]["objects_changed"] == 0
+    assert applied["evidence"]["objects"]["changed_ids"] == []
+    assert _snapshot(alembic_database)["catalog_objects"] == before
+
+
+def test_mixed_batch_checks_unchanged_target_revision(alembic_database, tmp_path: Path) -> None:
+    args = _compact_target_batch(alembic_database, tmp_path, mixed=True)
+    with alembic_database.sessions() as session, session.begin():
+        session.get(CatalogObject, "demo-runtime").revision += 1
+    before = _snapshot(alembic_database)
+    with pytest.raises(KnowledgeApplyError, match="stale_target_revision"):
+        apply_knowledge(**args)
+    assert not Path(args["backup_path"]).exists()
+    assert _snapshot(alembic_database) == before
+
+
+@pytest.mark.parametrize("new_edge", [False, True])
+def test_mixed_batch_counts_only_reversed_deltas(
+    alembic_database, tmp_path: Path, new_edge: bool
+) -> None:
+    args = _compact_target_batch(alembic_database, tmp_path, mixed=True, new_edge=new_edge)
+    before = _snapshot(alembic_database)
+    applied = apply_knowledge(**args)
+    assert applied["evidence"]["objects"]["changed_ids"] == ["demo-diagnosis"]
+    if not new_edge:
+        # A new edge would separately advance both endpoint revisions.
+        with alembic_database.sessions() as session:
+            for raw in before["catalog_objects"]:
+                old = json.loads(raw)
+                row = session.get(CatalogObject, old["id"])
+                assert row.revision == old["revision"] + int(old["id"] == "demo-diagnosis")
+    rolled_back = rollback_knowledge(**_rollback_args(args, applied))
+    assert rolled_back["summary"] == applied["summary"] == {
+        "objects_changed": 1,
+        "relationships_changed": int(new_edge),
+        "comments_changed": 0,
+        "audits_written": 1,
+    }
+    assert rolled_back["evidence"]["objects"]["ids"] == ["demo-diagnosis", "demo-runtime"]
+    assert rolled_back["evidence"]["relationships"]["keys"] == sorted(
+        state["key"] for state in applied["evidence"]["relationships"]["states"]
+    )
+    assert len(rolled_back["evidence"]["relationships"]["keys"]) == 1 + int(new_edge)
+    assert _snapshot(alembic_database)["catalog_objects"] == before["catalog_objects"]
+
+
 @pytest.fixture
 def source_entry_batch(alembic_database, tmp_path: Path):
     db = alembic_database
@@ -248,8 +351,9 @@ def source_entry_batch(alembic_database, tmp_path: Path):
     protected = tmp_path / "protected"
     protected.mkdir(mode=0o700)
 
-    def batch(name: str, asset: tuple[str, str], runbook: tuple[str, str]) -> dict[str, object]:
-        # Each batch creates its own Runbook against the current shared runtime.
+    def batch(
+        name: str, asset: tuple[str, str], runbook: tuple[str, str], *, standalone=False
+    ) -> dict[str, object]:
         manifest = json.loads(MANIFEST_PATH.read_text().replace("demo-diagnosis", name))
         snapshot = json.loads(TARGET_PATH.read_text().replace("demo-diagnosis", name))
         documents = manifest["source_snapshot"]["documents"]
@@ -263,6 +367,18 @@ def source_entry_batch(alembic_database, tmp_path: Path):
             state = snapshot["objects"][0]
             state["revision"] = runtime.revision
             state["object"]["data"] = json.loads(runtime.data_json)
+        if standalone:
+            asset_entry, runbook_entry = manifest["entries"]
+            asset_entry.update(
+                disposition="ignored", target=None, field_mappings=[],
+                provenance_state="not_applicable",
+            )
+            runbook_entry["relations"] = []
+            runbook_entry["field_mappings"] = [
+                m for m in runbook_entry["field_mappings"] if m["target_path"] != "data.applies_to"
+            ]
+            snapshot["objects"].pop(0)
+            snapshot["relationships"] = []
         snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
         manifest_path = tmp_path / f"{name}.json"
         target_path = tmp_path / f"{name}-target.json"
@@ -271,6 +387,41 @@ def source_entry_batch(alembic_database, tmp_path: Path):
         return _batch_args(db.database_url, protected / f"{name}.zip", manifest_path, target_path)
 
     return batch
+
+
+def test_lower_audit_id_finalizes_only_the_new_batch(alembic_database, source_entry_batch) -> None:
+    db = alembic_database
+    set_next_id = text("SELECT setval(pg_get_serial_sequence('audit_events', 'id'), :id, false)")
+    with db.engine.begin() as conn:
+        conn.execute(set_next_id, {"id": 50})
+    first = source_entry_batch("first", ("ops", "first-asset"), ("docs", "first"))
+    prior = apply_knowledge(**first)
+    assert prior["evidence"]["audits"]["ids"] == [50]
+    before = _snapshot(db)
+    with db.engine.begin() as conn:
+        conn.execute(set_next_id, {"id": 10})
+    second = source_entry_batch(
+        "second", ("ops", "second-asset"), ("docs", "second"), standalone=True
+    )
+    applied = apply_knowledge(**second)
+    assert before["audit_events"][0] in _snapshot(db)["audit_events"]
+    assert applied["evidence"]["audits"]["ids"] == [10]
+    with db.sessions() as session:
+        details = load_audit_details(session.get(AuditEvent, 10))
+        assert details["plan_digest"] == applied["plan_digest"]
+        assert details["database_state_digest"] == applied["database_state_digest"] != "0" * 64
+        assert details["evidence_digest"] == domain_digest("apply-evidence", applied["evidence"])
+    for args, result in ((first, prior), (second, applied)):
+        replay = apply_knowledge(**args)
+        assert replay["replayed"]
+        assert replay["database_state_digest"] == result["database_state_digest"]
+    rollback = rollback_knowledge(**_rollback_args(second, applied))
+    after = _snapshot(db)
+    rollback_id, = rollback["evidence"]["audits"]["ids"]
+    after["audit_events"] = [
+        raw for raw in after["audit_events"] if json.loads(raw)["id"] != rollback_id
+    ]
+    assert after == before
 
 
 def test_source_entry_slashes_in_one_batch_allow_replay_and_paired_rollback(
@@ -727,52 +878,48 @@ def test_replay_rejects_missing_batch_state_before_backup(
     assert not backup.exists()
 
 
-def test_replay_and_source_entry_idempotency_drift_fail_closed(
-    alembic_database, tmp_path: Path
-) -> None:
+def test_replay_rejects_revision_drift(alembic_database, tmp_path: Path) -> None:
+    args = _prepare_args(tmp_path, alembic_database)
+    apply_knowledge(**args)
+    with alembic_database.sessions() as session, session.begin():
+        runbook = session.get(CatalogObject, "demo-diagnosis")
+        runbook.revision += 1
+
+    backup = tmp_path / "protected" / "replay.zip"
+    with pytest.raises(KnowledgeApplyError, match="idempotent_replay_drift"):
+        apply_knowledge(**{**args, "backup_path": backup})
+    assert not backup.exists()
+
+
+def test_replay_rejects_conflicting_source_claim(alembic_database, tmp_path: Path) -> None:
     args = _prepare_args(tmp_path, alembic_database)
     applied = apply_knowledge(**args)
-    engine = build_engine(str(args["database_url"]))
-    try:
-        with Session(engine) as session:
-            runbook = session.get(CatalogObject, "demo-diagnosis")
-            assert runbook is not None
-            runbook.revision += 1
-            session.commit()
-    finally:
-        engine.dispose()
-    replay_args = {**args, "backup_path": tmp_path / "protected" / "replay.zip"}
-    with pytest.raises(KnowledgeApplyError, match="idempotent_replay_drift"):
-        apply_knowledge(**replay_args)
-    assert not Path(replay_args["backup_path"]).exists()
+    state = next(
+        item for item in applied["evidence"]["objects"]["states"]
+        if item["ref"] == "runbook:demo-diagnosis"
+    )
+    with alembic_database.sessions() as session, session.begin():
+        runbook = session.get(CatalogObject, "demo-diagnosis")
+        assert runbook.revision == state["revision"]
+        audits = select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
+        audit = session.scalars(audits).one()
+        assert database_digest(session, audit_id=audit.id) == applied["database_state_digest"]
+        conflicting_details = load_audit_details(audit)
+        assert conflicting_details["post_state_digest"] == applied["post_state_digest"]
+        conflicting_details["plan_digest"] = "e" * 64
+        conflicting_details["source_entry_keys"] = ["synthetic-tools/synthetic-tools-row-01"]
+        add_audit_event(
+            session,
+            object_id=None,
+            action="knowledge_apply",
+            actor="synthetic-conflict",
+            details=conflicting_details,
+        )
 
-    # Restore the exact post-apply state, then add a conflicting durable claim.
-    engine = build_engine(str(args["database_url"]))
-    try:
-        with Session(engine) as session:
-            runbook = session.get(CatalogObject, "demo-diagnosis")
-            assert runbook is not None
-            runbook.revision -= 1
-            original_audit = session.scalar(
-                select(AuditEvent).where(AuditEvent.action == "knowledge_apply")
-            )
-            assert original_audit is not None
-            conflicting_details = load_audit_details(original_audit)
-            conflicting_details["plan_digest"] = "e" * 64
-            conflicting_details["source_entry_keys"] = ["synthetic-tools/synthetic-tools-row-01"]
-            add_audit_event(
-                session,
-                object_id=None,
-                action="knowledge_apply",
-                actor="synthetic-conflict",
-                details=conflicting_details,
-            )
-            session.commit()
-    finally:
-        engine.dispose()
+    backup = tmp_path / "protected" / "replay.zip"
     with pytest.raises(KnowledgeApplyError, match="source_entry_idempotency_conflict"):
-        apply_knowledge(**replay_args)
-    assert applied["changed"] is True
+        apply_knowledge(**{**args, "backup_path": backup})
+    assert not backup.exists()
 
 
 def test_backup_location_and_backend_fail_closed(alembic_database, tmp_path: Path) -> None:

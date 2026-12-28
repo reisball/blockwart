@@ -235,6 +235,10 @@ def apply_knowledge(
                 changed_relation_keys: list[str] = []
                 known_kinds = {target.object_id: target.kind for target in contract.targets}
                 for target in contract.targets:
+                    # Preflight already checked every revision and canonical payload under lock.
+                    # Re-serializing an unchanged row can turn formatting into a revision.
+                    if target.action == "unchanged":
+                        continue
                     result = upsert_object(
                         session,
                         target.candidate,
@@ -255,7 +259,7 @@ def apply_knowledge(
                             )
                         except InitialOwnerError as exc:
                             raise KnowledgeApplyError("integrity_failure") from exc
-                    if target.action != "unchanged":
+                    if result.revision != target.expected_revision:
                         changed_object_ids.append(result.id)
                 for relation in contract.relations:
                     if relation.action == "new":
@@ -301,7 +305,7 @@ def apply_knowledge(
                 if find_secret_violations(audit_details) or find_acl_data_violations(audit_details):
                     raise KnowledgeApplyError("unsafe_audit_evidence")
                 actor = _principal_login(session, principal_id)
-                add_audit_event(
+                audit_id = add_audit_event(
                     session,
                     object_id=None,
                     action=_APPLY_ACTION,
@@ -309,11 +313,8 @@ def apply_knowledge(
                     details=audit_details,
                 )
                 session.flush()
-                audit_id = int(
-                    session.scalar(
-                        select(func.max(AuditEvent.id)).where(AuditEvent.action == _APPLY_ACTION)
-                    )
-                )
+                if audit_id is None:
+                    raise KnowledgeApplyError("apply_audit_missing")
                 evidence = {**evidence, "audits": {"delta": 1, "ids": [audit_id]}}
                 evidence_digest = domain_digest("apply-evidence", evidence)
                 audit_details = _audit_details(
@@ -482,8 +483,8 @@ def rollback_knowledge(
         "post_state_digest": expected_post_state_digest,
         "database_state_digest": restored_digest,
         "summary": {
-            "objects_changed": len(apply_details["object_ids"]),
-            "relationships_changed": len(apply_details["relationship_keys"]),
+            "objects_changed": apply_details["summary"]["objects_changed"],
+            "relationships_changed": apply_details["summary"]["relationships_changed"],
             "comments_changed": 0,
             "audits_written": 1,
         },
@@ -1266,6 +1267,7 @@ def _validated_apply_audit(details: Mapping[str, Any]) -> dict[str, Any]:
         or len(relationship_keys) > _MAX_RELATIONSHIPS
         or not all(_valid_relationship_audit_key(value) for value in relationship_keys)
         or not isinstance(summary, Mapping)
+        or not {"objects_changed", "relationships_changed"} <= summary.keys()
         or any(type(count) is not int for count in summary.values())
         or isinstance(source_count, bool)
         or not isinstance(source_count, int)
