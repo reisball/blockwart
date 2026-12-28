@@ -77,12 +77,14 @@ PYTHONPATH=src python -c 'from alembic.script import ScriptDirectory; from block
 The example's `20261223_0034` is the head at this documentation revision, not a
 permanent default. A packaged mismatch fails with `packaged_schema_mismatch`.
 
-The source commit is exactly 40 lowercase
-hexadecimal characters; abbreviated SHAs, symbolic refs, ambiguous SHA-shaped
-refs, missing objects, non-commit objects, and commits unreachable from every
-ref are rejected. The repository must be at that exact `HEAD` with a clean
-index and worktree. Source evidence is checked again after image resolution so
-a concurrent ref or tree change cannot reach backup or cutover.
+The printed spec schema and the parser both require exactly 40 lowercase
+hexadecimal characters for `source.commit`. Source verification also rejects
+ambiguous SHA-shaped refs, missing objects, non-commit objects and commits
+unreachable from every ref. The repository must be at that exact `HEAD` with
+a clean index and worktree. Verification disables optional Git writes, so
+checking staged, unstaged and untracked changes does not refresh the index.
+Source evidence is checked again after image resolution so a concurrent ref
+or tree change cannot reach backup or cutover.
 Build mode never passes the host checkout to Docker/Podman. It materializes a
 temporary archive of the accepted commit, rejects archive links, devices, and
 traversal, and builds with the container file from that tracked-tree context.
@@ -148,6 +150,7 @@ STATE_ROOT/
   lock
   pointers.json
   history.jsonl
+  image-tags.json
   releases/RELEASE_ID/
     manifest.json
     manifest.sha256
@@ -168,13 +171,25 @@ environment are compared to the image plus configured service overrides. Only
 an opaque digest is persisted; environment values and paths are never emitted.
 A same-name, same-image container with different wiring fails before backup.
 Missing evidence, a stopped/missing managed
-service, or drift fails before backup or cutover.
+service, or drift fails before backup or cutover. The controller normalizes
+bare 64-character lowercase hexadecimal image IDs from runtime inspection
+to `sha256:<id>`. Specs, pointers and manifests still require prefixed digests;
+a short ID is never expanded.
 
 Bundles are staged in the release store, fsynced, renamed atomically, and
 replayed only when all immutable bytes match. On failure before publication,
 the controller attempts to remove only its own incomplete staging directory
 so the release can be retried. Pre-existing staging blocks publication with
 `bundle_staging_exists` and is preserved for inspection.
+
+Retrying a release that already has a bundle but is not current verifies the
+bundle and reuses the recorded image by digest. In build mode, a missing
+image is rebuilt under a temporary tag. Only an exact digest and embedded
+build revision match can restore a missing release tag. A different rebuild
+or a conflicting release tag stops the retry before backup or cutover; the
+existing evidence and release tag are left intact. Existing-image mode never
+builds. Unlike replay of the current release, a retry still takes a fresh
+backup and repeats rehearsal and target verification.
 
 Canonical JSON uses sorted
 keys, compact separators, UTF-8, and no non-finite numbers. A manifest binds
@@ -188,12 +203,20 @@ The configured retention is bounded to `2..100`. Successful housekeeping
 keeps the newest managed bundles/backups plus every bundle named by both the
 committed and pre-transaction current/previous pairs until completion evidence
 is durable. Thus a late report failure can restore two pointers that still
-name complete bundles. Housekeeping also removes image tags associated with a
-pruned bundle and never deletes the current invocation's backup. Unrelated content
-in the backup root is never considered managed. A rollback failure does not
-run retention, so its backup, failed database, bundle, and report remain for
-diagnosis. Retention trouble is a recorded `retention_incomplete` diagnostic
-and never invalidates an otherwise verified cutover.
+name complete bundles. Housekeeping never deletes the current invocation's
+backup. Unrelated content in the backup root is never considered managed.
+A rollback failure does not run retention, so its backup, failed database,
+bundle, and report remain for diagnosis. Retention trouble is a recorded
+`retention_incomplete` diagnostic and never invalidates an otherwise verified
+cutover.
+
+The controller records verified rollback pins and, before pruning a bundle,
+its managed build tag in `image-tags.json` under the release lock. A later
+successful cutover retries unfinished cleanup even if the bundle is gone
+or the configured repository changed. Only recorded references in the same
+runtime still pointing to the recorded digest are removed. A tag reassigned
+to another image, a spec's pre-existing image, and older rollback tags with
+no ownership record are not inferred from the current repository or deleted.
 
 ## Backup and candidate gates
 

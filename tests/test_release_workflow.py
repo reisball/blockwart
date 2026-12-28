@@ -19,6 +19,7 @@ from release_support import (
     SCHEMA_REVISION,
     FakeClock,
     FakeHost,
+    FakeImage,
     build_installation,
     build_spec,
     connect,
@@ -34,6 +35,7 @@ from blockwart.db.migrations import upgrade_database
 from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
 from blockwart.release import backup as release_backup
 from blockwart.release import target
+from blockwart.release import workflow as release_workflow
 from blockwart.release.canonical import (
     canonical_json_bytes,
     canonical_json_text,
@@ -238,6 +240,38 @@ def test_plan_resolves_and_binds_an_existing_image(tmp_path: Path, release_db) -
     assert gate(report, "image_resolved")["status"] == "passed"
     assert report["image"]["digest"] == NEW_IMAGE
     assert report["manifest_digest"] is None
+
+
+def test_podman_build_pin_replay_and_existing_image_use_canonical_ids(
+    tmp_path: Path, release_db,
+) -> None:
+    installation = Installation(tmp_path, release_db, spec={"image": {"runtime": "podman"}})
+    installation.seed_running_release()
+    workflow = installation.workflow
+    outcome = workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert outcome.outcome == OUTCOME_SUCCEEDED, outcome.report["error"]
+    assert outcome.report["image"]["digest"] == NEW_IMAGE
+    assert workflow.store.read_manifest(workflow.release_id)["image"]["digest"] == NEW_IMAGE
+    assert workflow.store.read_pointer(CURRENT_POINTER).image_digest == NEW_IMAGE
+    assert installation.images[f"blockwart:rollback-{PREVIOUS_RELEASE_ID}"].digest == OLD_IMAGE
+    replay = workflow.apply(expect_current=workflow.release_id)
+    assert replay.report["replayed"] is True
+
+    existing = Installation(tmp_path / "existing", release_db, spec={
+        "image": {"runtime": "podman", "mode": "existing", "digest": NEW_IMAGE},
+    })
+    assert existing.workflow.plan().report["image"]["digest"] == NEW_IMAGE
+
+
+@pytest.mark.parametrize("observed", ["a" * 12, "g" * 64, "A" * 64, OLD_IMAGE])
+def test_runtime_image_id_must_match_the_full_declared_digest(
+    tmp_path: Path, release_db, observed: str,
+) -> None:
+    installation = Installation(
+        tmp_path, release_db, spec={"image": {"mode": "existing", "digest": NEW_IMAGE}}
+    )
+    installation.new_image.digest = observed
+    assert installation.workflow.plan().report["error"] == "image_digest_mismatch"
 
 
 @pytest.mark.parametrize("host_port", [1, 8000, 18080, 65535])
@@ -680,6 +714,8 @@ def test_repeated_apply_replays_without_a_second_cutover(tmp_path: Path, release
     installation.seed_running_release()
     first = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
     assert first.outcome == OUTCOME_SUCCEEDED
+    tag = first.report["image"]["tag"]
+    assert installation.images[tag].digest == first.report["image"]["digest"] == NEW_IMAGE
     calls_after_first = len(installation.host.calls)
 
     second = installation.workflow.apply(expect_current=installation.workflow.release_id)
@@ -689,6 +725,7 @@ def test_repeated_apply_replays_without_a_second_cutover(tmp_path: Path, release
     assert second.report["replayed"] is True
     assert "cutover_service_stopped" not in gate_names(second.report)
     assert len(installation.host.calls) - calls_after_first < 15
+    assert sum(call[1] == "build" for call in installation.host.calls) == 1
     backups = sorted(path.name for path in installation.layout["backups"].iterdir())
     assert len(backups) == 1
 
@@ -870,8 +907,21 @@ def test_rehearsal_upgrade_cannot_substitute_for_target_upgrade(
     # A separate, explicit operator upgrade leaves the marker unchanged.
     assert upgrade_database(release_db) == SCHEMA_REVISION
     assert _research_schema(release_db) == (SCHEMA_REVISION, True)
+    # Rebuilding this commit would now move the published tag to a different image.
+    alternate = "sha256:" + "3" * 64
+    installation.images[alternate] = FakeImage(alternate)
+    installation.host.built_digest = alternate
     retry = installation.workflow.apply(expect_current=previous.release_id)
-    assert retry.outcome == OUTCOME_SUCCEEDED
+    assert retry.outcome == OUTCOME_SUCCEEDED, retry.report["error"]
+    assert sum(call[1] == "build" for call in installation.host.calls) == 1
+    assert installation.images[retry.report["image"]["tag"]].digest == NEW_IMAGE
+    assert len(list(installation.layout["backups"].iterdir())) == 2
+    for name in (
+        "source_reverified", "packaged_schema", "database_backup", "candidate_restore",
+        "candidate_migration", "candidate_schema", "candidate_db_check", "candidate_integrity",
+        "candidate_readiness", "candidate_health", "target_capabilities",
+    ):
+        assert gate(retry.report, name)["status"] == "passed"
     assert rehearsals == [(SCHEMA_REVISION, True)] * 2
     names = gate_names(retry.report)
     assert names.index("candidate_cleanup") < names.index("target_capabilities")
@@ -879,6 +929,57 @@ def test_rehearsal_upgrade_cannot_substitute_for_target_upgrade(
     assert gate(retry.report, "cutover_database_snapshot")["status"] == "passed"
     assert installation.host.containers["blockwart"].image == NEW_IMAGE
     assert contents(release_db) == before
+
+
+@pytest.mark.parametrize(("matching", "occupied"), [(False, False), (False, True), (True, False)])
+def test_retry_rebuild_publishes_only_the_bundled_digest(
+    tmp_path: Path, release_db, matching: bool, occupied: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    installation = Installation(tmp_path, release_db, image={"candidate_check_ok": False})
+    workflow, host = installation.workflow, installation.host
+    failed = workflow.apply(expect_current="none")
+    assert gate(failed.report, "candidate_db_check")["status"] == "failed"
+    manifest = workflow.store.verify_bundle(workflow.release_id)
+    tag = failed.report["image"]["tag"]
+    del host.images[NEW_IMAGE], host.images[tag]
+    if occupied:
+        host.images[tag] = installation.old_image
+    proposed = NEW_IMAGE if matching else "sha256:" + "3" * 64
+    build = host._build
+
+    def rebuild(command, arguments):
+        host.images[proposed] = FakeImage(proposed)
+        host.built_digest = proposed
+        return build(command, arguments)
+
+    monkeypatch.setattr(host, "_build", rebuild)
+    installation.clock.advance(1)
+    retry = workflow.apply(expect_current="none")
+    assert workflow.store.verify_bundle(workflow.release_id) == manifest
+    assert sum(call[1] == "build" for call in host.calls) == 2
+    if matching:
+        assert retry.outcome == OUTCOME_SUCCEEDED, retry.report["error"]
+        assert host.images[tag].digest == NEW_IMAGE
+    else:
+        assert retry.outcome == OUTCOME_FAILED
+        if occupied:
+            assert host.images[tag] is installation.old_image
+        else:
+            assert tag not in host.images
+        assert gate(retry.report, "image_resolved")["status"] == "failed"
+        assert "database_backup" not in gate_names(retry.report)
+        assert not any(call[1] == "create" for call in host.calls)
+    assert not set(host.images) - {NEW_IMAGE, OLD_IMAGE, proposed, tag}
+
+
+def test_invalid_retry_bundle_stops_before_build_or_tagging(tmp_path: Path) -> None:
+    installation = Installation(tmp_path, "postgresql://db.example.invalid/catalog")
+    workflow = installation.workflow
+    workflow.store.prepare()
+    workflow.store.bundle_dir(workflow.release_id).mkdir(mode=0o750)
+    outcome = workflow.apply(expect_current="none")
+    assert outcome.report["error"] == "invalid_release_bundle"
+    assert not any(call[1] in {"build", "tag"} for call in installation.host.calls)
 
 
 def test_first_release_explains_separate_target_upgrade(
@@ -1684,6 +1785,86 @@ def test_retention_never_removes_the_active_or_rollback_release(tmp_path: Path, 
     assert PREVIOUS_RELEASE_ID in remaining
     assert report["retention"]["removed"]
     assert all(name.startswith("stale-release-") for name in report["retention"]["removed"])
+
+
+def test_image_tag_housekeeping_failure_is_nonfatal(
+    tmp_path: Path, release_db, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+
+    def refuse_write(_tags):
+        raise OSError("tag storage unavailable")
+
+    monkeypatch.setattr(installation.workflow.store, "write_image_tags", refuse_write)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert outcome.outcome == OUTCOME_SUCCEEDED, outcome.report["error"]
+    assert gate(outcome.report, "retention_applied")["code"] == "retention_incomplete"
+    assert installation.images[f"blockwart:rollback-{PREVIOUS_RELEASE_ID}"].digest == OLD_IMAGE
+    assert installation.images[outcome.report["image"]["tag"]].digest == NEW_IMAGE
+
+
+@pytest.mark.parametrize("failure", ["image", "backups"])
+def test_retention_retries_original_managed_tags_after_bundle_deletion(
+    tmp_path: Path, release_db, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    first = installation.seed_running_release().release_id
+    host = installation.host
+    first_tag = f"blockwart:{first}"
+    first_pin = f"second:rollback-{first}"
+    host.images[first_tag] = installation.old_image
+
+    def apply(repository: str, previous: str):
+        spec = build_spec(
+            installation.layout, image={"repository": repository}, state={"retention": 2}
+        )
+        workflow = ReleaseWorkflow(spec, runner=host, clock=installation.clock)
+        outcome = workflow.apply(expect_current=previous)
+        assert outcome.outcome == OUTCOME_SUCCEEDED, outcome.report["error"]
+        validate(outcome.report, json_schema("report"))
+        return outcome.report
+
+    second = apply("second", first)["release_id"]
+    third = apply("third", second)["release_id"]
+    unrelated = (f"fourth:{first}", f"fourth:rollback-{first}", f"fifth:{first}")
+    for tag in unrelated:
+        host.images[tag] = installation.old_image
+    assert first_tag in host.images and first_pin in host.images
+
+    def refuse_backups(*args, **kwargs):
+        raise OSError("backup housekeeping unavailable")
+
+    original = host._container
+
+    def refuse_removal(command):
+        if command[1:] == ("image", "rm", first_pin):
+            return CommandResult(command, 1, "", "image in use")
+        return original(command)
+
+    with monkeypatch.context() as patch:
+        if failure == "backups":
+            patch.setattr(release_workflow, "prune_managed_backups", refuse_backups)
+        else:
+            patch.setattr(host, "_container", refuse_removal)
+        report = apply("fourth", third)
+    assert not installation.workflow.store.bundle_dir(first).exists()
+    assert gate(report, "retention_applied")["code"] == "retention_incomplete"
+    assert first_pin in host.images
+    if failure == "backups":
+        assert first_tag in host.images
+
+    fourth = report["release_id"]
+    retry = apply("fifth", fourth)
+    assert gate(retry, "retention_applied")["status"] == "passed"
+    assert first_pin in retry["retention"]["image_references_removed"]
+    assert first_tag not in host.images and first_pin not in host.images
+    assert f"second:{second}" not in host.images and f"third:rollback-{second}" not in host.images
+    for tag in (
+        *unrelated, f"third:{third}", f"fourth:rollback-{third}", f"fourth:{fourth}",
+        f"fifth:rollback-{fourth}", retry["image"]["tag"],
+    ):
+        assert tag in host.images
 
 
 def test_report_failure_restores_complete_pointer_pair_with_existing_bundles(

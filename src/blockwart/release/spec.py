@@ -6,8 +6,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from blockwart.release.canonical import (
+    COMMIT_PATTERN,
     domain_digest,
-    is_commit_sha,
     is_image_digest,
     read_json_document,
     require_secret_free,
@@ -33,15 +33,8 @@ class _StrictModel(BaseModel):
 class SourceSpec(_StrictModel):
     """The exact immutable source the release is built from."""
 
-    commit: str
+    commit: str = Field(pattern=COMMIT_PATTERN, min_length=40, max_length=40)
     repository_root: str
-
-    @field_validator("commit")
-    @classmethod
-    def _exact_sha(cls, value: str) -> str:
-        if not is_commit_sha(value):
-            raise ValueError("source commit must be an exact 40-character lowercase SHA")
-        return value
 
 
 class ImageSpec(_StrictModel):

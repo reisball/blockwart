@@ -9,11 +9,14 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from jsonschema import ValidationError, validate
+from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import ValidationError as ModelValidationError
 
 from blockwart.release.canonical import (
+    IMAGE_DIGEST_PATTERN,
     atomic_write_json,
     canonical_json_bytes,
     create_exclusive_bytes,
@@ -25,6 +28,7 @@ from blockwart.release.canonical import (
     is_image_digest,
     read_json_document,
     require_protected_directory,
+    require_protected_file,
     require_secret_free,
 )
 from blockwart.release.errors import ReleaseError
@@ -91,6 +95,21 @@ class BundleRecord:
     release_id: str
     manifest_digest: str
     created: bool
+
+
+class ManagedImageTag(BaseModel, frozen=True, extra="forbid"):
+    """Exact runtime binding; only controller tag names are eligible for removal."""
+
+    runtime: Literal["docker", "podman"]
+    reference: str = Field(pattern=r"^[a-z0-9][a-z0-9._/-]*:(rollback-)?[0-9a-f]{12}-[0-9a-f]{12}$")
+    digest: str = Field(pattern=IMAGE_DIGEST_PATTERN)
+
+    @property
+    def release_id(self) -> str:
+        return self.reference.split(":")[1].removeprefix("rollback-")
+
+
+_IMAGE_TAGS = TypeAdapter(list[ManagedImageTag])
 
 
 class ReleaseStore:
@@ -366,6 +385,27 @@ class ReleaseStore:
             entries.append(document)
         return entries
 
+    def read_image_tags(self) -> list[ManagedImageTag]:
+        path = self.root / "image-tags.json"
+        if not path.exists() and not path.is_symlink():
+            return []
+        require_protected_file(path, code="invalid_image_tags")
+        document = read_json_document(path, code="invalid_image_tags")
+        try:
+            return _IMAGE_TAGS.validate_python(document)
+        except ModelValidationError as exc:
+            raise ReleaseError("invalid_image_tags") from exc
+
+    def write_image_tags(self, tags: list[ManagedImageTag]) -> None:
+        payload = _IMAGE_TAGS.dump_python(tags, mode="json")
+        require_secret_free(payload, code="unsafe_image_tags")
+        atomic_write_json(self.root / "image-tags.json", payload, mode=0o640)
+
+    def remember_image_tag(self, tag: ManagedImageTag) -> None:
+        tags = self.read_image_tags()
+        if tag not in tags:
+            self.write_image_tags([*tags, tag])
+
     def prune(self, *, retention: int, protected: Sequence[str]) -> tuple[str, ...]:
         """Remove old bundles, never the active or rollback release.
 
@@ -389,6 +429,17 @@ class ReleaseStore:
                 continue
             if directory.name in keep or directory.name.startswith("."):
                 continue
+            # Persist build ownership before losing the only copy of the
+            # original repository. Existing-image mode never created a tag.
+            if (directory / "manifest.sha256").exists():
+                self.verify_bundle(directory.name)
+                image = self.read_manifest(directory.name)["image"]
+                if image["mode"] == "build":
+                    if image["tag"] != f"{image['repository']}:{directory.name}":
+                        raise ReleaseError("invalid_image_tags")
+                    self.remember_image_tag(ManagedImageTag(
+                        runtime=image["runtime"], reference=image["tag"], digest=image["digest"]
+                    ))
             _remove_immutable_tree(directory)
             removed.append(directory.name)
         if removed:
