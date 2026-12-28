@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import Permission
-from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE
+from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE, SUPPORTED_PLACEMENT_PAIRS
 from blockwart.domain.relationships import (
     RELATIONSHIP_RULES,
     EndpointDescriptor,
@@ -27,6 +27,29 @@ from blockwart.ui.object_fields import ATTACHMENT_RELATION_TYPE, PATH_RELATIONS
 REMOVABLE_RELATIONS = RELATIONSHIP_RULES.keys() - {
     CANONICAL_PLACEMENT_RELATION_TYPE, ATTACHMENT_RELATION_TYPE, *PATH_RELATIONS,
 }
+
+
+def placement_targets(
+    context: WriteContext, detail: CatalogDetailReadModel,
+) -> dict[str, str] | None:
+    obj = detail.catalog_object
+    if obj.kind not in {"system", "service"} or obj.record_state != "valid":
+        return None
+    if not actor_can_manage_owner_grants(context, object_id=obj.id):
+        return None
+    current = next((
+        edge["other_ref"] for edge in detail.relationship_groups.get("inbound", ())
+        if edge["relation_type"] == CANONICAL_PLACEMENT_RELATION_TYPE
+    ), None)
+    if not current or not context.policy.can(Permission.WRITE, current.partition(":")[2]):
+        return None
+    return {
+        f"{peer.kind}:{peer.id}": peer.label for peer in detail.relationship_targets
+        if peer.visibility == "detail" and peer.record_state == "valid"
+        and f"{peer.kind}:{peer.id}" != current
+        and (peer.kind, obj.kind) in SUPPORTED_PLACEMENT_PAIRS
+        and Permission.CREATE_CHILD in peer.capabilities
+    }
 
 
 def removal_actions(

@@ -21,6 +21,7 @@ from blockwart.domain.attention import (
     ATTENTION_CATEGORY_VALUES,
     ATTENTION_REASON_VALUES,
     ATTENTION_SEVERITY_VALUES,
+    AttentionItem,
 )
 from blockwart.domain.auth import GrantScope, Permission, Role, validate_grant_target
 from blockwart.domain.comment_markdown import render_comment_source
@@ -88,9 +89,12 @@ from blockwart.services.commands import (
     create_object_relationship,
     delete_catalog_object,
     delete_object_relationship,
+    move_placement,
     parse_if_match,
+    preview_placement_move,
     revision_etag,
     update_catalog_object,
+    verify_documentation,
 )
 from blockwart.services.comments import add_object_comment, query_comment_page
 from blockwart.services.grant_management import (
@@ -210,6 +214,7 @@ from blockwart.ui.project_forms import (
 )
 from blockwart.ui.relationships import (
     REMOVABLE_RELATIONS,
+    placement_targets,
     relationship_editors,
     removal_actions,
 )
@@ -615,6 +620,32 @@ def index(
     )
 
 
+def _attention_href(item: AttentionItem) -> str | None:
+    """Keep record and catalog links intact; land on a readable detail panel."""
+    target = item.target
+    if target.scope != "object" or not target.detail_path:
+        return target.detail_path
+    section = {
+        "lifecycle": "overview",
+        "monitoring": "monitoring-title",
+        "endpoint": "monitoring-title",
+        "release": "release-monitoring-title",
+        "provenance": "documentation",
+        "source_coverage": "documentation-source",
+        "placement": "relationships",
+        "relationship_integrity": "relationships",
+        "runbook": "relationships" if target.kind == "service" else "runbook-title",
+        "knowledge": (
+            "project-classification-title"
+            if target.kind == "project"
+            else "decision-validity-title"
+        ),
+    }.get(item.category)
+    if item.detail_code == "adoption_available":
+        section = "object-permissions-title"
+    return f"{target.detail_path}#{section}" if section else target.detail_path
+
+
 @router.get("/attention", response_class=HTMLResponse)
 def attention_overview(
     request: Request,
@@ -668,6 +699,7 @@ def attention_overview(
             "title": i18n["t"]("attention.title"),
             "summary": page.summary,
             "items": page.items,
+            "attention_href": _attention_href,
             "categories": list(ATTENTION_CATEGORY_VALUES),
             "kinds": list(ATTENTION_OBJECT_KINDS),
             "reason_codes": list(ATTENTION_REASON_VALUES),
@@ -1345,6 +1377,7 @@ def _render_object_detail(
     if can_write_enabled:
         write_context = ui_write_context(request, access)
         context["removal_actions"] = removal_actions(write_context, detail_read_model)
+        context["placement_targets"] = placement_targets(write_context, detail_read_model)
         if edit_section == "relationship-add":
             editors = relationship_editors(session, write_context, detail_read_model)
             context["path_editors"] = [e for e in editors if e.relation in PATH_RELATIONS]
@@ -2185,6 +2218,65 @@ def save_relationship(
 
 
 @router.post(
+    "/objects/{object_id}/relationships/move/preview",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def preview_recorded_placement(
+    request: Request,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    parent_ref: Annotated[str, Form(max_length=192)],
+    if_match: Annotated[str, Form()] = "",
+):
+    context = ui_write_context(request, read_access_from_request(request))
+    preview = execute_ui_command(
+        session, context,
+        lambda: preview_placement_move(
+            session, context, object_id=object_id, parent_ref=parent_ref,
+            expected_revision=if_match or None,
+        ),
+        read_only=True,
+    )
+    return templates.TemplateResponse(
+        request, "placement_preview.html",
+        context={
+            **translation_context(request), **_detail_navigation_context(request, object_id),
+            "object_id": object_id, "preview": preview,
+            "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
+        },
+        headers={"ETag": preview.etag, "Cache-Control": "no-store"},
+    )
+
+
+@router.post(
+    "/objects/{object_id}/relationships/move",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def change_recorded_placement(
+    request: Request,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    parent_ref: Annotated[str, Form(max_length=192)],
+    preview_digest: Annotated[str, Form(max_length=128)],
+    if_match: Annotated[str, Form()] = "",
+):
+    context = ui_write_context(request, read_access_from_request(request))
+    destination = execute_ui_command(
+        session, context,
+        lambda: move_placement(
+            session, context, object_id=object_id, parent_ref=parent_ref,
+            expected_revision=if_match or None, expected_digest=preview_digest,
+        ),
+    )
+    return RedirectResponse(
+        url=f"{_detail_redirect_url(request, destination)}&notice=placement-moved",
+        status_code=303,
+    )
+
+
+@router.post(
     "/objects/{object_id}/relationships/remove-path",
     response_class=HTMLResponse,
     dependencies=[Depends(require_browser_write_csrf)],
@@ -3013,6 +3105,43 @@ def update_installed_software(
     )
     return RedirectResponse(
         url=_detail_redirect_url(request, object_id),
+        status_code=303,
+    )
+
+
+@router.post(
+    "/objects/{object_id}/verify-documentation",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def verify_documentation_from_ui(
+    request: Request,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    if_match: Annotated[str, Form()] = "",
+):
+    context = ui_write_context(request, read_access_from_request(request))
+    try:
+        execute_ui_command(
+            session,
+            context,
+            lambda: verify_documentation(
+                session, context, object_id=object_id, expected_revision=if_match or None,
+            ),
+        )
+    except HTTPException as exc:
+        if exc.status_code not in {409, 412, 428}:
+            raise
+        return _detail_form_error_response(
+            request,
+            session,
+            object_id,
+            error=form_error(request, exc),
+            edit_section="documentation",
+            status_code=exc.status_code,
+        )
+    return RedirectResponse(
+        url=f"{_detail_redirect_url(request, object_id)}#documentation",
         status_code=303,
     )
 
@@ -3991,6 +4120,7 @@ def _relationship_notice(request: Request) -> str | None:
         "relationship-noop": "device.notice.noop",
         "relationship-saved": "relationship.notice.saved",
         "relationship-removed": "relationship.notice.removed",
+        "placement-moved": "placement.notice.moved",
         "path-removed": "network_path.removed",
     }.get(notice)
     if key is None:

@@ -129,7 +129,7 @@
       <section class="stack">
         <section class="panel">
           <div class="panel-head">
-            <h2 class="section-title">{{ t("detail.overview") }}</h2>
+            <h2 class="section-title" id="overview">{{ t("detail.overview") }}</h2>
             {% if can_write %}
               {% if edit_section == "overview" %}
                 <a class="button button-small button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
@@ -314,6 +314,50 @@
                 </div>
               </form>
             </details>
+          {% endif %}
+        </section>
+
+        <section class="panel" aria-labelledby="documentation">
+          <h2 class="section-title" id="documentation">{{ t("documentation.title") }}</h2>
+          {% if edit_section == "documentation" and error %}
+            <div class="error" role="alert">{{ error }}</div>
+            <a href="{{ detail_href }}#documentation">{{ t("documentation.reload") }}</a>
+          {% endif %}
+          {% if object.record_state == "valid" %}
+            {% set origin = object.provenance %}
+            <dl class="fact-grid" id="documentation-source">
+              <div><dt>{{ t("documentation.source") }}</dt><dd>
+                {{ t("documentation.source." ~ origin.source_type) }}
+                {% if origin.source_ref %} · <code class="preserve-lines">{{ origin.source_ref }}</code>{% endif %}
+              </dd></div>
+              {% if origin.managed_by %}
+                <div><dt>{{ t("documentation.managed_by") }}</dt><dd class="preserve-lines">{{ origin.managed_by }}</dd></div>
+              {% endif %}
+              {% if origin.observed_at %}
+                <div><dt>{{ t("documentation.observed_at") }}</dt><dd><time>{{ origin.observed_at }}</time></dd></div>
+              {% endif %}
+              <div><dt>{{ t("documentation.verified_at") }}</dt><dd>
+                {% if origin.verified_at %}<time>{{ origin.verified_at }}</time>{% else %}{{ t("documentation.unverified") }}{% endif %}
+              </dd></div>
+              {% if origin.stale_after %}
+                <div><dt>{{ t("documentation.stale_after") }}</dt><dd>
+                  <time>{{ origin.stale_after }}</time>
+                  {% if origin.is_stale %} · {{ t("attention.reason.provenance_stale") }}{% endif %}
+                </dd></div>
+              {% endif %}
+            </dl>
+            <p class="meta">{{ t("documentation.help") }}</p>
+            {% if can_write and not edit_section %}
+              <form method="post" action="{{ detail_post_urls.verify_documentation }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <input type="hidden" name="if_match" value="{{ object_etag }}" />
+                {% if not origin.manual_override %}<p class="meta">{{ t("documentation.override") }}</p>{% endif %}
+                {% if origin.is_stale %}<p class="meta">{{ t("documentation.elapsed") }}</p>{% endif %}
+                <button class="button button-small" type="submit">{{ t("documentation.verify") }}</button>
+              </form>
+            {% endif %}
+          {% else %}
+            <p class="error">{{ t("attention.reason.record_corrupt") }}</p>
           {% endif %}
         </section>
 
@@ -2008,6 +2052,29 @@
                     {% if can_write %}
                       {% if relationship.relation_type == "hosts" %}
                         <p class="meta">{{ t("relationship.placement_invariant") }}</p>
+                        {% if direction == "inbound" and placement_targets is not none %}
+                          <details>
+                            <summary>{{ t("placement.move") }}</summary>
+                            {% if placement_targets %}
+                              <form method="post" action="/objects/{{ object.id }}/relationships/move/preview?{{ detail_query_string }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                                <input type="hidden" name="if_match" value="{{ object_etag }}" />
+                                <label>{{ t("placement.proposed") }}
+                                  <select name="parent_ref" required>
+                                    <option value=""></option>
+                                    {% for ref, label in placement_targets.items() %}
+                                      <option value="{{ ref }}">{{ label }} · {{ ref }}</option>
+                                    {% endfor %}
+                                  </select>
+                                </label>
+                                <p class="meta">{{ t("placement.record_only") }}</p>
+                                <button class="button button-small" type="submit">{{ t("placement.preview") }}</button>
+                              </form>
+                            {% else %}
+                              <p class="meta">{{ t("relationship.no_targets") }}</p>
+                            {% endif %}
+                          </details>
+                        {% endif %}
                       {% elif edit_section != "relationship-add" or relationship.relation_type not in ("member_of", "routes_via") %}
                         {{ removal(relationship.from_ref, relationship.relation_type, relationship.to_ref, object_etag) }}
                       {% endif %}

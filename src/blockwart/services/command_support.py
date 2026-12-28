@@ -860,8 +860,10 @@ def _preserve_knowledge_links(
     if not restore:
         return payload, tuple(repairs)
     try:
+        # Reinsert only the concealed data. Materializing omitted header
+        # defaults here would turn a spelling fix into a provenance reset.
         restored = CatalogObjectIn.model_validate({
-            **payload.model_dump(), "data": {**payload.data, **restore},
+            **payload.model_dump(exclude_unset=True), "data": {**payload.data, **restore},
         })
     except ValidationError:
         raise CommandNotFound(message) from None

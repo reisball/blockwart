@@ -7,7 +7,7 @@ from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
 from blockwart.api.errors import CodedHTTPException, request_correlation_id
-from blockwart.db.session import transaction
+from blockwart.db.session import read_only_transaction, transaction
 from blockwart.domain.placement import PlacementError
 from blockwart.domain.relationships import RelationshipIntegrityError
 from blockwart.services.commands import (
@@ -37,14 +37,19 @@ def execute_ui_command[T](
     command: Callable[[], T],
     *,
     owns_transactions: bool = False,
+    read_only: bool = False,
 ) -> T:
     """Map command errors; multi-phase commands may own their short transactions."""
     try:
+        if read_only:
+            with read_only_transaction(session):
+                return command()
         with nullcontext() if owns_transactions else transaction(session):
             return command()
     except CommandAuthorizationDenied as exc:
-        with transaction(session):
-            record_command_denial(session, context, exc)
+        if not read_only:
+            with transaction(session):
+                record_command_denial(session, context, exc)
         if exc.code is not None:
             raise CodedHTTPException(403, error_code=exc.code, detail=str(exc)) from exc
         raise HTTPException(status_code=403, detail="Object permission denied") from exc

@@ -14,6 +14,7 @@ from test_object_update_preview import (
 )
 
 from blockwart.db.session import transaction
+from blockwart.domain.provenance import CatalogProvenance, dump_provenance
 from blockwart.mcp.server import call_tool
 from blockwart.models import CatalogObject, Principal
 from blockwart.services.catalog import get_object, upsert_object
@@ -706,3 +707,67 @@ def test_confirmed_same_kind_repair(
         details = json.loads(event.details_json)
         assert details["repaired_corrupt_data"] is True
         assert details["before"]["data"] == {"record_state": "corrupt"}
+
+@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("channel", ["ui", "rest"])
+def test_filtered_spelling_correction_keeps_source(
+    preview_client, preview_state, kind, channel,  # noqa: F811
+):
+    """Restoring omitted links must not turn an omitted header into a reset."""
+    client, state = preview_client, preview_state
+    object_id, field, stored = _seed(state, kind)
+    source = {
+        "source_type": "import",
+        "source_ref": "inventory:entry",
+        "managed_by": "Example Operators",
+        "observed_at": "2026-01-02T03:04:05Z",
+        "verified_at": "2026-01-03T03:04:05Z",
+        "stale_after": "2099-01-03T03:04:05Z",
+        "manual_override": True,
+    }
+    with state["session_factory"]() as session, transaction(session):
+        row = session.get(CatalogObject, object_id)
+        row.provenance_json = dump_provenance(CatalogProvenance(**source))
+        principal = session.get(Principal, state["principal_id"])
+        access = ReadAccess(
+            principal=principal_context(principal),
+            policy=policy_for_principal(session, principal.id),
+        )
+        old = get_object(session, object_id).provenance
+        assert old.source_ref == source["source_ref"]
+    path = f"/api/v1/objects/{object_id}"
+    read = client.get(path, headers=_auth(state))
+    visible = read.json()["data"]
+    assert visible[field] == ["service:preview-read-only"]
+    etag = read.headers["etag"]
+    if channel == "rest":
+        proposal = _object(object_id, kind=kind, data=visible).model_dump(mode="json")
+        proposal.pop("provenance", None)
+        proposal["label"] = "Corrected"
+        preview = _preview(client, state, object_id, proposal, if_match=etag)
+        assert preview.status_code == 200 and "preview-concealed" not in preview.text
+        assert [x["path"] for x in preview.json()["diff"]] == ["/label"]
+        result = client.put(path, headers={**_auth(state), "If-Match": etag}, json=proposal)
+        assert result.status_code == 200
+    else:
+        def browser_access(request: Request):
+            request.state.read_access = access
+            return access
+
+        client.app.dependency_overrides[require_browser_read_access] = browser_access
+        client.app.dependency_overrides[require_browser_write_csrf] = lambda: None
+        result = client.post(
+            f"/objects/{object_id}",
+            data={
+                "if_match": etag,
+                **{key: str(value).lower() for key, value in KIND_DATA[kind].items()},
+                field: "service:preview-read-only",
+                "primary_name": "Corrected",
+            },
+            follow_redirects=False,
+        )
+        assert result.status_code == 303
+    with state["session_factory"]() as session:
+        saved = get_object(session, object_id)
+        assert saved.label == "Corrected" and saved.data == stored
+        assert saved.provenance == old

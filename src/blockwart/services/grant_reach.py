@@ -1,7 +1,7 @@
 """One graph reach contract for policy, scope previews and Owner protection."""
 from __future__ import annotations
 
-from sqlalchemy import and_, literal, or_, select
+from sqlalchemy import and_, case, literal, or_, select
 from sqlalchemy.orm import aliased
 
 from blockwart.domain.auth import GrantScope, Role
@@ -25,7 +25,9 @@ def valid_owner_grant_condition():
     )
 
 
-def grant_reach_cte(roots, *, name: str):
+def grant_reach_cte(
+    roots, *, name: str, proposed_parent: tuple[int, str] | None = None,
+):
     """Traverse only canonical placement and explicit reverse Operations links.
 
     Roots carry object_id/object_ref/object_kind/scope and optional provenance.
@@ -35,10 +37,16 @@ def grant_reach_cte(roots, *, name: str):
     child = aliased(CatalogObject)
     child_ref = child.kind + literal(":") + child.id
     reach = roots.cte(name, recursive=True)
+    # Preview a single replacement without modifying even a temporary row.
+    # This expression only participates in the forward placement traversal.
+    parent = Relationship.from_ref
+    if proposed_parent is not None:
+        edge_id, parent_ref = proposed_parent
+        parent = case((Relationship.id == edge_id, parent_ref), else_=parent)
     placement = and_(
         reach.c.scope.in_((GrantScope.SUBTREE, GrantScope.RESPONSIBILITY)),
         Relationship.relation_type == CANONICAL_PLACEMENT_RELATION_TYPE,
-        Relationship.from_ref == reach.c.object_ref,
+        parent == reach.c.object_ref,
         Relationship.to_ref == child_ref,
         or_(
             and_(reach.c.object_kind == "host", child.kind.in_(("system", "service"))),
@@ -63,7 +71,7 @@ def grant_reach_cte(roots, *, name: str):
         select(*(values.get(column.name, column) for column in reach.c))
         .select_from(reach)
         .join(Relationship, or_(
-            and_(Relationship.from_ref == reach.c.object_ref,
+            and_(parent == reach.c.object_ref,
                  Relationship.relation_type == CANONICAL_PLACEMENT_RELATION_TYPE),
             and_(Relationship.to_ref == reach.c.object_ref,
                  Relationship.relation_type == OPERATIONS_RUNBOOK_RELATION),

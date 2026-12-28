@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import ValidationError
 from sqlalchemy import delete, select, update
@@ -21,11 +21,13 @@ from blockwart.domain.auth import (
     permissions_for_role,
 )
 from blockwart.domain.catalog_data import load_catalog_data
+from blockwart.domain.provenance import dump_provenance, is_stale, load_provenance
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
     RelationshipIntegrityError,
 )
 from blockwart.domain.security import redact_secret_values
+from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.domain.update_preview import (
     PREVIEW_CONTRACT_VERSION,
     REDACTED_PREVIEW_VALUE,
@@ -237,6 +239,7 @@ def plan_object_update(
             payload,
             expected_revision=resolved_revision,
             allow_corrupt_repair=allow_corrupt_repair,
+            object_edit=not content_only,
         )
     except RevisionConflict as exc:
         raise CommandPreconditionFailed("object revision changed") from exc
@@ -260,7 +263,7 @@ def plan_object_update(
         upsert_plan = replace(upsert_plan, unchanged=False)
     return ObjectUpdatePlan(
         row=row,
-        payload=payload,
+        payload=upsert_plan.payload,
         expected_revision=resolved_revision,
         upsert=upsert_plan,
         context=current_context,
@@ -302,6 +305,60 @@ def _reference_update_payload(
     elif "reference" in stored_data:
         data["reference"] = deepcopy(stored_data["reference"])
     return payload.model_copy(update={"data": data})
+
+
+def verify_documentation(
+    session: Session,
+    context: WriteContext,
+    *,
+    object_id: str,
+    expected_revision: str | None,
+) -> None:
+    """Confirm this revision's documentation without resubmitting its contents."""
+    context = refresh_write_context(session, context, object_id=object_id)
+    row = _require_permission(session, context, object_id=object_id, permission=Permission.WRITE)
+    revision = _resolve_expected_revision(expected_revision)
+    if row.revision != revision:
+        raise CommandPreconditionFailed("object revision changed")
+    if read_catalog_record_data(row).record_state != "valid":
+        raise CommandConflict("invalid records cannot be verified")
+    previous, _ = load_provenance(row.provenance_json)
+    now = datetime.now(UTC)
+    confirmed = previous.model_copy(update={
+        "verified_at": format_rfc3339_utc(now),
+        "stale_after": None if is_stale(previous, now=now) else previous.stale_after,
+        "manual_override": True,
+    })
+    result = session.execute(
+        update(CatalogObject)
+        .where(CatalogObject.id == object_id, CatalogObject.revision == revision)
+        .values(
+            provenance_json=dump_provenance(confirmed),
+            revision=CatalogObject.revision + 1,
+            updated_at=now.replace(tzinfo=None),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        raise CommandPreconditionFailed("object revision changed")
+    # Bind the confirmation to the reviewed revision, not a copy of the
+    # document, a source path, or any access-controlled reference contents.
+    fields = {"verified_at", "stale_after", "manual_override"}
+    before = previous.model_dump(include=fields)
+    after = confirmed.model_dump(include=fields)
+    _write_command_audit(
+        session,
+        context,
+        object_id=object_id,
+        action="documentation_verified",
+        old_revision=revision,
+        new_revision=revision + 1,
+        before=before,
+        after=after,
+        changes=_structured_changes(before, after),
+        extra={"object_ref": f"{row.kind}:{object_id}", "verified_at": confirmed.verified_at},
+    )
+    session.expire(row)
 
 
 def update_catalog_object(

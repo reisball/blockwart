@@ -27,8 +27,10 @@ from blockwart.domain.placement import (
     placement_state,
 )
 from blockwart.domain.provenance import (
+    CatalogProvenance,
     dump_provenance,
     load_provenance,
+    manual_provenance,
     provenance_for_read,
 )
 from blockwart.domain.relationships import (
@@ -537,6 +539,54 @@ class ObjectUpsertPlan:
     audit_details: dict[str, object]
 
 
+def _edited_provenance(
+    row: CatalogObject,
+    payload: CatalogObjectIn,
+    target_state: AssetState | None,
+    old_data: dict,
+) -> CatalogProvenance:
+    """Apply the same documentation policy to preview and write, never to imports."""
+    previous, valid = load_provenance(row.provenance_json)
+    if not valid:
+        # A full repair supplies its own header; never reuse an invalid one.
+        return payload.provenance
+    before, after = old_data, payload.data
+    if row.kind == payload.kind == "credential_reference":
+        # Protected content is not metadata. Its equality must not be observable.
+        before = {k: v for k, v in before.items() if k != "reference"}
+        after = {k: v for k, v in after.items() if k != "reference"}
+    material = (
+        row.kind != payload.kind
+        or (
+            row.lifecycle != target_state.lifecycle
+            if target_state is not None
+            else row.status != payload.status
+        )
+        or json.dumps(before, sort_keys=True) != json.dumps(after, sort_keys=True)
+    )
+    edited = (
+        material
+        or row.label != payload.label
+        or row.summary != payload.summary
+        or (target_state is not None and row.health != target_state.health)
+    )
+    if "provenance" in payload.model_fields_set:
+        header = payload.provenance
+    elif row.kind != payload.kind or (material and previous.source_type == "discovery"):
+        # A discovered inventory cannot attest to a manually replaced fact.
+        header = manual_provenance()
+    else:
+        header = previous
+    source_changed = (header.source_type, header.source_ref) != (
+        previous.source_type, previous.source_ref,
+    )
+    if (material or source_changed) and header.verified_at == previous.verified_at:
+        header = header.model_copy(update={"verified_at": None})
+    if edited:
+        header = header.model_copy(update={"manual_override": True})
+    return header
+
+
 def plan_object_upsert(
     session: Session,
     payload: CatalogObjectIn,
@@ -544,6 +594,7 @@ def plan_object_upsert(
     known_object_kinds: Mapping[str, str] | None = None,
     expected_revision: int | None = None,
     allow_corrupt_repair: bool = False,
+    object_edit: bool = False,
 ) -> ObjectUpsertPlan:
     """Resolve one canonical object write without mutating any state.
 
@@ -599,6 +650,10 @@ def plan_object_upsert(
         current=current_state,
     )
     target_status = target_state.status if target_state is not None else payload.status
+    stored = load_catalog_data(row.id, row.data_json) if row is not None else None
+    if object_edit and row is not None and stored is not None and stored.record_state == "valid":
+        header = _edited_provenance(row, payload, target_state, stored.data)
+        payload = payload.model_copy(update={"provenance": header})
     data_json = json.dumps(payload.data, sort_keys=True)
     provenance_json = dump_provenance(payload.provenance)
     if row is not None and expected_revision is not None and row.revision != expected_revision:
@@ -618,7 +673,7 @@ def plan_object_upsert(
         }
     else:
         action = "update"
-        stored = load_catalog_data(row.id, row.data_json)
+        assert stored is not None
         if stored.record_state == "corrupt":
             # Imports and other low-level upserts must not become an implicit
             # repair path. Only the ETag-bound object command authorizes this.

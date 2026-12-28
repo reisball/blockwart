@@ -24,8 +24,8 @@ The feed classifies existing `audit_events` rows into a closed vocabulary:
 
 | Event type | Audit actions |
 |------------|---------------|
-| `object_revision` | `create`, `update`, `delete`, `seed_create`, `seed_update` |
-| `relationship_mutation` | `relationship_create`, `relationship_metadata_replace`, `relationship_delete` (command path rows, which attribute their audit row to the readable target object) |
+| `object_revision` | `create`, `update`, `documentation_verified`, `delete`, `seed_create`, `seed_update` |
+| `relationship_mutation` | `relationship_create`, `relationship_metadata_replace`, `relationship_delete`, `placement_move` (command path rows, which attribute their audit row to the readable target object) |
 | `comment_create` | `comment_create` |
 | `audit` | every other recorded action (grants, normalizers, ...) |
 

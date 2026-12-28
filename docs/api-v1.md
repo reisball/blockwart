@@ -593,6 +593,9 @@ lifecycle/health. Omitted fields can take defaults or clear stored content;
 omitted asset lifecycle/health have the specific preservation rules in the
 [domain model](domain-model.md). Never send a compact/context response wholesale:
 read-only capabilities, relationships and diagnostics are not write fields.
+The [documentation edit rules](provenance.md#which-edits-invalidate-verification)
+also apply to previews: a material edit clears the previous verification time
+even if the client echoes it, and manual edits set `manual_override`.
 For a label-only change prefer the narrow [rename command](#post-apiv1objectsobject_idrename).
 
 Construction example (pseudocode, not an additional API):
