@@ -205,6 +205,7 @@ from blockwart.ui.project_forms import (
     safe_project_form_values,
     submitted_project_controls,
 )
+from blockwart.ui.relationships import relationship_editors
 from blockwart.ui.rendering import templates
 from blockwart.ui.runbook_forms import (
     RUNBOOK_CHANGE_FALLBACK_OPTIONS,
@@ -1334,6 +1335,12 @@ def _render_object_detail(
             form_rows=form_rows,
         )
     )
+    if can_write_enabled and edit_section == "relationship-add":
+        editors = relationship_editors(
+            session, ui_write_context(request, access), detail_read_model,
+        )
+        context["path_editors"] = [e for e in editors if e.relation in PATH_RELATIONS]
+        context["relationship_editors"] = [e for e in editors if e.relation not in PATH_RELATIONS]
     if (detail_read_model.catalog_object.kind == "project"
             and detail_read_model.catalog_object.visibility == "detail"):
         context["external_access"] = project_access_previews(

@@ -1262,6 +1262,8 @@
   "software.title": "Installed software",
   "software.url": "Release information URL",
   "software.version": "Version",
+  "relationship.no_targets": "No eligible targets available.",
+  "relationship.responsibility": "This link can grant access to the runbook to owners with responsibility scope.",
   "relationship.create": "Create relationship",
   "relationship.empty": "No relationships.",
   "relationship.inbound": "Inbound",

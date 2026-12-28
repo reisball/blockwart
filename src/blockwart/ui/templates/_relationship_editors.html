@@ -1,0 +1,83 @@
+<h3>{{ t("relationship.create") }}</h3>
+{% if not relationship_editors and not path_editors %}
+  <p class="meta" {% if object.kind == "service" %}id="dependency-editor"{% endif %}>{{ t("relationship.no_targets") }}</p>
+{% else %}
+  {% include "_network_relationships.html" %}
+  {% if object.kind == "service" and not relationship_editors|selectattr("relation", "eq", "depends_on")|list %}
+    <p class="meta" id="dependency-editor">{{ t("coverage.add") }}: {{ t("relationship.no_targets") }}</p>
+  {% endif %}
+  {% for editor in relationship_editors %}
+    {% set relation = editor.relation %}
+    {% set retry = relationship_form.relation_type == relation %}
+    {% set dependency = object.kind == "service" and relation == "depends_on" %}
+    {% set link = relation in ("attached_to", "uplinks_to") %}
+    {% set inbound = editor.direction == "inbound" %}
+    {% set heading = t("field.relationship.label") if inbound else t("graph.catalog." ~ relation) %}
+    {% if dependency %}
+      <h3>{{ t("coverage.add") }}</h3>
+    {% else %}
+      <details {% if retry %}open{% endif %}>
+        <summary>{{ heading }} · {{ relation }}</summary>
+    {% endif %}
+    <form {% if dependency %}id="dependency-editor" {% endif %}class="form-grid{% if link or object.kind != 'device' %} relation-form{% endif %}" method="post" action="{{ detail_post_urls.relationships }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="if_match" value="{{ relationship_form.if_match if retry else object_etag }}" />
+      <input type="hidden" name="direction" value="{{ editor.direction }}" />
+      <input type="hidden" name="relation_type" value="{{ relation }}" />
+      {% if relation == "operations_runbook_for" %}<p class="meta">{{ t("relationship.responsibility") }}</p>{% endif %}
+      <label>
+        {% if dependency %}{{ object.label }} {{ t("impact.catalog.depends_on") }}
+        {% elif relation == "attached_to" %}{{ t("device.attachment_parent") }}
+        {% elif relation == "uplinks_to" %}{{ t("network_topology.uplink_target") }}
+        {% elif inbound %}{{ t("field.relationship.label") }}
+        {% else %}{{ t("relationship.target") }}{% endif %}
+        <select name="target_ref" required>
+          <option value="">{{ t("network_path.select") }}</option>
+          {% for ref, label in editor.targets.items() %}
+            <option value="{{ ref }}" {% if retry and relationship_form.target_ref == ref %}selected{% endif %}>{{ label }} · {{ ref }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% if link %}
+        {% set draft = relationship_form if retry else {} %}
+        <label>{{ t("device.link_kind") }} <span class="field-optional">{{ t("form.optional") }}</span>
+          <select name="link_kind">
+            <option value="">{{ t("device.none_link_kind") }}</option>
+            {% for link_kind in device_link_kinds %}
+              <option value="{{ link_kind }}" {% if draft.link_kind == link_kind %}selected{% endif %}>{{ t("device.link_kind." ~ link_kind) }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% if relation == "uplinks_to" %}
+          <label>{{ t("network_topology.mode") }} <span class="field-optional">{{ t("form.optional") }}</span>
+            <select name="mode">
+              <option value="">{{ t("network_topology.none_mode") }}</option>
+              {% for link_mode in network_link_modes %}
+                <option value="{{ link_mode }}" {% if draft.mode == link_mode %}selected{% endif %}>{{ t("network_topology.link_mode_" ~ link_mode) }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        {% endif %}
+        <label>{{ t("device.source_interface") }} <span class="field-optional">{{ t("form.optional") }}</span>
+          <input name="source_interface" value="{{ draft.source_interface or '' }}" maxlength="128" autocomplete="off" />
+        </label>
+        <label>{{ t("device.target_interface_or_port") }} <span class="field-optional">{{ t("form.optional") }}</span>
+          <input name="target_interface_or_port" value="{{ draft.target_interface_or_port or '' }}" maxlength="128" autocomplete="off" />
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" name="primary" value="true" {% if draft.primary %}checked{% endif %} />
+          <span>{{ t("device.primary_help" if relation == "attached_to" else "network_topology.primary_help") }}</span>
+        </label>
+        <label>{{ t("device.note") }} <span class="field-optional">{{ t("form.optional") }}</span>
+          <textarea name="note" maxlength="512">{{ draft.note or '' }}</textarea>
+        </label>
+      {% endif %}
+      <div class="button-row">
+        <button type="submit">{{ t("device.attach") if relation == "attached_to" and object.kind == "device" else t("relationship.save") }}</button>
+        <a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
+      </div>
+    </form>
+    {% if not dependency %}</details>{% endif %}
+  {% endfor %}
+{% endif %}
+<a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>

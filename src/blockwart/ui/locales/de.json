@@ -1262,6 +1262,8 @@
   "software.title": "Installierte Software",
   "software.url": "URL der Release-Informationen",
   "software.version": "Version",
+  "relationship.no_targets": "Keine passenden Zielobjekte verfügbar.",
+  "relationship.responsibility": "Diese Zuordnung kann Eigentümern mit Zuständigkeitsbereich Zugriff auf das Betriebshandbuch geben.",
   "relationship.create": "Beziehung anlegen",
   "relationship.empty": "Keine Beziehungen.",
   "relationship.inbound": "Eingehend",
