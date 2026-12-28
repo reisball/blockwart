@@ -7,6 +7,8 @@
     <a href="/projects/{{ object.id }}/workspace/record/{{ record.id }}">← {{ object.label }} · {{ t('project.pm.current_version') }} {{ record.version }}</a>
     <h1>{{ record.short_code }} · {{ pinned.data.title }} · v{{ pinned.version }}</h1>
     <p>{{ pinned.author_label }} · {{ pinned.created_at }}</p>
+    <p class="preserve-lines">{{ t('research.links.identity') }}: <code>{{ object.id }}</code> · <code>{{ record.id }}</code> · v{{ pinned.version }}</p>
+    <a href="/projects/{{ object.id }}/workspace/research-links/{{ record.id }}?version={{ pinned.version }}">{{ t('research.links.incoming') }} · v{{ pinned.version }}</a>
   </header>
   {% if not research or not research.type %}
     <ol class="panel">{% for line in pinned.data.body.splitlines() %}<li id="line-{{ loop.index }}" class="preserve-lines">{{ line }}</li>{% endfor %}</ol>

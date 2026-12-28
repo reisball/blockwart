@@ -33,6 +33,7 @@ from blockwart.ui.i18n import translation_context
 from blockwart.ui.project_context import router as context_router
 from blockwart.ui.project_research import prepare_editor, research_body
 from blockwart.ui.rendering import templates
+from blockwart.ui.research_links import router as research_links_router
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     read_access_from_request,
@@ -43,6 +44,7 @@ from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
 router = APIRouter(include_in_schema=False, dependencies=[Depends(require_browser_read_access)])
 router.include_router(context_router)
+router.include_router(research_links_router)
 FIELDS = {
     "item": [
         "description",

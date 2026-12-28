@@ -1,0 +1,48 @@
+{% macro link_form(home=none, idea=none) %}
+  {% set target = 'existing' if home else 'task' %}
+  <details id="research-link-{{ target }}">
+    <summary>{{ t('research.links.' ~ target) }}</summary>
+    <p>{{ t('research.links.help') }}</p>
+    <form method="post" action="/projects/{{ object.id }}/workspace/research-links" class="form-grid">
+      {{ token('research-' ~ target) }}
+      <input type="hidden" name="action" value="preview" />
+      {% if home %}
+        <input type="hidden" name="home_record_id" value="{{ home.id }}" />
+        {% if home.data.get('item_type') in ['task', 'decision'] %}
+          <label>{{ t('research.links.relation') }}
+            <select name="relation">
+              <option value="cite">{{ t('research.links.cite') }}</option>
+              <option value="promote">{{ t('research.links.promote') }}</option>
+            </select>
+          </label>
+        {% else %}
+          <input type="hidden" name="relation" value="cite" />
+          <p>{{ t('research.links.cite') }}</p>
+        {% endif %}
+      {% else %}
+        <input type="hidden" name="relation" value="promote" />
+        <label>{{ t('research.links.task_title') }}
+          <input name="new_task_title" required maxlength="255" />
+        </label>
+      {% endif %}
+      {% if idea %}
+        <input type="hidden" name="source_project_id" value="{{ object.id }}" />
+        <input type="hidden" name="source_record_id" value="{{ idea.id }}" />
+        <input type="hidden" name="source_version" value="{{ idea.version }}" />
+        <p>{{ t('research.idea') }}: {{ idea.data.title }} · v{{ idea.version }}</p>
+      {% else %}
+        <p>{{ t('research.links.copy') }}</p>
+        <label>{{ t('research.links.source_project') }}
+          <input name="source_project_id" required maxlength="255" />
+        </label>
+        <label>{{ t('research.links.source_record') }}
+          <input name="source_record_id" required maxlength="36" />
+        </label>
+        <label>{{ t('research.links.source_version') }}
+          <input type="number" name="source_version" min="1" max="2147483647" required />
+        </label>
+      {% endif %}
+      <button type="submit">{{ t('research.links.preview') }}</button>
+    </form>
+  </details>
+{% endmacro %}

@@ -1,0 +1,33 @@
+{% from "_research_link_endpoint.html" import endpoint with context %}
+<!doctype html>
+<html lang="{{ locale }}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{ t('research.links.preview') }} · {{ project_id }}</title>
+{% include "_app_stylesheet.html" %}
+<script src="/static/research-links.js" defer></script></head>
+<body><main class="page stack">
+  <header>
+    <h1>{{ t('research.links.preview') }}</h1>
+    <p>{{ t('research.links.pending') }}</p>
+  </header>
+  <section class="panel stack">
+    <h2>{{ t('research.links.' ~ preview.relation) }}</h2>
+    <h3>{{ t('research.links.home') }}</h3>
+    {% if preview.home %}
+      {{ endpoint(preview.home) }}
+    {% else %}
+      <p class="preserve-lines">{{ t('research.links.task_title') }}: <strong>{{ preview.new_task_title }}</strong> · <code>{{ project_id }}</code></p>
+    {% endif %}
+    <h3>{{ t('research.links.source') }}</h3>
+    {{ endpoint(preview.source, source=true) }}
+  </section>
+  <form method="post" action="/projects/{{ project_id }}/workspace/research-links" class="button-row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    <input type="hidden" name="if_match" value="{{ etag }}" />
+    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}" />
+    {% for key, value in fields.items() %}
+      <input type="hidden" name="{{ key }}" value="{{ value }}" />
+    {% endfor %}
+    <button type="submit" name="action" value="apply">{{ t('research.links.apply' if preview.home else 'research.links.create') }}</button>
+    <a id="research-cancel" href="/projects/{{ project_id }}/workspace{% if preview.home %}/record/{{ preview.home.record_id }}{% else %}?kind=item{% endif %}">{{ t('detail.cancel') }}</a>
+  </form>
+</main></body></html>
