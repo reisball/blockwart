@@ -25,6 +25,7 @@ from blockwart.config import Settings
 from blockwart.domain.monitoring import (
     MAX_UPSTREAM_FUTURE_SKEW_SECONDS,
     MonitoringObservation,
+    MonitoringRecord,
     monitoring_view,
     read_gatus_mapping,
     read_monitoring_config,
@@ -1229,7 +1230,13 @@ def test_a_complete_identity_naming_no_bound_source_still_fails_closed(
 # ---------------------------------------------------------------------------
 
 
-def _view(*, source: str = "prod", known: frozenset[str] = frozenset({"prod"})) -> dict:
+def _view(
+    *,
+    source: str = "prod",
+    known: frozenset[str] = frozenset({"prod"}),
+    catalog_health: str = "unknown",
+    record: MonitoringRecord | None = None,
+) -> dict:
     return monitoring_view(
         data={
             "schema_version": 1,
@@ -1249,8 +1256,8 @@ def _view(*, source: str = "prod", known: frozenset[str] = frozenset({"prod"})) 
             ],
         },
         object_id="svc",
-        catalog_health="unknown",
-        record=None,
+        catalog_health=catalog_health,
+        record=record,
         now=NOW,
         known_gatus_sources=known,
     )
@@ -1550,21 +1557,29 @@ def test_every_surface_shares_the_pull_observation_without_vendor_fields(
         assert "source_url" not in rendered
 
 
-def test_declared_maintenance_still_wins_over_a_pull_observation() -> None:
-    record = None
-    view = monitoring_view(
-        data={
-            "schema_version": 1,
-            "monitoring": {
-                "enabled": True,
-                "provider": "gatus",
-                "gatus": {"source": "prod", "group": "core", "endpoint": "api-gateway"},
-            },
-        },
-        object_id="svc",
-        catalog_health="maintenance",
-        record=record,
-        now=NOW,
-        known_gatus_sources=frozenset({"prod"}),
-    )
+def test_declared_maintenance_without_a_pull_observation() -> None:
+    view = _view(catalog_health="maintenance")
+    assert view["freshness"] == "pending"
     assert view["effective_health"] == "maintenance"
+
+
+@pytest.mark.parametrize("state", ["healthy", "down"])
+def test_declared_maintenance_still_wins_over_a_pull_observation(state) -> None:
+    checked = NOW - timedelta(seconds=1)
+    record = MonitoringRecord(
+        provider="gatus",
+        state=state,
+        http_status=200 if state == "healthy" else 503,
+        latency_ms=None,
+        error_code=None,
+        last_checked_at=checked,
+        last_received_at=NOW,
+        last_success_at=checked if state == "healthy" else None,
+        next_due_at=None,
+    )
+    for manual, effective in (("maintenance", "maintenance"), ("unknown", state)):
+        view = _view(catalog_health=manual, record=record)
+        assert view["provider"] == "gatus"
+        assert view["freshness"] == "fresh"
+        assert view["state"] == view["observed_state"] == state
+        assert view["effective_health"] == effective
