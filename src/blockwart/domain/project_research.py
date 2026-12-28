@@ -2,7 +2,15 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from blockwart.domain.object_schema import is_safe_external_http_url
 from blockwart.domain.provenance import parse_rfc3339_utc
@@ -170,6 +178,17 @@ class Answer(Research):
     reviewed_versions: dict[Reference, Annotated[int, Field(ge=1)]] = Field(
         default_factory=dict, max_length=64
     )
+
+    @field_validator(
+        "scope", "conclusion", "rationale", "uncertainties", "follow_up", mode="before"
+    )
+    @classmethod
+    def normalize_line_breaks(cls, value):
+        # A browser submits CRLF. Compare both saved and incoming answers in
+        # the same form: a different newline convention is not new reasoning.
+        if isinstance(value, str):
+            return value.replace("\r\n", "\n").replace("\r", "\n")
+        return value
 
 
 Page = Annotated[

@@ -118,6 +118,10 @@ after the manifest edit, one answer detail was about 13.1 kB versus about
 24.0 kB for a page list plus manifest history (compact JSON, known IDs,
 excluding transport; not a latency guarantee).
 
+Browser, REST and MCP answer comparisons treat CRLF, CR and LF as the same
+line break. Changing line endings alone does not count as a new rationale.
+A browser title-only edit retains the original answer body.
+
 Use record history for earlier rationales, author and time. Each answer starts
 as `initial` with lifecycle `current`. Change its structured body with a new
 rationale and one of the following outcomes:

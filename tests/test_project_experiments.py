@@ -3,11 +3,12 @@
 # ruff: noqa: F811 -- shared authenticated fixtures
 import json
 
+import pytest
 from catalog_root_support import root_client, root_state  # noqa: F401
 from instance_support import replace_instance
 from test_project_management import act, make, overview, read, requirement
 from test_project_management_ui import BrowserForm
-from test_project_records import _auth, _browser, _save
+from test_project_records import _auth, _browser, _etag, _save
 from test_project_research import API, NOW, UI, body, citations, mcp, page, study  # noqa: F401
 
 from blockwart.domain.auth import GrantScope, Role
@@ -354,6 +355,82 @@ def test_browser_author_review_replay_and_due_dates(study):
     assert "Only labels and due dates changed" in c.get(result.headers["location"]).text
     c.cookies.clear()
     assert read(c, s, answer)["version"] == 2 and search(c, s)["total"] == 0
+
+
+@pytest.mark.parametrize(
+    ("field", "action", "expected"),
+    [
+        ("rationale", "unchanged", 422),
+        ("scope", "reaffirm", 303),
+        ("conclusion", "reaffirm", 303),
+        ("all", "rename", 303),
+    ],
+)
+def test_browser_line_breaks_do_not_change_mcp_answer(study, field, action, expected):
+    c, s = study
+    claim = page(c, s, "Question", body("hypothesis", scope="Fixed scope"))
+    source_page = source(c, s, "Manifest")
+    fields = answer_fields(source_page)
+    for name in ("scope", "conclusion", "rationale"):
+        if field in (name, "all"):
+            fields[name] += "\nSecond line"
+    answer = mcp(
+        c,
+        s,
+        "save_project_record",
+        if_match=_etag(c, s),
+        idempotency_key="multiline-answer",
+        record={
+            "kind": "page",
+            "title": "Original",
+            "body": body("answer", **fields),
+            "relations": citations(claim, source_page),
+        },
+    )["record"]
+    assert act(c, s, source_page, changes={"title": "Manifest 2"}).is_success
+    _browser(c, s)
+    form = BrowserForm(c.get(UI + "?kind=page&edit_id=" + answer["id"]).text).data()
+    for name in ("scope", "conclusion", "rationale"):
+        key = "research_" + name
+        assert form[key] == fields[name]
+        form[key] = form[key].replace("\n", "\r\n")
+    if action == "rename":
+        form["title"] = "Renamed"
+    else:
+        form.update(research_review="reaffirmed", reviewed_version=[source_page["id"] + ":2"])
+        if action == "reaffirm":
+            form["research_rationale"] = "New label only.\r\nSame evidence."
+    result = c.post(UI, data=form, follow_redirects=False)
+    assert result.status_code == expected, result.text
+    c.cookies.clear()
+    saved = read(c, s, answer)
+    assert saved["version"] == (1 if action == "unchanged" else 2)
+    assert search(c, s)["total"] == (0 if action == "reaffirm" else 1)
+    if action == "rename":
+        assert saved["data"]["title"] == "Renamed"
+        assert saved["data"]["body"] == answer["data"]["body"]
+    elif action == "reaffirm":
+        updated = json.loads(saved["data"]["body"].split("\n", 1)[1])
+        assert updated["rationale"] == "New label only.\nSame evidence."
+        assert updated["scope"] == fields["scope"]
+        assert updated["conclusion"] == fields["conclusion"]
+
+
+def test_reassessment_cannot_use_line_endings_as_new_rationale(study):
+    c, s = study
+    claim = page(c, s, "Question", body("hypothesis", scope="Fixed scope"))
+    material = source(c, s, "Manifest")
+    fields = answer_fields(material, rationale="First line\r\nSecond line")
+    answer = page(c, s, "Original", body("answer", **fields), claim, material)
+    assert act(c, s, material, changes={"title": "Manifest 2"}).is_success
+    fields.update(
+        rationale="First line\nSecond line",
+        review="reaffirmed",
+        reviewed_versions={material["id"]: 2},
+    )
+    result = act(c, s, answer, changes={"body": body("answer", **fields)})
+    assert result.status_code == 422, result.text
+    assert read(c, s, answer)["version"] == 1 and search(c, s)["total"] == 1
 
 
 def test_reassessment_is_explicit_scoped_and_version_checked(study):

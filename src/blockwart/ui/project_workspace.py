@@ -423,7 +423,7 @@ def save_project_record_ui(
         values.update({"kind": kind, "title": title})
         _structured_values(form, kind, values)
         if kind == "page" and form.get("research_type"):
-            values["body"] = research_body(form)
+            values["body"] = research_body(form, values if record_id else None)
         if kind == "access" and form.get("new_reference_id"):
             values["new_credential_reference"] = {
                 "id": str(form["new_reference_id"]),

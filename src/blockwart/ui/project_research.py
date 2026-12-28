@@ -5,6 +5,7 @@ from typing import get_args
 
 from blockwart.domain.project_research import (
     PREFIX,
+    Answer,
     EvidenceRole,
     Execution,
     Grade,
@@ -104,7 +105,7 @@ def prepare_editor(project, snapshot, kind, editing, requested, adopt):
     }
 
 
-def research_body(form):
+def research_body(form, previous=None):
     selected = form["research_type"]
     if selected not in FIELDS:
         raise ValueError("Invalid research page type")
@@ -137,4 +138,10 @@ def research_body(form):
         }
     if form.get("origin_page"):
         data["origin"] = {"page_id": form["origin_page"], "line": int(form.get("origin_line") or 0)}
+    if selected == "answer":
+        answer = Answer.model_validate(data)
+        # Keep the original serialization for title-only edits of API/MCP pages.
+        if previous and read_page(previous) == answer:
+            return previous["body"]
+        return PREFIX + answer.model_dump_json(exclude_none=True)
     return PREFIX + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
