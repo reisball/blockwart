@@ -1313,3 +1313,64 @@ def test_shrink_rejects_unverifiable_legacy_survivor(
     assert cli.main(args) == 1
     assert capsys.readouterr().err == "markdown_import_error=invalid_placement\n"
     assert _catalog(alembic_database) == before
+
+
+@pytest.mark.parametrize("convert", [False, True])
+def test_existing_hosted_sibling_is_not_a_split(inventory, alembic_database, convert):
+    path, args, apply, owner = inventory
+    header = "|Name|Type|\n|---|---|\n"
+    sibling = "|App (Local)|CT 120|\n"
+    path.write_text(header + "|App (Cloud)|Service|\n" + sibling, encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    replacement = "|App (Cloud)|CT 121|\n" if convert else ""
+    path.write_text(header + replacement + sibling, encoding="utf-8")
+    for _ in range(2):
+        assert cli.main([*args, *apply]) == 0
+        after = _catalog(alembic_database)
+        expected = {"ct-120", "ct-120_app"} | ({"ct-121", "ct-121_app"} if convert else {"app"})
+        assert {obj.id for obj in after[CatalogObject]} == expected
+        assert {(g.object_id, g.principal_id) for g in after[ObjectGrant]} == {
+            (object_id, owner) for object_id in expected
+        }
+
+
+@pytest.mark.parametrize("field", ["IP:Port", "Ort"])
+def test_network_destination_changes_coverage(inventory, capsys, field):
+    path, args, apply, _ = inventory
+    header = f"|Name|Type|{field}|Access|\n|---|---|---|---|\n"
+    row = "|Demo|Service|[Web UI](https://a.example/app)|Web|\n"
+    path.write_text(header + row, encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    assert cli.main([*args, "--record-coverage"]) == 0
+    assert '"mapped_current":1' in capsys.readouterr().out
+    path.write_text(header + row.replace("a.example", "b.example"), encoding="utf-8")
+    assert cli.main([*args, "--record-coverage"]) == 0
+    assert '"source_changed_since_import":1' in capsys.readouterr().out
+
+
+def test_legacy_network_link_requires_matching_pair(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|IP:Port|Access|\n|---|---|---|---|\n"
+    row = "|Demo|CT 120|[Web UI](https://a.example/app)|Web|\n"
+    other = row.replace("a.example", "b.example")
+    path.write_text(header + row + other, encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    with alembic_database.sessions() as session:
+        service = session.get(CatalogObject, "ct-120_demo")
+        data = json.loads(service.data_json)
+        current = data["import_notes"]["source_entry_fingerprint"]
+        data["import_notes"]["source_entry_fingerprint"] = content_fingerprint([
+            {"Name": "Demo", "Type": "CT 120", "IP:Port": "Web UI", "Access": "Web"},
+        ])
+        service.data_json = json.dumps(data)
+        session.commit()
+    before = _catalog(alembic_database)
+    for changed in (row.replace("a.example", "c.example"), "|Demo|CT 120|Web UI|Web|\n"):
+        path.write_text(header + changed + other, encoding="utf-8")
+        assert cli.main([*args, *apply]) == 1
+        assert _catalog(alembic_database) == before
+    path.write_text(header + row + other, encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    with alembic_database.sessions() as session:
+        data = json.loads(session.get(CatalogObject, "ct-120_demo").data_json)
+        assert data["import_notes"]["source_entry_fingerprint"] == current

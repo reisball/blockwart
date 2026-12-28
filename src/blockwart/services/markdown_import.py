@@ -246,7 +246,7 @@ def build_tools_import_plan(
         if is_hosted_service:
             service_id = _unique_id(_service_id(system_id, base_id), seen_ids)
             service_groups.setdefault((system_base, base_id), []).append(service_id)
-            if len(source_references) > 1:
+            if len(source_references) > 1 or _LINK.search(ip_port):
                 legacy_link_fingerprints[service_id] = _entry_fingerprint(row, legacy=True)
             service_ref = f"service:{service_id}"
             system_ref = f"system:{system_id}"
@@ -371,6 +371,10 @@ def _entry_fingerprint(row: dict[str, str], *, legacy: bool = False) -> str:
     }
     # Hash destinations as written, never the collector's resolved local paths.
     destinations = [uri for _, uri in _LINK.findall(row.get("Ref", ""))]
+    network = row.get("IP:Port") or row.get("Ort", "")
+    network_links = [uri for _, uri in _LINK.findall(network)]
+    if network_links and not legacy:
+        return content_fingerprint([normalized, destinations, network_links])
     if destinations and not legacy:
         return content_fingerprint([normalized, destinations])
     return content_fingerprint([normalized])
@@ -680,7 +684,7 @@ def import_tools_markdown(
             created_ids.append(payload.id)
         imported_objects += 1
 
-    _remove_stale_workspace_services(session, object_payloads, owner.id)
+    _remove_stale_workspace_services(session, object_payloads, owner.id, set(created_ids))
 
     inserted_relationships = 0
     for relationship in relationships:
@@ -724,13 +728,15 @@ def import_tools_markdown(
 
 
 def _remove_stale_workspace_services(
-    session: Session, objects: list[CatalogObjectIn], owner_id: str,
+    session: Session, objects: list[CatalogObjectIn], owner_id: str, created: set[str],
 ) -> None:
     planned = {obj.id for obj in objects}
     replacements: dict[str, list[CatalogObjectIn]] = {}
     for obj in objects:
         if (
-            obj.kind == "service"
+            # An unchanged sibling with the same label is not a conversion.
+            obj.id in created
+            and obj.kind == "service"
             and obj.data.get("source") == "workspace_markdown_import"
             and obj.data.get("import_notes", {}).get("import_role") == "hosted_service"
         ):
@@ -983,9 +989,19 @@ def _same_service_entry(
             return True
         # The old hash dropped link destinations. Require independent evidence
         # even if a link was removed and only its label is left in the new row.
-        return (
-            stored_fingerprint == (legacy or fingerprint)
-            and data.get("source_references") == imported.data["source_references"]
+        if stored_fingerprint != (legacy or fingerprint) or expected is None:
+            return False
+        # IP:Port and Ort destinations may affect either member of a pair.
+        runtime = session.get(CatalogObject, existing.id.partition("_")[0])
+        if runtime is None:
+            return False
+        host = load_catalog_data(runtime.id, runtime.data_json).data
+        return all(
+            data.get(key) == imported.data.get(key)
+            for key in ("source_references", "endpoints", "access_methods")
+        ) and all(
+            host.get(key) == expected.data.get(key)
+            for key in ("network", "ports", "access_methods")
         )
 
     # Older imports lack the fingerprint. Require the complete stored service
