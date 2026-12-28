@@ -20,7 +20,7 @@
   {% endif %}
   {% for field in research_fields[research_type] %}
     {% set value = research.get(field, '') %}
-    {% set required = field in ['retrieved_at', 'observed_at', 'criterion', 'scope', 'limitations', 'criteria', 'rationale', 'alternatives', 'uncertainties'] %}
+    {% set required = (research_type in ['hypothesis', 'run', 'observation', 'answer'] and field != 'artifact_url') or field in ['retrieved_at', 'observed_at', 'criterion', 'scope', 'limitations', 'criteria', 'rationale', 'alternatives', 'uncertainties'] %}
     <label>{{ t('research.' ~ field) }}
       {% if field in research_choices %}
         <select name="research_{{ field }}" required>
@@ -28,11 +28,24 @@
             <option value="{{ option }}"{% if option == value or (not value and option == 'unknown') %} selected{% endif %}>{{ t(('project.evidence_grade.' if field == 'grade' else 'research.') ~ option) }}</option>
           {% endfor %}
         </select>
-      {% elif field in ['reason', 'scope', 'limitations', 'criteria', 'rationale', 'alternatives', 'uncertainties'] %}
+      {% elif field in ['expected','configuration','grouping','split','reproducibility','conclusion','follow_up','reason', 'scope', 'limitations', 'criteria', 'rationale', 'alternatives', 'uncertainties'] %}
         <textarea name="research_{{ field }}" maxlength="{{ 1211 if field == 'criteria' else 1000 }}"{% if required %} required{% endif %}>{{ value|join('\n') if field == 'criteria' else value }}</textarea>
       {% else %}
-        <input name="research_{{ field }}" value="{{ value }}"{% if field.endswith('_at') %} placeholder="2026-12-01T10:00:00Z"{% elif field == 'url' %} type="url"{% endif %}{% if required %} required{% endif %} />
+        <input name="research_{{ field }}" value="{{ value }}"{% if field.endswith('_at') %} placeholder="2026-12-01T10:00:00Z"{% elif field in ['url', 'artifact_url'] %} type="url"{% elif field in ['denominator', 'measurement'] %} type="number" {% if field == 'denominator' %}min="1"{% else %}step="any"{% endif %}{% endif %}{% if required %} required{% endif %} />
       {% endif %}
     </label>
   {% endfor %}
+  {% if research_type == 'answer' and editing %}
+    <p>{{ t('research.reassess_help') }}</p>
+    {% for identity, version in research.reviewed_versions.items() %}
+      <label><input type="checkbox" name="reviewed_version" value="{{ identity }}:{{ version }}"{% if identity not in review_checks %} checked{% endif %} />
+        {{ t('research.reviewed') }} · <a href="/projects/{{ object.id }}/workspace/record/{{ identity }}?version={{ version }}">{{ identity }} v{{ version }}</a>
+      </label>
+    {% endfor %}
+    {% for identity, link in review_checks.items() %}
+      <label><input type="checkbox" name="reviewed_version" value="{{ identity }}:{{ link.version }}" />
+        {{ t('research.acknowledge') }} · <a href="/projects/{{ object.id }}/workspace/record/{{ identity }}?version={{ link.version }}">{{ link.short_code }} · {{ link.title }} v{{ link.version }}</a>
+      </label>
+    {% endfor %}
+  {% endif %}
 </fieldset>

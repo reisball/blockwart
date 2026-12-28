@@ -12,11 +12,13 @@ from blockwart.api.deps import get_session
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.comment_markdown import render_comment_source
 from blockwart.domain.project_research import read_page
+from blockwart.domain.search import normalize_search_text
 from blockwart.models import CatalogObject
 from blockwart.schemas.project_workspace import RECORD_ADAPTER, ProjectActionIn, RecordKind
 from blockwart.services import project_management as management
 from blockwart.services.commands import CommandNotFound, CommandValidationFailed, revision_etag
 from blockwart.services.pagination import InvalidCursor
+from blockwart.services.project_experiments import review_filter
 from blockwart.services.project_research import research_context
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import (
@@ -260,6 +262,7 @@ def project_records_ui(
             "history": history,
             "history_id": history_id,
             "search": search,
+            "review_view": review_filter(normalize_search_text(q)),
             "q": q or "",
             "status": status,
             "item_type": item_type,

@@ -1,12 +1,11 @@
 """Bounded research projections over authorized workspace pages and pinned links."""
 
-import json
 from collections import defaultdict
 
 from pydantic import ValidationError
-from sqlalchemy import select, tuple_
 
 from blockwart.domain.project_research import (
+    Answer,
     Comparison,
     Finding,
     Idea,
@@ -14,8 +13,9 @@ from blockwart.domain.project_research import (
     parse_page,
     read_page,
 )
-from blockwart.models import ProjectRecordVersion
+from blockwart.services import research_citations as citations
 from blockwart.services.commands import CommandConflict, CommandValidationFailed
+from blockwart.services.project_experiments import answer_context, validate_experiment
 from blockwart.services.project_snapshot import ProjectSnapshot
 
 MAX_CITATIONS = 8
@@ -23,35 +23,14 @@ MAX_COMPARISON_CITATIONS = 24
 MAX_BACKLINKS = 20
 
 
-def _pins(data):
-    return [
-        (e["target_id"], e["target_version"])
-        for e in data.get("relations", [])
-        if e["relation"] == "informed_by" and e.get("target_version")
-    ]
-
-
-def _versions(session, pins, authorized_ids):
-    """Only pins in this instance. One batch per depth, never recurse through citations."""
-    keys = {(identity, v) for identity, v in pins if identity in authorized_ids}
-    if not keys:
-        return {}
-    versions = session.scalars(
-        select(ProjectRecordVersion).where(
-            tuple_(ProjectRecordVersion.entry_id, ProjectRecordVersion.version).in_(keys)
-        )
-    )
-    return {(r.entry_id, r.version): json.loads(r.data_json) for r in versions}
-
-
 def _origin_key(entry, data):
     if entry and entry.origin:
         page_id = entry.origin.page_id
-        return page_id, dict(_pins(data)).get(page_id), entry.origin.line, entry.type
+        return page_id, dict(citations.pins(data)).get(page_id), entry.origin.line, entry.type
     return None
 
 
-def validate_research(session, identity, data, old, graph):
+def validate_research(session, identity, data, old, graph, rows):
     """Run after native endpoint/version checks under the project write lock."""
     if data["kind"] != "page":
         return
@@ -66,11 +45,11 @@ def validate_research(session, identity, data, old, graph):
         return
     if old and (not prior or not entry or prior.type != entry.type):
         raise CommandValidationFailed("Keep the original page; create a separate research page")
-    pins = _pins(data)
+    pins = citations.pins(data)
     limit = MAX_COMPARISON_CITATIONS if isinstance(entry, Comparison) else MAX_CITATIONS
     if len(pins) > limit or len(dict(pins)) != len(pins):
         raise CommandValidationFailed(f"Use at most {limit} distinct research citations")
-    versions = _versions(session, pins, graph)
+    versions = citations.versions(session, pins, graph)
     by_type = defaultdict(list)
     for pin in pins:
         target = versions[pin]
@@ -94,6 +73,7 @@ def validate_research(session, identity, data, old, graph):
             for key, other in graph.items()
         ):
             raise CommandConflict("This report line was already adopted for this type")
+    validate_experiment(session, entry, prior, data, old, by_type, versions, rows)
     if isinstance(entry, Idea):
         changed = prior and entry.state != prior.state
         if (changed or entry.state in {"parked", "declined"}) and not entry.reason:
@@ -111,7 +91,7 @@ def validate_research(session, identity, data, old, graph):
         for pin in by_type["finding"]:
             finding = versions[pin]
             if read_page(finding).criterion not in entry.criteria or not set(
-                _pins(finding)
+                citations.pins(finding)
             ).intersection(by_type["subject"]):
                 raise CommandValidationFailed(
                     "Match each finding to a criterion and subject version"
@@ -120,34 +100,22 @@ def validate_research(session, identity, data, old, graph):
         raise CommandValidationFailed("A provisional recommendation needs one cited comparison")
 
 
-def _link(snapshot, pin, data):
-    identity, version = pin
-    row = snapshot.by_id[identity]
-    entry = read_page(data)
-    return {
-        "id": identity,
-        "short_code": row.short_code or identity,
-        "version": version,
-        "current_version": row.version,
-        "title": data["title"],
-        "type": entry.type if entry else data.get("item_type", data["kind"]),
-    }
-
-
 def _matrix(session, entry, snapshot, versions, links):
     subjects = [link for link in links.values() if link["type"] == "subject"]
     findings = {pin: versions[pin] for pin, link in links.items() if link["type"] == "finding"}
-    basis = _versions(
-        session, (p for finding in findings.values() for p in _pins(finding)), snapshot.by_id
+    basis = citations.versions(
+        session,
+        (p for finding in findings.values() for p in citations.pins(finding)),
+        snapshot.by_id,
     )
     cells = defaultdict(list)
     for pin, data in findings.items():
         finding = read_page(data)
-        citations = [_link(snapshot, p, basis[p]) for p in _pins(data) if p in basis]
-        subject = next((c for c in citations if c["type"] == "subject"), None)
+        refs = [citations.link(snapshot, p, basis[p]) for p in citations.pins(data) if p in basis]
+        subject = next((c for c in refs if c["type"] == "subject"), None)
         if subject:
             cells[subject["id"], finding.criterion].append(
-                {**links[pin], **finding.model_dump(exclude_none=True), "citations": citations}
+                {**links[pin], **finding.model_dump(exclude_none=True), "citations": refs}
             )
     rows = []
     for subject in subjects:
@@ -171,32 +139,55 @@ def _matrix(session, entry, snapshot, versions, links):
 def research_context(session, snapshot: ProjectSnapshot, identity: str, data: dict):
     """Only expand a single record; never multiply the matrix into list/search pages."""
     entry = read_page(data)
-    if not entry and data["kind"] != "page":
+    narrative = data.get("item_type") in {"question", "decision"}
+    if not entry and data["kind"] != "page" and not narrative:
+        return None
+    if narrative and not any(read_page(snapshot.graph[key]) for key, _ in citations.pins(data)):
         return None
     backlinks = []
-    for other in snapshot.rows:
+    for other in snapshot.rows if not narrative else ():
         source = snapshot.graph[other.id]
-        version = dict(_pins(source)).get(identity)
+        version = dict(citations.pins(source)).get(identity)
         if version and (entry or read_page(source)):
-            link = _link(snapshot, (other.id, other.version), source)
+            link = citations.link(snapshot, (other.id, other.version), source)
             link["cited_version"] = version
+            link["role"] = citations.labels(source, identity, entry.type if entry else "page")[1]
             if source.get("item_type") == "question":
                 link["status"] = source["status"]
             backlinks.append(link)
             if len(backlinks) > MAX_BACKLINKS:
                 break
-    if not entry and not backlinks:
+    versions = (
+        citations.versions(session, citations.pins(data), snapshot.by_id)
+        if entry or narrative
+        else {}
+    )
+    links = {}
+    for pin in citations.pins(data):
+        if pin not in versions or (narrative and not read_page(versions[pin])):
+            continue
+        link = citations.link(snapshot, pin, versions[pin])
+        link["role"] = citations.labels(data, pin[0], link["type"])[0]
+        links[pin] = link
+    if not entry and not backlinks and not links:
         return None
     result = {
+        "citations": list(links.values()),
         "backlinks": backlinks[:MAX_BACKLINKS],
         "has_more_backlinks": len(backlinks) > MAX_BACKLINKS,
     }
     if entry:
-        versions = _versions(session, _pins(data), snapshot.by_id)
-        links = {pin: _link(snapshot, pin, versions[pin]) for pin in _pins(data) if pin in versions}
-        result.update(entry.model_dump(exclude_none=True), citations=list(links.values()))
+        result.update(entry.model_dump(exclude_none=True))
+        if isinstance(entry, Answer):
+            result.update(answer_context(session, snapshot, data, entry, versions))
         if isinstance(entry, Comparison):
-            result["rows"] = _matrix(session, entry, snapshot, versions, links)
+            result["rows"] = _matrix(
+                session,
+                entry,
+                snapshot,
+                versions,
+                links,
+            )
     return result
 
 
@@ -204,12 +195,14 @@ def search_text(data):
     entry = read_page(data)
     if not entry:
         return data.get("body", "")
-    values = entry.model_dump(exclude_none=True, exclude={"type", "origin"})
+    values = entry.model_dump(exclude_none=True, exclude={"type", "origin", "reviewed_versions"})
+    if roles := values.get("roles"):
+        values["roles"] = list(roles.values())
     return "\n".join(
         [f"research:{entry.type}"]
         + [
-            "\n".join(value) if isinstance(value, list) else value
+            "\n".join(value) if isinstance(value, list) else str(value)
             for value in values.values()
-            if value
+            if value != ""
         ]
     )

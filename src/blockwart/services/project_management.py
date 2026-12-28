@@ -156,7 +156,7 @@ def validate_record(session, context, project, identity, data, previous, *, lega
                     raise CommandValidationFailed("Only narrative references carry target versions")
                 if session.get(ProjectRecordVersion, (edge["target_id"], version)) is None:
                     raise CommandValidationFailed("Referenced record version does not exist")
-    validate_research(session, identity, data, old if previous else None, graph)
+    validate_research(session, identity, data, old if previous else None, graph, rows)
     # Dependency, ordering and supersession are separate DAGs. Hierarchy is
     # checked independently; reference-only links need not be acyclic.
     for family in ({"depends_on", "blocked_by"}, {"precedes"}, {"supersedes"}):

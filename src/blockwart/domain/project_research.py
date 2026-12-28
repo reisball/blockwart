@@ -107,8 +107,83 @@ class Recommendation(Research):
     uncertainties: Note
 
 
+Execution = Literal["completed", "failed", "aborted"]
+Interpretation = Literal["supported", "contradicted", "inconclusive"]
+MethodRole = Literal["protocol", "material"]
+EvidenceRole = Literal["supported_by", "challenged_by", "qualified_by"]
+Review = Literal["initial", "reaffirmed", "revised", "superseded"]
+Reference = Annotated[str, Field(min_length=36, max_length=36)]
+
+
+class Hypothesis(Research):
+    type: Literal["hypothesis"]
+    scope: Note
+
+
+class Run(Research):
+    type: Literal["run"]
+    execution: Execution
+    expected: Note
+    criterion: Criterion
+    configuration: Note
+    sample_unit: Criterion
+    grouping: Note
+    split: Note
+    reproducibility: Note
+    artifact_url: str = Field(default="", max_length=2048)
+    roles: dict[Reference, MethodRole] = Field(min_length=2, max_length=2)
+
+    @model_validator(mode="after")
+    def validate_method(self):
+        if set(self.roles.values()) != {"protocol", "material"}:
+            raise ValueError("Select one protocol and one material reference")
+        if self.artifact_url and not is_safe_external_http_url(self.artifact_url):
+            raise ValueError("Provide a safe HTTP(S) artifact reference")
+        return self
+
+
+class Observation(Research):
+    type: Literal["observation"]
+    observed_at: str
+    measurement: float = Field(allow_inf_nan=False)
+    unit: Criterion
+    denominator: int = Field(ge=1)
+    limitations: Note
+    interpretation: Interpretation
+
+    @model_validator(mode="after")
+    def validate_observation(self):
+        parse_rfc3339_utc(self.observed_at)
+        return self
+
+
+class Answer(Research):
+    type: Literal["answer"]
+    scope: Note
+    conclusion: Note
+    rationale: Note
+    uncertainties: Note
+    follow_up: Note
+    roles: dict[Reference, EvidenceRole] = Field(min_length=1, max_length=7)
+    review: Review
+    # A reviewer may retain historical evidence after inspecting a newer revision.
+    reviewed_versions: dict[Reference, Annotated[int, Field(ge=1)]] = Field(
+        default_factory=dict, max_length=64
+    )
+
+
 Page = Annotated[
-    Idea | Subject | Source | Finding | Comparison | Recommendation, Field(discriminator="type")
+    Idea
+    | Subject
+    | Source
+    | Finding
+    | Comparison
+    | Recommendation
+    | Hypothesis
+    | Run
+    | Observation
+    | Answer,
+    Field(discriminator="type"),
 ]
 ADAPTER = TypeAdapter(Page)
 

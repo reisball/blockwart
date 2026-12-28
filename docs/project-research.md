@@ -1,5 +1,8 @@
 # Research in the workspace (#445)
 
+For experiment runs, reviewed answers and changes requiring review see
+[Experiments and reassessment](project-experiments.md).
+
 **Question:** Which candidates have verified phone capture of free sentences *and*
 independent review? An empty answer is useful. A manual describing review does not
 show that the code was accessible. A failed repository lookup on one date does not

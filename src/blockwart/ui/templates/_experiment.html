@@ -1,0 +1,44 @@
+{% macro details(entry) %}
+  <dl>
+    {% for field in ['scope','review','conclusion','rationale','uncertainties','follow_up','expected','criterion','configuration','sample_unit','grouping','split','execution','reproducibility','artifact_url','observed_at','measurement','unit','denominator','limitations','interpretation'] if field in entry and entry[field] != '' %}
+      <dt>{{ t('research.' ~ field) }}</dt>
+      <dd class="preserve-lines">{% if field in ['execution','interpretation','review'] %}{{ t('research.' ~ entry[field]) }}
+        {% elif field == 'artifact_url' %}<a href="{{ entry[field] }}" target="_blank" rel="noopener noreferrer">{{ entry[field] }}</a>
+        {% else %}{{ entry[field] }}{% endif %}</dd>
+    {% endfor %}
+  </dl>
+{% endmacro %}
+{% macro edition(source) %}
+  {% if source.type == 'source' %} · {{ source.identifier }} {{ source.edition }} {{ source.section }}{% endif %}
+{% endmacro %}
+<p>{{ t('research.no_acceptance') }}</p>
+{{ details(research) }}
+{% if research.type == 'answer' %}
+  <p>{{ t('project.records.option.' ~ research.lifecycle) }}
+    {% if not pinned %} · <a href="#history">{{ t('research.prior_answers') }}</a>
+      {% if can_write and research.lifecycle == 'current' %} · <a href="/projects/{{ object.id }}/workspace?kind=page&amp;edit_id={{ record.id }}#editor">{{ t('research.reassess') }}</a>{% endif %}
+    {% endif %}
+  </p>
+  {% if research.changes %}
+    <h3>{{ t('research.changes' if research.needs_review and not pinned else 'research.changed') }}</h3>
+    <p>{{ t('research.change_help') }}</p>
+    <ul>{% for change in research.changes %}
+      <li>{% for step in change.path %}{{ t('research.' ~ step.role) }}: {{ cite(step) }}{{ edition(step) }} → {% endfor %}
+        {{ t('project.pm.current_version') }}: {{ cite(change.current) }}{{ edition(change.current) }}
+        {% if change.reviewed_version %} · {{ t('research.reviewed') }} v{{ change.reviewed_version }}{% endif %}
+      </li>
+    {% endfor %}</ul>
+  {% endif %}
+  {% for identity, version in research.reviewed_versions.items() %}
+    <p>{{ t('research.reviewed') }}: <a href="/projects/{{ object.id }}/workspace/record/{{ identity }}?version={{ version }}">{{ identity }} v{{ version }}</a></p>
+  {% endfor %}
+  {% for experiment in research.experiments %}
+    {% set obs = experiment.observation %}
+    <details>
+      <summary>{{ t('research.' ~ obs.role) }} · {{ obs.title }} · {{ obs.measurement }} / {{ obs.denominator }} {{ obs.unit }} · {{ t('research.' ~ obs.interpretation) }}</summary>
+      {{ cite(obs) }}{{ details(obs) }}
+      {{ cite(experiment.run) }}{{ details(experiment.run) }}
+      <ul>{% for ref in experiment.inputs %}<li>{{ t('research.' ~ ref.role) }}: {{ cite(ref) }}</li>{% endfor %}</ul>
+    </details>
+  {% endfor %}
+{% endif %}
