@@ -20,6 +20,11 @@ def test_structured_forms(alembic_database):
         {"id": f"c{i}", "title": "Check", "expected_effect": "None", "command": command}
         for i, command in enumerate(commands)
     ]
+    # Same displayed command, different stored bytes: ID and order cannot disambiguate edits.
+    rows = [
+        {**procedure[0], "id": f"c{i}", "command": command}
+        for i, command in enumerate(["first\nsecond\n", "first\r\nsecond\n", "first\nsecond\r\n"])
+    ]
     with alembic_database.sessions.begin() as session:
         seed(session)
         for key, kind, fields in [
@@ -35,6 +40,19 @@ def test_structured_forms(alembic_database):
                     "recovery": procedure,
                 },
             ),
+            (
+                "renumber",
+                "runbook",
+                {
+                    "runbook_status": "draft",
+                    "approval_required": False,
+                    "steps": rows,
+                    "rollback": rows,
+                    "recovery": rows,
+                },
+            ),
+            ("legacy", "system", {"platform": "KVM"}),
+            ("replace", "system", {"platform": "KVM"}),
             ("sensor", "device", {"device": {"category": "sensor"}}),
             ("study", "project", {"category": "research", "project_status": "planned"}),
         ]:
@@ -80,3 +98,14 @@ def test_structured_forms(alembic_database):
         for table in ("steps", "rollback", "recovery"):
             expected = commands if table != "rollback" else [commands[0], "\r\n  edited  \r\n"]
             assert [row["command"] for row in manual[table]] == expected
+        renumber = get_object(session, "renumber").data
+        assert renumber["purpose"] == "Renumbered"
+        for table in ("steps", "rollback", "recovery"):
+            assert renumber[table] == [
+                {**rows[2], "id": "c1"},
+                {**rows[1], "id": "updated"},
+                {**rows[0], "command": "first\r\nsecond\r\n"},
+            ]
+        legacy = get_object(session, "legacy")
+        assert legacy.summary == "Changed" and "platform" not in legacy.data
+        assert get_object(session, "replace").data["platform"] == "VM"

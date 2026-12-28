@@ -60,9 +60,13 @@
   <fieldset><legend>{{ schema_fields_by_key[table].label }}</legend>
     <div class="table-wrap"><table class="table edit-table"><thead><tr>{% for column in columns %}<th>{{ t("runbook.entry." ~ column) }}</th>{% endfor %}<th><span class="visually-hidden">{{ t("runbook.collection.actions") }}</span></th></tr></thead><tbody data-row-list="runbook-{{ table }}-edit">
     {# HTML consumes one initial line break in a textarea. Give commands a sacrificial LF. #}
-    {% for row in runbook_table_rows[table] %}<tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in runbook_source_types %}<option value="{{ source_type }}"{% if row[column] == source_type %} selected{% endif %}>{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false">{{ "\n" if column == "command" else "" }}{{ row[column] }}</textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="{{ row[column] }}" autocomplete="off" />{% endif %}</td>{% endfor %}<td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("runbook.collection.remove") }}</button></td></tr>{% endfor %}
+    {% for row in runbook_table_rows[table] %}<tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in runbook_source_types %}<option value="{{ source_type }}"{% if row[column] == source_type %} selected{% endif %}>{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false">{{ "\n" if column == "command" else "" }}{{ row[column] }}</textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="{{ row[column] }}" autocomplete="off" />{% endif %}</td>{% endfor %}<td>
+      {% if "command" in columns %}<input type="hidden" name="{{ prefix }}_original_id" value="{{ row.get("original_id", row.id) }}" />{% endif %}
+      <button class="button button-small button-muted" type="button" data-remove-row>{{ t("runbook.collection.remove") }}</button></td></tr>{% endfor %}
     </tbody></table></div>
-    <template data-row-template="runbook-{{ table }}-edit"><tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in runbook_source_types %}<option value="{{ source_type }}">{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false"></textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="" autocomplete="off" />{% endif %}</td>{% endfor %}<td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("runbook.collection.remove") }}</button></td></tr></template>
+    <template data-row-template="runbook-{{ table }}-edit"><tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in runbook_source_types %}<option value="{{ source_type }}">{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false"></textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="" autocomplete="off" />{% endif %}</td>{% endfor %}<td>
+      {% if "command" in columns %}<input type="hidden" name="{{ prefix }}_original_id" value="" />{% endif %}
+      <button class="button button-small button-muted" type="button" data-remove-row>{{ t("runbook.collection.remove") }}</button></td></tr></template>
     <button class="button button-small button-muted" type="button" data-add-row="runbook-{{ table }}-edit">{{ t("runbook.collection.add") }}</button>
   </fieldset>
 {%- endmacro %}
@@ -207,6 +211,9 @@
                 <label>{{ t("asset.platform") }}
                   <select name="platform">
                     <option value="">{{ t("asset.none_platform") }}</option>
+                    {% if object.data.platform and object.data.platform not in platform_types %}
+                      <option value="{{ object.data.platform }}" selected disabled>{{ object.data.platform }}</option>
+                    {% endif %}
                     {% for platform_type in platform_types %}
                       <option value="{{ platform_type }}" {% if platform_type == object.data.platform %}selected{% endif %}>{{ platform_type }}</option>
                     {% endfor %}

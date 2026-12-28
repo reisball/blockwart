@@ -61,6 +61,53 @@ async function main() {
     await page.goto(manual);
     assert.equal(await verified.locator("[type=datetime-local]").inputValue(), "");
 
+    await page.goto("/objects/renumber?edit=runbook");
+    await form.locator("[name=purpose]").fill("Renumbered");
+    const tables = [["steps", "step"], ["rollback", "rollback"], ["recovery", "recovery"]];
+    for (const [table, prefix] of tables) {
+      const list = form.locator("[data-row-list=runbook-" + table + "-edit]");
+      await list.locator("[data-remove-row]").first().click();
+      // Move the entire row, as opposed to just editing its visible ID.
+      await list.evaluate(body => body.prepend(body.lastElementChild));
+      const ids = list.locator("[name=" + prefix + "_id]");
+      await ids.first().fill("c1");
+      await ids.last().fill("updated");
+      await form.locator("[data-add-row=runbook-" + table + "-edit]").click();
+      await ids.last().fill("c0");
+      await list.locator("[name=" + prefix + "_title]").last().fill("Check");
+      await list.locator("[name=" + prefix + "_command]").last().fill("first\nsecond\n");
+      if (table !== "steps") {
+        await list.locator("[name=" + prefix + "_expected_effect]").last().fill("None");
+      }
+    }
+    await save(form, 422);
+    assert.equal(await form.locator("[name=purpose]").inputValue(), "Renumbered");
+    for (const [, prefix] of tables) {
+      const values = name => form.locator("[name=" + prefix + "_" + name + "]")
+        .evaluateAll(fields => fields.map(f => f.value));
+      assert.deepEqual(await values("id"), ["c1", "updated", "c0"]);
+      assert.deepEqual(await values("command"), Array(3).fill("first\nsecond\n"));
+      assert.deepEqual(await values("title"), Array(3).fill("Check"));
+    }
+    await form.locator("[name=step_expected_effect]").last().fill("None");
+    await save(form, 303);
+
+    const legacy = "/objects/legacy?edit=overview";
+    const overview = page.locator("form:has(select[name=platform])");
+    const platform = overview.locator("select[name=platform]");
+    await page.goto(legacy);
+    await overview.locator("[name=summary]").fill("Changed");
+    await save(overview, 303);
+    await page.goto(legacy);
+    assert.equal(await platform.inputValue(), "KVM");
+    assert.equal(await platform.locator("option:checked").evaluate(option => option.disabled), true);
+    assert.equal(await overview.evaluate(el => new FormData(el).has("platform")), false);
+    await platform.selectOption({ value: "" });
+    await save(overview, 303);
+    await page.goto("/objects/replace?edit=overview");
+    await platform.selectOption("VM");
+    await save(overview, 303);
+
     const path = "/objects/sensor?edit=relationship-add";
     await page.goto(path);
     const routes = page.locator('form:has([name=relation_type][value=routes_via])');

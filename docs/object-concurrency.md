@@ -98,6 +98,9 @@ helpers in `command_support`. Keep transaction ownership with the caller.
 Clearing the summary, platform, a hardware field or a service information
 field removes that value. A partial edit that omits the control leaves its
 value alone, even when it updates a sibling field.
+If a saved platform is not in the overview's list of choices, the editor
+displays it without submitting it. Select a listed platform to replace it
+or the blank option to clear it.
 
 An untouched blank finding does not count as research data. Filling in any
 part of the row subjects it to the usual finding and citation rules.

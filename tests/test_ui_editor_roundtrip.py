@@ -22,6 +22,9 @@ class EditorForm(BrowserForm):
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
+        # A selected disabled option displays a value but submits no control.
+        if self.selected and tag == "option" and {"selected", "disabled"} <= dict(attrs).keys():
+            self.control = None
         if tag == "form":
             self.selected = dict(attrs).get("action", "").partition("?")[0] == self.action
 
@@ -60,6 +63,21 @@ def test_overview_clear_vs_omit(editor):  # noqa: F811
     EditorForm(client.get(path)).submit(client, summary="", platform="")
     saved = _stored(state)
     assert (saved.summary, "platform" in saved.data) == (None, False)
+
+
+def test_overview_preserves_unlisted_platform(editor):  # noqa: F811
+    client, state, _ = editor
+    _save(state, "system", {"platform": "KVM"})
+    path = OBJECT + "?edit=overview"
+    form = EditorForm(client.get(path))
+    form.submit(client, summary="Changed")
+    saved = _stored(state)
+    assert saved.summary == "Changed" and saved.data.get("platform") == "KVM"
+    assert "platform" not in form.values
+    replacement = EditorForm(client.get(path))
+    replacement.values["platform"] = ["VM"]
+    replacement.submit(client)
+    assert _stored(state).data["platform"] == "VM"
 
 
 @pytest.mark.parametrize(
@@ -207,6 +225,29 @@ def test_runbook_commands_survive_native_textarea_roundtrip(editor):  # noqa: F8
     form.submit(client)
     tables["rollback"][1] = {**rows[0], "command": changed}
     assert tables.items() <= _stored(state).data.items()
+
+
+@pytest.mark.parametrize(
+    ("table", "prefix"), [("steps", "step"), ("rollback", "rollback"), ("recovery", "recovery")]
+)
+def test_renamed_command_row_survives_retry(editor, table, prefix):  # noqa: F811
+    client, state, _ = editor
+    row = {
+        "id": "step-02",
+        "title": "Check",
+        "expected_effect": "None",
+        "command": "\n  first\r\nsecond\n",
+    }
+    _save(state, "runbook", {**RUNBOOK, table: [row]})
+    form = EditorForm(client.get(OBJECT + "?edit=runbook"))
+    form.values[prefix + "_id"] = ["step-01"]
+    retry = EditorForm(form.submit(client, 422, purpose="Draft", review_after="invalid"))
+    assert retry.values[prefix + "_id"] == ["step-01"]
+    assert retry.values[prefix + "_command"] == ["\r\n  first\r\nsecond\r\n"]
+    assert retry.values["purpose"] == ["Draft"]
+    assert _stored(state).data[table] == [row]
+    retry.submit(client, review_after="")
+    assert _stored(state).data[table] == [{**row, "id": "step-01"}]
 
 
 @pytest.mark.parametrize(

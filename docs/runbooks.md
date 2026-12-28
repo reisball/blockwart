@@ -10,8 +10,10 @@ otherwise performs a Runbook step.
 
 In the browser editor, an unchanged command keeps its original line endings
 and whitespace, including leading and trailing newlines. The editor matches
-steps, rollback and recovery entries by ID within each list. A changed
-command is stored as submitted by the browser, without trimming.
+steps, rollback and recovery entries by their original ID within each list,
+even after renaming or moving a row and correcting a validation error.
+New rows and changed commands keep the text submitted by the browser,
+without trimming.
 
 `blockwart.domain.object_schema` is the single field, rule, and public-error
 source used by UI creation/editing, REST/API v1, Agent API, MCP, OpenAPI,

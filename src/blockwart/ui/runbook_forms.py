@@ -108,6 +108,7 @@ class RunbookForm:
         prerequisite_id: _OPTIONAL_ROWS = None,
         prerequisite_description: _OPTIONAL_ROWS = None,
         step_id: _OPTIONAL_ROWS = None,
+        step_original_id: _OPTIONAL_ROWS = None,
         step_title: _OPTIONAL_ROWS = None,
         step_description: _OPTIONAL_ROWS = None,
         step_command: _OPTIONAL_ROWS = None,
@@ -116,11 +117,13 @@ class RunbookForm:
         verification_description: _OPTIONAL_ROWS = None,
         verification_success_expectation: _OPTIONAL_ROWS = None,
         rollback_id: _OPTIONAL_ROWS = None,
+        rollback_original_id: _OPTIONAL_ROWS = None,
         rollback_title: _OPTIONAL_ROWS = None,
         rollback_description: _OPTIONAL_ROWS = None,
         rollback_command: _OPTIONAL_ROWS = None,
         rollback_expected_effect: _OPTIONAL_ROWS = None,
         recovery_id: _OPTIONAL_ROWS = None,
+        recovery_original_id: _OPTIONAL_ROWS = None,
         recovery_title: _OPTIONAL_ROWS = None,
         recovery_description: _OPTIONAL_ROWS = None,
         recovery_command: _OPTIONAL_ROWS = None,
@@ -177,10 +180,11 @@ class RunbookForm:
 
 
 def _procedure_rows(prefix: str, local: Mapping[str, Any]) -> list[dict[str, str]]:
-    return _submitted_rows(
-        RUNBOOK_PROCEDURE_COLUMNS,
-        {key: local[f"{prefix}_{key}"] for key in RUNBOOK_PROCEDURE_COLUMNS},
-    )
+    # Keep identity in the draft, never in the canonical procedure columns.
+    columns = RUNBOOK_PROCEDURE_COLUMNS
+    if local[f"{prefix}_original_id"] is not None:
+        columns = (*columns, "original_id")
+    return _submitted_rows(columns, {key: local[f"{prefix}_{key}"] for key in columns})
 
 
 def _submitted_rows(
@@ -198,7 +202,7 @@ def _submitted_rows(
 
 
 def _stored_commands(rows: object) -> dict[str, str]:
-    """Match commands by stable local ID, not position after a row removal."""
+    """Match commands by the saved local ID within one procedure list."""
     if not isinstance(rows, list):
         return {}
     return {
@@ -246,7 +250,8 @@ def apply_runbook_form_data(
                 value = raw if column == "command" else raw.strip()
                 if value:
                     entry[column] = value
-            original = commands.get(entry.get("id", ""))
+            # New rows carry an explicit empty ID; only older forms omit it.
+            original = commands.get(row.get("original_id", entry.get("id", "")))
             command = entry.get("command")
             if original and command and normalize_newlines(original) == normalize_newlines(command):
                 entry["command"] = original
