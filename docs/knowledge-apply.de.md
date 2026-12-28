@@ -53,8 +53,13 @@ aktuellen Post-State-Digest und liefert ohne neues Backup oder neuen Audit-Eintr
 `changed=false` und `replayed=true`. Klassifizierung, Zielstand, Quellpaket,
 Quellenzahl und Änderungsbilanz müssen mit dem geprüften Plan übereinstimmen.
 Unabhängige Aktivitäten wie eine Anmeldung verhindern die Wiederholung nicht.
-Die Wiederverwendung derselben stabilen
-`source_id/entry_id` unter einem anderen Plan wird abgewiesen.
+Ein anderer Plan darf dasselbe Paar aus `source_id` und `entry_id` nicht
+wiederverwenden. Neue Audits trennen die IDs mit `|`, das in keiner ID
+zulässig ist. So bleiben `ops/net|check` und `ops|net/check` auch über mehrere
+Batches hinweg unterscheidbar. Ältere Audits mit `/` als Trennzeichen bleiben
+lesbar. Bei mehreren Schrägstrichen lässt sich die ursprüngliche Trennstelle
+nicht bestimmen. Der alte Schlüssel sperrt deshalb weiterhin jedes Paar, das
+unter einem anderen Plan denselben alten Schlüssel ergeben würde.
 
 Rollback ist ein eigener Unterbefehl. Er verlangt Receipt-Digest, Plan-Digest,
 Post-State-Digest und den von Apply gelieferten vollständigen
