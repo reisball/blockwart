@@ -133,6 +133,31 @@ async function catalogFlow(page, language, operator) {
   await checkSelection(page);
 }
 
+async function detailScroll(page) {
+  // Allow the pageshow callback and its animation frame to run before measuring.
+  const position = () => page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.scrollY;
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 520 });
+    await page.goto("/objects/edge-b");
+    await position();
+    await page.evaluate(() => window.scrollTo({ top: 560, behavior: "instant" }));
+    const before = await position();
+    assert.equal(before, 560);
+    await page.reload();
+    assert.equal(await position(), before, "Reload should preserve the detail position");
+    await page.goto("/objects/runtime");
+    await page.goBack();
+    assert.equal(await position(), before, "Back should preserve the detail position");
+  }
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1440, height: 720 });
+  console.log("Detail scroll restored on reload and Back at 390 and 1280 CSS px");
+}
+
 async function save(page, control) {
   const [response] = await Promise.all([
     page.waitForNavigation({ waitUntil: "domcontentloaded" }),
@@ -263,6 +288,7 @@ async function main() {
           await withinPage(page);
         }
       }
+      if (user === "operator") await detailScroll(page);
       await editFlow(page, user === "operator");
       await deletionFlow(page, user === "operator");
       assert.deepEqual(errors, []);

@@ -294,7 +294,13 @@
     return true;
   }
 
-  function focusDetailHeading() {
+  function focusDetailHeading(event) {
+    // Let Chrome and other browsers restore scroll and the user's last
+    // focused control on history traversal, rather than jumping to the title.
+    const navigation = performance.getEntriesByType("navigation")[0];
+    if (event?.persisted || navigation?.type === "back_forward" || navigation?.type === "reload") {
+      return;
+    }
     requestAnimationFrame(() => {
       const impact = location.hash === "#impact-analysis";
       const heading = document.querySelector(impact ? "#impact-title" : "[data-detail-heading]");
@@ -314,9 +320,9 @@
 
   const isDetailPage = document.documentElement.dataset.page === "detail";
   const restored = !isDetailPage && restoreExplorerState();
-  window.addEventListener("pageshow", () => {
+  window.addEventListener("pageshow", (event) => {
     if (isDetailPage) {
-      focusDetailHeading();
+      focusDetailHeading(event);
     } else if (restoredStateToken()) {
       restoreExplorerState();
     }
