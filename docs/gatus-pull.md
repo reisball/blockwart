@@ -56,8 +56,10 @@ credential-file binding only for a deliberately unauthenticated source.
 ## Selection and time semantics
 
 On each ordinary due check the adapter reads the bound status API and selects
-exactly one entry by `group` plus endpoint `name`. Zero matches are missing;
-multiple matches are ambiguous. Inside that entry it chooses the latest valid
+exactly one entry by `group` plus endpoint `name`. Gatus can omit an empty
+group, so a missing field or `""` matches an ungrouped endpoint. An explicit
+non-string group never matches. Zero matches are missing; multiple matches
+are ambiguous. Inside that entry it chooses the latest valid
 result by its aware RFC 3339 `timestamp`, independent of list order. Results
 that disagree at the same latest timestamp are ambiguous.
 
