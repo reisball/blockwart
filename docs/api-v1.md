@@ -18,8 +18,12 @@ policy-bound cursors.
 
 The reviewed OpenAPI contract marks mandatory headers as required, non-null
 strings on each operation. For otherwise valid, authorized requests, omitting
-`Idempotency-Key` returns `400`; omitting `If-Match` returns `428`. The two
-browser-only role and capability changes require `X-CSRF-Token` (missing:
+a required `Idempotency-Key` returns `400`; omitting a required `If-Match`
+returns `428`. Issuing or rotating a service token requires `If-Match` for
+a new operation. Repeating a completed operation with the same idempotency
+key and payload can return the receipt without `If-Match` (`200`, no token
+disclosure), so the header is conditional in OpenAPI for these two operations.
+The two browser-only role and capability changes require `X-CSRF-Token` (missing:
 `403`). These are not generic request-body validation errors.
 `If-Links-Match` remains conditional on the [link state](security.md).
 

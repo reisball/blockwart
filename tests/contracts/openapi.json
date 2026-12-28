@@ -17250,12 +17250,20 @@
             }
           },
           {
+            "description": "Required for a new operation, not for replay of a completed receipt.",
             "in": "header",
             "name": "If-Match",
-            "required": true,
+            "required": false,
             "schema": {
-              "title": "If-Match",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           },
           {
@@ -17415,12 +17423,20 @@
             }
           },
           {
+            "description": "Required for a new operation, not for replay of a completed receipt.",
             "in": "header",
             "name": "If-Match",
-            "required": true,
+            "required": false,
             "schema": {
-              "title": "If-Match",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           },
           {

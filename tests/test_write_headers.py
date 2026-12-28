@@ -104,7 +104,14 @@ def test_openapi_declares_non_null_mandatory_write_headers():
         for method, path, required, _ in _operations()
         for name in required
     }
-    optional = {
+    # The omission matrix exercises new writes. Completed token operations
+    # additionally allow a receipt lookup without the original revision.
+    replay_optional = {
+        ("post", "/api/v1" + ADMIN + suffix, "if-match")
+        for suffix in ("/tokens", "/tokens/rotate")
+    }
+    expected -= replay_optional
+    optional = replay_optional | {
         ("put", "/api/v1" + OBJ, "if-links-match"),
         ("post", "/api/v1" + OBJ + "/update-preview", "if-links-match"),
     }
@@ -204,3 +211,30 @@ def test_missing_write_headers_keep_operation_specific_errors(alembic_database):
                 if response.status_code != status:
                     failures.append((method, template, missing, status, response.status_code))
         assert not failures
+
+
+def test_token_write_requires_match_only_until_completion(alembic_database):
+    db = alembic_database
+    with db.sessions.begin() as s:
+        admin = create_service_account(
+            s, login="admin.api", display_name="API", platform_role=PlatformRole.ADMIN
+        )
+        target = create_service_account(s, login="target", display_name="Target")
+        target_id = target.id
+        token = issue_service_token(s, principal_id=admin.id, name="admin")
+        auth = {"Authorization": f"Bearer {token.value}"}
+
+    with TestClient(create_app(Settings(database_url=db.database_url))) as client:
+        for revision, suffix in enumerate(("/tokens", "/tokens/rotate"), start=1):
+            path = f"/api/v1/admin/principals/{target_id}{suffix}"
+            headers = {**auth, "Idempotency-Key": f"token-header-check-{revision}"}
+            body = {"name": "synthetic"}
+            assert client.post(path, headers=headers, json=body).status_code == 428
+            first = client.post(
+                path, headers={**headers, "If-Match": f'"rev-{revision}"'}, json=body
+            )
+            assert first.status_code == 200
+            replay = client.post(path, headers=headers, json=body)
+            assert replay.status_code == 200
+            assert replay.json()["disclosure"] == "none"
+            assert replay.json()["token"] is None

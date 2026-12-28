@@ -112,6 +112,10 @@ def _publish_required_write_headers(schema: dict) -> None:
     promote unconditional write headers; If-Links-Match remains conditional.
     """
     required = {"if-match", "idempotency-key", "x-csrf-token"}
+    token_writes = {
+        "/api/v1/admin/principals/{principal_id}/tokens",
+        "/api/v1/admin/principals/{principal_id}/tokens/rotate",
+    }
     for path, methods in schema["paths"].items():
         if not path.startswith("/api/v1/"):
             continue
@@ -120,6 +124,15 @@ def _publish_required_write_headers(schema: dict) -> None:
                 continue
             for param in operation.get("parameters", []):
                 if param["in"] != "header" or param["name"].lower() not in required:
+                    continue
+                if (
+                    method == "post"
+                    and path in token_writes
+                    and param["name"].lower() == "if-match"
+                ):
+                    param["description"] = (
+                        "Required for a new operation, not for replay of a completed receipt."
+                    )
                     continue
                 param["required"] = True
                 field = param["schema"]
