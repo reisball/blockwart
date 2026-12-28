@@ -8,10 +8,15 @@ from sqlalchemy.exc import OperationalError
 
 from blockwart.cli import import_markdown as cli
 from blockwart.domain.provenance import dump_provenance, manual_provenance
+from blockwart.domain.source_coverage import content_fingerprint
 from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
-from blockwart.services.catalog import upsert_object
-from blockwart.services.markdown_import import MarkdownPlacementError, build_tools_import_plan
+from blockwart.services.catalog import create_relationship, upsert_object
+from blockwart.services.markdown_import import (
+    MarkdownPlacementError,
+    build_tools_import_plan,
+    import_tools_markdown,
+)
 from blockwart.services.ownership import assign_initial_owner
 from blockwart.services.source_coverage import load_current_snapshot
 
@@ -78,6 +83,215 @@ def _catalog(database):
             model: session.execute(select(model.__table__).order_by(model.id)).all()
             for model in (CatalogObject, Relationship, ObjectGrant, AuditEvent)
         }
+
+
+@pytest.fixture
+def inventory(tmp_path, alembic_database):
+    with alembic_database.sessions() as session:
+        owner_id = ensure_seed_owner(session)
+        session.commit()
+    path = tmp_path / "TOOLS.md"
+    args = ["--tools", str(path), "--database-url", alembic_database.database_url]
+    return path, args, ["--apply", "--owner-login", SEED_OWNER_LOGIN], owner_id
+
+
+def test_split_owned_service_and_replay(inventory, alembic_database):
+    path, args, apply, owner_id = inventory
+    header = "|Name|Type|\n|---|---|\n"
+    path.write_text(header + "|Demo|Service|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    before = _catalog(alembic_database)
+    assert [(g.object_id, g.principal_id) for g in before[ObjectGrant]] == [("demo", owner_id)]
+
+    path.write_text(header + "|Demo|CT 120|\n", encoding="utf-8")
+    for _ in range(2):
+        with alembic_database.sessions() as session:
+            import_tools_markdown(session, path, owner_principal_id=owner_id)
+            session.commit()
+        after = _catalog(alembic_database)
+        assert {(r.id, r.kind) for r in after[CatalogObject]} == {
+            ("ct-120", "system"), ("ct-120_demo", "service"),
+        }
+        assert sorted(
+            (g.object_id, g.principal_id, g.role, g.scope) for g in after[ObjectGrant]
+        ) == [
+            ("ct-120", owner_id, "owner", "self"),
+            ("ct-120_demo", owner_id, "owner", "self"),
+        ]
+        assert [(r.from_ref, r.relation_type, r.to_ref) for r in after[Relationship]] == [
+            ("system:ct-120", "hosts", "service:ct-120_demo"),
+        ]
+
+
+@pytest.mark.parametrize("conflict", ["depends_on", "hosts", "typed_reference", "grant", "owner"])
+def test_split_conflict_is_atomic(inventory, alembic_database, conflict, capsys):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|\n|---|---|\n"
+    path.write_text(header + "|Demo|Service|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    with alembic_database.sessions() as session:
+        if conflict in {"owner", "grant"}:
+            other = ensure_seed_owner(session, login="other.owner")
+            if conflict == "grant":
+                session.add(ObjectGrant(
+                    object_id="demo", principal_id=other, role="viewer", scope="self",
+                ))
+            else:
+                apply = ["--apply", "--owner-login", "other.owner"]
+        else:
+            data = {"schema_version": 1}
+            if conflict == "typed_reference":
+                data["related_services"] = ["service:demo"]
+            upsert_object(session, CatalogObjectIn(
+                id="external", kind="system", label="External", data=data,
+            ))
+            if conflict != "typed_reference":
+                create_relationship(
+                    session, from_ref="system:external", relation_type=conflict,
+                    to_ref="service:demo",
+                )
+        session.commit()
+    before = _catalog(alembic_database)
+    capsys.readouterr()
+    path.write_text(header + "|Demo|CT 120|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 1
+    code = (
+        "invalid_payload" if conflict in {"depends_on", "typed_reference"} else "invalid_placement"
+    )
+    assert capsys.readouterr().err == f"markdown_import_error={code}\n"
+    assert _catalog(alembic_database) == before
+
+
+def test_split_preserves_explicit_placement_on_conflict(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|\n|---|---|\n|Existing|System|\n"
+    path.write_text(header + "|Demo|Service|\n", encoding="utf-8")
+    assert cli.main([*args, *apply, "--hosts", "system:existing", "service:demo"]) == 0
+    before = _catalog(alembic_database)
+    path.write_text(header + "|Demo|CT 120|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 1
+    assert _catalog(alembic_database) == before
+
+
+def test_split_other_source_does_not_remove_original(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|\n|---|---|\n"
+    path.write_text(header + "|Demo|Service|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    before = _catalog(alembic_database)
+    other = path.parent / "other" / "TOOLS.md"
+    other.parent.mkdir()
+    other.write_text(header + "|Demo|CT 120|\n", encoding="utf-8")
+    assert cli.main(["--tools", str(other), *args[2:], *apply]) == 0
+    after = _catalog(alembic_database)
+    for model in (CatalogObject, ObjectGrant):
+        assert set(before[model]) <= set(after[model])
+
+
+def test_ref_destination_changes_recorded_coverage(inventory, alembic_database, capsys):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|Ref|\n|---|---|---|\n"
+    path.write_text(header + "|Demo|Service|[Details](a.md)|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    assert cli.main([*args, "--record-coverage"]) == 0
+    assert '"mapped_current":1' in capsys.readouterr().out
+    with alembic_database.sessions() as session:
+        original = load_current_snapshot(session)
+    before = _catalog(alembic_database)
+    path.write_text(header + "|Demo|Service|[Details](b.md)|\n", encoding="utf-8")
+    digests = []
+    for _ in range(2):
+        assert cli.main([*args, "--record-coverage"]) == 0
+        assert '"source_changed_since_import":1' in capsys.readouterr().out
+        with alembic_database.sessions() as session:
+            changed = load_current_snapshot(session)
+        assert changed.entries[0].entry_fingerprint != original.entries[0].entry_fingerprint
+        assert "b.md" not in repr(changed)
+        digests.append(changed.digest)
+        assert _catalog(alembic_database) == before
+    assert digests[0] == digests[1] != original.digest
+
+
+def test_hosted_ref_destinations_distinguish_colliding_rows(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|Ref|\n|---|---|---|\n"
+    a = "|Demo|CT 120|[Details](a.md)|\n"
+    b = "|Demo|CT 120|[Details](b.md)|\n"
+    path.write_text(header + a + b, encoding="utf-8")
+    plan = build_tools_import_plan(path)
+    fingerprints = {e.entry_fingerprint for e in plan.coverage_snapshot.entries}
+    assert len(fingerprints) == 2
+    assert fingerprints == {
+        obj["data"]["import_notes"]["source_entry_fingerprint"]
+        for obj in plan.payload["objects"] if obj["kind"] == "service"
+    }
+    assert cli.main([*args, *apply]) == 0
+    assert cli.main([*args, *apply]) == 0
+    before = _catalog(alembic_database)
+    path.write_text(header + b + a, encoding="utf-8")
+    assert cli.main([*args, *apply]) == 1
+    assert _catalog(alembic_database) == before
+
+
+def test_legacy_link_fingerprint_requires_matching_references(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|Ref|\n|---|---|---|\n"
+    rows = "|App (East)|CT 120|[Details](a.md)|\n|App (West)|CT 120|[Details](b.md)|\n"
+    path.write_text(header + rows, encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    with alembic_database.sessions() as session:
+        service = session.get(CatalogObject, "ct-120_app")
+        data = json.loads(service.data_json)
+        current = data["import_notes"]["source_entry_fingerprint"]
+        data["import_notes"]["source_entry_fingerprint"] = content_fingerprint([
+            {"Name": "App (East)", "Type": "CT 120", "Ref": "Details"},
+        ])
+        service.data_json = json.dumps(data)
+        session.commit()
+    before = _catalog(alembic_database)
+    for changed in ("[Details](other.md)", "Details"):
+        path.write_text(header + rows.replace("[Details](a.md)", changed), encoding="utf-8")
+        assert cli.main([*args, *apply]) == 1
+        assert _catalog(alembic_database) == before
+    path.write_text(header + rows, encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    with alembic_database.sessions() as session:
+        data = json.loads(session.get(CatalogObject, "ct-120_app").data_json)
+        assert data["import_notes"]["source_entry_fingerprint"] == current
+
+
+def test_duplicate_inventory_heading_preserves_catalog_and_snapshot(
+    inventory, alembic_database, capsys,
+):
+    path, args, apply, _ = inventory
+    path.write_text("|Name|Type|\n|---|---|\n|Existing|Host|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    assert cli.main([*args, "--record-coverage"]) == 0
+    before = _catalog(alembic_database)
+    with alembic_database.sessions() as session:
+        snapshot = load_current_snapshot(session)
+        assert snapshot is not None
+    capsys.readouterr()
+    path.write_text(
+        "# Inventory\n|Name|Type|Classification| Classification |\n"
+        "|---|---|---|---|\n|Demo|Service|research||\n", encoding="utf-8",
+    )
+    for flags in ([], ["--replace"], ["--record-coverage"], [*apply, "--replace"]):
+        assert cli.main([*args, *flags]) == 1
+        assert capsys.readouterr() == (
+            "", "markdown_import_error=malformed_table_row line=2 duplicate_heading\n",
+        )
+        assert _catalog(alembic_database) == before
+        with alembic_database.sessions() as session:
+            assert load_current_snapshot(session) == snapshot
+
+    path.write_text(
+        "|Name|Type|Classification|\n|---|---|---|\n|Demo|Service|research|\n",
+        encoding="utf-8",
+    )
+    assert cli.main([*args, *apply]) == 0
+    assert '"intentionally_unmapped":1' in capsys.readouterr().out
+    assert _catalog(alembic_database) == before
 
 
 def test_explicit_placement_preview_replace_and_rollback(

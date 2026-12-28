@@ -15,7 +15,18 @@ The default `general` mode uses label slugs without pilot aliases. It imports
 operational infrastructure rows as hosts, systems, services or networks.
 A compound container or VM row describes both a runtime and its service;
 the importer creates both and the `system → service` hosts edge within that row.
-It never chooses a parent **across rows** by host name, address or platform.
+Runtime markers must be whole words in the type cell (case-insensitive):
+`CT 120`, `VM 121`, `LXC 122` or `Container`, for example. `Object Storage Service`
+is just a service. The text status `healthy` must stand on its own. Neither
+`unhealthy` nor `not healthy` specifies a severity; both yield `unknown`.
+The importer never chooses a parent **across rows** by host name, address or platform.
+
+In `IP:Port`, write each IPv4 address with its own ports. For example,
+`192.0.2.10:22 · 192.0.2.20:8080` puts SSH on the first address and the Web
+service on the second, regardless of order. With just one address,
+`192.0.2.10:22 · :8080` uses that address for both. With several addresses,
+a bare port cannot identify a target. A documented Web URL still takes
+precedence over an inferred Web access URL.
 
 Review the host IDs, `parent=… child=…` edges and `unassigned=…` entries in the
 preview. Supply a reviewed parent and child from that plan with, for example,
@@ -108,7 +119,10 @@ markdown_import_dry_run apply=false
 ~~~
 
 Use outer pipes on table rows and write `\|` for a literal pipe in a cell.
-Empty edge cells count as columns. Follow a `System` or `Name` header
+Empty edge cells count as columns. Inventory headings must be unique after
+trimming spaces. A duplicate stops planning at the header line with
+`markdown_import_error=malformed_table_row line=… duplicate_heading`.
+Follow a `System` or `Name` header
 immediately with a separator such as `|---|---|`, one cell per column.
 Even without a blank line, a header followed by a separator starts a new
 table. Unfamiliar headings do not inherit inventory columns.
@@ -167,6 +181,14 @@ time. A later snapshot carries deleted or renamed prior entries as
 `missing_source`; changed fingerprints and deleted targets remain visible as
 drift until the collector records a newer reviewed state.
 
+The row fingerprint includes the destinations of `Ref` links in order, not
+just their display text. Changing `[Details](a.md)` to `[Details](b.md)`
+therefore reports `source_changed_since_import` for a mapped entry with
+a stable ID. A snapshot collected before destinations were included may
+also show drift on the first new collection. For colliding hosted services,
+replay with an older label-only fingerprint requires matching stored source
+references before the importer can refresh that fingerprint.
+
 ## Apply
 
 **Replacement is destructive.** Preview with `--replace` alone, without
@@ -203,8 +225,12 @@ objects or conflicting with an existing parent fail rather than reparenting.
 If a protected object prevents a generated placement (including a pilot
 placement), apply rolls back with `markdown_import_error=invalid_placement`
 unless that exact edge already exists.
-When splitting an old workspace service row, the importer can retire its
-previous unsplit service and stale workspace links.
+To split a service, change its type (for example, from `Service` to `CT 120`)
+in the same file and apply with the same owner. No replacement is needed.
+The importer retires the old service and its sole direct `Owner/self` grant
+only if both replacement objects retain that owner. A different owner,
+additional grants or unrelated references to the old service stop the
+conversion and roll back the import. Reconcile those conflicts first.
 
 The parsed plan and every object schema are validated before database work
 begins. Each apply uses the exact plan printed by that invocation, without
