@@ -45,7 +45,11 @@ row's fingerprint in each hosted service's `import_notes`. When the runtime
 and service slug both collide, changing or swapping an existing row fails
 with `invalid_placement`. For older imports without a fingerprint, the stored
 service label, summary, state and data must match before the first binding.
-Keep colliding rows unchanged and append new rows at the end.
+Ordinary apply checks existing pairs from the same source even if the new
+plan contains just one row for that runtime and slug. For example, removing
+`App (East)` before `App (West)` would move West into East's IDs, so apply
+fails without changing the catalog. Omitting the last row leaves its pair
+in place. Keep colliding rows unchanged and append new rows at the end.
 
 The `unresolved_placements` count after apply covers systems and services
 in the plan that still have no parent; it excludes preserved placements.
@@ -110,8 +114,10 @@ Repeated headers and bare heading pairs such as `Typ | System` still require
 a separator. Under `Name | Type | Usage`, `Type | System | Font management`
 is data unless followed by a separator. Separate tables with a blank line
 for clarity.
+An inventory header followed by a separator needs both outer pipes, even
+after a blank line. Ordinary prose between tables can still contain pipes.
 An invalid or missing separator, a column count mismatch or a missing
-outer pipe on a data row stops the import with
+outer pipe on a header or data row stops the import with
 `markdown_import_error=malformed_table_row` and a one-based line number,
 without echoing the row or replacing the last recorded snapshot.
 
@@ -234,6 +240,10 @@ Fingerabdruck der normalisierten Quellzeile. Vertauschte oder geänderte
 Zeilen führen bei dieser Kollision zu `invalid_placement`, auch wenn die
 erzeugten Paare gleich bleiben. Fehlt bei Altbeständen der Fingerabdruck,
 müssen Name, Zusammenfassung, Zustand und Daten des Dienstes übereinstimmen.
+Auch wenn im neuen Plan nur eine Zeile übrig ist, prüft der reguläre Import
+die vorhandenen Paare derselben Quelle. Würde etwa `App (West)` nach dem
+Entfernen von `App (East)` dessen IDs übernehmen, bleibt der Katalog unverändert.
+Fehlt nur die letzte Zeile, bleibt ihr Paar bestehen.
 Mehrdeutige IDs mit manueller Zuordnung dürfen nicht neu vergeben werden.
 
 Nur `--pilot` verwendet die alten Namenszuordnungen und ordnet erzeugte
@@ -252,6 +262,8 @@ die Planung mit `invalid_payload`, auch in Notizen und Links.
 löscht vor dem Import alle bisherigen Katalogobjekte, Beziehungen,
 Objektberechtigungen und Audit-Ereignisse. Zuerst eine Sicherung prüfen.
 Auf eine Kopfzeile mit `System` oder `Name` muss direkt die Trennzeile folgen.
+Auch nach einer Leerzeile braucht die Kopfzeile beide äußeren Trennstriche
+(`|`). Fließtext zwischen Tabellen darf weiterhin solche Zeichen enthalten.
 Eine Kopfzeile mit Trennzeile beginnt auch ohne Leerzeile eine neue Tabelle,
 selbst bei vollständig unbekannten Spalten. Ein ausgefüllter Name oder Typ
 darf nicht nur aus Bindestrichen und Doppelpunkten bestehen. So stoppen auch
