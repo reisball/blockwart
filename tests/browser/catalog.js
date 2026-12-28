@@ -1,0 +1,172 @@
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright-core");
+
+async function login(browser, username, language) {
+  const page = await browser.newPage({ baseURL: process.argv[2] });
+  page.setDefaultTimeout(5000);
+  await page.goto("/auth?lang=" + language);
+  await page.locator("[name=login]").fill(username);
+  await page.locator("[name=password]").fill("synthetic-browser-password");
+  await page.keyboard.press("Enter");
+  await page.waitForURL("/");
+  assert.equal(await page.locator("html").getAttribute("lang"), language);
+  return page;
+}
+
+const widths = [320, 390, 768, 1280, 1440];
+const search = '.top-search input[type="search"]';
+const selected = 'tr[data-asset-ref="host:edge-b"]';
+const impact = '#impact-analysis a[href*="analysis=impact"]';
+
+async function withinPage(page) {
+  const { width } = page.viewportSize();
+  const geometry = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const clipped = [...document.querySelectorAll(
+      ".explorer-topbar a, .top-search input[type=search], .top-search button, " +
+      ".rail-nav a, .query-pill, .tree-controls button, .asset-inspector, " +
+      "[data-inspector-details], [data-detail-back], [data-detail-heading], #impact-analysis a"
+    )].filter(element => {
+      const box = element.getBoundingClientRect();
+      return !box.width || box.left < 0 || box.right > doc.clientWidth;
+    }).map(element => element.outerHTML.slice(0, 100));
+    const main = document.querySelector("[data-main-scroll]");
+    return {
+      width: doc.scrollWidth,
+      viewport: doc.clientWidth,
+      x: scrollX,
+      mainOverflow: main ? main.scrollWidth - main.clientWidth : 0,
+      clipped,
+    };
+  });
+  assert.deepEqual(geometry, { width, viewport: width, x: 0, mainOverflow: 0, clipped: [] },
+    `${page.url()} at ${width}px`);
+}
+
+async function visibleFocus(page, selector) {
+  await page.waitForFunction(selector => {
+    const e = document.activeElement;
+    if (!e.matches(selector) || !e.matches(":focus-visible")) return false;
+    // The row spans the scrollable table; the name identifies it to the user.
+    const box = (e.querySelector(".asset-name") || e).getBoundingClientRect();
+    const style = getComputedStyle(e);
+    const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+      e.contains(center) && style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0;
+  }, selector);
+}
+
+async function tabTo(page, selector, key = "Tab") {
+  for (let i = 0; i < 45; i++) {
+    await page.keyboard.press(key);
+    if (await page.locator(selector + ":focus").count()) return;
+  }
+  assert.fail(`${key} did not reach ${selector} on ${page.url()}`);
+}
+
+async function activate(page, selector, url) {
+  await visibleFocus(page, selector);
+  await page.keyboard.press("Enter");
+  await page.waitForURL(url);
+  await withinPage(page);
+}
+
+async function checkSelection(page) {
+  const url = new URL(page.url());
+  assert.equal(url.searchParams.get("q"), "Edge");
+  assert.equal(url.searchParams.get("kind"), "host");
+  assert.equal(await page.locator(search).inputValue(), "Edge");
+  assert.equal(await page.locator(".query-pill.active[href*='kind=host']").count(), 1);
+  assert.equal(await page.locator(selected + ".selected").count(), 1);
+  assert.equal(await page.locator("[data-inspector-ref]").innerText(), "host:edge-b");
+  assert.ok(await page.locator(selected + " .asset-name").evaluate(e => {
+    const box = e.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth;
+  }), "The selected host name must stay in the visible part of the table");
+}
+
+async function catalogFlow(page, language, operator) {
+  await page.goto("/");
+  await withinPage(page);
+  assert.equal(await page.locator(".explorer-top-actions .primary-button").count(), operator ? 2 : 0);
+  assert.equal(await page.locator(".top-search button").innerText(),
+    language === "de" ? "Suchen" : "Search");
+  assert.ok(await page.locator('.mode-nav a[href="/workspace/search"]').isVisible());
+  assert.ok(await page.locator('.mode-nav a[href="/release-updates"]').isVisible());
+  if (page.viewportSize().width === 320) {
+    const wide = await page.locator(".catalog-main > .table-wrap").evaluate(e =>
+      e.scrollWidth > e.clientWidth && getComputedStyle(e).overflowX === "auto");
+    assert.ok(wide, "The table must scroll inside its own region");
+  }
+
+  const hosts = '.rail-nav a[href*="kind=host"]';
+  await tabTo(page, hosts);
+  await activate(page, hosts, /kind=host/);
+  await page.keyboard.press("Control+k");
+  await visibleFocus(page, search);
+  await page.keyboard.type("Edge");
+  await activate(page, search, /q=Edge/);
+  assert.equal(await page.locator(".asset-row").count(), 2);
+
+  await tabTo(page, selected);
+  await visibleFocus(page, selected);
+  await page.keyboard.press("Space");
+  await checkSelection(page);
+  await withinPage(page);
+  const trigger = operator ? "[data-inspector-details]" : selected + " .row-detail";
+  await tabTo(page, trigger);
+  await activate(page, trigger, /\/objects\/edge-b\?.*return_state=/);
+  await visibleFocus(page, "[data-detail-heading]");
+  assert.ok((await page.locator("[data-detail-heading]").innerText()).length > 100);
+  assert.equal(await page.locator('a[href*="edit=overview"]').count(), operator ? 1 : 0);
+  assert.equal(await page.locator(impact).innerText(),
+    language === "de" ? "Mögliche Auswirkungen" : "Possible impact");
+  await tabTo(page, impact);
+  await activate(page, impact, /analysis=impact#impact-analysis$/);
+  await visibleFocus(page, "#impact-title");
+  assert.equal(await page.locator(impact).getAttribute("aria-current"), "true");
+  assert.ok(await page.locator('#impact-analysis a[href^="/objects/runtime?"]').first().isVisible());
+
+  await tabTo(page, "[data-detail-back]", "Shift+Tab");
+  await activate(page, "[data-detail-back]", url => url.pathname === "/");
+  await visibleFocus(page, trigger);
+  await checkSelection(page);
+}
+
+async function main() {
+  assert.ok(process.env.BLOCKWART_CHROMIUM, "Set BLOCKWART_CHROMIUM to the browser executable");
+  const browser = await chromium.launch({ executablePath: process.env.BLOCKWART_CHROMIUM });
+  try {
+    console.log("Chromium", browser.version());
+    for (const [user, language] of [["reader", "de"], ["operator", "en"]]) {
+      const page = await login(browser, user, language);
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      for (const width of widths) {
+        console.log(user, language, width);
+        await page.setViewportSize({ width, height: 720 });
+        await catalogFlow(page, language, user === "operator");
+      }
+      for (const path of [
+        "/objects/graph/explore?start_ref=host:edge-b",
+        "/projects", "/projects/plan", "/projects/plan/workspace", "/workspace/search?q=edge",
+      ]) {
+        assert.equal((await page.goto(path)).status(), 200);
+        assert.ok(await page.locator("main h1").first().isVisible());
+        for (const width of widths) {
+          await page.setViewportSize({ width, height: 720 });
+          await withinPage(page);
+        }
+      }
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
