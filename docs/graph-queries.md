@@ -177,6 +177,16 @@ For titles, effective statuses and assessments, use the corresponding
 workspace record read. The page reuses the existing project snapshot for
 local summaries only. Its graph budget does not cap that workspace read.
 Records in other projects link to their own workspace without loading it.
-If the graph is incomplete, follow a visible link to narrow the next read.
+If a large project fills the graph with workspace records, choose **Linked
+objects only** on the incomplete outgoing view. This uses the same limits and
+direction without `project.contains` (`?direction=outgoing&scope=objects`).
+It excludes links reached through contained records. Use the workspace lists
+to browse those records and open their own context. Other limits can still
+apply; narrow the next read by following a visible link.
+
+For older evidence, compare the bound requirement revision with the current
+one. Explicit reuse is shown only for the reviewed evidence version and
+requirement revision; it does not imply acceptance. An unknown external
+status is not counted as open work.
 An unavailable view or an empty visible result does not prove that the
 project has no dependencies.

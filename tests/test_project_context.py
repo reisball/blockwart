@@ -221,3 +221,129 @@ def test_partial_is_not_empty(work, monkeypatch):
     out = client.get(BASE).text
     assert "Incomplete result" in out and "Time budget" in out
     assert "No visible links" not in out
+
+
+def test_large_project_can_focus_on_linked_objects_without_larger_limits(work):
+    client, state = work
+    with state["session_factory"]() as session, session.begin():
+        upsert_object(session, _asset("provider", "service"), write_audit=False)
+        session.add(CatalogObject(id="operations", kind="runbook", label="Ops", data_json="{}"))
+        session.flush()
+        project = session.get(CatalogObject, "work")
+        project.data_json = json.dumps(
+            {
+                **json.loads(project.data_json),
+                "related_assets": ["service:provider"],
+                "related_runbooks": ["runbook:operations"],
+            }
+        )
+    for n in range(64):
+        make(client, state, f"Closed task {n}", status="done")
+    first = graph(client, state)
+    assert "nodes" in first["truncated"]
+    assert len(first["nodes"]) == 63
+    assert all(n["record_id"] for n in first["nodes"])
+    out = client.get(BASE).text
+    assert "Incomplete result" in out and "service:provider" not in out
+    assert 'href="?direction=outgoing&amp;scope=objects"' in out
+    assert 'href="/projects/work/workspace?kind=item"' in out
+    focused = client.get(BASE + "?direction=outgoing&scope=objects")
+    assert focused.status_code == 200
+    assert "Closed task" not in focused.text and "Linked objects only" in focused.text
+    expected = client.get(
+        "/api/v1/graph",
+        headers=_authorization(state["owner_token"]),
+        params={
+            "start_ref": "project:work",
+            "direction": "outgoing",
+            "depth": 2,
+            "relations": list(ui.RELATIONS),
+            "max_nodes": 64,
+            "max_paths": 96,
+        },
+    ).json()
+    assert {node["ref"] for node in expected["nodes"]} == {"service:provider", "runbook:operations"}
+    for node in expected["nodes"]:
+        assert node["ref"] in focused.text
+    assert 'href="?direction=outgoing"' in focused.text
+
+
+def test_evidence_displays_original_binding_and_explicit_reuse_in_context(work):
+    client, state = work
+    req = requirement(client, state)
+    proof = evidence(client, state, req)
+    changed = act(
+        client,
+        state,
+        req,
+        changes={
+            "description": "Revised scope",
+            "requirement": {"original": "Customer baseline", "change_reason": "Scope change"},
+        },
+    )
+    assert changed.is_success, changed.text
+    req = changed.json()["record"]
+    assert req["requirement_revision"] == 2
+    focus = BASE + "?record_id=" + proof["id"]
+    for path in (BASE, focus):
+        out = client.get(path).text
+        assert "Requirement revision 1" in out and "current revision: 2" in out
+        assert "Historical evidence" in out
+    reused = act(
+        client,
+        state,
+        req,
+        "reuse_evidence",
+        reason="Checked compatibility",
+        evidence_ids=[proof["id"]],
+    )
+    assert reused.is_success, reused.text
+    for path in (BASE, focus):
+        out = client.get(path).text
+        assert "Requirement revision 1" in out and "current revision: 2" in out
+        assert "Reviewed for reuse" in out and "Historical evidence" not in out
+        assert "Not assessed for this revision" in out
+
+
+def test_github_led_status_not_silently_counted_as_open(work):
+    client, state = work
+    repo = _save(
+        client,
+        state,
+        {
+            "kind": "repository",
+            "title": "Code",
+            "owner": "example",
+            "name": "project",
+            "github_id": 123,
+            "sync_enabled": True,
+        },
+    ).json()["record"]
+    ref = {"repository_id": repo["id"], "kind": "issue", "number": 7}
+    make(
+        client,
+        state,
+        "Unobserved task",
+        github_references=[ref],
+        status_authority="github",
+        leading_reference=ref,
+    )
+    out = client.get(BASE).text
+    assert "Unobserved task" in out and "Unknown" in out.split("Unobserved task", 1)[1][:500]
+    assert "Open work and requirements" not in out
+
+
+def test_other_project_item_has_translated_kind_without_loading_its_title(work):
+    client, state = work
+    _create_project(client, state["owner_token"], "second")
+    with state["session_factory"]() as session, session.begin():
+        project = session.get(CatalogObject, "work")
+        project.data_json = json.dumps(
+            {**json.loads(project.data_json), "related_projects": ["project:second"]}
+        )
+    task = _save(
+        client, state, {"kind": "item", "title": "Foreign proposal"}, project="second"
+    ).json()["record"]
+    out = client.get(BASE).text
+    assert task["id"] in out and "Foreign proposal" not in out
+    assert "project.records.option.item" not in out

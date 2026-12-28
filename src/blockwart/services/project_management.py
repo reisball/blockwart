@@ -1045,6 +1045,18 @@ def record_context(session, row, snapshot=None):
     }
 
 
+def evidence_applies_to_revision(row, target, entry, events):
+    """Check a linked evidence version against its requirement and explicit reuse events."""
+    return entry["requirement_revision"] == row.requirement_revision or any(
+        e.record_id == row.id
+        and e.kind == "reuse_evidence"
+        and (payload := json.loads(e.data_json)).get("requirement_revision")
+        == row.requirement_revision
+        and {"id": target.id, "version": target.version} in payload.get("evidence", [])
+        for e in events
+    )
+
+
 def _fulfillment(row, rows, events):
     data = json.loads(row.data_json)
     criteria = data.get("criteria", [])
@@ -1053,15 +1065,7 @@ def _fulfillment(row, rows, events):
         entry = json.loads(target.data_json).get("evidence")
         if not entry or entry["requirement_id"] != row.id:
             continue
-        reusable = entry["requirement_revision"] == row.requirement_revision or any(
-            e.record_id == row.id
-            and e.kind == "reuse_evidence"
-            and (payload := json.loads(e.data_json)).get("requirement_revision")
-            == row.requirement_revision
-            and {"id": target.id, "version": target.version} in payload.get("evidence", [])
-            for e in events
-        )
-        if reusable:
+        if evidence_applies_to_revision(row, target, entry, events):
             evidence.append((target.id, entry))
     states = []
     for criterion in criteria:

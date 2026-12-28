@@ -13,7 +13,11 @@ from blockwart.services.commands import CommandNotFound
 from blockwart.services.graph import Node
 from blockwart.services.graph_query import GraphStartNotFound, query_graph
 from blockwart.services.graph_walk import Step, Walk
-from blockwart.services.project_management import RELATION_TYPES, record_context
+from blockwart.services.project_management import (
+    RELATION_TYPES,
+    evidence_applies_to_revision,
+    record_context,
+)
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import _record, read_project
 from blockwart.services.read_access import read_access_for_principal
@@ -50,6 +54,8 @@ class Summary:
     stale: bool = False
     outcome: str | None = None
     requirement_revision: int | None = None
+    current_revision: int | None = None
+    reused: bool = False
 
 
 def _summary(session, node, snapshot):
@@ -77,9 +83,13 @@ def _summary(session, node, snapshot):
     status = derived["external"]["effective_status"]
     assessment = derived["assessment"] or {}
     proof = data.get("evidence") or {}
+    requirement = snapshot.by_id.get(proof.get("requirement_id"))
     group = {"blocker": "blockers", "decision": "decisions", "evidence": "evidence"}.get(kind)
     if not group:
-        group = "closed" if status == "done" or data.get("archived") else "work"
+        if status == "done" or data.get("archived"):
+            group = "closed"
+        else:
+            group = "work" if status else "unknown"
     return Summary(
         label,
         kind,
@@ -91,12 +101,22 @@ def _summary(session, node, snapshot):
         stale=bool(assessment.get("stale")),
         outcome=proof.get("outcome"),
         requirement_revision=proof.get("requirement_revision"),
+        current_revision=requirement.requirement_revision if requirement else None,
+        reused=bool(
+            requirement
+            and requirement.requirement_revision != proof["requirement_revision"]
+            and evidence_applies_to_revision(
+                requirement, row, proof, snapshot.by_record[requirement.id]
+            )
+        ),
     )
 
 
-def _project_results(session, principal, object_id, instance, result: Walk):
+def _project_results(
+    session, principal, object_id, instance, result: Walk, focus_proof: Node | None
+):
     snapshot = None
-    if any(n.instance == instance and n.record_id for n in result.nodes):
+    if focus_proof or any(n.instance == instance and n.record_id for n in result.nodes):
         # The graph owns its transaction. Only enrich its exact, current local
         # records; never mix a replaced workspace or newer text into old paths.
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
@@ -110,7 +130,7 @@ def _project_results(session, principal, object_id, instance, result: Walk):
         last = path[-1]
         node = last.source if last.incoming else last.target
         groups.setdefault(summaries[node].group, {}).setdefault(node, []).append(path)
-    return summaries, groups
+    return summaries, groups, _summary(session, focus_proof, snapshot) if focus_proof else None
 
 
 @router.get("/projects/{object_id}/context")
@@ -120,6 +140,7 @@ def project_context_ui(
     session: Annotated[Session, Depends(get_session)],
     record_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
     direction: Literal["outgoing", "incoming"] = "outgoing",
+    scope: Literal["all", "objects"] = "all",
 ):
     access = read_access_from_request(request)
     try:
@@ -129,16 +150,24 @@ def project_context_ui(
         raise HTTPException(404, "Resource not found") from exc
     instance, revision, label = project.instance_id, project.revision, project.label
     focus_label = label
+    focus_proof = None
     if focus:
         record_id, revision = focus.id, focus.version
-        title = json.loads(focus.data_json)["title"]
+        data = json.loads(focus.data_json)
+        title = data["title"]
+        if data.get("evidence"):
+            focus_proof = Node(instance, f"project:{object_id}", revision, record_id, focus.kind)
         focus_label = f"{focus.short_code or focus.id} · {title} · v{revision}"
     depth = 1 if direction == "incoming" else 2
-    relations = RELATIONS if record_id else ("project.contains", *RELATIONS)
+    # A project's contained records can exhaust the node budget before any
+    # service or runbook. Narrow this read, never raise the limits or infer links.
+    objects_only = not record_id and direction == "outgoing" and scope == "objects"
+    relations = RELATIONS if record_id or objects_only else ("project.contains", *RELATIONS)
     ctx = dict(
         object_id=object_id,
         label=label,
         focus_label=focus_label,
+        objects_only=objects_only,
         record_id=record_id,
         direction=direction,
         depth=depth,
@@ -164,8 +193,8 @@ def project_context_ui(
                 max_nodes=MAX_NODES,
                 max_paths=MAX_PATHS,
             )
-            summaries, groups = _project_results(
-                session, access.principal, object_id, instance, result
+            summaries, groups, proof = _project_results(
+                session, access.principal, object_id, instance, result, focus_proof
             )
         except GraphStartNotFound as exc:
             raise HTTPException(404, "Resource not found") from exc
@@ -174,6 +203,10 @@ def project_context_ui(
             pass
         else:
             ctx.update(
-                unavailable=False, groups=groups, summaries=summaries, truncated=result.truncated
+                unavailable=False,
+                groups=groups,
+                summaries=summaries,
+                truncated=result.truncated,
+                focus_proof=proof,
             )
     return templates.TemplateResponse(request, "project_context.html", ctx)
