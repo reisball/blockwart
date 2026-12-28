@@ -39,6 +39,16 @@ class FakeGiteaState:
         self.unavailable_pull_evidence = False
         self.unavailable_confirmation_evidence = False
         self.empty_commit_status = False
+        self.status_totals: tuple[int, int] | None = None
+        self.review_comments: dict[int, list[dict[str, object]]] = {
+            501: [{"id": 601, "body": "review note"}]
+        }
+        self.issue_detail_overrides: dict[str, object] = {}
+        self.comment_assets_endpoint = "available"
+        self.comment_asset_without_url = False
+        self.comment_bytes = b"comment-asset-bytes"
+        self.comment_asset_size: int | None = None
+        self.expected_assets = 2
         self.redirect_asset = False
         self.irrelevant_confirmation_drift = False
         self.reorder_confirmation_sets = False
@@ -164,7 +174,10 @@ class FakeGiteaState:
                 "state": "closed",
                 "labels": [],
             }
-        return self.issue(number)
+        detail = self.issue(number)
+        if number == 1:
+            detail.update(self.issue_detail_overrides)
+        return detail
 
     def comments(
         self, number: int, *, global_copy: bool = False
@@ -177,9 +190,12 @@ class FakeGiteaState:
             )
             comments = [{"id": 9001, "body": body, "assets": []}]
         elif number == 2:
-            comments = [
-                {"id": 9002, "body": "comment attachment", "assets": [self.second_asset]}
-            ]
+            asset = self.second_asset
+            if self.comment_asset_without_url:
+                del asset["browser_download_url"]
+            if self.comment_asset_size is not None:
+                asset["size"] = self.comment_asset_size
+            comments = [{"id": 9002, "body": "comment attachment", "assets": [asset]}]
         elif number == 87:
             comments = [{"id": 9087, "body": "pull request comment", "assets": []}]
         else:
@@ -377,7 +393,7 @@ class _FakeGiteaHandler(BaseHTTPRequestHandler):
                     if state.asset_confirmation_drift and state.issue_index_cycles >= 2
                     else b"issue-asset-bytes"
                 ),
-                "/assets/asset-comment-2": b"comment-asset-bytes",
+                "/assets/asset-comment-2": state.comment_bytes,
             }
             payload = payloads.get(path)
             if payload is None:
@@ -425,7 +441,12 @@ class _FakeGiteaHandler(BaseHTTPRequestHandler):
             and parts[1].isdigit()
             and parts[2] == "assets"
         ):
-            self._send_list(state.assets(int(parts[1])))
+            if parts[1] == "2" and state.comment_assets_endpoint == "unavailable":
+                self.send_error(404)
+            elif parts[1] == "2" and state.comment_assets_endpoint == "empty":
+                self._send_list([])
+            else:
+                self._send_list(state.assets(int(parts[1])))
             return
         if path == f"{root}/pulls/87":
             self._send_json(state.pull())
@@ -482,16 +503,28 @@ class _FakeGiteaHandler(BaseHTTPRequestHandler):
             if state.unavailable_pull_evidence:
                 self.send_error(404)
                 return
-            self._send_list([{"id": 501, "state": "APPROVED"}])
+            self._send_list(
+                [{"id": review, "state": "APPROVED"} for review in state.review_comments]
+            )
             return
-        if path == f"{root}/pulls/87/reviews/501/comments":
-            self._send_list([{"id": 601, "body": "review note"}])
-            return
+        for review, comments in state.review_comments.items():
+            if path == f"{root}/pulls/87/reviews/{review}/comments":
+                self._send_list(comments)
+                return
         if path == f"{root}/commits/{'c' * 40}/status":
             if state.unavailable_pull_evidence:
                 self.send_error(404)
                 return
-            if state.empty_commit_status:
+            if state.status_totals is not None:
+                self._send_json(
+                    {
+                        "state": "success",
+                        "sha": "c" * 40,
+                        "total_count": state.status_totals[state.issue_index_cycles - 1],
+                        "statuses": [{"id": 701, "context": "ci", "state": "success"}],
+                    }
+                )
+            elif state.empty_commit_status:
                 self._send_json(
                     {
                         "state": "",
@@ -573,7 +606,7 @@ def _reconciliation(path: Path, state: FakeGiteaState) -> Path:
         "pull_requests": 1,
         "comments": len(state.global_comments()),
         "labels": len(state.labels),
-        "assets": 2,
+        "assets": state.expected_assets,
     }
     path.write_text(
         json.dumps(
@@ -780,6 +813,174 @@ def test_export_accepts_gitea_empty_combined_commit_status(
     assert status["state"] == ""
     assert status["statuses"] is None
     _validate(result.path, expected_manifest_sha256=result.manifest_sha256)
+
+
+@pytest.mark.parametrize("endpoint", ["empty", "unavailable"])
+def test_export_rejects_unresolved_comment_asset(
+    endpoint: str, tmp_path: Path, git_repository: Path
+) -> None:
+    state = FakeGiteaState()
+    state.comment_asset_without_url = True
+    state.comment_assets_endpoint = endpoint
+    state.expected_assets = 1  # Even a reconciled reduced count must not hide missing bytes.
+    with fake_gitea(state) as (state, origin):
+        with pytest.raises(export_gitea.ExportError, match="asset download URL"):
+            _export(tmp_path, git_repository, state, origin)
+    assert not list((tmp_path / "exports/github-migration").iterdir())
+
+
+def test_resealed_unresolved_comment_asset_fails_offline(
+    exported_snapshot: Path, tmp_path: Path
+) -> None:
+    snapshot = _copy_snapshot(exported_snapshot, tmp_path / "missing-comment-asset")
+    for relative in ("api/comments.json", "items/1/comments.json"):
+        path = snapshot / relative
+        comments = json.loads(path.read_text())
+        comment = next(item for item in comments if item["id"] == 9001)
+        comment["assets"] = [{"id": 7003, "uuid": "missing-asset"}]
+        path.write_bytes(export_gitea._canonical_json(comments))
+    _fully_reseal(snapshot, json.loads((snapshot / "manifest.json").read_text()))
+    with pytest.raises(export_gitea.ExportError, match="asset download URL"):
+        _validate(snapshot)
+
+
+@pytest.mark.parametrize("without_url", [False, True])
+def test_export_resolves_comment_asset_once(
+    without_url: bool, tmp_path: Path, git_repository: Path
+) -> None:
+    state = FakeGiteaState()
+    state.comment_asset_without_url = without_url
+    with fake_gitea(state) as (state, origin):
+        snapshot = _export(tmp_path, git_repository, state, origin)
+    manifest = _validate(snapshot)
+    assert len(manifest["asset_rewrite_mapping"]) == 2
+    assert json.loads((snapshot / "number-plan.json").read_text())[1]["asset_uuids"] == [
+        "asset-comment-2"
+    ]
+    assert (snapshot / "assets/asset-comment-2/comment.txt").read_bytes() == state.comment_bytes
+
+
+def test_export_rejects_short_asset(tmp_path: Path, git_repository: Path) -> None:
+    state = FakeGiteaState()
+    state.comment_bytes = b"x" * 900
+    state.comment_asset_size = 1024
+    with fake_gitea(state) as (state, origin):
+        with pytest.raises(export_gitea.ExportError, match="asset size"):
+            _export(tmp_path, git_repository, state, origin)
+    assert not list((tmp_path / "exports/github-migration").iterdir())
+
+
+@pytest.mark.parametrize("payload", [b"", b"complete"])
+def test_asset_size_matches_download_and_resealed_archive(
+    payload: bytes, tmp_path: Path, git_repository: Path
+) -> None:
+    state = FakeGiteaState()
+    state.comment_bytes = payload
+    state.comment_asset_size = len(payload)
+    with fake_gitea(state) as (state, origin):
+        snapshot = _export(tmp_path, git_repository, state, origin)
+    manifest = _validate(snapshot)
+    (snapshot / "assets/asset-comment-2/comment.txt").write_bytes(payload + b"x")
+    _fully_reseal(snapshot, manifest)
+    with pytest.raises(export_gitea.ExportError, match="asset size"):
+        _validate(snapshot)
+
+
+@pytest.mark.parametrize(("field", "value"), [("state", "closed"), ("title", "Other title")])
+def test_export_rejects_contradictory_issue_detail(
+    field: str, value: str, tmp_path: Path, git_repository: Path
+) -> None:
+    state = FakeGiteaState()
+    state.issue_detail_overrides = {field: value}
+    with fake_gitea(state) as (state, origin):
+        with pytest.raises(export_gitea.ExportError, match=f"issue 1 detail {field}"):
+            _export(tmp_path, git_repository, state, origin)
+    assert not list((tmp_path / "exports/github-migration").iterdir())
+
+
+@pytest.mark.parametrize(("field", "value"), [("state", "closed"), ("title", "Other title")])
+def test_resealed_contradictory_issue_detail_fails_offline(
+    field: str, value: str, exported_snapshot: Path, tmp_path: Path
+) -> None:
+    snapshot = _copy_snapshot(exported_snapshot, tmp_path / "issue-mismatch")
+    path = snapshot / "items/1/issue.json"
+    detail = json.loads(path.read_text())
+    detail[field] = value
+    path.write_bytes(export_gitea._canonical_json(detail))
+    plan_path = snapshot / "number-plan.json"
+    plan = json.loads(plan_path.read_text())
+    plan[0]["state"] = detail["state"]
+    plan_path.write_bytes(export_gitea._canonical_json(plan))
+    _fully_reseal(snapshot, json.loads((snapshot / "manifest.json").read_text()))
+    with pytest.raises(export_gitea.ExportError, match=f"issue 1 detail {field}"):
+        _validate(snapshot)
+
+
+def test_export_rejects_wrong_review_parent(tmp_path: Path, git_repository: Path) -> None:
+    state = FakeGiteaState()
+    state.review_comments = {
+        501: [{"id": 601, "pull_request_review_id": 502}],
+        502: [],
+    }
+    with fake_gitea(state) as (state, origin):
+        with pytest.raises(export_gitea.ExportError, match="review comment parent"):
+            _export(tmp_path, git_repository, state, origin)
+    assert not list((tmp_path / "exports/github-migration").iterdir())
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_review_parent_and_unique_comment_ids_offline(
+    duplicate: bool, tmp_path: Path, git_repository: Path
+) -> None:
+    state = FakeGiteaState()
+    state.review_comments = {
+        501: [{"id": 601, "pull_request_review_id": 501}],
+        502: [{"id": 602}],
+    }
+    with fake_gitea(state) as (state, origin):
+        snapshot = _export(tmp_path, git_repository, state, origin)
+    manifest = _validate(snapshot)
+    path = snapshot / "items/87/review-comments.json"
+    groups = json.loads(path.read_text())
+    if duplicate:
+        groups["502"][0]["id"] = 601
+    else:
+        groups["501"][0]["pull_request_review_id"] = 502
+    path.write_bytes(export_gitea._canonical_json(groups))
+    _fully_reseal(snapshot, manifest)
+    message = "duplicate review comment ID" if duplicate else "review comment parent"
+    with pytest.raises(export_gitea.ExportError, match=message):
+        _validate(snapshot)
+
+
+@pytest.mark.parametrize("totals", [(2, 2), (1, 2)])
+def test_export_rejects_incomplete_statuses(
+    totals: tuple[int, int], tmp_path: Path, git_repository: Path
+) -> None:
+    state = FakeGiteaState()
+    state.status_totals = totals
+    with fake_gitea(state) as (state, origin):
+        with pytest.raises(export_gitea.ExportError, match="status total_count"):
+            _export(tmp_path, git_repository, state, origin)
+    assert state.issue_index_cycles == (1 if totals[0] == 2 else 2)
+    assert not list((tmp_path / "exports/github-migration").iterdir())
+
+
+def test_resealed_incomplete_statuses_fail_offline(
+    tmp_path: Path, git_repository: Path
+) -> None:
+    state = FakeGiteaState()
+    state.status_totals = (1, 1)
+    with fake_gitea(state) as (state, origin):
+        snapshot = _export(tmp_path, git_repository, state, origin)
+    manifest = _validate(snapshot)
+    path = snapshot / "items/87/status.json"
+    status = json.loads(path.read_text())
+    status["total_count"] = 2
+    path.write_bytes(export_gitea._canonical_json(status))
+    _fully_reseal(snapshot, manifest)
+    with pytest.raises(export_gitea.ExportError, match="status total_count"):
+        _validate(snapshot)
 
 
 def test_create_bundle_accepts_relative_snapshot_path(
@@ -1030,6 +1231,9 @@ def test_semantic_projection_tolerates_only_classified_drift_and_preserves_raw_c
 ) -> None:
     state = FakeGiteaState()
     state.irrelevant_confirmation_drift = True
+    state.issue_detail_overrides = {
+        "html_url": "https://example.invalid/detail", "body": "Detail only"
+    }
     state.reorder_confirmation_sets = True
     state.mergeable_confirmation_drift = True
     state.rename_file = True
