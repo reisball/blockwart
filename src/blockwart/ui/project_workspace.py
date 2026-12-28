@@ -28,6 +28,7 @@ from blockwart.services.project_workspace import (
     save_record,
     search_workspace,
 )
+from blockwart.services.research_links import research_destination_tag
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.project_context import router as context_router
@@ -156,6 +157,7 @@ def _context(request, session, access, project, snapshot):
             r for r in references if access.policy.visibility_for(r.id) == ObjectVisibility.DETAIL
         ],
         "etag": revision_etag(project.revision),
+        "destination_tag": research_destination_tag(project),
         "can_write": access.policy.can(Permission.WRITE, project.id),
         "can_create_reference": access.policy.can(
             Permission.CREATE_CREDENTIAL_REFERENCE, project.id
@@ -279,6 +281,7 @@ def project_records_ui(
             "depends_on": depends_on,
             "blocked": blocked,
             "overview": overview,
+            "legacy_targets": {item["id"]: item for item in ctx["items"]},
             "hierarchy": _hierarchy(ctx["items"], {r.id for r in page.items}),
             "rendered": {
                 r.id: render_comment_source(

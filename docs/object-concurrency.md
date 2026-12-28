@@ -92,3 +92,12 @@ preview and rename workflows live in `object_commands`. Relationship mutations
 live in `relationship_commands`, and service credential linking lives in
 `credential_commands`. Reuse the authority, revision, idempotency and audit
 helpers in `command_support`. Keep transaction ownership with the caller.
+
+Device and Decision editors bind form controls in `ui.object_forms`.
+These adapters prepare data and retry values only. They do not authorize or
+persist a change. The object update route passes the original revision to
+the same catalog command and keeps it on rejected drafts. The Runbook,
+Decision and Project editors, including the Project workspace, also keep
+the submitted visible-link confirmation when you correct a validation error.
+They never issue a fresh confirmation for a draft. If the revision or visible
+links have changed, reload the object and reconcile the edit before saving.

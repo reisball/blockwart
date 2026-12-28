@@ -11,6 +11,9 @@
     <h1>{{ record.short_code }} · {{ pinned.data.title }} · v{{ pinned.version }}</h1>
     <p>{{ pinned.author_label }} · {{ pinned.created_at }}</p>
     <p class="preserve-lines">{{ t('research.links.identity') }}: <code>{{ object.id }}</code> · <code>{{ record.id }}</code> · v{{ pinned.version }}</p>
+    {% if research and research.type %}
+      {% with reference_version=pinned.version %}{% include "_research_reference.html" %}{% endwith %}
+    {% endif %}
     <a href="/projects/{{ object.id }}/workspace/research-links/{{ record.id }}?version={{ pinned.version }}">{{ t('research.links.incoming') }} · v{{ pinned.version }}</a>
   </header>
   {% if not research or not research.type %}

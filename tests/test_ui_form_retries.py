@@ -193,3 +193,78 @@ def test_project_correction_requires_a_valid_original_revision(editor, submitted
     else:
         assert retry.status_code == 303
         assert _stored(state).data["objective"] == "Corrected"
+
+
+@pytest.mark.parametrize("grade", ["observed", "source_backed"])
+def test_project_retry_keeps_finding_citations_when_removing_link(editor, grade):
+    client, state, form = editor
+    saved = {
+        "category": "research",
+        "project_status": "active",
+        "started_at": "2026-02-01T00:00:00Z",
+    }
+    sources = [
+        {"id": name, "source_type": "original", "title": name, "url": f"https://example.org/{name}"}
+        for name in ("alpha", "beta")
+    ]
+    finding = {
+        "id": "result",
+        "statement": "Measured twice.",
+        "evidence_grade": grade,
+        "source_ids": ["alpha", "beta"],
+    }
+    _save(
+        state,
+        "project",
+        {
+            **saved,
+            "related_assets": ["host:existing-object"],
+            "sources": sources,
+            "findings": [finding],
+        },
+    )
+
+    def controls(page):
+        panel = page.text.split('id="project-editor-title"', 1)[1].split("</form>", 1)[0]
+        links = re.search(r'name="if_links_match" value="([^"]+)"', panel)
+        citations = re.search(
+            r'<textarea name="finding_source_ids"[^>]*>(.*?)</textarea>', panel, re.S
+        )
+        assert links and citations
+        return {
+            "if_match": _revision(panel),
+            "if_links_match": unescape(links[1]),
+            "finding_source_ids": unescape(citations[1]),
+        }
+
+    initial = controls(client.get(f"{OBJECT}?edit=project"))
+    assert initial["finding_source_ids"] == "alpha\nbeta"
+    draft = {
+        **form,
+        **saved,
+        "related_assets": "",
+        "source_id": ["alpha", "beta"],
+        "source_source_type": ["original", "original"],
+        "source_title": ["alpha", "beta"],
+        "source_url": [source["url"] for source in sources],
+        "finding_id": finding["id"],
+        "finding_statement": finding["statement"],
+        "finding_evidence_grade": grade,
+    }
+    failed = client.post(
+        OBJECT,
+        data={**draft, **initial, "review_after": "2026-01-01T00:00:00Z"},
+        follow_redirects=False,
+    )
+    assert failed.status_code == 422
+    assert _stored(state).revision == 1
+    retry = client.post(
+        OBJECT,
+        data={**draft, **controls(failed), "review_after": "2026-03-01T00:00:00Z"},
+        follow_redirects=False,
+    )
+    assert retry.status_code == 303
+    stored = _stored(state)
+    assert stored.revision == 2
+    assert not stored.data.get("related_assets")
+    assert stored.data["findings"][0]["source_ids"] == ["alpha", "beta"]

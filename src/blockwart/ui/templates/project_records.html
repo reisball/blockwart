@@ -1,3 +1,4 @@
+{% from "_project_navigation.html" import project_nav, object_href, authority, decision_help with context %}
 {% macro record_link(row) -%}<a href="/projects/{{ object.id }}/workspace/record/{{ row.id }}">{{ row.short_code or row.id }} · {{ row.data.title }}</a>{%- endmacro %}
 {% macro token(suffix='save', record=none) -%}
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ etag }}" /><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ suffix }}" />{% if record %}<input type="hidden" name="record_etag" value="{{ record.record_etag }}" />{% endif %}
@@ -10,6 +11,7 @@
   {% include "_navigation.html" %}
   <main id="main-content" tabindex="-1" class="page stack">
 <header><a href="/projects/{{ object.id }}">← {{ object.label }}</a><h1>{{ t('project.records.title') }}</h1></header>
+{{ project_nav(object.id, 'workspace', kind) }}
 {% set show_records = not review_view or editing or history or research_type %}
 {% if answer_rejected %}
   <p class="panel" role="alert">
@@ -18,6 +20,7 @@
   </p>
 {% else %}
 <nav class="button-row" aria-label="{{ t('project.records.title') }}">{% for tab in ['item', 'page', 'access', 'repository'] %}<a class="button{% if tab != kind %} button-muted{% endif %}" href="?kind={{ tab }}"{% if tab == kind %} aria-current="page"{% endif %}>{{ t('project.records.kind.' ~ tab) }}</a>{% endfor %}<a class="button button-muted" href="#overview">{{ t('project.pm.overview') }}</a></nav>
+<a href="/projects/{{ object.id }}/workspace/research-links">{{ t('research.links.queue') }}</a>
 {% if can_write and kind == 'item' %}
   {% from "_research_link_form.html" import link_form with context %}
   <div class="panel">{{ link_form() }}</div>
@@ -51,7 +54,7 @@
 <details><summary>{{ t('research.adopt') }}</summary><div class="button-row">
 {% for entry in research_fields %}<a href="?kind=page&amp;research_type={{ entry }}&amp;adopt={{ row.id }}#editor">{{ t('research.' ~ entry) }}</a>{% endfor %}
 </div></details>
-{% endif %}{% endif %}{% for ref in row.data.get('related_objects', []) %}<p><code>{{ ref }}</code></p>{% endfor %}
+{% endif %}{% endif %}{% for ref in row.data.get('related_objects', []) %}<p><a href="{{ object_href(ref.split(':', 1)[1], object.id, row.id) }}"><code>{{ ref }}</code></a></p>{% endfor %}
 {% if kind == 'page' %}<p>{{ t('project.records.field.review_after') }}: {{ row.data.review_after or '—' }} · {{ t('project.records.option.' ~ row.data.lifecycle) }}</p>{% endif %}
 {% if kind == 'access' %}<p>{{ row.data.purpose }} · {{ row.data.account }}</p>{% if row.data.url %}<a href="{{ row.data.url }}" target="_blank" rel="noopener noreferrer">{{ row.data.url }}</a>{% endif %}<p>{{ row.data.credential_reference or t('project.records.reference_hidden') }}</p>{% endif %}
 {% if kind == 'repository' %}<a href="https://github.com/{{ row.data.owner }}/{{ row.data.name }}" target="_blank" rel="noopener noreferrer">{{ row.data.owner }}/{{ row.data.name }}</a><p>{{ t('project.records.field.sync_enabled') }}: {{ t('project.pm.yes') if row.data.sync_enabled else t('project.pm.no') }}</p>{% endif %}
@@ -65,6 +68,10 @@
 {{ token() }}<input type="hidden" name="kind" value="{{ kind }}" /><input type="hidden" name="record_id" value="{{ editing.id if editing else '' }}" />
 <label>{{ t('project.records.field.title') }}<input name="title" maxlength="255" value="{{ values.get('title', '') }}" required /></label>
 {% if research_type %}{% include "_research_editor.html" %}{% endif %}
+{% if kind == 'item' %}
+  {{ decision_help() }}
+  {% if editing and editing.id in github_led %}<p>{{ t('project.pm.github_leads') }}</p>{% endif %}
+{% endif %}
 {% for field in fields %}<label>{{ t('project.pm.local_status') if field == 'status' else t('project.records.field.' ~ field) }}
 {% if field in choices %}<select name="{{ field }}">{% for option in choices[field] %}<option value="{{ option }}"{% if values.get(field, 'normal' if field == 'priority' else '') == option %} selected{% endif %}>{{ t('project.records.option.' ~ option) }}</option>{% endfor %}</select>
 {% elif field in ['mandatory', 'archived', 'sync_enabled'] %}<input type="hidden" name="{{ field }}_present" value="true" /><input type="checkbox" name="{{ field }}" value="true"{% if values.get(field, field == 'mandatory') %} checked{% endif %} />
@@ -98,6 +105,23 @@
 <section class="panel" id="overview"><h2>{{ t('project.pm.overview') }}</h2><p>{{ t('project.pm.authority_help') }}</p><p>{{ t('project.pm.coverage') }}: {{ overview.coverage.accepted }}/{{ overview.coverage.denominator }} · {{ t('project.records.option.exception') }}: {{ overview.coverage.exceptions }}</p>
 {% if github_led %}<p>{{ t('project.pm.github_freshness') }}</p>{% endif %}
 {% for entry in overview.requirements %}<article class="panel"><h3>{{ record_link(entry.record) }}</h3><p>{{ t('project.pm.assessment') }}: {{ t('project.records.option.' ~ entry.assessment.result) if entry.assessment else t('project.pm.unassessed') }}{% if entry.assessment %} · <strong>{{ t('project.pm.stale_assessment') if entry.assessment.stale else t('project.pm.current_assessment') }}</strong>{% endif %} · {{ t('project.records.field.mandatory') }}: {{ t('project.pm.yes') if entry.mandatory else t('project.pm.no') }}</p><p>{{ t('project.pm.fulfillment') }}: {{ t('project.records.option.' ~ entry.fulfillment.status) }} · {{ t('project.pm.passed_criteria') }}: {{ entry.fulfillment.passed }}/{{ entry.fulfillment.denominator }}</p>{% for flag in ['without_implementation', 'without_verification'] if entry[flag] %}<p><strong>{{ t('project.pm.' ~ flag) }}</strong></p>{% endfor %}{% for field in ['implementations', 'evidence', 'blocked_by'] %}<p>{{ t('project.pm.' ~ field) }}: {% for identity in entry[field] %}<a href="/projects/{{ object.id }}/workspace/record/{{ identity }}">{% for target in items if target.id == identity %}{{ target.short_code }} · {{ target.data.title }}{% endfor %}</a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</p>{% endfor %}</article>{% endfor %}
-<h3>{{ t('project.pm.legacy') }}</h3><p>{{ t('project.pm.legacy_help') }}</p>{% for entry in overview.legacy %}<article><p>{{ t('project.pm.' ~ entry.field) }} · {{ entry.text }}</p>{% if entry.record_id %}<a href="/projects/{{ object.id }}/workspace/record/{{ entry.record_id }}">{{ t('project.pm.imported') }}{% for target in items if target.id == entry.record_id %} · {{ target.short_code }} · {{ target.data.title }}{% endfor %}</a>{% elif entry.reconciliation_required %}<p role="status">{{ t('project.pm.legacy_reconcile') }}</p>{% elif can_write %}<form method="post" action="/projects/{{ object.id }}/workspace/import-legacy">{{ token('legacy-' ~ entry.field ~ '-' ~ entry.index) }}<input type="hidden" name="field" value="{{ entry.field }}" /><input type="hidden" name="index" value="{{ entry.index }}" /><input type="hidden" name="text" value="{{ entry.text }}" /><button>{{ t('project.pm.import') }}</button></form>{% endif %}</article>{% else %}<p>{{ t('project.workspace.empty_value') }}</p>{% endfor %}</section>
+<h3>{{ t('project.pm.legacy') }}</h3>
+<p>{{ t('project.pm.legacy_help') }}</p>
+{% for entry in overview.legacy %}
+  <article id="legacy-{{ entry.field }}-{{ entry.index }}">
+    <p class="preserve-lines">{{ t('project.pm.' ~ entry.field) }} · {{ entry.text }}</p>
+    {{ authority(entry, object.id, legacy_targets) }}
+    {% if entry.authority == 'legacy' and can_write %}
+      <form method="post" action="/projects/{{ object.id }}/workspace/import-legacy">
+        {{ token('legacy-' ~ entry.field ~ '-' ~ entry.index) }}
+        <input type="hidden" name="field" value="{{ entry.field }}" />
+        <input type="hidden" name="index" value="{{ entry.index }}" />
+        <input type="hidden" name="text" value="{{ entry.text }}" />
+        <button>{{ t('project.pm.import') }}</button>
+      </form>
+    {% endif %}
+  </article>
+{% else %}<p>{{ t('project.workspace.empty_value') }}</p>{% endfor %}
+</section>
 {% endif %}
 </main></body></html>

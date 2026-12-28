@@ -35,7 +35,7 @@ from blockwart.services.commands import (
 )
 from blockwart.services.pagination import paginate_items
 from blockwart.services.project_research import research_context, validate_research
-from blockwart.services.project_snapshot import ProjectSnapshot
+from blockwart.services.project_snapshot import ProjectSnapshot, workspace_events
 from blockwart.services.project_workspace import (
     _record,
     _visible_ref,
@@ -278,7 +278,7 @@ def record_events(
         rows = snapshot.by_record[record.id]
     else:
         rows = session.scalars(
-            select(ProjectRecordEvent).where(
+            workspace_events().where(
                 ProjectRecordEvent.project_instance_id == project.instance_id,
                 ProjectRecordEvent.record_id == record.id,
             )
@@ -329,7 +329,7 @@ def _event(session, project, row, context, kind, data):
 
 def _all_events(session, project):
     return session.scalars(
-        select(ProjectRecordEvent)
+        workspace_events()
         .where(ProjectRecordEvent.project_instance_id == project.instance_id)
         .order_by(ProjectRecordEvent.created_at, ProjectRecordEvent.id)
     ).all()
@@ -664,36 +664,12 @@ def project_overview(session, access, *, object_id, snapshot=None):
                 ),
             }
         )
-    legacy = []
     project_data = json.loads(project.data_json)
-    for field in ("open_questions", "blockers", "next_actions"):
-        values = project_data.get(field)
-        if not isinstance(values, list):
-            continue
-        for index, value in enumerate(values):
-            # Historical lists can contain objects. Only exact strings can be
-            # imported; keep their original indices and full source fingerprint.
-            if not isinstance(value, str):
-                continue
-            origin = {"field": field, "index": index, "text": value}
-            migrated, ambiguous = _legacy_match(rows, events, field, values, index)
-            legacy.append(
-                {
-                    **origin,
-                    "record_id": migrated.id if migrated else None,
-                    "authority": "reconciliation_required"
-                    if ambiguous
-                    else "record"
-                    if migrated
-                    else "legacy",
-                    "reconciliation_required": ambiguous,
-                }
-            )
     mandatory = [r for r in requirements if r["mandatory"]]
     return {
         "agent_instructions": _optional_string(project_data.get("agent_instructions")),
         "requirements": requirements,
-        "legacy": legacy,
+        "legacy": legacy_entries(project_data, snapshot),
         "coverage": {
             "denominator": len(mandatory),
             "accepted": sum(
@@ -717,6 +693,37 @@ def project_overview(session, access, *, object_id, snapshot=None):
         "work_authority": "structured_records",
         "project_revision": project.revision,
     }
+
+
+def legacy_entries(project_data, snapshot):
+    """Use the same occurrence authority for project home and the PM overview."""
+    rows = [row for row in snapshot.rows if snapshot.graph[row.id].get("legacy_origin")]
+    events = [event for event in snapshot.events if event.kind == "import_legacy"]
+    legacy = []
+    for field in ("open_questions", "blockers", "next_actions"):
+        values = project_data.get(field)
+        if not isinstance(values, list):
+            continue
+        for index, value in enumerate(values):
+            # Historical lists can contain objects. Only exact strings can be
+            # imported; keep their original indices and full source fingerprint.
+            if not isinstance(value, str):
+                continue
+            origin = {"field": field, "index": index, "text": value}
+            migrated, ambiguous = _legacy_match(rows, events, field, values, index)
+            legacy.append(
+                {
+                    **origin,
+                    "record_id": migrated.id if migrated else None,
+                    "authority": "reconciliation_required"
+                    if ambiguous
+                    else "record"
+                    if migrated
+                    else "legacy",
+                    "reconciliation_required": ambiguous,
+                }
+            )
+    return legacy
 
 
 def _legacy_match(rows, events, field, values, index):

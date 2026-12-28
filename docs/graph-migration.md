@@ -48,6 +48,16 @@ Full PostgreSQL backups include the links. Knowledge Apply data-only archives
 are bound to their original table set: do not use a pre-extension archive
 against an upgraded graph or vice versa.
 
+**Privacy warning for [citation reviews](project-research-links.md#review-a-single-use):**
+Even without a schema change, do not roll back the application alone after
+a review has been saved. Older code does not filter private `citation_review`
+events out of the destination record’s event history. It can expose the source
+project instance and record IDs to readers who have access only to the
+destination. Never run such a version against a database containing these
+events. A rollback requires the paired database backup from before review
+writes, restored before starting the older code. To preserve subsequent
+writes, recover forward instead.
+
 ## Prepare independent copies
 
 1. Rehearse on disposable copies first. The input must be a dedicated Blockwart

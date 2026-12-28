@@ -663,7 +663,11 @@ def _search_page(hits, access, project, term, limit, cursor):
     return ProjectSearchPageOut(items=page.items, next_cursor=page.next_cursor, total=page.total)
 
 
-def item_summary(session: Session, access: ReadAccess, object_id: str) -> dict:
+def item_summary(
+    session: Session, access: ReadAccess, object_id: str, *, project_data: dict
+) -> dict:
+    from blockwart.services.project_management import legacy_entries
+
     project = read_project(session, access, object_id)
     snapshot = ProjectSnapshot(session, project.instance_id)
     rows = [row for row in snapshot.rows if row.kind == "item"]
@@ -677,6 +681,10 @@ def item_summary(session: Session, access: ReadAccess, object_id: str) -> dict:
         "open": len(pending),
         "overdue": sum(item.overdue for item in pending),
         "items": pending[:5],
+        # Use the same validated projection as the rest of the project home.
+        "legacy": legacy_entries(project_data, snapshot),
+        # A closed or archived record still leads its adopted occurrence.
+        "adopted": {item.id: item for item in items if item.data.get("legacy_origin")},
     }
 
 

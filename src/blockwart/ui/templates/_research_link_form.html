@@ -5,6 +5,7 @@
     <p>{{ t('research.links.help') }}</p>
     <form method="post" action="/projects/{{ object.id }}/workspace/research-links" class="form-grid">
       {{ token('research-' ~ target) }}
+      <input type="hidden" name="destination_tag" value="{{ destination_tag }}" />
       <input type="hidden" name="action" value="preview" />
       {% if home %}
         <input type="hidden" name="home_record_id" value="{{ home.id }}" />
@@ -31,16 +32,22 @@
         <input type="hidden" name="source_version" value="{{ idea.version }}" />
         <p>{{ t('research.idea') }}: {{ idea.data.title }} · v{{ idea.version }}</p>
       {% else %}
-        <p>{{ t('research.links.copy') }}</p>
-        <label>{{ t('research.links.source_project') }}
-          <input name="source_project_id" required maxlength="255" />
+        <label>{{ t('research.links.paste_reference') }}
+          <input name="source_reference" maxlength="384" autocomplete="off" />
         </label>
-        <label>{{ t('research.links.source_record') }}
-          <input name="source_record_id" required maxlength="36" />
-        </label>
-        <label>{{ t('research.links.source_version') }}
-          <input type="number" name="source_version" min="1" max="2147483647" required />
-        </label>
+        <details>
+          <summary>{{ t('research.links.manual') }}</summary>
+          <p>{{ t('research.links.copy') }}</p>
+          <label>{{ t('research.links.source_project') }}
+            <input name="source_project_id" maxlength="255" />
+          </label>
+          <label>{{ t('research.links.source_record') }}
+            <input name="source_record_id" maxlength="36" />
+          </label>
+          <label>{{ t('research.links.source_version') }}
+            <input type="number" name="source_version" min="1" max="2147483647" />
+          </label>
+        </details>
       {% endif %}
       <button type="submit">{{ t('research.links.preview') }}</button>
     </form>

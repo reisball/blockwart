@@ -1,7 +1,7 @@
 # Using research from another project
 
-Open a research page, note its **project ID, page UUID and version** and
-select **Research links → Used by**. To see the impact of a correction,
+Open a research page and select **Research links → Used by**.
+To see the impact of a correction,
 filter by the **old** version. Open the linked and current versions side by
 side. The comparison covers **only the directly cited page**. A newer
 version calls for checking that link, not for rejecting the original result.
@@ -19,18 +19,36 @@ and **Current version** opens v2. Neither comparison reassesses the answer.
 
 ## Cite or take up an idea
 
-1. Open a page or item in the project where the reference should live.
-   Choose **Link research to this record** and enter the three source fields.
-   For a citation the source must be a [structured research page](project-research.md)
-   in another project. For a local citation keep using **Informed by**.
+1. On a [structured research page](project-research.md) or one of its
+   historical versions, copy the field **Copy this version reference**.
+   The reference is a local inspection path ending in `?version=…`, not
+   an external URL. Open the destination page or item, choose **Link research
+   to this record** and paste the reference. Alternatively, expand the
+   manual fields and enter the project ID, page UUID and version instead.
+   Cite a page in another project; for local citations use **Informed by**.
 2. To take up an idea, choose an existing task or decision, or use **New
-   task from an idea** in the destination workspace and supply the title.
-   Promotion accepts an idea from this or another project. It does not copy
+   task from an idea** in the destination workspace, paste the idea reference
+   and supply the title. Promotion accepts an idea from this or another
+   project. It does not copy
    the source title, change the idea's state, create an assignment, accept a
    requirement, provision anything or contact anyone.
-3. **Preview link** checks permission and shows the proposed action. Inspect
-   the source version and destination. Cancel to leave both alone or explicitly
-   confirm. Reopen the destination's outgoing links to verify the result.
+3. **Preview link** checks permission and shows both the linked version
+   and the current version with their titles. Expand **Inspect here** on
+   the source and destination to read the saved versions without leaving
+   the confirmation form or losing a proposed task title. **Cancel** saves
+   nothing. **Save link** creates only the
+   permanent reference, even if the source is an idea; **Create task and
+   save link** is the separate task action. Confirming rechecks permissions,
+   the destination project’s identity and revision, and the current source
+   version seen in the preview. If anything changed, even if a new project
+   uses the same ID, preview again. A historical pin stays historical.
+   Reopen the destination’s outgoing links to verify the result.
+
+The full record and version links remain available for deeper inspection.
+For privacy, leaving the page or switching tabs discards the preview,
+including any task title. After following a link, return to the destination
+and start a new preview. Expanding a version in place makes no request and
+does not open any URLs in the record.
 
 One project owns the authoritative page. You need detail access to both
 projects and write permission on the **destination**. Linking never grants
@@ -40,6 +58,29 @@ operational impact. An ordinary edit by an older client cannot drop them.
 Losing access, deleting a project or reusing its public ID cannot redirect
 a citation. A reader sees only the links they can still follow. Avoid
 copying private source content into public titles, tasks or notes yourself.
+
+## Review a single use
+
+In any destination workspace, open **External citations to review**. This
+browser list shows only unresolved citations you can still read, not task
+promotions. It returns 20 at a time (1–50 with `limit`), with no hidden
+count; restart the list after permission changes. Follow the links to the
+destination and source, including the exact versions originally linked.
+
+With write access to the destination, choose **Preview replacement for this
+citation** here or in the record’s outgoing links. Use **Inspect here** to
+compare the old pair with the two current versions. Each distinct version
+is shown once per record. **Confirm replacement** adds the new citation
+(or reuses that exact pair if already linked) and marks only the selected
+old citation as historical. The two project instances and record UUIDs
+must match. Different destination revisions, records and projects are
+separate uses. The old link stays readable in both directions. Neither
+record changes. If either side changed during review, refresh and check
+again.
+
+Publishing a new source version, editing the destination or saving another
+link — even to the same page — never closes a reminder. A later source
+change can open one for the replacement. This is not an evidence review.
 
 ## API and MCP
 
@@ -56,8 +97,11 @@ operations remain available.
   to follow sources. The anchor accepts a UUID or local short code.
   Omit `version` to see all pins for that anchor. Each entry describes
   `home` (citing), `source` (cited), the relation, whether the link created
-  a task and the direct version comparison. Link `needs_review` is exactly
-  `source.version != source.current_version`. It can be false while the answer's
+  a task and the direct version comparison. For a historical citation,
+  `superseded_by` identifies the replacement’s `home_version` and
+  `source_version` on those same records and `needs_review` is false.
+  Otherwise `superseded_by` is null and `needs_review` reports
+  `source.version != source.current_version`. It can be false while the answer’s
   own `context.research.needs_review` is true. Read that record directly or
   search the source project for [`research:changes`](project-experiments.md#read-and-reassess)
   via `GET /search` or `blockwart.search_project_workspace`.
@@ -67,7 +111,8 @@ operations remain available.
   `If-Match` and an `Idempotency-Key` (16–128 visible ASCII characters).
   For MCP pass the body as `record` in `blockwart.save_project_record`
   with `object_id`, `if_match` and `idempotency_key`. Do **not** set the
-  outer `record_id`. Example preview (replace the illustrative IDs):
+  outer `record_id`. These writes do not supersede citations; use the browser
+  review above for that explicit choice. Example preview (replace the illustrative IDs):
 
 ```json
 {

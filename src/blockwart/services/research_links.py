@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from hashlib import sha256
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -11,6 +12,7 @@ from sqlalchemy import (
     Boolean,
     Integer,
     String,
+    and_,
     case,
     cast,
     column,
@@ -25,9 +27,10 @@ from sqlalchemy.orm import Bundle, Session, aliased
 from blockwart.db.graph_research import research_links_installed
 from blockwart.domain.auth import Permission
 from blockwart.domain.project_research import Idea, read_page
-from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordVersion
+from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordEvent, ProjectRecordVersion
 from blockwart.schemas.project_workspace import ProjectItemIn
 from blockwart.schemas.research_links import (
+    CitationVersions,
     LinkDirection,
     ResearchEndpointOut,
     ResearchLinkCommandOut,
@@ -49,6 +52,8 @@ from blockwart.services.commands import (
     revision_etag,
 )
 from blockwart.services.pagination import InvalidCursor, decode_page_cursor, encode_page_cursor
+from blockwart.services.project_management import _event
+from blockwart.services.project_snapshot import CITATION_REVIEW
 from blockwart.services.project_workspace import (
     _record,
     read_project,
@@ -115,19 +120,37 @@ def _projection(name, project, record, pin):
     )
 
 
-def _window(after):
+def _review_of_link():
+    """Match one exact old citation, not every use of a record or page revision."""
+    event = ProjectRecordEvent
+    data = cast(event.data_json, JSON)
+    return and_(
+        _L.relation == "cite",
+        event.kind == CITATION_REVIEW,
+        event.project_instance_id == _L.home_instance,
+        event.record_id == _L.home_id,
+        data["home_version"].as_integer() == _L.home_version,
+        data["source_instance"].as_string() == _L.source_instance,
+        data["source_id"].as_string() == _L.source_id,
+        data["source_version"].as_integer() == _L.source_version,
+    )
+
+
+def _window(after, *, pending):
     identity, rest = after
     try:
+        ids = identity.split(":")
         home, source, relation = rest.split(":")
         if (
-            len(identity) != 36
+            len(ids) != (2 if pending else 1)
+            or any(len(key) != 36 for key in ids)
             or not 1 <= int(home) <= 2147483647
             or not 1 <= int(source) <= 2147483647
             or relation not in {"cite", "promote"}
             or "\x00" in identity
         ):
             raise ValueError
-        return identity, int(home), int(source), relation
+        return *ids, int(home), int(source), relation
     except ValueError as exc:
         raise InvalidCursor("Invalid link position") from exc
 
@@ -137,22 +160,24 @@ def list_research_links(
     access: ReadAccess,
     *,
     object_id: str,
-    record_id: str,
+    record_id: str | None,
     direction: LinkDirection,
     limit: int = 20,
     cursor: str | None = None,
     version: int | None = None,
 ) -> ResearchLinksOut:
-    """Only materialize edges whose two exact live instances are readable, before LIMIT."""
+    """Without a record, return only this project's unresolved outgoing citations."""
+    pending = record_id is None
     if (
         direction not in {"incoming", "outgoing"}
+        or (pending and (direction != "outgoing" or version is not None))
         or not 1 <= limit <= 50
         or (version is not None and not 1 <= version <= 2147483647)
     ):
         raise CommandValidationFailed("Invalid link filter")
     project = read_project(session, access, object_id)
-    anchor = _record(session, project, record_id)
-    if anchor.kind not in {"page", "item"}:
+    anchor = None if pending else _record(session, project, record_id)
+    if anchor is not None and anchor.kind not in {"page", "item"}:
         raise CommandNotFound("Record not found")
     _require_extension(session)
     scope = dict(
@@ -162,7 +187,7 @@ def list_research_links(
         query={
             "scope": access.cursor_scope,
             "instance": project.instance_id,
-            "record": anchor.id,
+            "record": anchor.id if anchor else None,
             "side": direction,
             "version": version,
         },
@@ -178,13 +203,15 @@ def list_research_links(
         if outgoing
         else (_L.source_id, _L.source_version, _L.home_id)
     )
-    order = (peer_id, _L.home_version, _L.source_version, _L.relation)
+    keys = (peer_id, _L.home_id) if pending else (peer_id,)
+    order = (*keys, _L.home_version, _L.source_version, _L.relation)
     query = (
         select(
             _projection("citing", home, h, hp),
             _projection("cited", source, s, sp),
             _L.relation,
             _L.created_task,
+            cast(ProjectRecordEvent.data_json, JSON)["replacement"],
         )
         .select_from(_LINKS)
         .join(home, home.instance_id == _L.home_instance)
@@ -193,22 +220,31 @@ def list_research_links(
         .join(s, (s.id == _L.source_id) & (s.project_instance_id == source.instance_id))
         .join(hp, (hp.entry_id == h.id) & (hp.version == _L.home_version))
         .join(sp, (sp.entry_id == s.id) & (sp.version == _L.source_version))
+        .outerjoin(ProjectRecordEvent, _review_of_link())
         .where(
             home.kind == "project",
             source.kind == "project",
             h.kind.in_(("item", "page")),
             s.kind == "page",
             focus.instance_id == project.instance_id,
-            anchor_id == anchor.id,
             peer.id.in_(access.policy.authorized_ids(Permission.READ)),
         )
         .order_by(*order)
         .limit(limit + 1)
     )
+    if pending:
+        query = query.where(
+            _L.relation == "cite",
+            _L.home_instance != _L.source_instance,
+            _L.source_version != s.version,
+            ProjectRecordEvent.id.is_(None),
+        )
+    else:
+        query = query.where(anchor_id == anchor.id)
     if version is not None:
         query = query.where(anchor_version == version)
     if after:
-        query = query.where(tuple_(*order) > _window(after))
+        query = query.where(tuple_(*order) > _window(after, pending=pending))
     rows = session.execute(query).all()
     items = [
         ResearchLinkOut(
@@ -216,16 +252,20 @@ def list_research_links(
             source=ResearchEndpointOut.model_validate(cited, from_attributes=True),
             relation=relation,
             created_task=created,
-            needs_review=cited.version != cited.current_version,
+            needs_review=replacement is None and cited.version != cited.current_version,
+            superseded_by=replacement,
         )
-        for citing, cited, relation, created in rows[:limit]
+        for citing, cited, relation, created, replacement in rows[:limit]
     ]
     token = None
     if len(rows) > limit:
         last = items[-1]
+        primary = (last.source if outgoing else last.home).record_id
+        if pending:
+            primary += ":" + last.home.record_id
         token = encode_page_cursor(
             **scope,
-            primary=(last.source if outgoing else last.home).record_id,
+            primary=primary,
             tie_breaker=f"{last.home.version}:{last.source.version}:{last.relation}",
         )
     return ResearchLinksOut(items=items, next_cursor=token)
@@ -242,7 +282,33 @@ def _pin(session, project, identity, version=None):
     return _endpoint(project.id, row, pin.version, data), data
 
 
-def _insert(session, project, peer, home, source, payload, actor, now):
+def _check_review(session, project, peer, payload, source, supersedes):
+    """Under both project locks, require a still-open use and the latest replacement."""
+    if payload.relation != "cite" or supersedes.source_version >= source.version:
+        raise CommandValidationFailed("Choose an earlier citation of the same page")
+    if source.version != source.current_version:
+        raise CommandPreconditionFailed("Source version changed")
+    use = session.execute(
+        select(_L.home_id, ProjectRecordEvent.id)
+        .select_from(_LINKS)
+        .outerjoin(ProjectRecordEvent, _review_of_link())
+        .where(
+            _L.home_instance == project.instance_id,
+            _L.home_id == payload.home_record_id,
+            _L.home_version == supersedes.home_version,
+            _L.source_instance == peer.instance_id,
+            _L.source_id == source.record_id,
+            _L.source_version == supersedes.source_version,
+            _L.relation == "cite",
+        )
+    ).one_or_none()
+    if use is None:
+        raise CommandNotFound("Citation not found")
+    if use.id is not None:
+        raise CommandConflict("Citation already superseded")
+
+
+def _insert(session, project, peer, home, source, payload, actor, now, *, reuse_citation=False):
     result = session.execute(
         insert(_LINKS)
         .values(
@@ -260,8 +326,14 @@ def _insert(session, project, peer, home, source, payload, actor, now):
         .on_conflict_do_nothing()
         .returning(_L.home_id)
     ).scalar_one_or_none()
-    if result is None:
+    # For a citation the only possible conflict is the identical two-pin primary key.
+    if result is None and not reuse_citation:
         raise CommandConflict("Research link already exists")
+
+
+def research_destination_tag(project: CatalogObject) -> str:
+    """Bind browser confirmations to one project without exposing its internal instance ID."""
+    return sha256(f"research-link:{project.instance_id}".encode()).hexdigest()
 
 
 def save_research_link(
@@ -273,6 +345,9 @@ def save_research_link(
     expected_revision: str | None,
     idempotency_key: str,
     idempotency_ttl_seconds: int,
+    supersedes: CitationVersions | None = None,
+    expected_source_version: int | None = None,
+    expected_destination_tag: str | None = None,
 ) -> ResearchLinkCommandOut:
     """Caller owns the single transaction, including optional normal task creation."""
     context = refresh_write_context(session, context, object_id=object_id)
@@ -296,6 +371,11 @@ def save_research_link(
     ).all()
     if len(locked) != len(instances):
         raise CommandNotFound("Project not found")
+    if (
+        expected_destination_tag is not None
+        and expected_destination_tag != research_destination_tag(project)
+    ):
+        raise CommandPreconditionFailed("Project instance changed")
     source, data = _pin(session, peer, payload.source_record_id, payload.source_version)
     entry = read_page(data)
     if not entry or (payload.relation == "promote" and not isinstance(entry, Idea)):
@@ -313,12 +393,25 @@ def save_research_link(
                 "data": payload.model_dump(),
                 "revision": expected,
                 "instance": peer.instance_id,
+                **(
+                    {"expected_source_version": expected_source_version}
+                    if expected_source_version is not None else {}
+                ),
+                **({"supersedes": supersedes.model_dump()} if supersedes else {}),
             },
             ttl_seconds=idempotency_ttl_seconds,
             now=now,
         )
     if replay is None and project.revision != expected:
         raise CommandPreconditionFailed("Project revision changed")
+    if (
+        replay is None
+        and expected_source_version is not None
+        and source.current_version != expected_source_version
+    ):
+        raise CommandPreconditionFailed("Source version changed")
+    if replay is None and supersedes is not None:
+        _check_review(session, project, peer, payload, source, supersedes)
     home = None
     if replay:
         home, _ = _pin(session, project, replay["id"], replay["version"])
@@ -354,7 +447,21 @@ def save_research_link(
             project.revision += 1
             project.updated_at = now
             session.flush()
-        _insert(session, project, peer, home, source, payload, context.principal.id, now)
+        _insert(
+            session, project, peer, home, source, payload, context.principal.id, now,
+            reuse_citation=supersedes is not None,
+        )
+        if supersedes is not None:
+            _event(
+                session, project, _record(session, project, home.record_id), context,
+                CITATION_REVIEW,
+                {
+                    **supersedes.model_dump(),
+                    "source_instance": peer.instance_id,
+                    "source_id": source.record_id,
+                    "replacement": {"home_version": home.version, "source_version": source.version},
+                },
+            )
         add_audit_event(
             session,
             object_id=object_id,
@@ -364,6 +471,7 @@ def save_research_link(
                 "record_id": home.record_id,
                 "record_version": home.version,
                 "relation": payload.relation,
+                **({"supersedes": supersedes.model_dump()} if supersedes else {}),
                 "to_ref": f"project:{peer.id}",
             },
         )

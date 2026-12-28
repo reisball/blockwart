@@ -70,6 +70,7 @@ PROJECT_TEXT_LIST_FIELDS = (
     "migration_plan",
     "verification",
 )
+_WORK_LIST_FIELDS = ("open_questions", "blockers", "next_actions")
 PROJECT_REFERENCE_LIST_FIELDS = (
     "related_assets",
     "related_runbooks",
@@ -213,9 +214,7 @@ class ProjectForm:
         # REST/MCP and the existing Project fields keep their text contracts.
         instructions = self.values["agent_instructions"]
         if instructions is not None:
-            self.values["agent_instructions"] = instructions.replace("\r\n", "\n").replace(
-                "\r", "\n"
-            )
+            self.values["agent_instructions"] = _normalize_newlines(instructions)
         self.groups: dict[str, dict[str, str | None]] = {
             group: {key: local[f"{group}_{key}"] for key in keys}
             for group, keys in PROJECT_GROUP_FIELDS.items()
@@ -271,10 +270,37 @@ def _submitted_rows(
     ]
 
 
+def _normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _line_field_text(raw: Any) -> str:
+    if not isinstance(raw, list):
+        return ""
+    return "\n".join(item for item in raw if isinstance(item, str))
+
+
+def _apply_work_lists(
+    data: dict[str, Any], form: ProjectForm, submitted_controls: frozenset[str] | None
+) -> None:
+    for field in _WORK_LIST_FIELDS:
+        if submitted_controls is not None and field not in submitted_controls:
+            continue
+        value = form.values[field]
+        # An entry can itself contain newlines. Splitting an unchanged textarea
+        # would change the source fingerprint used to identify duplicate imports.
+        if value and _normalize_newlines(value) == _normalize_newlines(
+            _line_field_text(data.get(field))
+        ):
+            continue
+        _assign(data, field, split_form_lines(value))
+
+
 def apply_project_form_data(
     data: dict[str, Any],
     form: ProjectForm,
     *,
+    submitted_controls: frozenset[str] | None = None,
     concealed_references: Mapping[str, list[str]] | None = None,
     preserve_legacy_sources: bool = False,
 ) -> None:
@@ -283,15 +309,18 @@ def apply_project_form_data(
     Every canonical field the contract knows is rewritten from the submission,
     including the category-specific fields of *other* categories, which are
     removed. A category switch therefore cannot leave contradictory leftovers
-    behind. Unknown legacy extension fields are never touched. Instructions
-    omitted by older forms are preserved; an explicit empty string clears them.
+    behind. Unknown legacy extension fields are never touched. Omitted
+    instructions and work lists are preserved; an explicit blank clears them.
     """
     data["schema_version"] = 1
     for field_name in PROJECT_SCALAR_FIELDS:
         if field_name == "agent_instructions" and form.values[field_name] is None:
             continue
         _assign(data, field_name, str(form.values.get(field_name) or "").strip())
+    _apply_work_lists(data, form, submitted_controls)
     for field_name in PROJECT_LINE_FIELDS:
+        if field_name in _WORK_LIST_FIELDS:
+            continue
         items = split_form_lines(form.values.get(field_name))
         for reference in (concealed_references or {}).get(field_name, []):
             if reference not in items:
@@ -359,14 +388,8 @@ def apply_project_workspace_form_data(
         _assign(data, "agent_instructions", str(form.values["agent_instructions"] or "").strip())
     for field_name in ("objective", "current_summary"):
         _assign(data, field_name, str(form.values.get(field_name) or "").strip())
-    for field_name in (
-        "in_scope",
-        "out_of_scope",
-        "open_questions",
-        "blockers",
-        "next_actions",
-        *PROJECT_REFERENCE_LIST_FIELDS,
-    ):
+    _apply_work_lists(data, form, submitted_controls)
+    for field_name in ("in_scope", "out_of_scope", *PROJECT_REFERENCE_LIST_FIELDS):
         raw = form.values.get(field_name)
         # Keep existing multiplicity on an unchanged projected reference list.
         # New entries still use the workspace's normal deduplication rules.
@@ -438,12 +461,7 @@ def project_form_values(data: Mapping[str, Any]) -> dict[str, str]:
     if not isinstance(data.get("agent_instructions"), str):
         values["agent_instructions"] = ""
     for field_name in PROJECT_LINE_FIELDS:
-        raw = data.get(field_name)
-        values[field_name] = (
-            "\n".join(str(item) for item in raw if isinstance(item, str))
-            if isinstance(raw, list)
-            else ""
-        )
+        values[field_name] = _line_field_text(data.get(field_name))
     for group, keys in PROJECT_GROUP_FIELDS.items():
         entry = data.get(group)
         entry = entry if isinstance(entry, Mapping) else {}
@@ -452,11 +470,14 @@ def project_form_values(data: Mapping[str, Any]) -> dict[str, str]:
     return values
 
 
-def safe_project_form_values(form: ProjectForm) -> dict[str, str]:
-    """Redact a rejected submission before echoing it back into the form."""
+def safe_project_form_values(
+    form: ProjectForm, *, submitted_controls: frozenset[str] | None = None
+) -> dict[str, str]:
+    """Redact a rejected draft without overwriting omitted work lists."""
     values = {
         key: str(redact_secret_values(value or ""))
         for key, value in form.values.items()
+        if submitted_controls is None or key not in _WORK_LIST_FIELDS or key in submitted_controls
     }
     for group, keys in PROJECT_GROUP_FIELDS.items():
         for key in keys:
@@ -476,6 +497,9 @@ def safe_project_form_rows(form: ProjectForm, table: str) -> list[dict[str, str]
             safe_row[column] = (
                 "" if column == "url" and not is_safe_external_http_url(text) else text
             )
+        if table == "findings":
+            # The editor expects the same textarea key as a stored finding.
+            safe_row["source_ids_text"] = safe_row.get("source_ids", "")
         safe_rows.append(safe_row)
     return safe_rows
 

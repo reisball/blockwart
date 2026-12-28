@@ -246,6 +246,12 @@ publication and version handoff; SQLite never executes this DDL.
   instance on insert and both pins against record history, not live public
   project IDs. Deleting or recreating a project cannot rebind the history.
   These rows grant no access. See the [upgrade procedure](graph-migration.md#upgrading-an-existing-03-graph).
+  An [explicit citation review](project-research-links.md#review-a-single-use)
+  appends a private `citation_review` project record event in the same
+  transaction as the replacement. It binds the old and new version pairs
+  on the same records and project instances. Ordinary workspace event
+  queries exclude it; only the two-sided link query projects the replacement.
+  Publishing a revision or adding a link alone does not imply a review.
 - The relationship registry replaces the fixed name list. Ordered endpoint
   pairs are checked by equality (JSONB containment ignores array order).
   Composite foreign keys bind each typed reference to its original instance.

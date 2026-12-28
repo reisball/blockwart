@@ -9,9 +9,17 @@
   {% include "_navigation.html" %}
   <main id="main-content" tabindex="-1" class="page stack">
   <header>
+    {% if record_id %}
     <a class="preserve-lines" href="/projects/{{ project_id }}/workspace/record/{{ record_id }}">← {{ t('research.links.record') }} · {{ project_id }} / {{ record_id }}</a>
     <h1>{{ t('research.links.title') }}</h1>
+    <a href="/projects/{{ project_id }}/workspace/research-links">{{ t('research.links.queue') }}</a>
+    {% else %}
+    <a href="/projects/{{ project_id }}/workspace">← {{ t('project.records.title') }} · {{ project_id }}</a>
+    <h1>{{ t('research.links.queue') }}</h1>
+    <p>{{ t('research.links.queue_help') }}</p>
+    {% endif %}
   </header>
+  {% if record_id %}
   <nav class="button-row" aria-label="{{ t('research.links.title') }}">
     {% for choice in ['incoming', 'outgoing'] %}
       <a href="?direction={{ choice }}"{% if choice == direction %} aria-current="page"{% endif %}>{{ t('research.links.' ~ choice) }}</a>
@@ -28,13 +36,18 @@
       <a href="?direction={{ direction }}&amp;limit={{ limit }}">{{ t('context.all_versions') }}</a>
     </div>
   </form>
+  {% endif %}
   <section class="stack">
     <h2>{{ t('research.links.' ~ direction) }}{% if version %} · v{{ version }}{% endif %}</h2>
     {% for link in page.items %}
       <article class="panel stack">
         <h3 class="preserve-lines">{{ t('research.links.' ~ link.relation) }} · {{ link.home.title if direction == 'incoming' else link.source.title }}</h3>
         <p>
-          <strong>{{ t('research.links.review' if link.needs_review else 'research.links.unchanged') }}</strong>
+          {% if link.superseded_by %}
+            <strong>{{ t('research.links.historical', home=link.superseded_by.home_version, source=link.superseded_by.source_version) }}</strong>
+          {% else %}
+            <strong>{{ t('research.links.review' if link.needs_review else 'research.links.unchanged') }}</strong>
+          {% endif %}
           {{ t('research.links.version_only') }}
         </p>
         {% if link.created_task %}<p>{{ t('research.links.created') }}</p>{% endif %}
@@ -42,12 +55,29 @@
         {{ endpoint(link.home) }}
         <h4>{{ t('research.links.source') }}</h4>
         {{ endpoint(link.source, source=true) }}
+        {% if can_review and link.needs_review and link.relation == 'cite' %}
+          <form method="post" action="/projects/{{ project_id }}/workspace/research-links">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="if_match" value="{{ etag }}" />
+            <input type="hidden" name="destination_tag" value="{{ destination_tag }}" />
+            <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ loop.index }}" />
+            <input type="hidden" name="action" value="preview" />
+            <input type="hidden" name="relation" value="cite" />
+            <input type="hidden" name="home_record_id" value="{{ link.home.record_id }}" />
+            <input type="hidden" name="source_project_id" value="{{ link.source.project_id }}" />
+            <input type="hidden" name="source_record_id" value="{{ link.source.record_id }}" />
+            <input type="hidden" name="source_version" value="{{ link.source.current_version }}" />
+            <input type="hidden" name="supersedes_home_version" value="{{ link.home.version }}" />
+            <input type="hidden" name="supersedes_source_version" value="{{ link.source.version }}" />
+            <button type="submit">{{ t('research.links.preview_replacement') }}</button>
+          </form>
+        {% endif %}
       </article>
     {% else %}
       <p class="empty">{{ t('research.links.empty') }}</p>
     {% endfor %}
     {% if page.next_cursor %}
-      <a rel="next" href="?direction={{ direction }}&amp;limit={{ limit }}{% if version %}&amp;version={{ version }}{% endif %}&amp;cursor={{ page.next_cursor|urlencode }}">{{ t('project.records.more') }}</a>
+      <a rel="next" href="?{% if record_id %}direction={{ direction }}&amp;{% endif %}limit={{ limit }}{% if version %}&amp;version={{ version }}{% endif %}&amp;cursor={{ page.next_cursor|urlencode }}">{{ t('project.records.more') }}</a>
     {% endif %}
   </section>
 </main></body></html>

@@ -24,6 +24,7 @@ from blockwart.domain.decisions import (
 )
 from blockwart.domain.monitoring import MONITORING_PROVIDER_VALUES
 from blockwart.domain.object_schema import (
+    BUILTIN_SCHEMAS,
     DEVICE_CATEGORIES,
     INSTALLED_SOFTWARE_KINDS,
     NETWORK_CATEGORIES,
@@ -52,6 +53,7 @@ from blockwart.services.commands import (
 )
 from blockwart.services.credential_safe import MAX_VERSIONS, PRESETS
 from blockwart.services.queries import (
+    CatalogDetailReadModel,
     primary_name_value,
 )
 from blockwart.services.reference_navigation import service_references
@@ -346,6 +348,21 @@ def _joined_labels(labels: list[str]) -> str:
     return ", ".join(labels)
 
 
+def reference_choices(detail: CatalogDetailReadModel) -> dict[str, dict[str, str]]:
+    """Suggest only readable, well-formed targets of the field's declared kind."""
+    obj = detail.catalog_object
+    return {
+        field.path.removesuffix("[]"): {
+            ref: peer.label
+            for ref, peer in detail.object_map.items()
+            if peer.kind in field.reference_kinds and peer.id != obj.id
+            and peer.visibility == "detail" and peer.record_state == "valid"
+        }
+        for field in BUILTIN_SCHEMAS[obj.kind].fields
+        if field.field_type == "reference" and "." not in field.path
+    }
+
+
 def _detail_template_context(
     request: Request,
     read_model: Any,
@@ -517,7 +534,7 @@ def _detail_template_context(
         _canonical_decision_docs(object_data)
         or [
             {
-                "source_type": "original",
+                "source_type": "",
                 "title": "",
                 "url": "",
                 "published_at": "",
@@ -531,13 +548,10 @@ def _detail_template_context(
     submitted_device_rows = submitted_rows.get("device_fields") or []
     if submitted_device_rows:
         submitted_device = submitted_device_rows[0]
-        submitted_values = {
-            "device_category": str(submitted_device.get("category") or ""),
-            "device_manufacturer": str(submitted_device.get("manufacturer") or ""),
-            "device_model": str(submitted_device.get("model") or ""),
-        }
         for field in device_fields:
-            field["value"] = submitted_values.get(field["key"], field["value"])
+            key = field["key"].removeprefix("device_")
+            if key in submitted_device:
+                field["value"] = str(submitted_device[key] or "")
     network_address_rows = _mapping_rows_override(
         submitted_rows.get("network_addresses"),
         _padded_mappings(
@@ -740,6 +754,11 @@ def _detail_template_context(
         "grant_responsibility_eligible": catalog_object.kind in {"host", "system", "service"},
         "can_delete": Permission.DELETE in catalog_object.capabilities,
         "object_etag": revision_etag(catalog_object.revision),
+        "reference_choices": (
+            reference_choices(read_model)
+            if can_write_enabled and edit_section in {RUNBOOK_KIND, PROJECT_KIND, DECISION_KIND}
+            else {}
+        ),
         "links_tag": None if error else form_links_tag(catalog_object.kind, object_data),
         "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
         **i18n,

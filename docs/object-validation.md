@@ -7,6 +7,30 @@ from the database, UI settings, seed files, or Markdown.
 Timestamp fields in object data and provenance must remain in years 0001–9999
 after UTC conversion. Out-of-range offsets cause a field validation error.
 
+## Editing knowledge in the browser
+
+Runbook, Decision and Project editors pair each main date and time with a
+UTC offset. Enter `Z` for UTC or a signed offset, for example `+05:45`.
+The browser does not reinterpret wall time in the local timezone. On save,
+`2028-03-01T00:15:12+05:45` becomes `2028-02-29T18:30:12Z`, the same instant.
+Clear the date and time to remove an optional value. Without JavaScript, or
+if the native control cannot represent a timestamp exactly, use the complete
+timestamp field instead. Use `±HH:MM` (hours 00–23, minutes 00–59). The server
+also accepts existing compact offsets such as `+0545`. It rejects `+05:99` rather than
+carrying excess minutes into the next hour.
+
+Choose a readable target by label and check its `kind:id` before selecting
+**Use reference**. For lists this appends a line without replacing existing
+lines. You can also edit those lines directly. An omitted reference control
+keeps its existing links; clearing one still requires the normal link and
+revision checks. The picker is not a permission grant.
+
+Partial Device and Decision edits keep omitted fields. An empty model or
+manufacturer clears that value. A Decision edit that omits documentation
+keeps the existing sources. The editor sends `decision_docs_submitted=1`
+even after you remove the last source row, so saving an empty table clears
+the collection.
+
 ## Boundary
 
 `CatalogObjectIn` is the canonical validation entry point used by catalog service
