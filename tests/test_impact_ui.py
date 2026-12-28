@@ -115,6 +115,63 @@ async def test_host_to_remote_project_and_revocation(chain, root_client, root_st
     assert await agent("query_graph", **params) == reduced
 
 
+@pytest.mark.anyio
+async def test_reference_does_not_replace_operational_impact(chain, root_client, root_state, agent):
+    from sqlalchemy import select
+
+    from blockwart.models import ObjectGrant
+
+    async def read(**options):
+        params = dict(start_ref="system:sys", direction="impact", depth=4, **options)
+        result = api(root_client, root_state, **params)
+        assert await agent("query_graph", **params) == result
+        return result
+
+    def proofs(result):
+        return [
+            [(s["relation"], s["incoming"]) for s in path]
+            for path in result["paths"]
+            if path[-1]["source" if path[-1]["incoming"] else "target"]["ref"] == "service:consumer"
+        ]
+
+    def detail():
+        return panel(root_client, "sys", analysis="impact", depth=4)
+
+    operation = [("catalog.hosts", False), ("catalog.depends_on", True)]
+    reference = [("catalog.references", True)]
+    assert proofs(await read()) == [operation]
+    assert "is required by" in detail()
+    with root_state["session_factory"]() as session, session.begin():
+        asset = _asset("consumer")
+        asset.data["related_systems"] = ["system:sys"]
+        upsert_object(session, asset, write_audit=False)
+
+    assert proofs(await read(relations=["catalog.hosts", "catalog.depends_on"])) == [operation]
+    assert proofs(await read(relations=["catalog.references"])) == [reference]
+    result = await read()
+    assert proofs(result) == [reference, operation]
+    assert not result["truncated"]
+    assert [n["ref"] for n in result["nodes"]].count("service:consumer") == 1
+    html = detail()
+    assert "is required by" in html and "is referenced by" in html
+    assert "Operational path" in html and "Context" in html
+    assert "Shortest paths: 2 · Hops: 1" not in html
+    limited = await read(max_paths=2)
+    assert proofs(limited) == [reference] and limited["truncated"] == ["paths"]
+
+    # The consumer remains readable after the intermediate provider is hidden.
+    with root_state["session_factory"]() as session, session.begin():
+        grants = session.scalars(select(ObjectGrant.id).where(ObjectGrant.object_id == "provider"))
+        for grant in grants.all():
+            assert revoke_object_grant(session, grant_id=grant)
+    reduced = await read()
+    assert proofs(reduced) == [reference] and not reduced["truncated"]
+    assert "service:provider" not in json.dumps(reduced)
+    after = detail()
+    assert "service:provider" not in after and "is required by" not in after
+    assert "Incomplete result" not in after and "is referenced by" in after
+
+
 def test_prerequisites_are_not_placement(chain, root_client, root_state):
     out = panel(root_client, "consumer", analysis="prerequisites")
     assert "depends on" in out and "service:provider" in out

@@ -28,9 +28,17 @@ target, traversal direction, origin and optional target version. Internal
 field paths, stored keys and payloads are not returned. Equal shortest paths
 survive, identical steps collapse. Each breadth-first level orders by
 destination then predecessor (typed reference, instance, record identity and
-revision), relation, direction, origin and pin. Cycles never revisit a node
-at a greater depth. A final lookahead distinguishes a complete ring from an
-unexplored successor.
+revision), relation, direction, origin and pin. A path never repeats a node.
+A final lookahead distinguishes a complete ring from an unexplored successor.
+
+For **impact** only, shortest distances are tracked separately for two
+kinds of explanation. An operational path uses only `catalog.hosts` and
+`catalog.depends_on`. A path with a reference or project containment step
+provides context, even if a later step crosses a dependency. For example,
+if S hosts A and C depends on A, a direct reference from C to S does not
+replace the two-hop explanation through A. Both paths can appear for C,
+which still occupies one node slot. Both kinds share all limits below.
+Filters still apply to every step; the response shape does not change.
 
 - Depth defaults to 2 (1–4), node limit to 512 (2–512 including the start),
   path limit to 256 (1–256). Reasons: `depth`, `nodes`, `paths`.
@@ -128,7 +136,8 @@ system and its provider service. A consumer on another host can depend on
 that provider. A project referencing the consumer appears as context, not
 as a failed service. Two hops reach the provider; choose **Check up to four
 hops** to include the consumer and project. Expand a result to inspect each
-shortest explanation. A linked record opens its project workspace entry.
+shortest explanation. Operational paths and context show their own hop
+counts. A linked record opens its project workspace entry.
 
 **Prerequisites** instead follows only explicit outgoing dependencies.
 Neither view diagnoses outages or selects network routes. An empty answer

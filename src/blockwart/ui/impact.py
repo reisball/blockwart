@@ -10,7 +10,7 @@ from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectOut
 from blockwart.services.graph import Node
 from blockwart.services.graph_query import GraphStartNotFound, query_graph
-from blockwart.services.graph_walk import Step
+from blockwart.services.graph_walk import Path, contextual
 from blockwart.services.read_access import ReadAccess
 
 
@@ -18,7 +18,7 @@ from blockwart.services.read_access import ReadAccess
 class Analysis:
     mode: str
     depth: int
-    groups: dict[str, dict[Node, list[tuple[Step, ...]]]]
+    groups: dict[str, dict[Node, dict[str, list[Path]]]]
     truncated: tuple[str, ...] = ()
     unavailable: bool = False
     max_paths: int = 256
@@ -61,20 +61,22 @@ def load_analysis(
     except (GraphStartNotFound, ValueError):
         return unavailable
 
-    groups: dict[str, dict[Node, list[tuple[Step, ...]]]] = {}
+    groups: dict[str, dict[Node, dict[str, list[Path]]]] = {}
     for node, paths in paths_by_destination(result.paths).items():
         group = "records" if node.record_id else node.ref.split(":", 1)[0]
-        groups.setdefault(group, {})[node] = paths
+        proofs: dict[str, list[Path]] = {}
+        for path in paths:
+            kind = "context" if contextual(path) else "operational"
+            proofs.setdefault(kind, []).append(path)
+        groups.setdefault(group, {})[node] = proofs
     return Analysis(mode, depth, groups, result.truncated)
 
 
 def paths_by_destination(
-    paths: tuple[tuple[Step, ...], ...],
-) -> dict[Node, list[tuple[Step, ...]]]:
+    paths: tuple[Path, ...],
+) -> dict[Node, list[Path]]:
     """Retain every shortest proof in traversal order, including incoming edges."""
-    destinations: dict[Node, list[tuple[Step, ...]]] = {}
+    destinations: dict[Node, list[Path]] = {}
     for path in paths:
-        last = path[-1]
-        node = last.source if last.incoming else last.target
-        destinations.setdefault(node, []).append(path)
+        destinations.setdefault(path[-1].destination, []).append(path)
     return destinations

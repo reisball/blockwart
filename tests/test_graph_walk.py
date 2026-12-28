@@ -70,6 +70,46 @@ def test_equal_shortest_paths_propagate_once_per_level():
     assert partial == Walk(result.nodes, result.paths[:5], ("paths",))
 
 
+def test_impact_reference_and_equal_operational_proofs_share_budgets():
+    a, b, c, d = map(_node, "abcd")
+    edges = [
+        _edge(ROOT, a, "catalog.hosts"),
+        _edge(ROOT, b, "catalog.hosts"),
+        _edge(c, ROOT, "catalog.references"),
+        _edge(c, a),
+        _edge(c, b),
+        _edge(d, c),
+        _edge(ROOT, d),
+    ]
+    result = _walk(edges, direction="impact", max_nodes=5, max_paths=8)
+    assert result.nodes == (a, b, c, d)
+    assert [
+        [step.source if step.incoming else step.target for step in path] for path in result.paths
+    ] == [[a], [b], [c], [a, c], [b, c], [c, d], [a, c, d], [b, c, d]]
+    assert not result.truncated and result == _walk(edges[::-1], direction="impact")
+    assert _walk(edges, direction="impact", depth=2).truncated == ("depth",)
+    partial = _walk(edges, direction="impact", max_paths=7)
+    assert partial == Walk(result.nodes, result.paths[:7], ("paths",))
+    partial = _walk(edges, direction="impact", max_nodes=4)
+    assert partial == Walk((a, b, c), result.paths[:5], ("nodes",))
+
+
+def test_impact_keeps_shortest_context_without_counting_a_return_as_a_proof():
+    a, b = map(_node, "ab")
+    edges = [
+        _edge(a, ROOT),
+        _edge(b, ROOT),
+        _edge(b, a, "catalog.references"),
+        _edge(a, b),
+        _edge(b, b, "catalog.references"),
+    ]
+    result = _walk(edges, direction="impact", max_nodes=3)
+    assert result.nodes == (a, b)
+    assert [len(path) for path in result.paths] == [1, 1, 2]
+    assert result.paths[-1][-1].relation == "catalog.references" and not result.truncated
+    assert _walk(edges, direction="impact", depth=1).truncated == ("depth",)
+
+
 def test_incoming_star_stable_and_bounded():
     # Instance order is deliberately the opposite of public reference order.
     consumers = tuple(Node(str(1000 - i), f"service:{i:04}", 1) for i in range(1000))

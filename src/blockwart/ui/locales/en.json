@@ -135,6 +135,8 @@
   "impact.records": "Project records",
   "impact.direct": "Direct",
   "impact.indirect": "Indirect",
+  "impact.operational": "Operational path",
+  "impact.context": "Context",
   "impact.proofs": "Shortest paths: {count} · Hops: {hops}",
   "impact.catalog.hosts": "hosts",
   "impact.catalog.depends_on": "depends on",
