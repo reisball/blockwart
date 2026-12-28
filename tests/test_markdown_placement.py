@@ -998,9 +998,18 @@ def test_plain_detail_marker_with_placeholders_is_data(tmp_path):
     assert [obj["id"] for obj in plan.payload["objects"]] == ["box"]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize(
+    ("legacy", "first", "second"),
+    [
+        (False, "192.0.2.10:8080", "192.0.2.11:8443"),
+        # SSH and SMB are recorded only on the two runtimes.
+        (True, "192.0.2.10:22", "192.0.2.11:445"),
+        # Neither the qualifier nor the hostname survives legacy projection.
+        (True, "east.lan:8080", "west.lan:8443"),
+    ],
+)
 def test_shrink_checks_verified_sibling_and_legacy_runtime(
-    tmp_path, alembic_database, capsys, legacy,
+    tmp_path, alembic_database, capsys, legacy, first, second,
 ):
     with alembic_database.sessions() as session:
         ensure_seed_owner(session)
@@ -1011,13 +1020,12 @@ def test_shrink_checks_verified_sibling_and_legacy_runtime(
         "--apply", "--owner-login", SEED_OWNER_LOGIN,
     ]
     header = "|Name|Type|IP:Port|\n|---|---|---|\n"
-    east = f"|App (East)|CT 120|192.0.2.10:{22 if legacy else 8080}|\n"
-    west = f"|App (West)|CT 120|192.0.2.11:{445 if legacy else 8443}|\n"
+    east = f"|App (East)|CT 120|{first}|\n"
+    west = f"|App (West)|CT 120|{second}|\n"
     path.write_text(header + east + west, encoding="utf-8")
     assert cli.main(args) == 0
     with alembic_database.sessions() as session:
         if legacy:
-            # SSH and SMB are recorded only on the two runtimes.
             services = select(CatalogObject).where(CatalogObject.kind == "service")
             for row in session.scalars(services):
                 data = json.loads(row.data_json)

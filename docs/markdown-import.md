@@ -46,6 +46,10 @@ and service slug both collide, changing or swapping an existing row fails
 with `invalid_placement`. For older imports without a fingerprint, the stored
 service label, summary, state and data must match before the first binding.
 The runtime data must also match, apart from independently managed placement.
+If just one row remains and it matches two legacy pairs equally well, apply
+stops rather than guessing from row order. For example, different hostname
+and port strings may not have been preserved. Replay the original complete
+inventory in its original order to establish fingerprints before omitting rows.
 Manually verified siblings still count for identity checks but remain protected
 from import updates.
 Ordinary apply checks existing pairs from the same source even if the new

@@ -859,6 +859,7 @@ def _check_service_identities(
         return
     planned = {obj.id: obj for obj in objects}
     check = set(plan.colliding_service_ids)
+    alternatives: dict[str, list[CatalogObject]] = {}
     if siblings:
         for row in session.scalars(select(CatalogObject).where(CatalogObject.id.in_(siblings))):
             target = planned[siblings[row.id]]
@@ -867,17 +868,31 @@ def _check_service_identities(
                 if target.id not in existing_kinds:
                     raise MarkdownPlacementError
                 check.add(target.id)
+                alternatives.setdefault(target.id, []).append(row)
 
     # Check every colliding source row before updating either end of a pair.
     previous = session.scalars(select(CatalogObject).where(CatalogObject.id.in_(check)))
-    if any(not _same_service_entry(session, row, planned) for row in previous):
-        raise MarkdownPlacementError
+    for row in previous:
+        imported = planned[row.id]
+        runtime = planned.get(row.id.partition("_")[0])
+        if not _same_service_entry(session, row, imported, runtime):
+            raise MarkdownPlacementError
+        if row.id not in alternatives:
+            continue
+        notes = load_catalog_data(row.id, row.data_json).data["import_notes"]
+        # A legacy projection can lose both the qualifier and the endpoint.
+        # Do not assign a first fingerprint based on row order alone.
+        if "source_entry_fingerprint" not in notes and any(
+            _same_service_entry(session, other, imported, runtime)
+            for other in alternatives[row.id]
+        ):
+            raise MarkdownPlacementError
 
 
 def _same_service_entry(
-    session: Session, existing: CatalogObject, planned: Mapping[str, CatalogObjectIn],
+    session: Session, existing: CatalogObject, imported: CatalogObjectIn,
+    expected: CatalogObjectIn | None,
 ) -> bool:
-    imported = planned[existing.id]
     # The runtime suffix follows row order. Neither a regenerated edge nor
     # a display label (which drops parenthetical qualifiers) identifies a row.
     data = load_catalog_data(existing.id, existing.data_json).data
@@ -895,10 +910,16 @@ def _same_service_entry(
     # service-only comparison could bind a different row to the old pair.
     runtime_id = existing.id.partition("_")[0]
     runtime = session.get(CatalogObject, runtime_id)
-    expected = planned.get(runtime_id)
     if runtime is None or expected is None or runtime.kind != expected.kind:
         return False
     stored = load_catalog_data(runtime.id, runtime.data_json).data
+    summary = existing.summary
+    if existing.id != imported.id:
+        # Relabel only generated self-references when comparing another pair.
+        if stored.get("related_services") == [f"service:{existing.id}"]:
+            stored["related_services"] = [f"service:{imported.id}"]
+        if summary == f"Service running on {runtime_id}.":
+            summary = f"Service running on {expected.id}."
     # Placement can be independently assigned after import.
     if {k: v for k, v in stored.items() if k != "placement"} != {
         k: v for k, v in expected.data.items() if k != "placement"
@@ -906,7 +927,7 @@ def _same_service_entry(
         return False
     return (
         existing.label == imported.label
-        and existing.summary == imported.summary
+        and summary == imported.summary
         and existing.status == imported.status
         and existing.lifecycle == imported.lifecycle
         and existing.health == imported.health
