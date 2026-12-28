@@ -30,7 +30,7 @@ from blockwart.domain.decisions import (
     DECISION_STATUS_VALUES,
     DecisionIntegrityError,
 )
-from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE
+from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE, normalize_interface_data
 from blockwart.domain.object_schema import (
     DEVICE_CATEGORIES,
     INSTALLED_SOFTWARE_KINDS,
@@ -2816,13 +2816,10 @@ def update_object(
             hardware_storage,
         )
     )
-    submitted_service_information = any(
-        value is not None
-        for value in (
-            service_sources,
-            service_running_version,
-        )
-    )
+    # FastAPI converts submitted empty strings to None, just like missing controls.
+    submitted_service_information = {
+        "service_sources", "service_running_version"
+    } & submitted_controls
     try:
         existing_object = get_object(session, object_id)
         if existing_object is None:
@@ -2915,17 +2912,17 @@ def update_object(
             allowed_service_information_fields = {
                 str(field["key"])
                 for field in schema_field_payload(ui_schema)
-                if str(field["key"]).startswith("service_")
+                if field["key"] in submitted_service_information
             }
             _apply_service_information_fields(
                 data,
                 sources=(
-                    service_sources
+                    (service_sources or "")
                     if "service_sources" in allowed_service_information_fields
                     else None
                 ),
                 running_version=(
-                    service_running_version
+                    (service_running_version or "")
                     if "service_running_version" in allowed_service_information_fields
                     else None
                 ),
@@ -3670,6 +3667,15 @@ def update_network(
             )
         if existing_object.kind in NETWORK_ENDPOINT_EDIT_KINDS:
             _apply_endpoint_rows(data, submitted_rows["network_endpoints"], translator)
+            if (
+                existing_object.kind == "service"
+                and isinstance(data.get("interface"), dict)
+                and bool(existing_object.data.get("endpoints")) != bool(data["endpoints"])
+            ):
+                # Only reclassify explicit interfaces crossing the first/last endpoint.
+                previous = data.pop("interface")
+                classified = normalize_interface_data(data, kind="service").data["interface"]
+                data["interface"] = {**previous, **classified}
         _reject_secret_shaped_form_data(data)
         payload = CatalogObjectIn(
             id=existing_object.id,
