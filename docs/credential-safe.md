@@ -148,14 +148,41 @@ field. Renames preserve it; deleting/recreating a catalog identity cannot
 attach a new object to an old secret. Keep the catalog entry to retain access
 to its history; use the safe's soft-delete action, not catalog-object removal.
 
-The UI provides explicit POST actions and local templates for login
-(`username`, `password`), API token (`token`), multiline key (`key`,
-optional `passphrase`) and other values. Fields are freely named strings:
-at most 64, names up to 128 characters, individual values up to 65536
-characters, aggregate JSON up to 256 KiB. No automatic value fetch occurs on
-a detail GET or edit action. Reveal results are escaped, private and
-`no-store`; browser POSTs require the existing CSRF token. Do not enable
-request/response body logging on secret endpoints in reverse proxies.
+### Browser
+
+Choose **Login** (`username`, `password`), **API token** (`token`),
+**Key** (multiline `key`, optional `passphrase`) or **Other** for custom
+field names. Paste plain text into the fields, not JSON. Use **Add field**
+for additional named, multiline values. Saving replaces all fields with the
+selected template's entries. It does not merge drafts from other templates.
+If every value is empty, the browser asks for confirmation before submitting.
+Cancel to keep the draft without writing. Use **Other** for multiline values
+that do not fit a single-line preset field.
+The editor encodes the values only for submission, preserving textarea line
+feeds (including a final newline), quotes, backslashes and Unicode. Use at
+most 64 distinct names of 1–128 characters, individual values up to 65536
+characters and up to 256 KiB of aggregate encoded JSON.
+
+**Reveal version** displays the requested version (blank means current).
+**Copy field value** copies just that field, not its name or JSON encoding.
+If clipboard access is unavailable, select the displayed text manually.
+Only copy on a trusted device: clipboard history can retain values. Saving
+and restoring require JavaScript. No detail GET or edit action fetches
+values. Reveal results are escaped, private and `no-store`; browser POSTs
+require the existing CSRF token. Do not enable request/response body logging
+on secret endpoints in reverse proxies.
+
+**Restore version** covers both cases: if version 3 is current, copying
+version 1 creates version 4, whether version 3 contains a value or is a
+deletion marker. Versions 1–3 remain in history. A deletion marker cannot
+itself be the source. Enter the source and current Safe version, then check
+the expected new version before confirming. Cancelling sends no request.
+A write-only user must obtain the current number separately; restoring
+neither reveals the source nor grants read access. After a conflict or
+uncertain response, check the operation status and version before taking
+another action. The browser does not automatically retry the change.
+
+### Client actions
 
 REST clients POST to `/api/v1/objects/{id}/safe` using their existing bearer
 token. MCP clients use `blockwart.credential_safe` with the same fields plus
@@ -259,6 +286,12 @@ pytest -q tests/test_credential_safe.py tests/test_credential_safe_ui.py tests/t
 # Optional fresh maintenance/restart/interruption proof using a pinned local executable:
 BLOCKWART_TEST_BAO_BINARY=/protected/test/bao pytest -q tests/test_safe_maintenance.py
 ```
+
+For the optional browser proof, use the [local browser setup](ci.md#local-browser-check-catalog-and-impact)
+and run `python -m pytest -q tests/browser/credential_safe.py`. It uses
+synthetic users, an in-memory Safe and a mock clipboard. It checks exact
+field copying, role-specific controls, cancellation and recovery without a
+real Safe or access to the system clipboard.
 
 The smoke builds the actual optional image, initializes synthetic Raft storage,
 checks real restart persistence, concurrent CAS, version reads, CAS tombstone

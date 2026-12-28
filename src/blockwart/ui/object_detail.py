@@ -50,6 +50,7 @@ from blockwart.services.command_support import form_links_tag
 from blockwart.services.commands import (
     revision_etag,
 )
+from blockwart.services.credential_safe import MAX_VERSIONS, PRESETS
 from blockwart.services.queries import (
     primary_name_value,
 )
@@ -678,6 +679,8 @@ def _detail_template_context(
         "is_credential_reference": is_credential_reference,
         "can_read_reference_content": can_read_reference_content,
         "can_write_reference_content": can_write_reference_content,
+        "safe_presets": PRESETS,
+        "safe_max_version": MAX_VERSIONS,
         "reference_content_json": (
             json.dumps(object_data.get("reference", {}), indent=2, sort_keys=True)
             if can_read_reference_content
