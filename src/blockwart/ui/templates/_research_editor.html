@@ -1,0 +1,38 @@
+<fieldset class="stack">
+  <legend>{{ t('research.' ~ research_type) }}</legend>
+  <input type="hidden" name="research_type" value="{{ research_type }}" />
+  <p>{{ t('research.help.' ~ research_type) }}</p>
+  {% if adopt %}
+    <input type="hidden" name="origin_page" value="{{ adopt.id }}" />
+    <label>{{ t('research.select_line') }} · {{ adopt.short_code }} · {{ report.title }} v{{ adopt.version }}
+      <select name="origin_line" required>
+        <option value="">—</option>
+        {% for line in report.body.splitlines() %}
+          {% if line.strip() %}<option value="{{ loop.index }}">{{ loop.index }} · {{ line }}</option>{% endif %}
+        {% endfor %}
+      </select>
+    </label>
+    <p>{{ t('research.preview') }}</p>
+  {% elif research.origin %}
+    <input type="hidden" name="origin_page" value="{{ research.origin.page_id }}" />
+    <input type="hidden" name="origin_line" value="{{ research.origin.line }}" />
+    <p>{{ t('research.line') }} {{ research.origin.line }} · {{ research.origin.page_id }}</p>
+  {% endif %}
+  {% for field in research_fields[research_type] %}
+    {% set value = research.get(field, '') %}
+    {% set required = field in ['retrieved_at', 'observed_at', 'criterion', 'scope', 'limitations', 'criteria', 'rationale', 'alternatives', 'uncertainties'] %}
+    <label>{{ t('research.' ~ field) }}
+      {% if field in research_choices %}
+        <select name="research_{{ field }}" required>
+          {% for option in research_choices[field] %}
+            <option value="{{ option }}"{% if option == value or (not value and option == 'unknown') %} selected{% endif %}>{{ t(('project.evidence_grade.' if field == 'grade' else 'research.') ~ option) }}</option>
+          {% endfor %}
+        </select>
+      {% elif field in ['reason', 'scope', 'limitations', 'criteria', 'rationale', 'alternatives', 'uncertainties'] %}
+        <textarea name="research_{{ field }}" maxlength="{{ 1211 if field == 'criteria' else 1000 }}"{% if required %} required{% endif %}>{{ value|join('\n') if field == 'criteria' else value }}</textarea>
+      {% else %}
+        <input name="research_{{ field }}" value="{{ value }}"{% if field.endswith('_at') %} placeholder="2026-12-01T10:00:00Z"{% elif field == 'url' %} type="url"{% endif %}{% if required %} required{% endif %} />
+      {% endif %}
+    </label>
+  {% endfor %}
+</fieldset>

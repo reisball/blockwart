@@ -11,11 +11,13 @@ from sqlalchemy.orm import Session
 from blockwart.api.deps import get_session
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.comment_markdown import render_comment_source
+from blockwart.domain.project_research import read_page
 from blockwart.models import CatalogObject
 from blockwart.schemas.project_workspace import RECORD_ADAPTER, ProjectActionIn, RecordKind
 from blockwart.services import project_management as management
 from blockwart.services.commands import CommandNotFound, CommandValidationFailed, revision_etag
 from blockwart.services.pagination import InvalidCursor
+from blockwart.services.project_research import research_context
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import (
     list_records,
@@ -27,6 +29,7 @@ from blockwart.services.project_workspace import (
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.project_context import router as context_router
+from blockwart.ui.project_research import prepare_editor, research_body
 from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
@@ -174,6 +177,8 @@ def project_records_ui(
     history_cursor: str | None = None,
     q: str | None = None,
     search_cursor: str | None = None,
+    research_type: str | None = None,
+    adopt: str | None = None,
 ):
     access = read_access_from_request(request)
     status, item_type, priority = status or None, item_type or None, priority or None
@@ -227,6 +232,7 @@ def project_records_ui(
             else None
         )
         ctx = _context(request, session, access, project, snapshot)
+        ctx.update(prepare_editor(project, snapshot, kind, editing, research_type, adopt))
         overview = management.project_overview(
             session, access, object_id=object_id, snapshot=snapshot
         )
@@ -237,11 +243,18 @@ def project_records_ui(
     except CommandValidationFailed as exc:
         raise HTTPException(422, "Invalid filter") from exc
     values = dict(editing.data) if editing else ({"parent_id": parent_id} if parent_id else {})
+    if ctx["adopt"]:
+        values["relations"] = [{
+            "relation": "informed_by",
+            "target_id": adopt,
+            "target_version": ctx["adopt"].version,
+        }]
     ctx.update(
         {
             "kind": kind,
+            "entries": {r.id: read_page(r.data) for r in page.items},
             "page": page,
-            "fields": FIELDS[kind],
+            "fields": [f for f in FIELDS[kind] if f != "body" or not ctx["research_type"]],
             "values": values,
             "editing": editing,
             "history": history,
@@ -406,6 +419,8 @@ def save_project_record_ui(
             raise CommandNotFound("Record not found")
         values.update({"kind": kind, "title": title})
         _structured_values(form, kind, values)
+        if kind == "page" and form.get("research_type"):
+            values["body"] = research_body(form)
         if kind == "access" and form.get("new_reference_id"):
             values["new_credential_reference"] = {
                 "id": str(form["new_reference_id"]),
@@ -426,7 +441,7 @@ def save_project_record_ui(
         ) from exc
     context = ui_write_context(request, access)
     try:
-        execute_ui_command(
+        result = execute_ui_command(
             session,
             context,
             lambda: save_record(
@@ -442,6 +457,8 @@ def save_project_record_ui(
         )
     except CommandValidationFailed as exc:
         raise HTTPException(422, str(exc)) from exc
+    if form.get("research_type") and kind == "page":
+        return RedirectResponse(f"/projects/{object_id}/workspace/record/{result.record.id}", 303)
     return RedirectResponse(f"/projects/{object_id}/workspace?kind={kind}", status_code=303)
 
 
@@ -455,6 +472,7 @@ def project_record_detail_ui(
     event_cursor: str | None = None,
     history_cursor: str | None = None,
     cited_version: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
+    version: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
 ):
     access = read_access_from_request(request)
     if event_kind not in {
@@ -474,6 +492,19 @@ def project_record_detail_ui(
         record = management.get_record(
             session, access, object_id=object_id, record_id=record_id, snapshot=snapshot
         )
+        if version is not None:
+            versions = record_history(
+                session, access, object_id=object_id, record_id=record.id,
+                snapshot=snapshot, version_number=version,
+            )
+            if not versions.items or record.kind != "page":
+                raise CommandNotFound("Page revision not found")
+            pinned = versions.items[0]
+            return templates.TemplateResponse(request, "project_citation.html", {
+                "object": project, "record": record, "pinned": pinned,
+                "research": research_context(session, snapshot, record.id, pinned.data),
+                **translation_context(request),
+            })
         events = management.record_events(
             session,
             access,
@@ -499,6 +530,7 @@ def project_record_detail_ui(
         {
             "record": record,
             "cited_version": cited_version,
+            "research": record.context.get("research"),
             "show_github_freshness": record.id in ctx["github_led"]
             or not ctx["github_led"].isdisjoint(
                 (record.context.get("assessment") or {}).get("basis", {})
