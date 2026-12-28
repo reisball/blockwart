@@ -194,6 +194,11 @@ PostgreSQL database **without** running a migration. Only on success does it
 replace itself with Uvicorn with implicit proxy-header processing disabled.
 For `startup_error=configure_postgresql`, set a named PostgreSQL URL and remove
 both [obsolete SQLite settings](config.md#application-database-lifetime).
+For `startup_error=invalid_settings`, correct the application settings before
+retrying. In particular, the monitoring connect timeout cannot exceed the
+total timeout, and the lease must cover that total plus a one-second margin.
+These errors stop the launcher before readiness checks; they do not call for
+a database migration.
 Authorization-invariant failures use
 `startup_error=owner_catalog_empty`, `startup_error=owner_coverage_incomplete`, or
 `startup_error=catalog_owner_missing`. The last code means the catalog is fully owned but no
@@ -338,6 +343,9 @@ The command's rules:
   old/new revision, and the grant), one catalog-level `legacy_owner_adoption`
   audit event (object IDs, grant IDs, counts by kind), and one
   `legacy_owner_adoption` security event carrying the request ID.
+  The per-object inactive direct Owner count uses the same eligibility rules
+  as `blockwart-db owners` and online coverage: for example, a legacy
+  `responsibility` grant on a Runbook is not counted.
 - Failures print `database_adopt_owners_error=<code>` and exit `1`. Database and
   schema errors are redacted as `failed`. The database must already be at the
   packaged Alembic head.

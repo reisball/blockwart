@@ -8,11 +8,11 @@ from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from blockwart.db.migrations import build_alembic_config, check_database_revision
-from blockwart.db.session import build_engine, transaction
+from blockwart.db.session import build_engine, read_only_transaction, transaction
 from blockwart.domain.auth import (
     CatalogRole,
     GrantScope,
@@ -30,6 +30,7 @@ from blockwart.services.access import (
     active_catalog_owner_ids,
     create_object_grant,
     ensure_complete_owner_coverage,
+    grant_scope_object_ids,
 )
 from blockwart.services.identity import (
     IdentityConflict,
@@ -45,6 +46,14 @@ from blockwart.services.identity import (
     set_human_password,
     utc_now,
 )
+
+
+class BootstrapAnchorsRequired(IdentityError):
+    """The requested anchors must cover the populated catalog on every invocation."""
+
+
+class BootstrapConflict(IdentityConflict):
+    """Another initial identity appeared during bootstrap."""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -314,6 +323,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 result = _bootstrap_catalog_owner(session, args)
             else:
                 raise IdentityError("unsupported auth action")
+    except BootstrapAnchorsRequired:
+        print("auth_bootstrap_owner_error=owner_anchors_required", file=sys.stderr)
+        return 1
+    except BootstrapConflict:
+        print("auth_bootstrap_owner_error=conflict", file=sys.stderr)
+        return 1
     except Exception:  # noqa: BLE001 - CLI boundary must redact credentials and DB details
         if output_created and output_path is not None:
             output_path.unlink(missing_ok=True)
@@ -330,36 +345,43 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _bootstrap_owner(session: Session, args: argparse.Namespace) -> str:
     object_ids = tuple(dict.fromkeys(args.object_ids))
     catalog_owner = bool(args.catalog_owner)
-    existing = _bootstrap_state(
-        session,
-        login=args.login,
-        display_name=args.display_name,
-        object_ids=object_ids,
-        scope=GrantScope(args.scope),
-        catalog_owner=catalog_owner,
-    )
-    if existing is not None:
-        principal, grants = existing
-        return _bootstrap_result(
-            mode="unchanged",
-            principal_id=principal.id,
-            grants=grants,
+    scope = GrantScope(args.scope)
+    # This read is only a prompt optimization. Never hold the bootstrap lock
+    # (or even an idle transaction) while waiting for interactive input.
+    with read_only_transaction(session):
+        _validate_bootstrap_anchors(session, object_ids, catalog_owner)
+        first = session.scalar(select(Principal.id).limit(1)) is None
+    password = _read_password(args.password_stdin) if first else None
+
+    with transaction(session):
+        # Even an empty principals table must serialize competing first inserts.
+        # Take the lock before the first read so the loser sees the winner.
+        if first:
+            session.execute(text("LOCK TABLE principals IN SHARE ROW EXCLUSIVE MODE"))
+        _validate_bootstrap_anchors(session, object_ids, catalog_owner)
+        existing = _bootstrap_state(
+            session,
+            login=args.login,
+            display_name=args.display_name,
+            object_ids=object_ids,
+            scope=scope,
             catalog_owner=catalog_owner,
         )
+        if existing is not None:
+            principal, grants = existing
+            return _bootstrap_result(
+                mode="unchanged",
+                principal_id=principal.id,
+                grants=grants,
+                catalog_owner=catalog_owner,
+            )
 
-    principal_count = session.scalar(select(func.count()).select_from(Principal)) or 0
-    grant_count = session.scalar(select(func.count()).select_from(ObjectGrant)) or 0
-    if principal_count or grant_count:
-        raise IdentityConflict("bootstrap state conflicts with existing identities or grants")
-    if any(session.get(CatalogObject, object_id) is None for object_id in object_ids):
-        raise IdentityError("bootstrap object not found")
-    if not object_ids and (not catalog_owner or _catalog_object_count(session)):
-        # An anchor-free bootstrap only creates the identity that a following
-        # seed or import names as the first Owner of every object it creates.
-        raise IdentityError("bootstrap without an Owner anchor needs an empty catalog")
-
-    password = _read_password(args.password_stdin)
-    with transaction(session):
+        if password is None:
+            raise IdentityConflict("bootstrap state conflicts with existing identities")
+        if session.scalar(select(Principal.id).limit(1)) is not None or session.scalar(
+            select(ObjectGrant.id).limit(1)
+        ) is not None:
+            raise BootstrapConflict("bootstrap state changed during setup")
         principal_context = create_human_principal(
             session,
             login=args.login,
@@ -374,19 +396,19 @@ def _bootstrap_owner(session: Session, args: argparse.Namespace) -> str:
                 principal_id=principal_context.id,
                 object_id=object_id,
                 role=Role.OWNER,
-                scope=GrantScope(args.scope),
+                scope=scope,
                 actor_principal_id=principal_context.id,
                 channel="cli",
             )
             for object_id in object_ids
         )
         _ensure_bootstrap_coverage(session, catalog_owner=catalog_owner)
-    return _bootstrap_result(
-        mode="created",
-        principal_id=principal_context.id,
-        grants=grants,
-        catalog_owner=catalog_owner,
-    )
+        return _bootstrap_result(
+            mode="created",
+            principal_id=principal_context.id,
+            grants=grants,
+            catalog_owner=catalog_owner,
+        )
 
 
 def _bootstrap_catalog_owner(session: Session, args: argparse.Namespace) -> str:
@@ -415,6 +437,17 @@ def _bootstrap_catalog_owner(session: Session, args: argparse.Namespace) -> str:
         "auth_bootstrap_catalog_owner_ok "
         f"principal_id={principal.id} changed={int(changed)}"
     )
+
+
+def _validate_bootstrap_anchors(
+    session: Session, object_ids: tuple[str, ...], catalog_owner: bool
+) -> None:
+    if not object_ids and (not catalog_owner or _catalog_object_count(session)):
+        raise BootstrapAnchorsRequired("anchor-free setup requires an empty catalog and role")
+    if object_ids and session.scalar(
+        select(func.count(CatalogObject.id)).where(CatalogObject.id.in_(object_ids))
+    ) != len(object_ids):
+        raise IdentityError("bootstrap object not found")
 
 
 def _bootstrap_state(
@@ -453,6 +486,12 @@ def _bootstrap_state(
         and credential is not None
         and {grant.object_id for grant in grants} == set(object_ids)
     ):
+        # Other grants must not mask a missing component in the request.
+        covered: set[str] = set()
+        for object_id in object_ids:
+            covered.update(grant_scope_object_ids(session, object_id=object_id, scope=scope))
+        if len(covered) != _catalog_object_count(session):
+            raise BootstrapAnchorsRequired("incomplete bootstrap anchors")
         _ensure_bootstrap_coverage(session, catalog_owner=catalog_owner)
         return principal, grants
     raise IdentityConflict("bootstrap state is incomplete or conflicting")

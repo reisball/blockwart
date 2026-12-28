@@ -1007,14 +1007,22 @@ blockwart-auth bootstrap-owner \
 The command prompts on a TTY. Automation may use `--password-stdin`; never put
 a password in command-line arguments. Bootstrap is idempotent only when the
 complete requested principal, password credential, catalog-role choice, and
-Owner grant already exist. Any partial or conflicting identity state fails
-closed.
+Owner grant already exist. A repeat does not prompt for a password or change
+the stored credential. Parallel first runs prompt outside the transaction,
+then serialize on the PostgreSQL principals table and recheck the catalog
+before writing. If another job created the same setup, the repeat reports
+`mode=unchanged`; a competing first identity returns
+`auth_bootstrap_owner_error=conflict`. Any partial or conflicting identity
+state fails closed.
 
 `--catalog-owner` is an explicit choice, never an implicit migration
 promotion. Omitting it produces a valid catalog whose readiness and startup
 checks fail with `catalog_owner_missing` until a catalog owner is selected.
 
-Repeat `--object-id` for each disconnected canonical component. Creation of the
+Repeat `--object-id` for each disconnected canonical component, including on
+retries. On a populated catalog, an empty anchor list or a repeat that omits
+a required component returns `auth_bootstrap_owner_error=owner_anchors_required`.
+Other grants cannot substitute for missing anchors. Creation of the
 principal, password credential, and all requested Owner grants is one transaction;
 the command rolls everything back unless the complete catalog satisfies the same
 Owner-coverage invariant used by startup and readiness.

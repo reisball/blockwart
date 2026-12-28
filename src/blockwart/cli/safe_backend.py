@@ -254,6 +254,15 @@ def preserve_initialization():
     sync_directory(ROOT)
 
 
+def finish_publication():
+    # The rename follows initial-root revocation. Persist it before removing
+    # temporary control material, even when resuming just after the rename.
+    sync_directory(ROOT / "runtime")
+    sync_directory(ROOT)
+    (ROOT / "root.json").unlink(missing_ok=True)
+    save("stage.json", "ready")
+
+
 def bootstrap(process):
     status = wait_ready(process)
     if status["sealed"] and status["initialized"]:
@@ -268,6 +277,8 @@ def bootstrap(process):
         token = approle_token(load("runtime/broker.json"))
         verify(token)
         call("POST", "auth/token/revoke-self", {}, token)
+        if (ROOT / "stage.json").exists() and load("stage.json") == "sentinel":
+            finish_publication()
         return False
     if (ROOT / "pending.json").exists():
         token = approle_token(load("pending.json"))
@@ -281,10 +292,7 @@ def bootstrap(process):
             if exc.code != 403:
                 raise
         (ROOT / "pending.json").replace(ROOT / "runtime/broker.json")
-        sync_directory(ROOT / "runtime")
-        sync_directory(ROOT)
-        (ROOT / "root.json").unlink(missing_ok=True)
-        save("stage.json", "ready")
+        finish_publication()
         return False
     if not status["initialized"]:
         if any(item.name != "runtime" for item in ROOT.iterdir()) or any(

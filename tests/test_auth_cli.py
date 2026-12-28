@@ -1,7 +1,9 @@
 import io
 import json
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from sqlalchemy import select
@@ -42,6 +44,75 @@ def auth_database(alembic_database):
         )
         session.commit()
     return alembic_database.database_url, engine
+
+
+@pytest.mark.parametrize("same_login", [False, True])
+def test_parallel_first_owner_is_serialized(alembic_database, monkeypatch, capsys, same_login):
+    # Both jobs have found an empty catalog. Neither may hold a database lock
+    # while waiting for the operator; neither may rely on that first check.
+    prompts = Barrier(2, timeout=10)
+
+    def password(_from_stdin):
+        prompts.wait()
+        return PASSWORD
+
+    monkeypatch.setattr(auth_cli, "_read_password", password)
+
+    def bootstrap(login):
+        return auth_cli.main([
+            "--database-url", alembic_database.database_url, "bootstrap-owner",
+            "--login", login, "--display-name", "First Owner",
+            "--catalog-owner", "--password-stdin",
+        ])
+
+    logins = ["first.owner", "first.owner" if same_login else "second.owner"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(bootstrap, logins))
+    output = capsys.readouterr()
+    assert output.out.count("mode=created") == 1
+    if same_login:
+        assert results == [0, 0]
+        assert output.out.count("mode=unchanged") == 1
+        assert output.err == ""
+    else:
+        assert sorted(results) == [0, 1]
+        assert output.err == "auth_bootstrap_owner_error=conflict\n"
+    with Session(alembic_database.engine) as session:
+        owner = session.scalars(select(Principal)).one()
+        assert owner.login in logins
+        assert owner.catalog_role == "catalog_owner" and owner.platform_role == "admin"
+        assert session.scalars(select(PasswordCredential)).one().principal_id == owner.id
+        assert session.scalar(select(ObjectGrant)) is None
+        assert bootstrap(owner.login) == 0
+        assert "mode=unchanged" in capsys.readouterr().out
+
+
+def test_failed_first_owner_leaves_no_setup(alembic_database, monkeypatch, capsys):
+    reached_commit = False
+
+    def fail_before_commit(session, *, catalog_owner):
+        nonlocal reached_commit
+        assert session.scalar(select(Principal)) is not None
+        assert session.scalar(select(PasswordCredential)) is not None
+        reached_commit = True
+        raise RuntimeError("interrupted")
+
+    args = [
+        "--database-url", alembic_database.database_url, "bootstrap-owner",
+        "--login", "first.owner", "--display-name", "First Owner",
+        "--catalog-owner", "--password-stdin",
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{PASSWORD}\n{PASSWORD}\n"))
+    with monkeypatch.context() as patch:
+        patch.setattr(auth_cli, "_ensure_bootstrap_coverage", fail_before_commit)
+        assert auth_cli.main(args) == 1
+    assert reached_commit
+    assert capsys.readouterr().err == "auth_bootstrap_owner_error=failed\n"
+    with Session(alembic_database.engine) as session:
+        for model in (Principal, PasswordCredential, ObjectGrant, SecurityEvent):
+            assert session.scalar(select(model)) is None
+    assert auth_cli.main(args) == 0
+    assert "mode=created" in capsys.readouterr().out
 
 
 def test_bootstrap_owner_is_atomic_idempotent_and_secret_free(
@@ -255,6 +326,11 @@ def test_multi_anchor_bootstrap_rolls_back_incomplete_coverage_and_is_idempotent
     assert "object_ids=fabrik,other-root" in output.out
 
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    for incomplete in (base_args, complete_args[:-2]):
+        assert auth_cli.main(incomplete) == 1
+        failure = capsys.readouterr()
+        assert failure.out == ""
+        assert failure.err == "auth_bootstrap_owner_error=owner_anchors_required\n"
     assert auth_cli.main(complete_args) == 0
     assert "mode=unchanged" in capsys.readouterr().out
     with Session(engine) as session:
@@ -427,6 +503,8 @@ def test_bootstrap_owner_assigns_the_catalog_role_in_the_same_transaction(
         assert len(session.scalars(select(ObjectGrant)).all()) == 1
 
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert auth_cli.main([*arguments[:7], *arguments[9:]]) == 1
+    assert capsys.readouterr().err == "auth_bootstrap_owner_error=owner_anchors_required\n"
     assert auth_cli.main(arguments) == 0
     assert "mode=unchanged" in capsys.readouterr().out
     with Session(engine) as session:

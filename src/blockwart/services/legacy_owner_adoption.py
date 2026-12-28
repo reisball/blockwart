@@ -35,12 +35,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from blockwart.domain.auth import Role
 from blockwart.domain.security import looks_like_secret
-from blockwart.models import CatalogObject, ObjectGrant, Principal
+from blockwart.models import CatalogObject, Principal
 from blockwart.services.access import AccessGrantError, lock_owner_coverage_state
 from blockwart.services.audit import add_audit_event
 from blockwart.services.grant_management import OWNER_ADOPTION_ACTION
@@ -57,6 +56,7 @@ from blockwart.services.ownership import (
     InitialOwnerError,
     assign_initial_owner,
     ensure_objects_directly_owned,
+    inactive_direct_owner_counts,
     ownerless_object_ids,
 )
 
@@ -248,7 +248,9 @@ def apply_legacy_owner_adoption(
         )
 
     request_id = request.request_id or str(uuid4())
-    inactive_counts = _inactive_direct_owner_counts(session, plan)
+    inactive_counts = inactive_direct_owner_counts(
+        session, (item.object_id for item in plan.candidates)
+    )
     now = datetime.now(UTC).replace(tzinfo=None)
     # Claim every revision in object-ID order before writing a grant. Any
     # concurrent data write, delete, or adoption changes the revision and
@@ -392,14 +394,3 @@ def _current_plan(session: Session, principal: Principal) -> AdoptionPlan:
             if row.id in ownerless
         ),
     )
-
-
-def _inactive_direct_owner_counts(session: Session, plan: AdoptionPlan) -> dict[str, int]:
-    planned = {item.object_id for item in plan.candidates}
-    rows = session.execute(
-        select(ObjectGrant.object_id, func.count(ObjectGrant.id))
-        .join(Principal, Principal.id == ObjectGrant.principal_id)
-        .where(ObjectGrant.role == Role.OWNER, Principal.active.is_(False))
-        .group_by(ObjectGrant.object_id)
-    ).all()
-    return {str(object_id): int(count) for object_id, count in rows if object_id in planned}

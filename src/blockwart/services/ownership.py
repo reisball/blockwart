@@ -284,6 +284,23 @@ def ownerless_object_ids(session: Session) -> set[str]:
     return all_ids - owner_grant_covered_object_ids(session, lock=False)
 
 
+def inactive_direct_owner_counts(session: Session, object_ids: Iterable[str]) -> dict[str, int]:
+    """Count eligible inactive direct Owner grants for reports and adoption audit."""
+    return dict(
+        session.execute(
+            select(ObjectGrant.object_id, func.count(ObjectGrant.id))
+            .join(Principal, Principal.id == ObjectGrant.principal_id)
+            .join(CatalogObject, CatalogObject.id == ObjectGrant.object_id)
+            .where(
+                ObjectGrant.object_id.in_(sorted(object_ids)),
+                valid_owner_grant_condition(),
+                Principal.active.is_(False),
+            )
+            .group_by(ObjectGrant.object_id)
+        ).all()
+    )
+
+
 def find_ownerless_objects(session: Session) -> tuple[OwnerlessObjectReport, ...]:
     """Read-only legacy report of every ownerless object, in stable order.
 
@@ -306,19 +323,7 @@ def find_ownerless_objects(session: Session) -> tuple[OwnerlessObjectReport, ...
             )
         ).all()
     )
-    inactive_counts = dict(
-        session.execute(
-            select(ObjectGrant.object_id, func.count(ObjectGrant.id))
-            .join(Principal, Principal.id == ObjectGrant.principal_id)
-            .join(CatalogObject, CatalogObject.id == ObjectGrant.object_id)
-            .where(
-                ObjectGrant.object_id.in_(sorted(ownerless_ids)),
-                valid_owner_grant_condition(),
-                Principal.active.is_(False),
-            )
-            .group_by(ObjectGrant.object_id)
-        ).all()
-    )
+    inactive_counts = inactive_direct_owner_counts(session, ownerless_ids)
     catalog_owner_present = (
         session.scalar(
             select(Principal.id)

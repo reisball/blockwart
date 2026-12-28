@@ -41,7 +41,12 @@ from blockwart.services.legacy_owner_adoption import (
     apply_legacy_owner_adoption,
     validate_adoption_request,
 )
-from blockwart.services.ownership import INITIAL_OWNER_ALREADY_PRESENT, InitialOwnerError
+from blockwart.services.ownership import (
+    INITIAL_OWNER_ALREADY_PRESENT,
+    InitialOwnerError,
+    find_ownerless_objects,
+    object_owner_coverage,
+)
 from blockwart.services.read_access import read_access_for_principal
 
 OWNER_LOGIN = "legacy.catalog.owner"
@@ -299,6 +304,39 @@ def _objects_without_concurrency_tokens(database_url: str) -> dict[str, dict]:
 
 
 # --- acceptance --------------------------------------------------------------
+
+
+def test_adoption_counts_only_eligible_inactive_owners(legacy, capsys):
+    url, ids = legacy
+    engine = create_engine(url)
+    try:
+        with Session(engine) as session, transaction(session):
+            # Legacy responsibility rows on a Runbook are not Owner sources.
+            for scope in (GrantScope.SELF, GrantScope.RESPONSIBILITY):
+                session.add(ObjectGrant(
+                    object_id="legacy-runbook", principal_id=ids["retired"],
+                    role=Role.OWNER, scope=scope,
+                ))
+        with Session(engine) as session:
+            reports = {row.object_id: row for row in find_ownerless_objects(session)}
+            assert set(reports) == set(EXPECTED_OWNERLESS)
+            coverage = object_owner_coverage(session, "legacy-runbook", lock=False)
+            assert coverage.ownerless and coverage.inactive_direct_owner_grants == 1
+            assert reports["legacy-runbook"].inactive_direct_owner_grants == 1
+        digest = _preview_digest(capsys, url)
+        code, _, err = _apply(capsys, url, digest)
+        assert (code, err) == (0, "")
+        with Session(engine) as session:
+            event = session.scalars(select(AuditEvent).where(
+                AuditEvent.action == "owner_adopt", AuditEvent.object_id == "legacy-runbook",
+            )).one()
+            assert load_audit_details(event)["inactive_direct_owner_grants"] == 1
+            assert object_owner_coverage(session, "owned-host", lock=False).active_owner_grants == 1
+            assert object_owner_coverage(
+                session, "owned-service", lock=False,
+            ).inherited_active_owner_grants == 1
+    finally:
+        engine.dispose()
 
 
 def test_legacy_catalog_stays_non_ready_until_explicit_adoption(legacy, capsys) -> None:
