@@ -61,15 +61,19 @@ python -m pip install --constraint requirements/runtime.txt .
 For a new catalog, export the [PostgreSQL URL](config.md#application-database-lifetime)
 once for all commands. This local example assumes a dedicated empty database
 named `blockwart` and a role matching your OS user on the local socket. Check the target
-before proceeding. Initialize, bootstrap the first identity and import the
-pilot seed with that identity as the first Owner of every seeded object.
-Supply the password through a TTY or `--password-stdin`. Stop on any error:
+before proceeding. Copy the [single-host template](../seeds/first-host.example.yaml)
+to a **new file outside the checkout**. For example, if the destination does
+not exist, run `cp -n seeds/first-host.example.yaml "$HOME/first-host.yaml"`.
+Edit the copy, replacing `my-host` and the label with the first machine's
+stable ID and display name. Review the file; include no credentials. Keep
+the same ID on retries. Replace the example login and name in the commands
+below. Supply the password through a TTY or `--password-stdin`. Stop on any error:
 
 ```bash
 export BLOCKWART_DATABASE_URL='postgresql+psycopg2:///blockwart'
 blockwart-db upgrade
 blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner
-blockwart-seed --seed seeds/pilot_objects.yaml --owner-login example-owner
+blockwart-seed --seed "$HOME/first-host.yaml" --owner-login example-owner
 ```
 
 A seed or Markdown import never creates an ownerless object: without a valid
@@ -118,6 +122,40 @@ Direct HTTP remains useful for local health probes, but browsers will not send B
 unconditionally `Secure` identity cookies over it. Browser use therefore requires the HTTPS
 reverse-proxy contract below.
 
+### First owner, first host, normal startup
+
+Use this path only for an intentionally new catalog. Expect
+`seed_imported objects=1 relationships=0` and a summary of one object.
+Check the counts with `blockwart-seed --summary-only` on the same target,
+then use the normal startup command and verify the host as its owner.
+An import without `--seed` exits 2 (`seed_error=seed_required`) before
+connecting or upgrading, even with `--owner-login`. Only choose
+`--seed seeds/quickstart.yaml` or `--seed seeds/pilot_objects.yaml` for
+a deliberate demo on a separate, disposable database.
+
+- **Stop or retry:** cancel before import to leave the catalog empty. A
+  successful bootstrap persists; don't bootstrap again. The host, its
+  direct Owner/self grant and the `seed_create` audit event commit together.
+  A missing owner or invalid payload cannot leave a partial import.
+  Retry the same reviewed file and login on the verified target. A repeat
+  processes the existing imported ID (`seed_update`, not another host or
+  grant); the count is processed objects, not just inserts. Review changes
+  before rerunning: imported values can be updated.
+- **Unexpected startup failure:** stop and verify the database host, name
+  and configuration used for every command before making any changes. If
+  the wrong target was selected, restore the intended connection and
+  check readiness there; don't seed or upgrade the unexpected database.
+  `owner_catalog_empty` means no objects; only an intentional new catalog
+  should proceed with its first import. `owner_coverage_incomplete` means
+  missing object ownership; use the ownership recovery procedure below.
+  `catalog_owner_missing` requires a catalog owner as described above.
+- **Decision:** keep one explicit, reviewable import path rather than add
+  a pre-readiness browser wizard. The one-host file works before the web
+  app starts and preserves wrong-database detection. Acceptance is an
+  empty, bootstrapped test database refusing readiness until the import,
+  then one readable host with its named owner and successful readiness
+  even after a repeat. There is no startup exception.
+
 ## Container Example
 
 The example publishes the application only on localhost. It does **not** run
@@ -125,6 +163,8 @@ PostgreSQL or store the catalog in an application volume. Supply
 `BLOCKWART_DATABASE_URL` before invoking Compose, including for the build.
 Use a database endpoint reachable **from the container**; its loopback is
 not the host's. The following sequence is for a new empty database only.
+Prepare and review `$HOME/first-host.yaml` as in the local example above.
+It must be a readable regular file. Mount it read-only for the import only.
 Stop on any error:
 
 ```bash
@@ -134,8 +174,9 @@ docker compose -f compose.example.yaml run --rm blockwart \
   blockwart-db upgrade
 docker compose -f compose.example.yaml run --rm blockwart \
   blockwart-auth bootstrap-owner --login example-owner --display-name "Example Owner" --catalog-owner
-docker compose -f compose.example.yaml run --rm blockwart \
-  blockwart-seed --seed seeds/pilot_objects.yaml --owner-login example-owner
+docker compose -f compose.example.yaml run --rm \
+  -v "$HOME/first-host.yaml:/tmp/first-host.yaml:ro" blockwart \
+  blockwart-seed --seed /tmp/first-host.yaml --owner-login example-owner
 docker compose -f compose.example.yaml up
 ```
 

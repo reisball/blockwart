@@ -23,6 +23,7 @@ from blockwart.domain.relationships import (
     relationship_metadata,
 )
 from blockwart.domain.runbooks import authorized_runbook_data
+from blockwart.domain.search import SearchQuery, rank_match
 from blockwart.domain.service_components import service_components_view
 from blockwart.domain.ui_schema import get_ui_schema
 from blockwart.models import CatalogObject, Relationship
@@ -1625,27 +1626,21 @@ def _matching_object_ids(
     objects: list[CatalogObjectReadOut],
     query: str,
 ) -> set[str]:
-    term = query.casefold()
+    search = SearchQuery(query=query)
     matches: set[str] = set()
-    for catalog_object in objects:
-        values = [
-            catalog_object.id,
-            catalog_object.kind,
-            catalog_object.label,
-        ]
-        if catalog_object.visibility == ObjectVisibility.DETAIL:
-            values.extend(
-                [
-                    catalog_object.summary or "",
-                    json.dumps(catalog_object.data, sort_keys=True),
-                    json.dumps(
-                        catalog_object.provenance.model_dump(mode="json"),
-                        sort_keys=True,
-                    ),
-                ]
-            )
-        if any(term in value.casefold() for value in values):
-            matches.add(catalog_object.id)
+    for obj in objects:
+        detailed = obj.visibility == ObjectVisibility.DETAIL
+        rank = rank_match(
+            search,
+            ref=f"{obj.kind}:{obj.id}",
+            object_id=obj.id,
+            label=obj.label,
+            summary=obj.summary if detailed else None,
+            kind=obj.kind,
+            data=obj.data if detailed else None,
+        )
+        if rank is not None:
+            matches.add(obj.id)
     return matches
 
 

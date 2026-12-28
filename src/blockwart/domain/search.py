@@ -1,8 +1,8 @@
 """The central, typed catalog search contract shared by every read surface.
 
-REST v1, the legacy Agent API, and the MCP wrapper converge on one query
-contract, one closed search projection, and one deterministic rank ladder, so
-the three surfaces cannot drift apart.
+The browser catalog, REST v1, the legacy Agent API and MCP share one
+closed projection and match predicate. The filtered catalog lists hits in
+browse order; ranked lists use the deterministic ladder below.
 
 Three things are deliberately closed here:
 
@@ -96,13 +96,22 @@ _ASSET_DOMAIN_FIELDS: tuple[str, ...] = (
     "endpoints[].host",
     "endpoints[].url",
     "endpoints[].type",
+    "endpoints[].port",
+    "ports[].port",
 )
 _ASSET_SECONDARY_FIELDS: tuple[str, ...] = (
     "network.location",
     "network.manufacturer",
     "network.model",
+    "platform",
+    "hardware.manufacturer",
+    "hardware.model",
+    "device.manufacturer",
+    "device.model",
     "installed_software[].name",
     "owner",
+    "purpose",
+    "labels[]",
 )
 
 # The closed per-kind search projection. A path absent from this table is never
@@ -425,6 +434,10 @@ def _values_at(value: Any, segments: Sequence[str]) -> list[str]:
         if not isinstance(value, Mapping):
             return []
         value = value.get(key)
+    # Only the two allowlisted terminal port fields are numeric. Do not
+    # stringify unrelated metadata, booleans or malformed port values.
+    if head == "port" and not rest and type(value) is int and 1 <= value <= 65535:
+        return [str(value)]
     if marker:
         if not isinstance(value, list):
             return []

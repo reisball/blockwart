@@ -175,8 +175,9 @@ distinction explicit.
 Use a separate fresh database for a real catalog, following the
 [installation and ownership bootstrap](deployment.md#local-package-run). An initial
 reviewed seed/import is needed before startup; do not start empty and expect the UI
-to bypass ownership readiness. You can adapt a **copy** of the four-object seed
-before importing, using real descriptions but no secrets, or use the
+to bypass ownership readiness. Start with a **copy** of the
+[single-host template](../seeds/first-host.example.yaml) and your own ID
+and label, without secrets. For an existing source collection use the
 [reviewed Markdown/YAML workflow](markdown-import.md).
 
 Within the demo, you can also practice: choose **Create root**, type **Hardware** (`host`), and
