@@ -20,6 +20,10 @@ blockwart-release plan --spec /etc/blockwart/release-v1.json
 blockwart-release release --spec /etc/blockwart/release-v1.json
 ```
 
+**Before applying:** check the [runtime layout](#check-the-runtime-layout-before-scheduling-a-release).
+Never use `--expect-current none` for an existing Safe overlay, even if it is
+stopped or the controller reports no current release.
+
 A real release requires both the mutation flag and an explicit compare-and-set
 expectation for the managed current release:
 
@@ -102,8 +106,15 @@ Compose stacks. Compare the deployment definition with the release spec first:
 A successful dry-run **does not inspect the current container layout**.
 Do not start an apply to probe compatibility. During apply, a mismatched
 managed container fails at `current_pointer_verified` with
-`current_runtime_layout_drift` before backup or cutover. A running service
-without a managed pointer can instead fail with `unmanaged_service_state`.
+`current_runtime_layout_drift` before backup or cutover. Without a managed
+pointer, the controller checks **only the exact** `service.container_name`.
+A container found under that name causes `unmanaged_service_state`. A Compose
+name such as `project-blockwart-1` instead of `blockwart` can go undetected,
+including when the stack has been stopped or removed for maintenance.
+In that case `--expect-current none` can pass this gate and proceed to backup
+and cutover without recreating the overlay. Absence of a refusal is **not**
+proof of compatibility.
+
 Neither error identifies the Safe by itself. Stop and compare the actual
 mounts, network mode and service settings locally without publishing values.
 For an overlay, keep isolation intact and use a separately reviewed

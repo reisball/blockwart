@@ -5,6 +5,12 @@ Notable product changes are recorded here. Versions follow the
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `blockwart-seed` imports require an explicit `--seed FILE`; no demo
+  inventory is selected by default. Update import scripts before use.
+  `--summary-only` still works without a seed file.
+
 ## [0.3.0] - 2026-12-27
 
 ### Breaking changes
