@@ -133,6 +133,71 @@ async function catalogFlow(page, language, operator) {
   await checkSelection(page);
 }
 
+async function save(page, control) {
+  const [response] = await Promise.all([
+    page.waitForNavigation({ waitUntil: "domcontentloaded" }),
+    control.click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.equal(await page.locator('[role="alert"].error').count(), 0);
+  assert.equal((await page.reload()).status(), 200);
+}
+
+async function editFlow(page, operator) {
+  await page.setViewportSize({ width: 390, height: 720 });
+  const overview = page.locator('a[href*="edit=overview"]');
+  const add = page.locator('#relationships + a[href*="edit=relationship-add"]');
+  const removal = page.locator(
+    '.relationship-removal:has([name=relation_type][value=depends_on]):has([name=to_ref][value="service:db"])',
+  );
+  const checkLink = async expected => {
+    for (const [object, peer] of [["web", "db"], ["db", "web"]]) {
+      assert.equal((await page.goto("/objects/" + object)).status(), 200);
+      const dependency = page.locator("ul.rel > li").filter({ hasText: "depends_on" })
+        .filter({ hasText: "service:" + peer });
+      assert.equal(await dependency.count(), expected);
+    }
+  };
+
+  await page.goto("/objects/web");
+  if (!operator) {
+    for (const control of [overview, add, removal, page.locator("select[name=health]")]) {
+      assert.equal(await control.count(), 0);
+    }
+    return;
+  }
+  await add.click();
+  const form = page.locator("form#dependency-editor");
+  const target = form.locator("select[name=target_ref]");
+  const submit = form.locator("button[type=submit]");
+  await submit.click();
+  assert.ok(await target.evaluate(e => e.validity.valueMissing && !!e.validationMessage
+    && document.activeElement === e));
+  await target.selectOption("service:db");
+  await save(page, submit);
+  await checkLink(1);
+  await page.goto("/objects/web");
+  await removal.locator("summary").click();
+  assert.ok(await removal.locator("form").isVisible());
+  await save(page, removal.locator("button[type=submit]"));
+  await checkLink(0);
+
+  await page.goto("/objects/edge-a");
+  await overview.click();
+  const editor = page.locator("form:has(select[name=health])");
+  const health = editor.locator("select[name=health]");
+  const original = await health.inputValue();
+  assert.notEqual(original, "maintenance");
+  for (const value of ["maintenance", original]) {
+    await health.selectOption(value);
+    await save(page, editor.locator("button[type=submit]"));
+    await overview.click();
+    assert.equal(await health.inputValue(), value);
+    assert.equal(await editor.locator("select[name=lifecycle]").inputValue(), "active");
+  }
+  console.log("Dependency added/removed and maintenance started/ended after reload");
+}
+
 async function main() {
   assert.ok(process.env.BLOCKWART_CHROMIUM, "Set BLOCKWART_CHROMIUM to the browser executable");
   const browser = await chromium.launch({ executablePath: process.env.BLOCKWART_CHROMIUM });
@@ -158,6 +223,7 @@ async function main() {
           await withinPage(page);
         }
       }
+      await editFlow(page, user === "operator");
       assert.deepEqual(errors, []);
       await page.close();
     }

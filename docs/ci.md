@@ -151,7 +151,11 @@ it filters by hardware, searches with **Ctrl+K**, selects the second host with
 **Space**, opens details and impact with **Enter**, then uses **Shift+Tab**
 and the catalog back link. It checks focus visibility, selected host, filters,
 permission-dependent actions, table scrolling and page widths, including graph,
-projects and workspace search. These are emulated viewports, not physical devices.
+projects and workspace search. At 390 pixels the viewer has no editing
+controls. The owner checks required-field feedback, adds and removes a
+dependency, verifies both endpoints, starts and ends maintenance and checks
+the active lifecycle and saved manual state after reload. These are emulated
+viewports, not physical devices.
 
 The normal CI suite covers server-rendered pages, permissions and impact queries;
 its Node field-order checks do not run a browser. This local check requires the
