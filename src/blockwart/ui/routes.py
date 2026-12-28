@@ -112,6 +112,7 @@ from blockwart.services.project_workspace import item_summary
 from blockwart.services.queries import (
     CatalogBrowseReadModel,
     object_id_from_ref,
+    primary_name_value,
     query_catalog_browse,
     query_catalog_detail,
     query_device_graph,
@@ -2485,6 +2486,8 @@ def update_object(
     primary_name: Annotated[str | None, Form()] = None,
     kind: Annotated[str | None, Form()] = None,
     status: Annotated[str | None, Form()] = None,
+    lifecycle: Annotated[str | None, Form()] = None,
+    health: Annotated[str | None, Form()] = None,
     platform: Annotated[str | None, Form()] = None,
     environment: Annotated[str | None, Form()] = None,
     summary: Annotated[str | None, Form()] = None,
@@ -2614,6 +2617,17 @@ def update_object(
             if target_kind == "credential_reference"
             else get_ui_schema(target_kind)
         )
+        if (
+            (lifecycle is not None or health is not None)
+            and data_json is None
+            and target_kind == existing_object.kind
+        ):
+            # A state edit reposts the displayed hostname (or fallback label)
+            # and textarea line breaks as CRLF. Neither is an intentional edit.
+            if primary_name == primary_name_value(existing_object):
+                primary_name = None
+            if summary is not None and summary.replace("\r\n", "\n") == existing_object.summary:
+                summary = None
         primary_value = None
         if primary_name is not None or hostname is not None or label is not None:
             primary_value = (primary_name or hostname or label or "").strip()
@@ -2730,6 +2744,8 @@ def update_object(
             kind=target_kind,
             label=primary_value or label or existing_object.label,
             status=status or existing_object.status or "active",
+            lifecycle=lifecycle,
+            health=health,
             summary=existing_object.summary if summary is None else summary or None,
             data=data,
         )

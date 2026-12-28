@@ -11,7 +11,11 @@ from uuid import uuid4
 from fastapi import Request
 from pydantic import ValidationError
 
-from blockwart.domain.asset_state import ENVIRONMENT_VALUES
+from blockwart.domain.asset_state import (
+    ASSET_HEALTH_VALUES,
+    ASSET_LIFECYCLES,
+    ENVIRONMENT_VALUES,
+)
 from blockwart.domain.auth import GrantScope, Permission, Role
 from blockwart.domain.comment_markdown import render_comment_source
 from blockwart.domain.decisions import (
@@ -711,6 +715,8 @@ def _detail_template_context(
         ),
         "object_kinds": (("credential_reference",) if is_credential_reference else OBJECT_KINDS),
         "object_statuses": OBJECT_STATUSES_UI,
+        "asset_lifecycles": ASSET_LIFECYCLES,
+        "asset_health_values": ASSET_HEALTH_VALUES,
         "platform_types": PLATFORM_TYPES,
         "environment_values": ENVIRONMENT_VALUES,
         "error": error,

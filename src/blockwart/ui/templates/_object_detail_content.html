@@ -159,13 +159,37 @@
                   {% endfor %}
                 </select>
               </label>
-              <label>{{ t("asset.status") }}
-                <select name="status">
+              {% if object.lifecycle %}
+                <label>{{ t("asset.lifecycle") }}
+                  <select name="lifecycle" required aria-describedby="lifecycle-help">
+                    {% for value in asset_lifecycles %}
+                      <option value="{{ value }}"{% if value == object.lifecycle %} selected{% endif %}>{{ t("lifecycle." ~ value) }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <small id="lifecycle-help">{{ t("asset.lifecycle_help") }}</small>
+                <label>{{ t("asset.manual_health") }}
+                  <select name="health" required aria-describedby="manual-health-help">
+                    {% for value in asset_health_values %}
+                      <option value="{{ value }}"{% if value == object.health %} selected{% endif %}>{{ t("health." ~ value) }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <small id="manual-health-help">{{ t("asset.maintenance_effect") }} {{ t("asset.maintenance_end") }}</small>
+                {% if monitoring and monitoring.enabled %}
+                  <p class="meta">{{ t("monitoring.observed_state") }}: {{ t("monitoring.state." ~ monitoring.observed_state) }} ({{ t("monitoring.freshness." ~ monitoring.freshness) }}) · {{ t("monitoring.effective_health") }}: {{ t("health." ~ (monitoring.effective_health or "unknown")) }}</p>
+                {% endif %}
+              {% endif %}
+              <label>{{ t("asset.legacy_status") if object.lifecycle else t("asset.status") }}
+                <select {% if object.lifecycle %}disabled aria-describedby="legacy-status-help"{% else %}name="status"{% endif %}>
                   {% for object_status in object_statuses %}
                     <option value="{{ object_status }}"{% if object_status == object.status %} selected{% endif %}>{{ t("status." ~ object_status) }}</option>
                   {% endfor %}
                 </select>
               </label>
+              {% if object.lifecycle %}
+                <small id="legacy-status-help">{{ t("asset.legacy_status_help") }}</small>
+              {% endif %}
               {% if ui_schema.supports_platform %}
                 <label>{{ t("asset.platform") }}
                   <select name="platform">
@@ -224,8 +248,18 @@
                   <span>{{ t("asset.type") }}</span>
                   <strong>{{ t("kind." ~ object.kind) }}</strong>
                 </div>
+                {% if object.lifecycle %}
+                  <div class="overview-label">
+                    <span>{{ t("asset.lifecycle") }}</span>
+                    <strong>{{ t("lifecycle." ~ object.lifecycle) }}</strong>
+                  </div>
+                  <div class="overview-label">
+                    <span>{{ t("asset.manual_health") }}</span>
+                    <strong>{{ t("health." ~ object.health) }}</strong>
+                  </div>
+                {% endif %}
                 <div class="overview-label">
-                  <span>{{ t("asset.status") }}</span>
+                  <span>{{ t("asset.legacy_status") if object.lifecycle else t("asset.status") }}</span>
                   <strong>{{ t("status." ~ object.status) }}</strong>
                 </div>
                 {% if object.environment and schema_fields_by_key.environment.visible_in_detail %}
@@ -246,6 +280,9 @@
                 </div>
               </div>
             </div>
+            {% if object.lifecycle == "active" and object.health == "maintenance" %}
+              <p class="notice">{{ t("asset.maintenance_effect") }}</p>
+            {% endif %}
             <div class="overview-times">
               <div class="fact fact-small">
                 <div class="fact-label">{{ t("detail.created_at")|upper }}</div>
