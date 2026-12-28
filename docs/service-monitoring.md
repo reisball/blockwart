@@ -90,11 +90,12 @@ adapter both call that seam and never add vendor payloads to catalog or public
 read models.
 
 The Gatus adapter keeps upstream observation time (`last_checked_at`) separate
-from server receive time (`last_received_at`). Evidence, freshness, state, and
-last success move only for a newer upstream observation; acquisition cadence
-follows receive time. An unchanged, delayed, or replayed snapshot therefore
-cannot refresh old evidence and cannot make an old snapshot cause a tight poll
-loop. See [Gatus pull adapter](gatus-pull.md).
+from the completion of the latest collection attempt (`last_received_at`).
+Only newer measurements update the observed state and last success. The
+collection outcome and next due time follow receipt. A failed pull keeps the
+measurement, and a successful retry clears the collection error without
+refreshing old evidence or causing a tight poll loop. See the
+[Gatus interval example](gatus-pull.md#choosing-intervals).
 
 States are normalized as follows:
 

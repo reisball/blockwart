@@ -441,6 +441,7 @@ def build_monitoring_index(
     *,
     now: datetime | None = None,
     data_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+    include_expiry: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Project monitoring for every readable service in one bounded read.
 
@@ -473,6 +474,7 @@ def build_monitoring_index(
             observations=observations,
             now=reference,
             collection_paused=collection_paused,
+            include_expiry=include_expiry,
             settings=settings,
         )
         if view is not None:
@@ -652,7 +654,9 @@ def query_catalog_detail(
             for event in audit_events
         ],
         recent_comments=comment_page.items if comment_page is not None else [],
-        monitoring=build_monitoring_index(session, [catalog_object]).get(object_id),
+        monitoring=build_monitoring_index(
+            session, [catalog_object], include_expiry=True
+        ).get(object_id),
         release_monitoring=build_release_monitoring_index(session, [catalog_object]).get(object_id),
     )
 
