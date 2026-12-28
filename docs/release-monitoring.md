@@ -14,6 +14,11 @@ never fills it. Writes preserve the value as supplied; for comparison,
 Blockwart trims strings and uses only values of 1–64 characters after trimming.
 Missing or out-of-bounds values and non-strings are treated as unknown.
 
+In the Service information editor, enter one source per line. Blank lines
+are ignored; commas in paths and queries are part of the URL. Clearing a
+field removes only that field. Editing sources or the running version
+preserves other service information, including false, zero and empty lists.
+
 ## Service configuration
 
 The service document is closed and absent by default:
