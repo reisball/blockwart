@@ -128,6 +128,13 @@ no exception text.
 
 ## Existing-instance configuration and rollback
 
+The optional Compose overlay is **not managed by the version-1 release
+controller**. Check the [runtime layout boundary](release-workflow.md#check-the-runtime-layout-before-scheduling-a-release)
+before planning downtime. Keep the read-only control mount, the internal
+network and backend storage intact. Plan the application and backend upgrade,
+backups and recovery together under the deployment's own change procedure;
+a Blockwart database backup alone does not capture the Safe backend.
+
 Fresh bootstrap configures the fixed header and verifies a durable, narrowly
 scoped maintenance AppRole before revoking its initial root. See
 [recurring maintenance access](credential-safe.md#recurring-maintenance-access-fresh-setups).
