@@ -19,7 +19,7 @@
 {% elif value is sequence and value is not string %}<ul>{% for nested in value %}<li>{{ structured(nested, field, parent) }}</li>{% endfor %}</ul>
 {% elif value is none %}—
 {% elif value is string and (field in ['parent_id', 'target_id', 'requirement_id', 'repository_id', 'open_work', 'unaccepted_requirements', 'evidence_ids'] or (field == 'id' and parent == 'evidence')) and by_id.get(value) %}{{ record_link(by_id[value]) }}
-{% elif field in ['kind', 'item_type', 'status', 'priority', 'status_authority', 'lifecycle', 'relation', 'disposition', 'outcome', 'result', 'state', 'error'] -%}
+{% elif field in ['kind', 'item_type', 'status', 'priority', 'status_authority', 'authority', 'lifecycle', 'relation', 'disposition', 'outcome', 'result', 'state', 'error'] -%}
   {% set key = 'project.records.option.' ~ value %}{% set label = t(key) %}{{ value if label == key else label -}}
 {% else %}{{ value }}{% endif %}
 {%- endmacro %}
