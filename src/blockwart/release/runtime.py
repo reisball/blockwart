@@ -63,7 +63,7 @@ class CommandRunner(Protocol):
         self,
         argv: Sequence[str],
         *,
-        timeout_seconds: int,
+        timeout_seconds: float,
         context: Mapping[str, str] | None = None,
     ) -> CommandResult: ...
 
@@ -83,7 +83,7 @@ class SubprocessCommandRunner:
         self,
         argv: Sequence[str],
         *,
-        timeout_seconds: int,
+        timeout_seconds: float,
         context: Mapping[str, str] | None = None,
     ) -> CommandResult:
         command = tuple(str(item) for item in argv)
@@ -170,7 +170,7 @@ class ContainerEngine:
     runner: CommandRunner
     command_timeout_seconds: int = 300
 
-    def _run(self, argv: Sequence[str], *, timeout_seconds: int | None = None) -> CommandResult:
+    def _run(self, argv: Sequence[str], *, timeout_seconds: float | None = None) -> CommandResult:
         return self.runner.run(
             (self.binary, *argv),
             timeout_seconds=timeout_seconds or self.command_timeout_seconds,
@@ -323,7 +323,7 @@ class ContainerEngine:
             network_mode=network_mode,
         )
 
-    def health(self, name: str, *, timeout_seconds: int | None = None) -> HealthObservation:
+    def health(self, name: str, *, timeout_seconds: float | None = None) -> HealthObservation:
         result = self._run(
             ("container", "inspect", "--format", "{{json .State.Health}}", name),
             timeout_seconds=timeout_seconds,
@@ -335,7 +335,7 @@ class ContainerEngine:
     def create_container(self, argv: Sequence[str], *, timeout_seconds: int) -> CommandResult:
         return self._run(("create", *argv), timeout_seconds=timeout_seconds)
 
-    def start_container(self, container_id: str, *, timeout_seconds: int) -> CommandResult:
+    def start_container(self, container_id: str, *, timeout_seconds: float) -> CommandResult:
         return self._run(("start", container_id), timeout_seconds=timeout_seconds)
 
     def run_detached(self, argv: Sequence[str], *, timeout_seconds: int) -> CommandResult:

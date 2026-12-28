@@ -191,7 +191,7 @@ class FakeHost:
         self,
         argv: Sequence[str],
         *,
-        timeout_seconds: int,
+        timeout_seconds: float,
         context: Mapping[str, str] | None = None,
     ) -> CommandResult:
         command = tuple(str(item) for item in argv)

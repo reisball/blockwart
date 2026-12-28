@@ -1028,12 +1028,12 @@ class ReleaseWorkflow:
         container_id = created.stdout.strip()
         if not is_digest(container_id):
             raise ReleaseError("service_identity_unverified", gate=gate)
-        state.service_id = container_id
-        remaining = math.ceil(deadline - self.clock.monotonic())
+        state.service_id = state.created_service_id = container_id
+        remaining = deadline - self.clock.monotonic()
         if remaining <= 0:
             raise ReleaseError(f"{phase}_timeout", gate=gate)
         started = self.engine.start_container(container_id, timeout_seconds=remaining)
-        if started.timed_out:
+        if started.timed_out or self.clock.monotonic() >= deadline:
             raise ReleaseError(f"{phase}_timeout", gate=gate)
         if not started.ok:
             raise ReleaseError(f"{phase}_start_failed", gate=gate)
@@ -1047,7 +1047,7 @@ class ReleaseWorkflow:
         if actual is None and phase == "rollback" and expected is not None:
             # The original may have been renamed rather than removed.
             if self.engine.container_id(expected, gate=gate) is None:
-                state.service_id = None
+                state.service_id = state.created_service_id = None
                 return
         if actual != expected:
             raise ReleaseError("service_identity_changed", gate=gate)
@@ -1065,7 +1065,7 @@ class ReleaseWorkflow:
         )
         if not removed.ok:
             raise ReleaseError(f"{phase}_remove_failed", gate=gate)
-        state.service_id = None
+        state.service_id = state.created_service_id = None
         if self.engine.container_id(name, gate=gate) is not None:
             raise ReleaseError("service_identity_changed", gate=gate)
 
@@ -1077,18 +1077,22 @@ class ReleaseWorkflow:
         name = self.spec.service.container_name
         try:
             actual = self.engine.container_id(name, gate=gate)
-            if actual is None:
-                if state.service_id is None or self.engine.container_id(
-                    state.service_id, gate=gate
-                ) is None:
+            target = state.service_id
+            if actual != target:
+                # A rename blocks database restoration. Only an instance created
+                # by this operation may still be contained under a different name.
+                observed = self.engine.container_id(target, gate=gate) if target else None
+                if actual is None and observed is None:
                     return True, None
-            if actual is None or actual != state.service_id:
-                raise ReleaseError("service_identity_changed", gate=gate)
+                if target is None or observed != target or target != state.created_service_id:
+                    raise ReleaseError("service_identity_changed", gate=gate)
+            if target is None:
+                return True, None
             stopped = self.engine.stop_container(
-                actual, stop_seconds=self.spec.timeouts.stop_seconds
+                target, stop_seconds=self.spec.timeouts.stop_seconds
             )
             removed = self.engine.remove_container(
-                actual, stop_seconds=self.spec.timeouts.stop_seconds
+                target, stop_seconds=self.spec.timeouts.stop_seconds
             )
             if removed.ok and self.engine.container_id(name, gate=gate) is None:
                 return True, None
@@ -1199,11 +1203,13 @@ class ReleaseWorkflow:
         last_code = f"{prefix}_health_timeout"
         while True:
             remaining = deadline - self.clock.monotonic()
-            probe_timeout = max(
-                1,
-                min(self.spec.timeouts.command_seconds, math.ceil(max(remaining, 0))),
-            )
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
+            probe_timeout = min(self.spec.timeouts.command_seconds, remaining)
             observation = self.engine.health(name, timeout_seconds=probe_timeout)
+            remaining = deadline - self.clock.monotonic()
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
             if observation.status == "healthy":
                 if observation.last_probe_end is None:
                     last_code = f"{prefix}_health_unobserved"
@@ -1217,9 +1223,7 @@ class ReleaseWorkflow:
                 last_code = f"{prefix}_health_unhealthy"
             elif observation.status in {"none", "unknown"}:
                 last_code = f"{prefix}_health_unavailable"
-            if self.clock.monotonic() >= deadline:
-                raise ReleaseError(last_code, gate=gate)
-            self.clock.sleep(self.spec.timeouts.poll_interval_seconds)
+            self.clock.sleep(min(self.spec.timeouts.poll_interval_seconds, remaining))
 
     def _verify_current_pointer(
         self, expect_current: str | None, state: _ApplyState
@@ -1947,6 +1951,7 @@ class _ApplyState:
     rollback_evidence: dict[str, Any] | None = None
     # Preflight predecessor, then the ID returned by this attempt's latest start.
     service_id: str | None = None
+    created_service_id: str | None = None
     cutover_started: bool = False
     pointers_committed: bool = False
     pointer_mutation_started: bool = False

@@ -1851,3 +1851,100 @@ def test_service_start_failure_after_creation(
         assert outcome.outcome == OUTCOME_ROLLBACK_FAILED
         assert outcome.report["rollback"]["service_contained"]
         assert "blockwart" not in host.containers
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+def test_renamed_start_timeout_contains_only_the_created_id(
+    tmp_path: Path, release_db, monkeypatch, occupied
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+    host = installation.host
+    run = host._container
+    created = replacement = None
+
+    def rename_on_start(command):
+        nonlocal created, replacement
+        result = run(command)
+        if command[1] == "start" and created is None:
+            created = host.containers.pop("blockwart")
+            created.name = "renamed"
+            host.containers["renamed"] = created
+            if occupied:
+                host.start_container("blockwart", OLD_IMAGE)
+                replacement = host.containers["blockwart"]
+            return CommandResult(command, 124, "", "", timed_out=True)
+        return result
+
+    monkeypatch.setattr(host, "_container", rename_on_start)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert outcome.outcome == OUTCOME_ROLLBACK_FAILED
+    assert "rollback_database_restored" not in gate_names(outcome.report)
+    assert created is not None and "renamed" not in host.containers
+    assert any(c[1] == "rm" and c[-1] == created.container_id for c in host.calls)
+    assert host.containers.get("blockwart") is replacement
+    assert outcome.report["rollback"]["service_contained"] is not occupied
+    if occupied:
+        assert not any(
+            c[1] in {"rm", "stop"} and c[-1] in {"blockwart", replacement.container_id}
+            for c in host.calls
+        )
+
+
+def test_create_and_start_share_fractional_deadline(
+    tmp_path: Path, release_db, monkeypatch
+) -> None:
+    installation = Installation(tmp_path, release_db, spec={"timeouts": {"cutover_seconds": 1}})
+    installation.seed_running_release()
+    host = installation.host
+    run = host.run
+    budgets = []
+
+    def delayed(argv, *, timeout_seconds, context=None):
+        result = run(argv, timeout_seconds=timeout_seconds, context=context)
+        if not budgets and argv[1] == "create":
+            installation.clock.advance(0.8)
+        if not budgets and argv[1] == "start":
+            budgets.append(timeout_seconds)
+            installation.clock.advance(0.7)
+        return result
+
+    monkeypatch.setattr(host, "run", delayed)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert outcome.outcome == OUTCOME_ROLLED_BACK
+    assert outcome.report["rollback"]["triggered_by"]["code"] == "cutover_timeout"
+    assert budgets == pytest.approx([0.2])
+
+
+@pytest.mark.parametrize("late_inspection", [False, True])
+def test_health_cannot_pass_after_deadline(
+    tmp_path: Path, release_db, monkeypatch, late_inspection
+) -> None:
+    installation = Installation(
+        tmp_path, release_db,
+        spec={"timeouts": {"health_seconds": 45, "poll_interval_seconds": 20}},
+    )
+    installation.seed_running_release()
+    installation.new_image.candidate_health = (
+        ("starting", None), ("starting", None), ("healthy", "fresh")
+    ) if late_inspection else (
+        ("starting", None), ("starting", None), ("starting", None), ("healthy", "fresh")
+    )
+    host = installation.host
+    run = host.run
+    budgets = []
+
+    def inspect(argv, *, timeout_seconds, context=None):
+        result = run(argv, timeout_seconds=timeout_seconds, context=context)
+        if "{{json .State.Health}}" in argv:
+            budgets.append(timeout_seconds)
+            if late_inspection and len(budgets) == 3:
+                installation.clock.advance(6)
+        return result
+
+    monkeypatch.setattr(host, "run", inspect)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert outcome.outcome == OUTCOME_FAILED
+    assert gate(outcome.report, "candidate_health")["status"] == "failed"
+    assert "cutover_service_stopped" not in gate_names(outcome.report)
+    assert budgets == pytest.approx([45, 25, 5])

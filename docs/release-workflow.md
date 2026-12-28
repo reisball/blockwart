@@ -324,7 +324,10 @@ candidate uses an in-container readiness probe.
 
 Cutover and rollback capture the full ID returned by `create` and use it to
 `start` the service within the same timeout budget. This lets rollback identify
-the instance even if the start fails or times out after creation.
+the instance even if the start fails or times out after creation. Start and
+health results received at or after their deadlines cannot authorize success.
+If the new instance was renamed, containment can still stop and remove its
+confirmed ID. A name conflict blocks database restoration.
 A different occupant is never adopted for removal. After hooks, the published
 instance must still be running with that ID, the resolved image and the expected
 layout before success is recorded. If rollback cannot verify the stopped state,
