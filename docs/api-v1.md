@@ -14,6 +14,15 @@ Platform admin, login, and token possession do not imply the role. Current
 database state is evaluated per request, and role changes invalidate
 policy-bound cursors.
 
+## Write headers
+
+The reviewed OpenAPI contract marks mandatory headers as required, non-null
+strings on each operation. For otherwise valid, authorized requests, omitting
+`Idempotency-Key` returns `400`; omitting `If-Match` returns `428`. The two
+browser-only role and capability changes require `X-CSRF-Token` (missing:
+`403`). These are not generic request-body validation errors.
+`If-Links-Match` remains conditional on the [link state](security.md).
+
 ## Page contract
 
 List resources return the same envelope:
@@ -1148,7 +1157,9 @@ A rejected search `limit` on `/api/v1/objects`, `/api/v1/context`,
 `/api/agent/search`, or `/api/agent/context` adds one narrowly scoped detail to
 the standard `validation_error` envelope. Beyond the canonical detail fields it
 carries `field` (`limit`), the server-declared `minimum` and `maximum`, and
-`received`, which is the sent value re-derived as a bounded integer or `null`.
+`received`, which is the sent value re-derived as an integer between
+−1,000,000 and 1,000,000 inclusive or `null`. OpenAPI represents this as
+`SearchLimitErrorDetail` alongside the ordinary `ApiErrorDetail`.
 No other parameter and no other resource is described this way, and no other
 rejected input is echoed; see
 [API boundary contract](api-boundary-contract.md).

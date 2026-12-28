@@ -166,3 +166,19 @@ def test_workspace_overview_and_legacy_import_publish_typed_schemas():
     assert fields["requirements"]["items"]["$ref"].endswith("/ProjectRequirementOverviewOut")
     assert fields["legacy"]["items"]["$ref"].endswith("/ProjectLegacyEntryOut")
     assert fields["coverage"]["$ref"].endswith("/ProjectCoverageOut")
+
+
+def test_search_limit_detail_is_published_alongside_standard_details():
+    schemas = create_app(settings=Settings()).openapi()["components"]["schemas"]
+    array = schemas["ApiError"]["properties"]["details"]["anyOf"][0]
+    assert array["items"]["anyOf"] == [
+        {"$ref": "#/components/schemas/SearchLimitErrorDetail"},
+        {"$ref": "#/components/schemas/ApiErrorDetail"},
+    ]
+    detail = schemas["SearchLimitErrorDetail"]
+    assert {"field", "minimum", "maximum", "received"} <= set(detail["required"])
+    assert detail["properties"]["field"]["const"] == "limit"
+    assert detail["properties"]["received"]["anyOf"] == [
+        {"type": "integer", "minimum": -1_000_000, "maximum": 1_000_000},
+        {"type": "null"},
+    ]

@@ -33,6 +33,7 @@ from blockwart.domain.validation_errors import SEARCH_LIMIT_DETAIL_FIELDS
 from blockwart.mcp.server import ToolInputError, call_tool
 from blockwart.models import CatalogObject
 from blockwart.schemas.agent import AgentCatalogObjectSummary
+from blockwart.schemas.errors import ApiErrorResponse
 from blockwart.services.agent import query_agent_objects_page, search_agent_objects
 from blockwart.services.policy import PolicySnapshot
 from blockwart.services.read_access import ReadAccess
@@ -974,6 +975,7 @@ def test_rejected_search_limit_publishes_the_field_and_range(
 ) -> None:
     response = client.get(path, params={"limit": maximum + 1})
     assert response.status_code == 422
+    assert ApiErrorResponse.model_validate_json(response.content).model_dump() == response.json()
     error = response.json()["error"]
     assert error["code"] == "validation_error"
     assert set(error["details"][0]) == set(SEARCH_LIMIT_DETAIL_FIELDS)
@@ -1001,6 +1003,7 @@ def test_rejected_search_limit_does_not_echo_an_unbounded_or_odd_value(
 
     text = client.get("/api/v1/objects", params={"limit": "not-a-number"})
     assert text.status_code == 422
+    assert ApiErrorResponse.model_validate_json(text.content).model_dump() == text.json()
     detail = text.json()["error"]["details"][0]
     assert detail["code"] == "type_mismatch"
     assert detail["received"] is None
@@ -1013,6 +1016,7 @@ def test_other_rejected_search_input_is_never_echoed(client: TestClient) -> None
         params={"q": "s" * 500, "kind": "not-a-kind", "limit": 500},
     )
     assert response.status_code == 422
+    assert ApiErrorResponse.model_validate_json(response.content).model_dump() == response.json()
     details = response.json()["error"]["details"]
     limit_details = [detail for detail in details if detail.get("field") == "limit"]
     assert len(limit_details) == 1
