@@ -240,7 +240,9 @@ canonical contract. `blockwart-db runbooks` is deterministic and read-only by
 default. It reports missing/invalid fields, unsafe content, invalid stored JSON,
 unknown mapping IDs, stale fingerprints, invalid mappings, canonical-row
 conflicts, and projected supersession cycles; it never guesses status, risk,
-approval, provenance, commands, rollback, or recovery.
+approval, provenance, commands, rollback, or recovery. The planner indexes
+stored supersession links once, checks individual patches against unchanged
+peers, then checks the combined changes for cycles.
 
 A reviewed version-1 mapping binds each change to the SHA-256 of the exact old
 canonical JSON data. `data_patch` is a shallow patch, so every unmentioned

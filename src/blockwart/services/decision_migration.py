@@ -15,9 +15,10 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from blockwart.domain.decisions import DecisionIntegrityError, validate_decision_integrity
+from blockwart.domain.decisions import DecisionIntegrityError
 from blockwart.domain.provenance import load_provenance
 from blockwart.domain.relationships import RelationshipIntegrityError, validate_data_references
+from blockwart.domain.supersession import SupersessionGraph
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
@@ -119,6 +120,7 @@ def build_decision_migration_plan(
             select(CatalogObject.id, CatalogObject.kind)
         ).all()
     }
+    documents: dict[str, dict[str, Any]] = {}
     for row in rows:
         try:
             before = json.loads(row.data_json)
@@ -128,10 +130,15 @@ def build_decision_migration_plan(
         if not isinstance(before, dict):
             diagnostics.append(DecisionMigrationDiagnostic("invalid_stored_json", row.id))
             continue
+        documents[row.id] = before
+
+    graph = SupersessionGraph("decision", documents)
+    for object_id, before in documents.items():
+        row = row_by_id[object_id]
         missing_mapping_code = "missing_mapping"
         if "decision_status" in before:
             try:
-                _validate_candidate(row, before, rows, object_kinds)
+                _validate_candidate(row, before, graph, object_kinds)
             except (ValidationError, RelationshipIntegrityError, DecisionIntegrityError):
                 missing_mapping_code = "invalid_canonical_decision"
             else:
@@ -155,7 +162,7 @@ def build_decision_migration_plan(
             continue
         after = {**before, **dict(patch)}
         try:
-            candidate = _validate_candidate(row, after, rows, object_kinds)
+            candidate = _validate_candidate(row, after, graph, object_kinds)
         except (ValidationError, RelationshipIntegrityError, DecisionIntegrityError):
             diagnostics.append(DecisionMigrationDiagnostic("invalid_mapping", row.id))
             continue
@@ -170,30 +177,14 @@ def build_decision_migration_plan(
             )
         )
     if changes:
-        changed_data = {change.object_id: change.after for change in changes}
-        projected_rows = [
-            {
-                "id": row.id,
-                "kind": row.kind,
-                "data_json": (
-                    json.dumps(changed_data[row.id])
-                    if row.id in changed_data
-                    else row.data_json
-                ),
-            }
-            for row in rows
-        ]
-        for change in changes:
-            try:
-                validate_decision_integrity(
-                    projected_rows,
-                    object_id=change.object_id,
-                    data=change.after,
-                )
-            except DecisionIntegrityError:
-                diagnostics.append(
-                    DecisionMigrationDiagnostic("invalid_supersession_graph", change.object_id)
-                )
+        projected = SupersessionGraph(
+            "decision", documents | {change.object_id: change.after for change in changes}
+        )
+        diagnostics.extend(
+            DecisionMigrationDiagnostic("invalid_supersession_graph", change.object_id)
+            for change in changes
+            if change.object_id in projected.cyclic_ids
+        )
     return DecisionMigrationPlan(
         scanned_decisions=len(rows),
         canonical_decisions=canonical,
@@ -263,12 +254,12 @@ def decision_data_sha256(data: Mapping[str, Any]) -> str:
 def _validate_candidate(
     row: CatalogObject,
     data: Mapping[str, Any],
-    decision_rows: list[CatalogObject],
+    graph: SupersessionGraph,
     object_kinds: Mapping[str, str],
 ) -> CatalogObjectIn:
     candidate = _candidate_payload(row, data)
     validate_data_references(candidate.data, object_kinds, object_id=row.id)
-    validate_decision_integrity(decision_rows, object_id=row.id, data=candidate.data)
+    graph.validate(row.id, DecisionIntegrityError, replacement=candidate.data)
     return candidate
 
 

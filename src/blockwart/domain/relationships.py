@@ -1011,17 +1011,21 @@ def resolve_reference(
 ) -> TypedReference:
     parsed = parse_reference(value, location=location)
     endpoint = endpoints.get(parsed.object_id)
-    if endpoint is None:
+    _check_target_kind(parsed, endpoint.kind if endpoint is not None else None, location)
+    return parsed
+
+
+def _check_target_kind(parsed: TypedReference, kind: str | None, location: str) -> None:
+    if kind is None:
         raise RelationshipIntegrityError(
             "dangling_typed_reference",
-            f"{location} references a missing object: {value}",
+            f"{location} references a missing object: {parsed}",
         )
-    if endpoint.kind != parsed.kind:
+    if kind != parsed.kind:
         raise RelationshipIntegrityError(
             "typed_reference_kind_mismatch",
-            f"{location} asserts {parsed.kind} but {parsed.object_id} is {endpoint.kind}",
+            f"{location} asserts {parsed.kind} but {parsed.object_id} is {kind}",
         )
-    return parsed
 
 
 def iter_typed_reference_strings(value: Any) -> Iterable[str]:
@@ -1046,16 +1050,12 @@ def validate_data_references(
     *,
     object_id: str,
 ) -> None:
-    endpoints = {
-        object_id: EndpointDescriptor(kind=kind, data=MappingProxyType({}))
-        for object_id, kind in object_kinds.items()
-    }
+    # Resolve directly in the shared kind index. Building endpoint descriptors
+    # for the entire catalog per document makes a normalization pass quadratic.
     for index, reference in enumerate(iter_typed_reference_strings(data)):
-        resolve_reference(
-            reference,
-            endpoints,
-            location=f"catalog_objects[{object_id}].data_ref[{index}]",
-        )
+        location = f"catalog_objects[{object_id}].data_ref[{index}]"
+        parsed = parse_reference(reference, location=location)
+        _check_target_kind(parsed, object_kinds.get(parsed.object_id), location)
 
 
 def dependency_relationships_from_data(

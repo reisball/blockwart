@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, cast
@@ -14,6 +13,7 @@ from blockwart.domain.object_schema import (
     DECISION_STATUS_VALUES as OBJECT_SCHEMA_DECISION_STATUS_VALUES,
 )
 from blockwart.domain.references import TypedReference
+from blockwart.domain.supersession import validate_projected_supersession
 
 DecisionStatus = Literal[
     "proposed",
@@ -114,37 +114,9 @@ def validate_decision_integrity(
     values participate in the graph, and unrelated historical defects do not
     block a write. The projected object itself is always checked fail closed.
     """
-    documents: dict[str, Mapping[str, Any]] = {}
-    for row in rows:
-        row_id = str(_record_value(row, "id"))
-        if str(_record_value(row, "kind")) != "decision" or row_id == object_id:
-            continue
-        raw = _record_value(row, "data_json")
-        try:
-            parsed = json.loads(str(raw))
-        except (TypeError, json.JSONDecodeError):
-            continue
-        if isinstance(parsed, Mapping):
-            documents[row_id] = parsed
-    documents[object_id] = data
-
-    edges: dict[str, set[str]] = {}
-    for owner_id, document in documents.items():
-        successor = _decision_id(document.get("superseded_by"))
-        if successor is not None:
-            _add_edge(edges, owner_id, successor, projected_id=object_id)
-        supersedes = document.get("supersedes")
-        if isinstance(supersedes, list):
-            for predecessor_ref in supersedes:
-                predecessor = _decision_id(predecessor_ref)
-                if predecessor is not None:
-                    _add_edge(edges, predecessor, owner_id, projected_id=object_id)
-
-    if _cycle_involving(edges, object_id):
-        raise DecisionIntegrityError(
-            "decision_supersession_cycle",
-            "decision supersession links would create a cycle",
-        )
+    validate_projected_supersession(
+        rows, kind="decision", projected={object_id: data}, error=DecisionIntegrityError,
+    )
 
 
 def decision_contract_projection() -> dict[str, Any]:
@@ -170,56 +142,6 @@ def decision_contract_projection() -> dict[str, Any]:
             "writes": "must satisfy the canonical schema",
         },
     }
-
-
-def _decision_id(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = TypedReference.parse(value)
-    except ValueError:
-        return None
-    return parsed.object_id if parsed.kind == "decision" else None
-
-
-def _add_edge(
-    edges: dict[str, set[str]],
-    source: str,
-    target: str,
-    *,
-    projected_id: str,
-) -> None:
-    if source == target and source == projected_id:
-        raise DecisionIntegrityError(
-            "decision_self_reference",
-            "a decision cannot supersede itself",
-        )
-    edges.setdefault(source, set()).add(target)
-
-
-def _cycle_involving(edges: Mapping[str, set[str]], object_id: str) -> bool:
-    """A cycle matters to this write only if it returns to its projected node.
-
-    Unrelated or merely reachable historical cycles must neither block this
-    write nor hide a second cycle that actually includes the projected node.
-    Iterate rather than recurse so long legacy chains remain safe to inspect.
-    """
-    pending = list(edges.get(object_id, set()))
-    visited = {object_id}
-    while pending:
-        node = pending.pop()
-        if node == object_id:
-            return True
-        if node not in visited:
-            visited.add(node)
-            pending.extend(edges.get(node, set()))
-    return False
-
-
-def _record_value(record: Any, field: str) -> Any:
-    if isinstance(record, Mapping):
-        return record[field]
-    return getattr(record, field)
 
 
 def validate_applies_to_filter(value: str) -> TypedReference:

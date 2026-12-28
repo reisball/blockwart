@@ -22,8 +22,9 @@ from blockwart.domain.object_schema import (
 )
 from blockwart.domain.provenance import load_provenance
 from blockwart.domain.relationships import RelationshipIntegrityError, validate_data_references
-from blockwart.domain.runbooks import RunbookIntegrityError, validate_runbook_integrity
+from blockwart.domain.runbooks import RunbookIntegrityError
 from blockwart.domain.security import find_secret_violations
+from blockwart.domain.supersession import SupersessionGraph
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
@@ -150,28 +151,34 @@ def build_runbook_migration_plan(
     ]
     changes: list[RunbookObjectChange] = []
     canonical = 0
-    state_hashes: list[tuple[str, str]] = []
+    state_hashes: dict[str, str] = {}
     object_kinds = {
         str(object_id): str(kind)
         for object_id, kind in session.execute(
             select(CatalogObject.id, CatalogObject.kind)
         ).all()
     }
+    documents: dict[str, dict[str, Any]] = {}
     for row in rows:
         try:
             before = json.loads(row.data_json)
         except (TypeError, json.JSONDecodeError):
             diagnostics.append(RunbookMigrationDiagnostic("invalid_stored_json", row.id))
-            state_hashes.append((row.id, hashlib.sha256(str(row.data_json).encode()).hexdigest()))
+            state_hashes[row.id] = hashlib.sha256(str(row.data_json).encode()).hexdigest()
             continue
         if not isinstance(before, dict):
             diagnostics.append(RunbookMigrationDiagnostic("invalid_stored_json", row.id))
-            state_hashes.append((row.id, _sha256_json(before)))
+            state_hashes[row.id] = _sha256_json(before)
             continue
-        fingerprint = runbook_data_sha256(before)
-        state_hashes.append((row.id, fingerprint))
+        state_hashes[row.id] = runbook_data_sha256(before)
+        documents[row.id] = before
+
+    graph = SupersessionGraph("runbook", documents)
+    for object_id, before in documents.items():
+        row = row_by_id[object_id]
+        fingerprint = state_hashes[row.id]
         canonical_candidate = _canonical_candidate(
-            row, before, rows=rows, object_kinds=object_kinds
+            row, before, graph=graph, object_kinds=object_kinds
         )
         entry = supplied.get(row.id)
         if canonical_candidate is not None:
@@ -196,7 +203,7 @@ def build_runbook_migration_plan(
             continue
         after = {**before, **dict(patch)}
         candidate = _canonical_candidate(
-            row, after, rows=rows, object_kinds=object_kinds
+            row, after, graph=graph, object_kinds=object_kinds
         )
         if candidate is None:
             diagnostics.append(RunbookMigrationDiagnostic("invalid_mapping", row.id))
@@ -213,36 +220,20 @@ def build_runbook_migration_plan(
         )
 
     if changes:
-        changed = {change.object_id: change.after for change in changes}
-        projected_rows = [
-            {
-                "id": row.id,
-                "kind": row.kind,
-                "data_json": (
-                    json.dumps(changed[row.id])
-                    if row.id in changed
-                    else row.data_json
-                ),
-            }
-            for row in rows
-        ]
-        for change in changes:
-            try:
-                validate_runbook_integrity(
-                    projected_rows, object_id=change.object_id, data=change.after
-                )
-            except RunbookIntegrityError:
-                diagnostics.append(
-                    RunbookMigrationDiagnostic(
-                        "invalid_supersession_graph", change.object_id
-                    )
-                )
+        projected = SupersessionGraph(
+            "runbook", documents | {change.object_id: change.after for change in changes}
+        )
+        diagnostics.extend(
+            RunbookMigrationDiagnostic("invalid_supersession_graph", change.object_id)
+            for change in changes
+            if change.object_id in projected.cyclic_ids
+        )
     return RunbookMigrationPlan(
         scanned_runbooks=len(rows),
         canonical_runbooks=canonical,
         changes=tuple(changes),
         diagnostics=tuple(sorted(diagnostics, key=lambda item: (item.object_id, item.code))),
-        state_hashes=tuple(state_hashes),
+        state_hashes=tuple(state_hashes.items()),
     )
 
 
@@ -343,13 +334,13 @@ def _canonical_candidate(
     row: CatalogObject,
     data: Mapping[str, Any],
     *,
-    rows: list[CatalogObject],
+    graph: SupersessionGraph,
     object_kinds: Mapping[str, str],
 ) -> CatalogObjectIn | None:
     try:
         candidate = _candidate_payload(row, data)
         validate_data_references(candidate.data, object_kinds, object_id=row.id)
-        validate_runbook_integrity(rows, object_id=row.id, data=candidate.data)
+        graph.validate(row.id, RunbookIntegrityError, replacement=candidate.data)
     except (
         ValidationError,
         ObjectSchemaError,
