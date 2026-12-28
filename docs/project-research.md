@@ -106,6 +106,11 @@ For example, replace the two example UUIDs and versions with actual workspace re
 - `recommendation`: `rationale`, `alternatives`, `uncertainties`; cite one comparison.
   This is a proposal only, not a decision, requirement proof or promotion.
 
+Project search and cross-project workspace search both use the decoded page
+text. For example, search for `research:finding` or a phrase from a finding's
+scope. JSON escapes and field names do not become searchable prose. Neither
+search follows links to other pages or searches their historical versions.
+
 Use up to eight distinct `informed_by` page citations per research page (24 for
 a comparison). Links stay in one project instance. Select existing revisions,
 not a mutable alias. The workspace pins a new citation to the current revision
@@ -115,7 +120,8 @@ direct pins in at most two batches over the authorized snapshot.
 
 For adoption, add `"origin":{"page_id":"<report UUID>","line":3}` to the inner
 object and explicitly cite that report revision. Line numbers start at 1 and
-include blank lines; the selected line must not be blank. Origin is immutable.
+include blank lines (Python `str.splitlines()`); the selected line must not be
+blank. Origin is immutable.
 Retry the same request with the **same key and original ETag** after an uncertain
 response. A second adoption of the same line, version and type under a fresh
 key conflicts. Inspect the report backlinks before resuming the remaining entries.

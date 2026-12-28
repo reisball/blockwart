@@ -504,6 +504,7 @@ def test_ordinary_project_keeps_prose_and_workflows(root_client, root_state):
     screen = c.get(UI + "?kind=page")
     assert "New prose" in screen.text and "research_type" not in screen.text
 
+
 def test_research_and_project_context_keep_the_same_pin_after_source_edit(study):
     c, s = study
     source = page(c, s, "Initial manual", body("source", identifier="print-01", retrieved_at=NOW))
@@ -549,3 +550,62 @@ def test_research_and_project_context_keep_the_same_pin_after_source_edit(study)
         assert "Initial manual" in view and "print-01" in view
         assert "Revised manual" not in view and "print-02" not in view
     assert "print-02" in c.get(source_path).text
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("Gebärden", True),
+        ('"Frage"', True),
+        ("Straße im Alltag", True),
+        ("research:finding", True),
+        ("criterion", False),
+        ("limitations", False),
+    ],
+)
+def test_workspace_search_uses_the_same_research_prose_as_local_search(study, query, expected):
+    c, s = study
+    subject = page(c, s, "Example tool", body("subject"))
+    content = body(
+        "finding",
+        criterion="Free speech",
+        grade="observed",
+        result="partial",
+        observed_at=NOW,
+        scope='Gebärden: "Frage" auf der Straße\nim Alltag',
+        limitations="Prototype",
+    )
+    assert r"Geb\u00e4rden" in content
+    finding = page(c, s, "Pilot evaluation", content, subject)
+    local = mcp(c, s, "search_project_workspace", q=query)
+    expected_ids = [finding["id"]] if expected else []
+    assert [row["id"] for row in local["items"] if row["kind"] == "page"] == expected_ids
+
+    params = {"q": query, "kind": "page"}
+    url = "/api/v1/workspace/search"
+    result = c.get(url, params=params, headers=_auth(s["owner_token"])).json()
+    assert [row["id"] for row in result["items"]] == expected_ids
+    assert result["total"] == len(expected_ids)
+
+    def fetch(path, args):
+        assert path == url
+        response = c.get(
+            path,
+            params={k: v for k, v in args.items() if v is not None},
+            headers={**_auth(s["owner_mcp_token"]), "X-Blockwart-Channel": "mcp"},
+        )
+        assert response.is_success
+        return response.json()
+
+    reply = call_tool("blockwart.search_workspaces", params, fetcher=fetch)
+    assert json.loads(reply["content"][0]["text"]) == result
+    _browser(c, s)
+    screen = c.get("/workspace/search", params=params)
+    assert screen.status_code == 200 and ("Pilot evaluation" in screen.text) == expected
+    if expected:
+        excerpt = result["items"][0]["excerpt"]
+        assert "Gebärden" in excerpt and "Straße im Alltag" in excerpt
+        for text in (excerpt, screen.text):
+            assert "blockwart-research/v1" not in text and "limitations" not in text
+    hidden = c.get(url, params=params, headers=_auth(s["scoped_token"])).json()
+    assert hidden["total"] == 0 and not hidden["items"]
