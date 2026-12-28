@@ -1,0 +1,11 @@
+# Copy outside the repository. Replace the ID and label with your own host.
+schema_version: 1
+objects:
+  - id: my-host
+    kind: host
+    label: My first host
+    lifecycle: active
+    health: unknown
+    data:
+      schema_version: 1
+relationships: []

@@ -35,6 +35,16 @@ seconds by default). An absent document is exactly `enabled=false`. Migration
 `20260818_0017` does not rewrite catalog JSON, so every existing service stays
 byte-for-byte unchanged and disabled after upgrade.
 
+The service detail distinguishes a service that is not monitored from a
+configured service waiting for its first check and one whose application's
+automatic checks are off. Enabling a service does not start the application
+poller. When it is off, ask the operator to enable automatic checks. The
+application shows any previous evidence and its timestamps as historical,
+not as current health or a promised next check. Effective health is then
+`unknown` unless manual maintenance applies. Enabling collection again
+re-evaluates the same evidence at its original age. Standalone reads without
+an application snapshot cannot infer the application's collection state.
+
 A present malformed monitoring document is not treated like an absent one.
 It projects the stable `invalid_monitoring_config` check-error diagnostic with
 no provider, interval, target, or observation details. It cannot create or
@@ -80,11 +90,12 @@ adapter both call that seam and never add vendor payloads to catalog or public
 read models.
 
 The Gatus adapter keeps upstream observation time (`last_checked_at`) separate
-from server receive time (`last_received_at`). Evidence, freshness, state, and
-last success move only for a newer upstream observation; acquisition cadence
-follows receive time. An unchanged, delayed, or replayed snapshot therefore
-cannot refresh old evidence and cannot make an old snapshot cause a tight poll
-loop. See [Gatus pull adapter](gatus-pull.md).
+from the completion of the latest collection attempt (`last_received_at`).
+Only newer measurements update the observed state and last success. The
+collection outcome and next due time follow receipt. A failed pull keeps the
+measurement, and a successful retry clears the collection error without
+refreshing old evidence or causing a tight poll loop. See the
+[Gatus interval example](gatus-pull.md#choosing-intervals).
 
 States are normalized as follows:
 

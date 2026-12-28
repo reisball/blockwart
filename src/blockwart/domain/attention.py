@@ -897,6 +897,16 @@ def _derive_monitoring(candidate, evaluated, emit) -> None:
         # Declared maintenance is authoritative: it silences the observed
         # incident without deleting or hiding the observation itself.
         return
+    # A recent acquisition failure can coexist with stale or absent service
+    # evidence. Report the failed check at its receipt, not the sample time.
+    if monitoring.get("state") == "check_error":
+        emit(
+            candidate,
+            "monitoring_check_error",
+            detail_code=_detail(monitoring.get("error_code")),
+            observed_at=monitoring.get("last_received_at") or last_checked_at,
+        )
+        return
     freshness = monitoring.get("freshness")
     if freshness == "pending":
         emit(candidate, "monitoring_never_observed")
@@ -914,13 +924,6 @@ def _derive_monitoring(candidate, evaluated, emit) -> None:
         emit(
             candidate,
             "monitoring_observed_down",
-            detail_code=_detail(monitoring.get("error_code")),
-            observed_at=last_checked_at,
-        )
-    elif state == "check_error":
-        emit(
-            candidate,
-            "monitoring_check_error",
             detail_code=_detail(monitoring.get("error_code")),
             observed_at=last_checked_at,
         )

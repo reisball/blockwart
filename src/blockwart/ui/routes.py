@@ -46,6 +46,7 @@ from blockwart.domain.release_monitoring import (
     RELEASE_STATUS_VALUES,
 )
 from blockwart.domain.schema_projection import minimal_object_data
+from blockwart.domain.search import normalize_search_text
 from blockwart.domain.security import find_secret_violations, redact_secret_values
 from blockwart.domain.service_components import (
     put_service_component,
@@ -283,7 +284,7 @@ def _index_template_context(
         selected_form_kind = root_kind_options[0]
         form = {**form, "kind": selected_form_kind}
     explorer = read_model.explorer
-    normalized_query = q.strip().casefold()
+    normalized_query = normalize_search_text(q)
     selected_asset_ref = selected_asset_ref_override or next(
         (
             f"{catalog_object.kind}:{catalog_object.id}"
@@ -291,8 +292,8 @@ def _index_template_context(
             if normalized_query
             and normalized_query
             in {
-                catalog_object.id.casefold(),
-                read_model.display_names[catalog_object.id].casefold(),
+                normalize_search_text(catalog_object.id),
+                normalize_search_text(read_model.display_names[catalog_object.id]),
             }
         ),
         next(

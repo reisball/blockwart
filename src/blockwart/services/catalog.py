@@ -261,31 +261,6 @@ def list_objects(
     return _schemas_with_placement(session, filtered, all_objects=rows)
 
 
-def search_objects(
-    session: Session,
-    *,
-    query: str | None = None,
-    kind: str | None = None,
-    lifecycle: AssetLifecycle | None = None,
-    health: AssetHealth | None = None,
-) -> list[CatalogObjectOut]:
-    statement = select(CatalogObject)
-    if kind:
-        statement = statement.where(CatalogObject.kind == kind)
-    if query:
-        term = f"%{query.lower()}%"
-        statement = statement.where(
-            CatalogObject.id.ilike(term)
-            | CatalogObject.label.ilike(term)
-            | CatalogObject.summary.ilike(term)
-            | CatalogObject.data_json.ilike(term)
-        )
-    statement = statement.order_by(CatalogObject.kind, CatalogObject.label)
-    rows = list(session.scalars(statement).all())
-    rows = _filter_asset_state(rows, lifecycle=lifecycle, health=health)
-    return _schemas_with_placement(session, rows)
-
-
 def _filter_asset_state(
     rows: list[CatalogObject],
     *,

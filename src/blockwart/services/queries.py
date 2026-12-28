@@ -23,6 +23,7 @@ from blockwart.domain.relationships import (
     relationship_metadata,
 )
 from blockwart.domain.runbooks import authorized_runbook_data
+from blockwart.domain.search import SearchQuery, rank_match
 from blockwart.domain.service_components import service_components_view
 from blockwart.domain.ui_schema import get_ui_schema
 from blockwart.models import CatalogObject, Relationship
@@ -43,6 +44,7 @@ from blockwart.services.catalog import (
 )
 from blockwart.services.comments import query_comment_page
 from blockwart.services.monitoring import (
+    application_collection_paused,
     current_monitoring_settings,
     load_observation_index,
     monitoring_projection,
@@ -440,6 +442,7 @@ def build_monitoring_index(
     *,
     now: datetime | None = None,
     data_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+    include_expiry: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Project monitoring for every readable service in one bounded read.
 
@@ -449,6 +452,7 @@ def build_monitoring_index(
     """
 
     settings = current_monitoring_settings(session)
+    collection_paused = application_collection_paused(session)
     readable_service_ids = [
         catalog_object.id
         for catalog_object in objects
@@ -470,6 +474,8 @@ def build_monitoring_index(
             catalog_health=catalog_object.health,
             observations=observations,
             now=reference,
+            collection_paused=collection_paused,
+            include_expiry=include_expiry,
             settings=settings,
         )
         if view is not None:
@@ -649,7 +655,9 @@ def query_catalog_detail(
             for event in audit_events
         ],
         recent_comments=comment_page.items if comment_page is not None else [],
-        monitoring=build_monitoring_index(session, [catalog_object]).get(object_id),
+        monitoring=build_monitoring_index(
+            session, [catalog_object], include_expiry=True
+        ).get(object_id),
         release_monitoring=build_release_monitoring_index(session, [catalog_object]).get(object_id),
     )
 
@@ -1618,27 +1626,21 @@ def _matching_object_ids(
     objects: list[CatalogObjectReadOut],
     query: str,
 ) -> set[str]:
-    term = query.casefold()
+    search = SearchQuery(query=query)
     matches: set[str] = set()
-    for catalog_object in objects:
-        values = [
-            catalog_object.id,
-            catalog_object.kind,
-            catalog_object.label,
-        ]
-        if catalog_object.visibility == ObjectVisibility.DETAIL:
-            values.extend(
-                [
-                    catalog_object.summary or "",
-                    json.dumps(catalog_object.data, sort_keys=True),
-                    json.dumps(
-                        catalog_object.provenance.model_dump(mode="json"),
-                        sort_keys=True,
-                    ),
-                ]
-            )
-        if any(term in value.casefold() for value in values):
-            matches.add(catalog_object.id)
+    for obj in objects:
+        detailed = obj.visibility == ObjectVisibility.DETAIL
+        rank = rank_match(
+            search,
+            ref=f"{obj.kind}:{obj.id}",
+            object_id=obj.id,
+            label=obj.label,
+            summary=obj.summary if detailed else None,
+            kind=obj.kind,
+            data=obj.data if detailed else None,
+        )
+        if rank is not None:
+            matches.add(obj.id)
     return matches
 
 

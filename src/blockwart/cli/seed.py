@@ -14,8 +14,6 @@ from blockwart.models import AuditEvent, CatalogObject, Relationship
 from blockwart.services.ownership import InitialOwnerError, resolve_owner_login
 from blockwart.services.seeds import import_seed_file
 
-DEFAULT_SEED_PATH = Path("seeds/pilot_objects.yaml")
-
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -28,8 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--seed",
-        default=str(DEFAULT_SEED_PATH),
-        help=f"Seed YAML file to import. Default: {DEFAULT_SEED_PATH}",
+        help="Explicit YAML file to import. Required unless --summary-only is set.",
     )
     parser.add_argument(
         "--owner-login",
@@ -55,6 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if not args.summary_only and not args.seed:
+        print("seed_error=seed_required", file=sys.stderr)
+        return 2
 
     if args.create_schema:
         try:

@@ -294,8 +294,23 @@
 
   function focusDetailHeading() {
     requestAnimationFrame(() => {
+      const panel = location.hash === "#impact-analysis" && document.getElementById("impact-analysis");
+      if (panel) {
+        panel.focus();
+        return;
+      }
       document.querySelector("[data-detail-heading]")?.focus({preventScroll: true});
     });
+  }
+
+  const impactBack = document.querySelector("[data-impact-back]");
+  if (impactBack && history.length > 1 && document.referrer) {
+    const previous = new URL(document.referrer);
+    if (previous.origin === location.origin && previous.pathname !== location.pathname
+        && previous.pathname.startsWith("/objects/") && previous.searchParams.has("analysis")) {
+      impactBack.hidden = false;
+      impactBack.addEventListener("click", () => history.back());
+    }
   }
 
   const isDetailPage = document.documentElement.dataset.page === "detail";
