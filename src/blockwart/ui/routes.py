@@ -127,6 +127,7 @@ from blockwart.services.release_monitoring import (
 from blockwart.ui.form_errors import FormRoute, LocalizedFormError, form_error
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
+from blockwart.ui.impact import Analysis, load_analysis
 from blockwart.ui.object_detail import (
     _decision_has_legacy_docs,
     _detail_navigation_context,
@@ -1195,6 +1196,7 @@ def _render_object_detail(
     object_id: str,
     *,
     read_model: Any | None = None,
+    analysis: Analysis | None = None,
     error: str | None,
     notice: str | None = None,
     edit_section: str,
@@ -1345,6 +1347,7 @@ def _render_object_detail(
         else _draft_etag(knowledge_if_match)
     )
     context.update(navigation)
+    context["analysis"] = analysis
     obj = detail_read_model.catalog_object
     if obj.visibility == "detail" and obj.kind in RELATIONSHIP_RULES["routes_via"].from_kinds:
         destination = request.query_params.get("destination", "").strip()
@@ -1400,11 +1403,18 @@ def object_detail(
             and Permission.WRITE_REFERENCE_CONTENT in read_model.catalog_object.capabilities
         ),
     }.get(edit, write_enabled)
+    analysis = None
+    mode = request.query_params.get("analysis")
+    obj = read_model.catalog_object
+    if obj.visibility == "detail" and mode in ("impact", "prerequisites"):
+        depth = 4 if request.query_params.get("depth") == "4" else 2
+        analysis = load_analysis(session, read_access_from_request(request), obj, mode, depth)
     return _render_object_detail(
         request,
         session,
         object_id,
         read_model=read_model,
+        analysis=analysis,
         error=None,
         edit_section=edit if edit_allowed else "",
         can_write_enabled=write_enabled,

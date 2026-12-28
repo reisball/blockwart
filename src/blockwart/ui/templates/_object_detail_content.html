@@ -271,6 +271,8 @@
           {% endif %}
         </section>
 
+        {% include "_impact.html" %}
+
         {% if is_credential_reference %}
           {% if object.data.get("provider") == "safe" %}
           <script src="/static/credential-safe.js" defer></script>
