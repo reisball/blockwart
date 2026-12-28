@@ -15,6 +15,7 @@ from blockwart.domain.source_coverage import resolve_coverage, summarize_coverag
 from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
 from blockwart.services.markdown_import import (
     MarkdownImportNetworkError,
+    MarkdownPlacementError,
     MarkdownTableError,
     build_tools_import_plan,
     import_tools_markdown,
@@ -34,11 +35,16 @@ from blockwart.services.source_coverage import (
 DEFAULT_TOOLS_PATH = Path("TOOLS.md")
 DEFAULT_REFERENCES_ROOT = Path(".")
 DEFAULT_SOURCE_URI = "workspace://TOOLS.md"
+REPLACEMENT_WARNING = (
+    "With --apply, delete all prior catalog objects, relationships, object grants, "
+    "and audit events before importing."
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="blockwart-import-markdown",
+        allow_abbrev=False,
         description="Import workspace Markdown infrastructure docs into Blockwart.",
     )
     parser.add_argument(
@@ -76,6 +82,20 @@ def build_parser() -> argparse.ArgumentParser:
             "contains Network rows without an explicit category."
         ),
     )
+    placement = parser.add_mutually_exclusive_group()
+    placement.add_argument(
+        "--pilot",
+        action="store_true",
+        help="Use legacy pilot IDs and place generated runtimes under host:fabrik if present.",
+    )
+    placement.add_argument(
+        "--hosts",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("PARENT", "CHILD"),
+        help="Explicit hosts pair from the plan, e.g. host:box system:ct-123. Repeat per child.",
+    )
     parser.add_argument(
         "--apply",
         action="store_true",
@@ -100,13 +120,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--replace",
         action="store_true",
-        help="Delete all catalog objects, relationships, and audit events before importing.",
+        help=REPLACEMENT_WARNING,
     )
     return parser
 
 
 def _payload_error(exc: ValueError) -> int:
-    if isinstance(exc, MarkdownTableError):
+    if isinstance(exc, MarkdownPlacementError):
+        print("markdown_import_error=invalid_placement", file=sys.stderr)
+    elif isinstance(exc, MarkdownTableError):
         print(f"markdown_import_error=malformed_table_row {exc}", file=sys.stderr)
     else:
         print("markdown_import_error=invalid_payload", file=sys.stderr)
@@ -124,6 +146,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
 
+    if args.replace and args.record_coverage:
+        print("markdown_import_error=replace_and_record_coverage_are_separate", file=sys.stderr)
+        return 2
+
+    placements = [(parent, child) for parent, child in args.hosts]
     tools_path = Path(args.tools)
     if not tools_path.exists():
         print(f"markdown_import_error=missing_tools path={tools_path}", file=sys.stderr)
@@ -138,6 +165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         plan = build_tools_import_plan(
             tools_path,
             references_root=Path(args.references_root),
+            pilot=args.pilot,
+            placements=placements,
             network_evidence=network_evidence,
             source_uri=args.source_uri,
         )
@@ -154,6 +183,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except ValueError as exc:
         return _payload_error(exc)
+    if args.replace and not plan.object_count:
+        print("markdown_import_error=empty_replacement", file=sys.stderr)
+        return 1
     if args.create_schema and (args.apply or args.record_coverage):
         try:
             upgrade_database(args.database_url)
@@ -170,6 +202,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     plan = build_tools_import_plan(
                         tools_path,
                         references_root=Path(args.references_root),
+                        pilot=args.pilot,
+                        placements=placements,
                         network_evidence=network_evidence,
                         source_uri=args.source_uri,
                         observed_at=plan.coverage_snapshot.collected_at,
@@ -197,8 +231,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         "markdown_import_plan "
         f"source_rows={plan.source_rows} "
         f"objects={plan.object_count} "
-        f"credential_references={plan.credential_reference_count}"
+        f"credential_references={plan.credential_reference_count} "
+        f"mode={'pilot' if args.pilot else 'general'}"
     )
+    if args.replace:
+        print(f"markdown_import_replace_warning {REPLACEMENT_WARNING}")
+    for obj in plan.payload["objects"]:
+        if obj["kind"] == "host":
+            print(f"markdown_import_host ref=host:{obj['id']}")
+        elif "placement" in obj["data"]:
+            print(f"markdown_import_placement unassigned={obj['kind']}:{obj['id']}")
+    for edge in plan.payload["relationships"]:
+        print(f"markdown_import_placement parent={edge['from_ref']} child={edge['to_ref']}")
     print(
         "source_coverage_snapshot "
         f"digest={plan.coverage_snapshot.digest} "
@@ -239,20 +283,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                     session.query(Relationship).delete()
                     session.query(ObjectGrant).delete()
                     session.query(CatalogObject).delete()
-                result = import_tools_markdown(
-                    session,
-                    tools_path,
-                    owner_principal_id=owner.id,
-                    references_root=Path(args.references_root),
-                    network_evidence=network_evidence,
-                    source_uri=args.source_uri,
-                )
+                result = import_tools_markdown(session, plan, owner_principal_id=owner.id)
                 for object_id, previous_revision in previous_revisions.items():
                     row = session.get(CatalogObject, object_id)
                     if row is not None:
                         row.revision = max(row.revision, previous_revision + 1)
                 object_count = session.query(CatalogObject).count()
                 relationship_count = session.query(Relationship).count()
+                unresolved = {
+                    f"{obj['kind']}:{obj['id']}"
+                    for obj in plan.payload["objects"]
+                    if obj["kind"] in {"system", "service"}
+                }
+                unresolved.difference_update(
+                    session.scalars(
+                        select(Relationship.to_ref).where(Relationship.relation_type == "hosts")
+                    )
+                )
     except InitialOwnerError as exc:
         print(f"markdown_import_error={exc.code}", file=sys.stderr)
         return 2
@@ -267,7 +314,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"objects={result.objects_imported} "
         f"relationships={result.relationships_imported} "
         f"catalog_objects={object_count} "
-        f"catalog_relationships={relationship_count}"
+        f"catalog_relationships={relationship_count} "
+        f"unresolved_placements={len(unresolved)}"
     )
     return 0
 
