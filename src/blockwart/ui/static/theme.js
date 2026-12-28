@@ -1,6 +1,6 @@
 (() => {
   const root = document.documentElement;
-  const storageKey = "blockwart-theme";
+  const storageKey = document.currentScript.dataset.storageKey;
 
   function applyTheme(theme) {
     if (theme === "light") {
