@@ -647,7 +647,7 @@ def import_tools_markdown(
         existing = session.get(CatalogObject, payload.id)
         if existing is not None:
             planned_ref = f"{payload.kind}:{payload.id}"
-            if not _same_import_source(existing, payload):
+            if not _same_import_source(existing, payload, for_update=True):
                 protected_refs.add(planned_ref)
                 continue
             if (
@@ -862,7 +862,7 @@ def _check_service_identities(
     if siblings:
         for row in session.scalars(select(CatalogObject).where(CatalogObject.id.in_(siblings))):
             target = planned[siblings[row.id]]
-            if _same_import_source(row, target):
+            if _same_import_source(row, target, for_update=False):
                 # Creating a new pair would duplicate a displaced survivor.
                 if target.id not in existing_kinds:
                     raise MarkdownPlacementError
@@ -870,11 +870,14 @@ def _check_service_identities(
 
     # Check every colliding source row before updating either end of a pair.
     previous = session.scalars(select(CatalogObject).where(CatalogObject.id.in_(check)))
-    if any(not _same_service_entry(row, planned[row.id]) for row in previous):
+    if any(not _same_service_entry(session, row, planned) for row in previous):
         raise MarkdownPlacementError
 
 
-def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> bool:
+def _same_service_entry(
+    session: Session, existing: CatalogObject, planned: Mapping[str, CatalogObjectIn],
+) -> bool:
+    imported = planned[existing.id]
     # The runtime suffix follows row order. Neither a regenerated edge nor
     # a display label (which drops parenthetical qualifiers) identifies a row.
     data = load_catalog_data(existing.id, existing.data_json).data
@@ -888,6 +891,19 @@ def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> b
     # Older imports lack the fingerprint. Require the complete stored service
     # projection to match before binding the source row on its first reimport.
     notes["source_entry_fingerprint"] = fingerprint
+    # SSH/SMB and some addresses occur only on the generated runtime. A
+    # service-only comparison could bind a different row to the old pair.
+    runtime_id = existing.id.partition("_")[0]
+    runtime = session.get(CatalogObject, runtime_id)
+    expected = planned.get(runtime_id)
+    if runtime is None or expected is None or runtime.kind != expected.kind:
+        return False
+    stored = load_catalog_data(runtime.id, runtime.data_json).data
+    # Placement can be independently assigned after import.
+    if {k: v for k, v in stored.items() if k != "placement"} != {
+        k: v for k, v in expected.data.items() if k != "placement"
+    }:
+        return False
     return (
         existing.label == imported.label
         and existing.summary == imported.summary
@@ -898,11 +914,14 @@ def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> b
     )
 
 
-def _same_import_source(existing: CatalogObject, imported: CatalogObjectIn) -> bool:
+def _same_import_source(
+    existing: CatalogObject, imported: CatalogObjectIn, *, for_update: bool
+) -> bool:
+    # Manually confirmed rows are still identity evidence but never writable.
     existing_provenance, valid = load_provenance(existing.provenance_json)
     return (
         valid
-        and not existing_provenance.manual_override
+        and (not for_update or not existing_provenance.manual_override)
         and existing_provenance.source_type == "import"
         and existing_provenance.source_ref
         in {"workspace_markdown_import", imported.provenance.source_ref}

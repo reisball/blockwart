@@ -45,6 +45,9 @@ row's fingerprint in each hosted service's `import_notes`. When the runtime
 and service slug both collide, changing or swapping an existing row fails
 with `invalid_placement`. For older imports without a fingerprint, the stored
 service label, summary, state and data must match before the first binding.
+The runtime data must also match, apart from independently managed placement.
+Manually verified siblings still count for identity checks but remain protected
+from import updates.
 Ordinary apply checks existing pairs from the same source even if the new
 plan contains just one row for that runtime and slug. For example, removing
 `App (East)` before `App (West)` would move West into East's IDs, so apply

@@ -996,3 +996,46 @@ def test_plain_detail_marker_with_placeholders_is_data(tmp_path):
     plan = build_tools_import_plan(path)
     assert plan.source_rows == 1
     assert [obj["id"] for obj in plan.payload["objects"]] == ["box"]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_shrink_checks_verified_sibling_and_legacy_runtime(
+    tmp_path, alembic_database, capsys, legacy,
+):
+    with alembic_database.sessions() as session:
+        ensure_seed_owner(session)
+        session.commit()
+    path = tmp_path / "TOOLS.md"
+    args = [
+        "--tools", str(path), "--database-url", alembic_database.database_url,
+        "--apply", "--owner-login", SEED_OWNER_LOGIN,
+    ]
+    header = "|Name|Type|IP:Port|\n|---|---|---|\n"
+    east = f"|App (East)|CT 120|192.0.2.10:{22 if legacy else 8080}|\n"
+    west = f"|App (West)|CT 120|192.0.2.11:{445 if legacy else 8443}|\n"
+    path.write_text(header + east + west, encoding="utf-8")
+    assert cli.main(args) == 0
+    with alembic_database.sessions() as session:
+        if legacy:
+            # SSH and SMB are recorded only on the two runtimes.
+            services = select(CatalogObject).where(CatalogObject.kind == "service")
+            for row in session.scalars(services):
+                data = json.loads(row.data_json)
+                del data["import_notes"]["source_entry_fingerprint"]
+                row.data_json = json.dumps(data)
+        else:
+            # Verification protects the row from writes but retains its source.
+            row = session.get(CatalogObject, "ct-120-2_app")
+            provenance = json.loads(row.provenance_json)
+            provenance["manual_override"] = True
+            row.provenance_json = json.dumps(provenance)
+        session.commit()
+    capsys.readouterr()
+    before = _catalog(alembic_database)
+    path.write_text(header + west, encoding="utf-8")
+    assert cli.main(args) == 1
+    assert capsys.readouterr().err == "markdown_import_error=invalid_placement\n"
+    assert _catalog(alembic_database) == before
+    path.write_text(header + east + west, encoding="utf-8")
+    assert cli.main(args) == 0
+    assert _catalog(alembic_database)[ObjectGrant] == before[ObjectGrant]
