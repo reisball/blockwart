@@ -467,6 +467,15 @@ def save_record(
     if changes is not None:
         data = json.loads(row.data_json)
         data.update(changes)
+        # Validate inline creation against the editor's visible reference. The
+        # replacement check below still uses the original stored value.
+        if (
+            changes.get("new_credential_reference") is not None
+            and "credential_reference" not in changes
+            and data.get("credential_reference")
+            and not _visible_ref(session, access, data["credential_reference"])
+        ):
+            data["credential_reference"] = None
         try:
             payload = RECORD_ADAPTER.validate_python(data)
         except ValidationError as exc:

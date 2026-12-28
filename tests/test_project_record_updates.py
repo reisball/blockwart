@@ -146,6 +146,42 @@ def test_actions_preserve_unsubmitted_credential_link(root_client, root_state, e
     assert read(c, editor, result) == result
 
 
+def test_access_patch_respects_reference_visibility_on_inline_creation(
+    root_client, root_state, project, editor,
+):
+    c, s = root_client, root_state
+    metadata = {
+        "schema_version": 1,
+        "provider": "vaultwarden",
+        "reference": {"item_hint": "Synthetic"},
+    }
+    with s["session_factory"].begin() as session:
+        create_object_grant(
+            session,
+            principal_id=s["scoped_id"],
+            object_id=project,
+            role=Role.CREDENTIAL_REFERENCE_CREATOR,
+            scope=GrantScope.SELF,
+        )
+        upsert_object(session, _asset("original", kind="credential_reference", data=metadata))
+
+    record = _save(c, s, {
+        "kind": "access",
+        "title": "Source",
+        "credential_reference": "credential_reference:original",
+    }).json()["record"]
+    current = read(c, editor, record)
+    assert "credential_reference" not in current["data"]
+    new = _asset("replacement", kind="credential_reference", data=metadata)
+    changes = {"new_credential_reference": new.model_dump(mode="json")}
+    visible = act(c, s, record, changes=changes)
+    assert visible.status_code == 422 and "one_credential_reference" in visible.text
+    denied = act(c, editor, current, changes=changes)
+    assert denied.status_code == 404
+    assert "original" not in denied.text and "one_credential_reference" not in denied.text
+    assert read(c, s, record) == record
+
+
 @pytest.mark.parametrize("decision", ["rejected", "reopened"])
 @pytest.mark.parametrize("change", ["assessment", "revision"])
 def test_negative_assessment_tracks_unaccepted_child(
