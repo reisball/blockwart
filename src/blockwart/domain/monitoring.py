@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Literal
@@ -691,6 +691,8 @@ def monitoring_view(
     default_interval_seconds: int = DEFAULT_MONITORING_INTERVAL_SECONDS,
     jitter_seconds: int = 0,
     known_gatus_sources: frozenset[str] = frozenset(),
+    collection_paused: bool = False,
+    include_expiry: bool = False,
 ) -> dict[str, Any]:
     """Build the one authorized monitoring projection every surface shares.
 
@@ -746,51 +748,58 @@ def monitoring_view(
         target = resolution.target.as_dict() if resolution.target else None
         diagnostic = resolution.diagnostic
     matching = record if record is not None and record.provider == config.provider else None
-    evidence_expires_at: datetime | None = None
-    if matching is not None and matching.last_checked_at is not None:
-        # Evidence expiry follows the instant the observation is evidence for,
-        # so an old upstream snapshot goes stale on schedule no matter how
-        # often this deployment re-reads it.
-        evidence_expires_at = scheduled_next_due(
-            matching.last_checked_at,
+    if matching is not None and config.provider == "gatus" and matching.state == "check_error":
+        # A first failed pull (including legacy rows stamped at failure time)
+        # carries a collection outcome, not a service state or observation time.
+        # Before receipt and evidence were separated, a successful replay
+        # advanced only the receipt. A later receipt than the legacy failure
+        # means the pull recovered, not that it failed again.
+        recovered = (
+            matching.last_checked_at is not None
+            and matching.last_received_at is not None
+            and _aware(matching.last_received_at) > _aware(matching.last_checked_at)
+        )
+        matching = replace(
+            matching,
+            state="unknown",
+            last_received_at=matching.acquired_at,
+            last_checked_at=None,
+            error_code=None if recovered else matching.error_code,
+        )
+
+    def deadline(instant: datetime | None) -> datetime | None:
+        if instant is None or matching is None:
+            return None
+        return scheduled_next_due(
+            instant,
             object_id=object_id,
             object_instance_id=matching.object_instance_id,
             provider=config.provider,
             interval_seconds=config.interval_seconds,
             jitter_seconds=jitter_seconds,
         )
-        # The published due time is the acquisition schedule, which follows the
-        # instant this deployment last acquired evidence. The two coincide for
-        # every adapter that observes what it acquires.
-        acquired_at = matching.acquired_at
-        assert acquired_at is not None
-        matching = MonitoringRecord(
-            provider=matching.provider,
-            state=matching.state,
-            http_status=matching.http_status,
-            latency_ms=matching.latency_ms,
-            error_code=matching.error_code,
-            last_checked_at=matching.last_checked_at,
-            last_success_at=matching.last_success_at,
-            next_due_at=scheduled_next_due(
-                acquired_at,
-                object_id=object_id,
-                object_instance_id=matching.object_instance_id,
-                provider=config.provider,
-                interval_seconds=config.interval_seconds,
-                jitter_seconds=jitter_seconds,
-            ),
-            object_instance_id=matching.object_instance_id,
-            last_received_at=matching.last_received_at,
-        )
+
+    # Reconcile both deadlines independently, even if a failed acquisition
+    # has a receipt but no service observation yet.
+    evidence_expires_at = deadline(matching.last_checked_at if matching else None)
+    next_due_at = deadline(matching.acquired_at if matching else None)
     freshness = freshness_for(
         matching,
         interval_seconds=config.interval_seconds,
         now=now,
         expires_at=evidence_expires_at,
     )
+    # Do not publish a live verdict or promise a next check when this app
+    # cannot collect. Keep the underlying record intact for history and resume.
+    collecting = config.enabled and not collection_paused
+    if not collecting and freshness == "fresh":
+        freshness = "stale"
     state = effective_state(matching, freshness)
-    return {
+    if collecting and config.provider == "gatus" and matching and matching.error_code:
+        # Freshness describes the measurement. A failed acquisition is an
+        # independent check error, never a current claim about the service.
+        state = "check_error" if next_due_at and _aware(now) <= next_due_at else "unknown"
+    view = {
         "enabled": config.enabled,
         "provider": config.provider,
         "interval_seconds": config.interval_seconds,
@@ -812,15 +821,21 @@ def monitoring_view(
         "last_success_at": format_rfc3339_utc(
             matching.last_success_at if matching is not None else None
         ),
-        "next_due_at": format_rfc3339_utc(
-            matching.next_due_at if matching is not None else None
-        ),
+        "next_due_at": format_rfc3339_utc(next_due_at if collecting else None),
         "effective_health": effective_health(
             catalog_health=catalog_health,
             enabled=config.enabled,
             state=state,
         ),
     }
+    # The detail panel can show the gap without exposing any deployment
+    # settings or changing the REST, Agent or MCP response schema.
+    if include_expiry and collecting and config.provider == "gatus" and evidence_expires_at:
+        view["evidence_expires_at"] = format_rfc3339_utc(evidence_expires_at)
+        view["expires_before_next_check"] = (
+            next_due_at is not None and evidence_expires_at < next_due_at
+        )
+    return view
 
 
 def _gatus_diagnostic(

@@ -73,6 +73,7 @@ from blockwart.services.comments import (
     recent_comments_for_objects,
 )
 from blockwart.services.monitoring import (
+    application_collection_paused,
     current_monitoring_settings,
     load_observation_index,
     monitoring_projection,
@@ -728,6 +729,7 @@ class _AgentCatalogResolver:
             observations=self.observations,
             now=self.now,
             settings=self.monitoring_settings,
+            collection_paused=application_collection_paused(self.session),
         )
         return None if view is None else AgentServiceMonitoring.model_validate(view)
 

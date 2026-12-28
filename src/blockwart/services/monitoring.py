@@ -276,6 +276,16 @@ def monitoring_target_fingerprint(
     return sha256(material.encode()).hexdigest()
 
 
+def application_collection_paused(session: Session) -> bool:
+    """Only a bound app can say whether its automatic checks are off.
+
+    Standalone readers (e.g. observation importers) have no application poller;
+    their local environment cannot establish the running application's state.
+    """
+    settings = session.info.get("blockwart.monitoring")
+    return settings is not None and not settings.poller_enabled
+
+
 def monitoring_projection(
     *,
     kind: str,
@@ -284,6 +294,8 @@ def monitoring_projection(
     catalog_health: str | None,
     observations: ObservationIndex,
     now: datetime,
+    collection_paused: bool | None = None,
+    include_expiry: bool = False,
     settings: MonitoringSettings | None = None,
 ) -> dict[str, Any] | None:
     """Return the one shared monitoring read model, or ``None`` for non-services."""
@@ -291,6 +303,8 @@ def monitoring_projection(
     if kind != "service":
         return None
     resolved = settings or MonitoringSettings()
+    if collection_paused is None:
+        collection_paused = settings is not None and not settings.poller_enabled
     config = read_monitoring_config(
         data,
         default_interval_seconds=resolved.default_interval_seconds,
@@ -313,6 +327,8 @@ def monitoring_projection(
         default_interval_seconds=resolved.default_interval_seconds,
         jitter_seconds=resolved.jitter_seconds,
         known_gatus_sources=resolved.known_gatus_sources,
+        collection_paused=collection_paused,
+        include_expiry=include_expiry,
     )
 
 
@@ -363,6 +379,8 @@ def record_service_observation(
     )
     if target_fingerprint is not None and target_fingerprint != current_target:
         return None
+    pull = observation.provider == "gatus"
+    collection_failed = pull and observation.state == "check_error"
     checked_at = _aware(observation.checked_at)
     received_at = _aware(observation.acquired_at)
     next_due_at = _next_due(
@@ -385,7 +403,7 @@ def record_service_observation(
         "http_status": observation.http_status,
         "latency_ms": observation.latency_ms,
         "error_code": observation.error_code,
-        "last_checked_at": _naive(checked_at),
+        "last_checked_at": None if collection_failed else _naive(checked_at),
         "last_received_at": _naive(received_at),
         "last_success_at": (
             _naive(checked_at) if observation.state == "healthy" else None
@@ -413,6 +431,38 @@ def record_service_observation(
     newer_acquisition = changed_target | table.c.last_received_at.is_(None) | (
         excluded.last_received_at > table.c.last_received_at
     )
+    if collection_failed:
+        # A failed pull has a receipt time but no service measurement. Keep
+        # any evidence, except when switching to a completely different target.
+        newer_evidence = changed_target
+    elif pull:
+        # A legacy failure time is not evidence. The retained success is a
+        # lower bound even after normalization: only a consistent replay may
+        # restore that exact measurement; a different result must be newer.
+        no_sample = (table.c.state == "check_error") | table.c.last_checked_at.is_(None)
+        consistent = (
+            table.c.last_success_at.is_(None)
+            | (excluded.last_checked_at > table.c.last_success_at)
+            | (
+                (excluded.last_checked_at == table.c.last_success_at)
+                & (excluded.state == "healthy")
+            )
+        )
+        newer_evidence = changed_target | (no_sample & consistent) | (
+            ~no_sample & (excluded.last_checked_at > table.c.last_checked_at)
+        )
+    # A Gatus error describes the last acquisition, not the service. A
+    # successful fetch clears it even when the upstream snapshot is unchanged.
+    update_error = newer_acquisition if pull else newer_evidence
+    checked = case((newer_evidence, excluded.last_checked_at), else_=table.c.last_checked_at)
+    if pull:
+        # Never pass an old failure timestamp on to another acquisition.
+        # Otherwise a fresh failure could look like a recovered legacy row.
+        checked = case(
+            (newer_evidence, excluded.last_checked_at),
+            (newer_acquisition & (table.c.state == "check_error"), None),
+            else_=table.c.last_checked_at,
+        )
     # FOR UPDATE serializes ingestion with catalog edits. Also bind the INSERT
     # to the validated instance and revision without mutating the catalog.
     live_snapshot = exists(select(CatalogObject.id).where(
@@ -437,12 +487,9 @@ def record_service_observation(
                 (newer_evidence, excluded.latency_ms), else_=table.c.latency_ms
             ),
             "error_code": case(
-                (newer_evidence, excluded.error_code), else_=table.c.error_code
+                (update_error, excluded.error_code), else_=table.c.error_code
             ),
-            "last_checked_at": case(
-                (newer_evidence, excluded.last_checked_at),
-                else_=table.c.last_checked_at,
-            ),
+            "last_checked_at": checked,
             "last_success_at": case(
                 (
                     newer_evidence & (excluded.state == "healthy"),

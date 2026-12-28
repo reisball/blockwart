@@ -884,18 +884,32 @@ def _derive_monitoring(candidate, evaluated, emit) -> None:
     if not monitoring.get("enabled") and not invalid:
         # An absent or disabled monitoring document is exactly "not monitored".
         return
-    evaluated["monitoring"] += 1
     evaluated["endpoint"] += 1
+    # A target is still configured while paused, but no observation is evaluated.
+    if invalid or not monitoring.get("collection_paused"):
+        evaluated["monitoring"] += 1
     if invalid:
         emit(candidate, "monitoring_config_invalid", detail_code="invalid_monitoring_config")
         return
     diagnostic = monitoring.get("diagnostic")
     if isinstance(diagnostic, str):
         emit(candidate, "endpoint_target_unresolved", detail_code=diagnostic)
+    if monitoring.get("collection_paused"):
+        return
     last_checked_at = monitoring.get("last_checked_at")
     if candidate.health == "maintenance":
         # Declared maintenance is authoritative: it silences the observed
         # incident without deleting or hiding the observation itself.
+        return
+    # A recent acquisition failure can coexist with stale or absent service
+    # evidence. Report the failed check at its receipt, not the sample time.
+    if monitoring.get("state") == "check_error":
+        emit(
+            candidate,
+            "monitoring_check_error",
+            detail_code=_detail(monitoring.get("error_code")),
+            observed_at=monitoring.get("last_received_at") or last_checked_at,
+        )
         return
     freshness = monitoring.get("freshness")
     if freshness == "pending":
@@ -914,13 +928,6 @@ def _derive_monitoring(candidate, evaluated, emit) -> None:
         emit(
             candidate,
             "monitoring_observed_down",
-            detail_code=_detail(monitoring.get("error_code")),
-            observed_at=last_checked_at,
-        )
-    elif state == "check_error":
-        emit(
-            candidate,
-            "monitoring_check_error",
             detail_code=_detail(monitoring.get("error_code")),
             observed_at=last_checked_at,
         )

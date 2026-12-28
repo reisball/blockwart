@@ -1003,6 +1003,7 @@
                 {% endif %}
               {% endif %}
             </div>
+            <p class="notice">{{ t("monitoring.collection." ~ monitoring_collection) }}</p>
             {% if edit_section == "monitoring" %}
               {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
               {% if monitoring.diagnostic %}<div class="error" role="status">{{ t("monitoring.diagnostic." ~ monitoring.diagnostic) }}</div>{% endif %}
@@ -1045,10 +1046,15 @@
                 <div><dt>{{ t("monitoring.effective_health") }}</dt><dd>{{ t("health." ~ (monitoring.effective_health or "unknown")) }}</dd></div>
                 <div><dt>{{ t("monitoring.state") }}</dt><dd>{{ t("monitoring.state." ~ monitoring.state) }}</dd></div>
                 <div><dt>{{ t("monitoring.observed_state") }}</dt><dd>{{ t("monitoring.state." ~ monitoring.observed_state) }}</dd></div>
-                <div><dt>{{ t("monitoring.freshness") }}</dt><dd>{{ t("monitoring.freshness." ~ monitoring.freshness) }}</dd></div>
+                {% if monitoring.last_checked_at or (monitoring_collection == "active" and not monitoring.last_received_at) %}
+                  <div><dt>{{ t("monitoring.freshness") }}</dt><dd>{{ t("monitoring.freshness." ~ monitoring.freshness) }}</dd></div>
+                {% endif %}
                 <div><dt>{{ t("monitoring.http_status") }}</dt><dd>{{ monitoring.http_status or t("asset.no_value") }}</dd></div>
                 <div><dt>{{ t("monitoring.latency") }}</dt><dd>{% if monitoring.latency_ms is not none %}{{ monitoring.latency_ms }} ms{% else %}{{ t("asset.no_value") }}{% endif %}</dd></div>
                 <div><dt>{{ t("monitoring.last_checked_at") }}</dt><dd>{{ monitoring.last_checked_at or t("asset.no_value") }}</dd></div>
+                {% if monitoring.get("evidence_expires_at") %}
+                  <div><dt>{{ t("monitoring.expires_at") }}</dt><dd>{{ monitoring.evidence_expires_at }}</dd></div>
+                {% endif %}
                 <div><dt>{{ t("monitoring.last_received_at") }}</dt><dd>{{ monitoring.last_received_at or t("asset.no_value") }}</dd></div>
                 <div><dt>{{ t("monitoring.last_success_at") }}</dt><dd>{{ monitoring.last_success_at or t("asset.no_value") }}</dd></div>
                 <div><dt>{{ t("monitoring.next_due_at") }}</dt><dd>{{ monitoring.next_due_at or t("asset.no_value") }}</dd></div>
@@ -1058,6 +1064,12 @@
               <h3>{{ t("monitoring.gatus_title") }}</h3>
               {# The bound status URL and its credential are deployment state, so only the identity is shown. #}
               {% if monitoring_form.gatus_source or monitoring_form.gatus_endpoint %}<p class="meta"><code>{{ monitoring_form.gatus_source }}</code> · <code>{{ monitoring_form.gatus_group }}</code> · <code>{{ monitoring_form.gatus_endpoint }}</code></p>{% else %}<p class="meta">{{ t("monitoring.gatus_none") }}</p>{% endif %}
+              {% if monitoring.provider == "gatus" and monitoring.last_received_at %}
+                <p class="meta">{{ t("monitoring.collection.failed" if monitoring.error_code else "monitoring.collection.succeeded") }}</p>
+              {% endif %}
+              {% if monitoring.get("expires_before_next_check") %}
+                <p class="notice">{{ t("monitoring.expiry_gap") }}</p>
+              {% endif %}
               {% if monitoring.error_code %}<p class="meta">{{ t("monitoring.error") }}: <code>{{ t("monitoring.error." ~ monitoring.error_code) }}</code></p>{% endif %}
               {% if object.health == "maintenance" %}<p class="notice">{{ t("monitoring.maintenance_wins") }}</p>{% endif %}
             {% endif %}

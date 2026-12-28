@@ -66,11 +66,27 @@ Only canonical bounded HTTP status and latency values are retained. Upstream
 payload fields never enter a public projection.
 
 The result timestamp is `last_checked_at`: the instant the evidence is about.
-`last_received_at` is the separate server acquisition instant. Re-reading an
-unchanged or older snapshot advances acquisition cadence but cannot replace
-evidence, refresh freshness, change state/latency/status, or move last success.
-This keeps old evidence stale without creating a tight polling loop. Invalid,
-naive, or materially future-skewed timestamps are rejected.
+`last_received_at` records when Blockwart finished the latest collection
+attempt. A repeated or older snapshot advances the schedule but does not
+replace a newer measurement or change its age, latency, HTTP status or last
+success. Invalid, naive or materially future-skewed timestamps are rejected.
+
+### Choosing intervals
+
+Choose a Gatus check interval short enough to produce new measurements
+between Blockwart pulls. For example, check every 10 seconds in Gatus and
+pull every 60 seconds in Blockwart when a minute between pulls is acceptable.
+Allow for transport delay and jitter. The Blockwart interval determines both
+the evidence lifetime and the collection cadence, but they start at different
+instants. A shorter source interval reduces the likely gap; a longer polling
+interval alone cannot guarantee continuous freshness.
+
+With a 60-second interval and zero jitter, a result measured at 11:59:10 UTC
+and received at 12:00:00 is already 50 seconds old. It is current through
+12:00:10, but the next pull is due at 12:01:00. The service detail shows
+both deadlines and highlights this gap. At 12:00:11 the effective state is
+`unknown`, not `down`. Reading the same result at 12:01:00 moves the next
+pull to 12:02:00 without making that measurement current again.
 
 ## Failure and network semantics
 
@@ -78,6 +94,15 @@ DNS, connect, TLS, timeout, HTTP, framing, size, parse, and mapping failures are
 source-acquisition `check_error` results. They project effective `unknown` and
 never claim that the monitored service is down. Only a valid matched Gatus
 result can produce `healthy` or `down`.
+
+For Gatus, `error_code` describes the latest collection, independently of
+`observed_state`, `last_checked_at` and `freshness`. A timeout retains the
+last measurement; if none exists, its timestamp stays empty. A current
+collection error appears in attention at the failed attempt's time. A
+subsequent successful collection clears that error even if it returns an
+older measurement. Expired evidence then remains `unknown` until a current
+measurement arrives. A pre-existing failure timestamp is not treated as an
+upstream measurement; previously overwritten evidence cannot be reconstructed.
 
 The deployment allowlist is still deny-by-default. Every DNS answer is policy
 checked, one permitted address is pinned for the socket, and the original host

@@ -44,6 +44,7 @@ from blockwart.services.catalog import (
 )
 from blockwart.services.comments import query_comment_page
 from blockwart.services.monitoring import (
+    application_collection_paused,
     current_monitoring_settings,
     load_observation_index,
     monitoring_projection,
@@ -441,6 +442,7 @@ def build_monitoring_index(
     *,
     now: datetime | None = None,
     data_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+    include_expiry: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Project monitoring for every readable service in one bounded read.
 
@@ -450,6 +452,7 @@ def build_monitoring_index(
     """
 
     settings = current_monitoring_settings(session)
+    collection_paused = application_collection_paused(session)
     readable_service_ids = [
         catalog_object.id
         for catalog_object in objects
@@ -471,6 +474,8 @@ def build_monitoring_index(
             catalog_health=catalog_object.health,
             observations=observations,
             now=reference,
+            collection_paused=collection_paused,
+            include_expiry=include_expiry,
             settings=settings,
         )
         if view is not None:
@@ -650,7 +655,9 @@ def query_catalog_detail(
             for event in audit_events
         ],
         recent_comments=comment_page.items if comment_page is not None else [],
-        monitoring=build_monitoring_index(session, [catalog_object]).get(object_id),
+        monitoring=build_monitoring_index(
+            session, [catalog_object], include_expiry=True
+        ).get(object_id),
         release_monitoring=build_release_monitoring_index(session, [catalog_object]).get(object_id),
     )
 
