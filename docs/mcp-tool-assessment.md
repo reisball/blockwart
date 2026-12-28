@@ -126,3 +126,38 @@ of the generated plans. Excludes one discovery request per scenario.
 All five passed on each catalog (20 tool calls per run, including two
 intentional rejections and two replays; no unexpected errors). No external
 service, production credentials, live transport or plugin required.
+
+## Compact results and guidance (#448)
+
+Successful calls still return JSON in a text content block. Parse the JSON;
+do not rely on indentation. Compact separators leave values (including spaces
+inside strings), escaping and key order intact. Error formatting is unchanged.
+Both stdio and Streamable HTTP use the same result builder.
+
+The five workflow fixtures above produced 20 SDK calls, including two expected
+rejections. For each successful result, compare the UTF-8 length of
+`result.content[0].text` with that of
+`json.dumps(json.loads(result.content[0].text), indent=2, sort_keys=True)`;
+count error text unchanged on both sides. One synthetic run:
+
+| Workflow | Calls | Indented bytes | Compact bytes |
+| --- | ---: | ---: | ---: |
+| Preview, update, conflict and denial | 7 | 63,954 | 37,022 |
+| Direct service impact | 1 | 2,810 | 1,871 |
+| Credential metadata | 2 | 6,454 | 4,220 |
+| Runbook | 1 | 2,990 | 2,085 |
+| Project work and retries | 9 | 25,089 | 17,197 |
+| Total | 20 | 101,297 | 62,395 |
+
+The scoped service contract alone accounted for 21,403 of the 38,902 bytes
+saved. This workload is not a forecast for other clients or catalogues.
+
+All 51 names, annotations and validation rules remain in the full catalogue.
+Only description strings changed relative to `41e97d9`. The SDK tools envelope
+went from 82,208 to 75,369 bytes: dump each tool with
+`model_dump(mode="json", by_alias=True, exclude_none=True)`, then encode
+`{"tools": tools}` with compact separators and `ensure_ascii=False` as UTF-8.
+Description changes affect the [manifest digest](mcp.md#wrapperapi-contract-evidence-and-controlled-refresh);
+refresh cached catalogues after updating both ends. Neither measurement includes
+the RPC envelope or establishes which definitions a model sees, token savings
+or tool-selection accuracy. No server-side filtering is required.
