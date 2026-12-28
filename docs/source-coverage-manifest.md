@@ -59,8 +59,11 @@ digests, normalized source snapshot digest and counts, classification/state/
 presence counts, missing targets, ambiguous and duplicate mappings, sanitized
 unsafe-finding codes, blockers, semantic no-op status, and complete sanitized
 target evidence. Row, source, and mapping order do not affect any digest or
-output order. Source bytes, excerpts, secret values, private paths, catalog
-object bodies, and ACL rows are never printed or stored.
+output order. Both record checks compare the complete retained and current
+target evidence in object ID order. Reordering entries is harmless; duplicate
+IDs, missing targets and changed revisions or fingerprints still fail validation.
+Source bytes, excerpts, secret values, private paths, catalog object bodies,
+and ACL rows are never printed or stored.
 
 The normalized opaque entry fingerprints are domain-separated with each
 declared file SHA-256 before the canonical snapshot is built. The existing
