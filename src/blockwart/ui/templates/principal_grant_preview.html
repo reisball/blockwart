@@ -6,9 +6,7 @@
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" href="data:," />
     <title>Blockwart · {{ t("grant.preview") }}</title>
-    <script>if (localStorage.getItem("blockwart-theme") === "light") document.documentElement.dataset.theme = "light";</script>
     {% include "_app_stylesheet.html" %}
-    <script src="/static/theme.js?v=054" defer></script>
   </head>
   <body>
     {% macro assignment(role, scope) %}
