@@ -92,11 +92,22 @@ The local guide uses PostgreSQL and Caddy; Linux is the CI target. Setup time an
 hardware have not been benchmarked. See [prerequisites](docs/quickstart.md#before-downloading)
 before choosing a path.
 
-For an operated instance, use [Installation and operation](docs/deployment.md)
-for network boundaries, backups, readiness, upgrades and production HTTPS.
-**Existing 0.2 catalog?** Follow the [offline migration](docs/graph-migration.md)
-for SQLite or PostgreSQL before starting 0.3. There is no in-place conversion or
-downgrade. See [PostgreSQL recovery](docs/deployment.md#backup-and-forward-recovery).
+For an operated instance, start with [Installation and operation](docs/deployment.md)
+and choose the path for the database you have:
+
+- **New installation:** use a dedicated empty PostgreSQL database. Follow the
+  [package](docs/deployment.md#local-package-run) or
+  [container](docs/deployment.md#container-example) instructions, create an
+  owner and check [readiness](docs/deployment.md#liveness-and-readiness).
+- **Existing 0.3 graph:** pause writers, [verify a backup and rehearse recovery](docs/deployment.md#backup-and-forward-recovery).
+  Follow the [graph upgrade and capability checks](docs/graph-migration.md#upgrading-an-existing-03-graph).
+  Readiness alone does not confirm research-link support. Do not reseed.
+- **Existing 0.2 catalog?** Follow the [offline migration](docs/graph-migration.md)
+  for SQLite or PostgreSQL before starting 0.3. There is no in-place conversion or
+  downgrade. See [cutover checks](docs/deployment.md#offline-cutover-from-02).
+
+Keep [PostgreSQL recovery](docs/deployment.md#backup-and-forward-recovery) handy
+for all three paths.
 `main` can contain unreleased work; choose a published tag and its matching
 documentation for a pinned release.
 

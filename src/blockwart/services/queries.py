@@ -41,6 +41,7 @@ from blockwart.services.audit import path_endpoint_instances, render_audit_summa
 from blockwart.services.catalog import (
     list_audit_events_for_object,
     list_objects,
+    list_objects_with_instances,
 )
 from blockwart.services.comments import query_comment_page
 from blockwart.services.monitoring import (
@@ -51,6 +52,7 @@ from blockwart.services.monitoring import (
 )
 from blockwart.services.read_access import ReadAccess
 from blockwart.services.reference_content import (
+    REFERENCE_KIND,
     authorized_reference_data,
     reference_audit_details,
     reference_audit_requires_projection,
@@ -272,6 +274,7 @@ class ExplorerReadModel(TypedDict):
     decisions: list[ExplorerAssetReadModel]
     projects: list[ExplorerAssetReadModel]
     runbooks: list[ExplorerAssetReadModel]
+    credential_references: list[ExplorerAssetReadModel]
     device_chains: list[ExplorerDeviceChainReadModel]
     network_path_groups: list[ExplorerNetworkPathGroupReadModel]
     assets: dict[str, ExplorerAssetReadModel]
@@ -292,6 +295,7 @@ class CatalogBrowseReadModel:
     all_objects: list[CatalogObjectReadOut]
     systems: list[CatalogObjectReadOut]
     relation_targets: list[CatalogObjectReadOut]
+    create_parent_instances: dict[str, str]
     display_names: dict[str, str]
     object_counts: Counter[str]
     health_counts: Counter[str]
@@ -379,13 +383,20 @@ def query_catalog_browse(
     *,
     query: str | None = None,
     kind: str | None = None,
+    include_references: bool = True,
     include_network_topology: bool = False,
     include_inherited_services: bool = False,
     network_category: str | None = None,
 ) -> CatalogBrowseReadModel:
     """Build the public catalog explorer model without FastAPI dependencies."""
-    all_objects = sort_for_browse(list_catalog_objects(session, access))
-    public_objects = visible_objects(all_objects)
+    objects_snapshot, instances = list_objects_with_instances(session)
+    all_objects = sort_for_browse(project_catalog_objects(objects_snapshot, access))
+    relation_targets = visible_objects(all_objects)
+    # References can be found in the catalog, but are not placement targets
+    # or topology nodes. Keep discover-only identities as strict stubs.
+    public_objects = list(relation_targets)
+    if include_references:
+        public_objects.extend(obj for obj in all_objects if obj.kind == REFERENCE_KIND)
     normalized_query = query.strip() if query else ""
     matching_ids = _matching_object_ids(all_objects, normalized_query) if normalized_query else None
     objects = [
@@ -416,7 +427,12 @@ def query_catalog_browse(
         objects=objects,
         all_objects=all_objects,
         systems=systems,
-        relation_targets=public_objects,
+        relation_targets=relation_targets,
+        create_parent_instances={
+            obj.id: instances[obj.id]
+            for obj in relation_targets
+            if Permission.CREATE_CHILD in obj.capabilities
+        },
         display_names={
             catalog_object.id: primary_name_value(catalog_object) for catalog_object in all_objects
         },
@@ -1332,7 +1348,7 @@ def build_explorer_read_model(
         if include_network_topology
         else []
     )
-    visible_refs = set(included_refs or assets)
+    visible_refs = set(assets if included_refs is None else included_refs)
     for cluster in clusters:
         visible_refs.add(cluster["host"]["ref"])
         visible_refs.update(service["ref"] for service in cluster["direct_services"])
@@ -1365,6 +1381,9 @@ def build_explorer_read_model(
         "decisions": decisions,
         "projects": projects,
         "runbooks": runbooks,
+        "credential_references": [
+            assets[ref] for ref in _refs_for_kind(objects, REFERENCE_KIND) if is_included(ref)
+        ],
         "device_chains": device_chains,
         "network_path_groups": network_path_groups,
         "assets": {ref: asset for ref, asset in assets.items() if ref in visible_refs},

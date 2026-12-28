@@ -6,16 +6,12 @@
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" href="data:," />
     <title>{{ title }}</title>
-    <script>
-      if (localStorage.getItem("blockwart-theme") === "light") {
-        document.documentElement.dataset.theme = "light";
-      }
-    </script>
     {% include "_app_stylesheet.html" %}
-    <script src="/static/theme.js?v=054" defer></script>
   </head>
   <body>
-    <header class="topbar">
+    {% set nav_section = "settings" %}
+    {% include "_navigation.html" %}
+    <div class="topbar">
       <div class="topbar-inner">
         <a class="breadcrumb" href="/">{{ t("detail.back") }}</a>
         <div class="title-row">
@@ -25,9 +21,9 @@
           </div>
         </div>
       </div>
-    </header>
+    </div>
 
-    <main class="page">
+    <main id="main-content" tabindex="-1" class="page">
       <div class="stack">
         <section class="panel" aria-labelledby="settings-appearance-title">
           <div class="panel-head">

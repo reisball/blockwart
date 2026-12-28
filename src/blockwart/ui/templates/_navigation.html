@@ -1,0 +1,78 @@
+{# Only the explorer provides search context and authorized creation actions. #}
+{% macro current(section) -%}
+  {% if nav_section == section %}class="active" aria-current="page"{% endif %}
+{%- endmacro %}
+{% macro explorer_url(section) -%}
+  {%- if detail_mode and view == section -%}
+    {{ detail_return_href }}
+  {%- elif explorer is defined and view == section -%}
+    /?{{ detail_query_string }}
+  {%- else -%}
+    /?view={{ section }}&q={{ q|urlencode if explorer is defined else "" }}&kind={{ kind if explorer is defined else "" }}
+  {%- endif -%}
+{%- endmacro %}
+<a class="skip-link" href="#main-content">{{ t("nav.skip") }}</a>
+<header class="explorer-topbar">
+  <a class="explorer-brand" href="/" aria-label="{{ t('app.name') }}">
+    <span class="brand-cube" aria-hidden="true">
+      <svg viewBox="0 0 32 32">
+        <path d="M5.5 10.2 16 4.5l10.5 5.7v11.6L16 27.5 5.5 21.8Z"></path>
+        <path d="m5.5 10.2 10.5 5.7 10.5-5.7M16 15.9v11.6"></path>
+      </svg>
+    </span>
+    <span class="brand-copy">
+      <strong>{{ t("app.name") }}</strong>
+      <small>{% if nav_section == "topology" %}{{ t("app.topology_tagline") }}{% else %}{{ t("app.catalog_tagline") }}{% endif %}</small>
+    </span>
+  </a>
+
+  <nav class="mode-nav" aria-label="{{ t('nav.view') }}">
+    <a {{ current("catalog") }} href="{{ explorer_url('catalog') }}">{{ t("nav.catalog") }}</a>
+    <a {{ current("topology") }} href="{{ explorer_url('topology') }}">{{ t("nav.topology") }}</a>
+    <a {{ current("projects") }} href="/projects">{{ t("project.workspace.overview_title") }}</a>
+    <a {{ current("search") }} href="/workspace/search">{{ t("workspace.search.title") }}</a>
+    <a {{ current("attention") }} href="/attention">{{ t("nav.attention") }}</a>
+    <a {{ current("activity") }} href="/activity">{{ t("nav.activity") }}</a>
+    <a {{ current("release") }} href="/release-updates">{{ t("nav.release_updates") }}</a>
+  </nav>
+
+  {% if explorer is defined %}
+    <form class="top-search" method="get" action="/">
+      <input type="hidden" name="view" value="{{ view }}" />
+      <input type="hidden" name="kind" value="{{ kind }}" />
+      {% if view == "topology" and topology_mode == "network" %}
+        <input type="hidden" name="topology_mode" value="network" />
+        {% if network_category %}<input type="hidden" name="network_category" value="{{ network_category }}" />{% endif %}
+        {% if include_inherited_services %}<input type="hidden" name="services" value="1" />{% endif %}
+      {% endif %}
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="11" cy="11" r="6.5"></circle>
+        <path d="m16 16 4 4"></path>
+      </svg>
+      <input name="q" type="search" value="{{ q }}" aria-label="{{ t('search.submit') }}" placeholder="{{ t('reference_metadata.placeholder' if kind == 'credential_reference' else 'search.placeholder') }}" autocomplete="off" spellcheck="false" />
+      <button type="submit">{{ t("search.submit") }}</button>
+    </form>
+  {% endif %}
+
+  <div class="explorer-top-actions">
+    {% if request.method == "GET" %}
+      <button type="button" class="button button-muted button-small" data-page-back hidden>← {{ t("nav.back") }}</button>
+      {% if nav_section != "settings" %}{% include "_language_switcher.html" %}{% endif %}
+    {% endif %}
+    <a class="icon-button" href="/settings" aria-label="{{ t('nav.settings') }}" title="{{ t('nav.settings') }}"{% if nav_section == "settings" %} aria-current="page"{% endif %}>⚙</a>
+    {% if explorer is defined and (can_create_root or can_create) %}
+      <a class="primary-button" href="/?{{ detail_query_string }}&amp;add=1" id="add-object" data-add-object aria-label="{{ t('create.add') }}" hidden>
+        ＋ {{ t("create.add") }}
+      </a>
+      <noscript>
+        {% if can_create_root %}
+          <a class="primary-button" href="/?{{ detail_query_string }}&create_root=1">{{ t("asset.create_root") }}</a>
+        {% endif %}
+        {% if can_create %}
+          <a class="primary-button" href="/?{{ detail_query_string }}&create=1">{{ t("asset.create") }}</a>
+        {% endif %}
+      </noscript>
+    {% endif %}
+  </div>
+</header>
+<script src="/static/navigation.js?v=001" defer></script>

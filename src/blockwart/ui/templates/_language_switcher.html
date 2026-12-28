@@ -4,7 +4,7 @@
       href="{{ language_url(language) }}"
       lang="{{ language }}"
       hreflang="{{ language }}"
-      {% if language == locale %}class="active" aria-current="page"{% endif %}
+      {% if language == locale %}class="active" aria-current="true"{% endif %}
     >{{ t("language." ~ language) }}</a>
   {% endfor %}
 </nav>

@@ -32,6 +32,7 @@ def test_safe_browser(alembic_database, monkeypatch):
             )
     app = create_app(Settings(
         _env_file=None, database_url=alembic_database.database_url,
+        safe_url="https://example.invalid", safe_auth_file="/synthetic-489",
         monitoring_poller_enabled=False, release_monitoring_poller_enabled=False,
     ))
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))

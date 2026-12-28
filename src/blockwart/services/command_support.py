@@ -355,8 +355,14 @@ def _require_permission(
     *,
     object_id: str,
     permission: Permission,
+    expected_instance_id: str | None = None,
 ) -> CatalogObject:
-    row = session.get(CatalogObject, object_id)
+    # Creation can bind a selected parent. Re-read even a cached row and keep it
+    # stable through the relationship write, after the authorization locks.
+    if expected_instance_id is not None:
+        row = session.get(CatalogObject, object_id, populate_existing=True, with_for_update=True)
+    else:
+        row = session.get(CatalogObject, object_id)
     if row is None or not context.policy.can(Permission.DISCOVER, object_id):
         raise CommandNotFound("catalog object not found")
     if not context.policy.can(permission, object_id):
@@ -364,6 +370,8 @@ def _require_permission(
             object_id=object_id,
             permission=permission,
         )
+    if expected_instance_id is not None and row.instance_id != expected_instance_id:
+        raise CommandPreconditionFailed("placement parent replaced")
     return row
 
 

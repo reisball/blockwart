@@ -6,13 +6,7 @@
     <link rel="icon" href="data:," />
     <meta name="referrer" content="no-referrer" />
     <title>{{ title }}</title>
-    <script>
-      if (localStorage.getItem("blockwart-theme") === "light") {
-        document.documentElement.dataset.theme = "light";
-      }
-    </script>
     {% include "_app_stylesheet.html" %}
-    <script src="/static/theme.js?v=054" defer></script>
   </head>
   <body>
     <header class="topbar">

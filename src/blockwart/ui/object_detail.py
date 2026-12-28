@@ -54,10 +54,12 @@ from blockwart.services.credential_safe import MAX_VERSIONS, PRESETS
 from blockwart.services.queries import (
     primary_name_value,
 )
+from blockwart.services.reference_navigation import service_references
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.link_coverage import link_coverage
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
+    CATALOG_KINDS,
     DECISION_KIND,
     DECISION_REFERENCE_LIST_FIELDS,
     DEVICE_LINK_KINDS,
@@ -364,9 +366,11 @@ def _detail_template_context(
     data_json_override: str | None = None,
     form_rows: Mapping[str, list[Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    i18n = translation_context(request)
-    translator = i18n["t"]
     catalog_object = read_model.catalog_object
+    i18n = translation_context(
+        request, edit_section="" if catalog_object.visibility == "stub" else edit_section
+    )
+    translator = i18n["t"]
     if catalog_object.visibility == "stub":
         return {
             "title": f"{catalog_object.label} - Blockwart",
@@ -686,7 +690,7 @@ def _detail_template_context(
             if can_read_reference_content
             else ""
         ),
-        "credential_references": [],
+        "credential_references": service_references(catalog_object, read_model.all_objects),
         "data_json": (
             data_json_override
             if data_json_override is not None
@@ -749,7 +753,8 @@ def _detail_navigation_context(
     view_value = request.query_params.get("view", "")
     view = view_value if view_value in {"catalog", "topology"} else "catalog"
     kind_value = request.query_params.get("kind", "")
-    kind = kind_value if kind_value in OBJECT_KINDS else ""
+    kinds = CATALOG_KINDS if view == "catalog" else OBJECT_KINDS
+    kind = kind_value if kind_value in kinds else ""
     topology_mode_value = request.query_params.get("topology_mode", "")
     topology_mode = (
         topology_mode_value if topology_mode_value in {"placement", "network"} else "placement"
@@ -780,6 +785,10 @@ def _detail_navigation_context(
         detail_params.append(("return_state", return_state))
     detail_query_string = urlencode(detail_params)
     detail_href = f"/objects/{object_id}?{detail_query_string}"
+    # Keep direct Safe links bare when there is no explorer state to restore.
+    safe_query = (
+        f"?{detail_query_string}" if view != "catalog" or query or kind or return_state else ""
+    )
     return_params = [
         ("view", view),
         ("q", query),
@@ -824,11 +833,13 @@ def _detail_navigation_context(
         "detail_query_string": detail_query_string,
         "detail_params": detail_params,
         "detail_href": detail_href,
+        "safe_back_href": f"/objects/{object_id}{safe_query}",
         "detail_edit_hrefs": {
             section: f"{detail_href}&edit={section}" for section in edit_sections
         },
         "detail_post_urls": {
             "overview": detail_href,
+            "safe": f"/objects/{object_id}/safe{safe_query}",
             "verify_documentation": (
                 f"/objects/{object_id}/verify-documentation?{detail_query_string}"
             ),

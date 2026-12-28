@@ -161,6 +161,22 @@ On an unlinked test host the browser also checks that the reader cannot
 delete, that Escape and Cancel restore keyboard focus without a request,
 and that explicit confirmation submits the intended revision exactly once.
 
+Run `python -m pytest -q -s tests/browser/guided_creation.py` with the same
+setup for guided catalog creation. It checks keyboard navigation, placement
+and ownership hints, local ID suggestions, duplicate recovery, cancellation
+and both write paths in English and German at 1280 and 320 CSS pixels.
+It also submits Runbook and Decision forms with untouched and incomplete
+sources through both the dialog and the direct root form. Run
+`python -m pytest -q tests/test_guided_creation.py` for database checks of
+parent replacement and permission changes during submission.
+
+For shared navigation, run `python -m pytest -q -s tests/browser/navigation.py`
+in the same setup. It follows catalog → attention → object → projects → project
+workspace → activity and back with both languages and both themes. It checks
+keyboard access to content, language and settings, links and browser history,
+filters, selection, permission-dependent actions and header bounds at emulated
+320 and 1280 CSS pixels.
+
 The normal CI suite covers server-rendered pages, permissions and impact queries;
 its Node field-order checks do not run a browser. This local check requires the
 explicit file path and is not part of default pytest discovery or the CI gate.

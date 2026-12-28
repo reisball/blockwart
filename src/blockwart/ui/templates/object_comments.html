@@ -7,7 +7,9 @@
     {% include "_app_stylesheet.html" %}
   </head>
   <body>
-    <main class="page stack">
+    {% set nav_section = "catalog" %}
+    {% include "_navigation.html" %}
+    <main id="main-content" tabindex="-1" class="page stack">
       <header class="integrated-detail-heading">
         <a class="detail-back-button" href="{{ detail_url }}">← {{ t("comment.back") }}</a>
         <div>

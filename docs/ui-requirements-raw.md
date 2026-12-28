@@ -1,5 +1,9 @@
 # Blockwart UI Requirements - Raw Notes
 
+> **Source material for contributors, not a feature list.** For the supported
+> workflow see the [catalog tour](quickstart.md#4-take-the-tour). The original
+> requirements below are retained for comparison.
+
 Raw voice notes from Kai. Keep this section as source material first; derive structured requirements and acceptance criteria only after the capture pass.
 
 ## 2026-05-17 - Main View Layout Toggle

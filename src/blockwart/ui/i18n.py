@@ -75,7 +75,7 @@ def resolve_locale(request: Request) -> str:
     return DEFAULT_LOCALE
 
 
-def translation_context(request: Request) -> dict[str, Any]:
+def translation_context(request: Request, *, edit_section: str | None = None) -> dict[str, Any]:
     locale = resolve_locale(request)
     catalog = load_catalog(locale)
     fallback = load_catalog(DEFAULT_LOCALE)
@@ -88,7 +88,7 @@ def translation_context(request: Request) -> dict[str, Any]:
     return {
         "locale": locale,
         "supported_locales": supported_locales(),
-        "language_url": lambda selected: _language_url(request, selected),
+        "language_url": lambda selected: _language_url(request, selected, edit_section),
         "t": translator,
     }
 
@@ -142,13 +142,16 @@ def _normalized_supported_locale(value: str) -> str | None:
     return base if base in supported else None
 
 
-def _language_url(request: Request, locale: str) -> str:
+def _language_url(request: Request, locale: str, edit_section: str | None = None) -> str:
     selected = _normalized_supported_locale(locale) or DEFAULT_LOCALE
     items = [
         (key, value)
         for key, value in request.query_params.multi_items()
-        if key != "lang"
+        if key != "lang" and not (key == "edit" and edit_section is not None)
     ]
+    # Object details resolve the requested editor against the current actor first.
+    if edit_section and "edit" in request.query_params:
+        items.append(("edit", edit_section))
     items.append(("lang", selected))
     query = urlencode(items)
     return f"{request.url.path}?{query}"

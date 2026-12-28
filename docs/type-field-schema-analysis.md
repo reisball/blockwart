@@ -2,6 +2,10 @@
 
 Date: 2026-05-17
 
+> **Historical design proposal.** “Current State” below refers to the date
+> above. The shipped [schema reference](README.md#active-architecture-and-data-documentation)
+> is read-only. Proposed editing controls are not an installation step.
+
 ## Current State
 
 Blockwart currently has a stable object header table and flexible JSON payloads:

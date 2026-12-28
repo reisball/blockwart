@@ -8,7 +8,9 @@ listed separately from historical plans and verification evidence.
 | You want to… | Read first | Then |
 | --- | --- | --- |
 | Understand Blockwart and try the catalog | [Project overview](../README.md) | [First useful catalog, local HTTPS and UI tour](quickstart.md) |
-| Install or operate an instance | [Deployment](deployment.md) | [Configuration](config.md), [security model](security.md), [release workflow](release-workflow.md) |
+| Install or operate an instance | [Deployment](deployment.md) | [Configuration](config.md), [security model](security.md), [readiness](deployment.md#liveness-and-readiness) |
+| Upgrade an existing PostgreSQL graph | [Backup and recovery](deployment.md#backup-and-forward-recovery) | [Graph upgrade and checks](graph-migration.md#upgrading-an-existing-03-graph), [container release workflow](release-workflow.md#target-compatibility-and-explicit-upgrade) |
+| Bring forward a 0.2 catalog | [Offline migration](graph-migration.md) | [Cutover](deployment.md#offline-cutover-from-02), [recovery](deployment.md#backup-and-forward-recovery) |
 | Connect an AI agent or automate catalog work | [Agent quickstart](agent-quickstart.md) | [Optional agent-skill template](agent-skill.md), [MCP](mcp.md), [REST v1](api-v1.md), [permissions](auth-rbac.md) |
 | Contribute code or documentation | [Contributing](../CONTRIBUTING.md) | [Development and CI checks](ci.md), [versioning](versioning.md) |
 
@@ -59,6 +61,13 @@ permission grants, and a historical test result is not evidence for your build.
   gate; the canonical repository is already public)
 
 ## Active Architecture And Data Documentation
+
+**Field reference for integrators:** in the signed-in browser, open
+**Settings → Schema settings** (`/settings/schema`) to inspect the installed object
+types. This is a read-only reference, not a schema editor. Use
+[object validation](object-validation.md) and the installed
+`blockwart.describe_schema` contract when preparing writes. You do not need
+to customize a schema to install the application.
 
 - [Asset domain model](domain-model.md) and [relationship
   integrity](relationship-integrity.md)
@@ -112,8 +121,13 @@ contract, rather than an obsolete workflow to remove.
 
 ## Raw And Reference Material
 
-- [UI requirements — raw notes](ui-requirements-raw.md)
-- [Type field schema analysis](type-field-schema-analysis.md)
+These are design inputs for contributors, not instructions for operators:
+
+- [UI requirements — raw notes](ui-requirements-raw.md) preserve the original
+  requests. For current navigation, start with the [catalog tour](quickstart.md#4-take-the-tour).
+- [Type field schema analysis](type-field-schema-analysis.md) describes a
+  proposal. See the [current field reference](#active-architecture-and-data-documentation)
+  before assuming an editing feature exists.
 
 These historical and raw/reference documents are classified for discovery;
 they are retained rather than removed.

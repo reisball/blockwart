@@ -231,6 +231,22 @@ remain metadata governed by ordinary object access. Discovery remains a minimal
 safe entry, without protected content. Reading a linked service/system or
 following its credential-reference link grants no authority on the reference.
 
+In **Catalog → Credential references** (`/?view=catalog&kind=credential_reference`),
+search by label, ID, typed reference or readable summary. Discovery-only
+entries show just the usual stub. Even a content reader cannot search
+protected locations or Safe values. Open a reference and follow **Visible
+consumers** to a service or project. **Back to catalog** restores the filter.
+The list counts each readable object once, even if it appears in several
+places: incoming `uses` relationships, direct credential lists (including
+authentication and access methods), declared `used_by` links and current
+project access or repository records. Scope alone, history and arbitrary
+text do not count. An empty list means no uses are visible to you.
+
+Reference metadata, protected locator content and optional [Safe values](credential-safe.md)
+are distinct. Browsing never requests values or version history. The detail
+view distinguishes missing read permission from an external pointer or an
+unconfigured Safe; configured Safe actions still require explicit submission.
+
 | Authority on the reference | Discover | Metadata read | Metadata write | Content read | Content write | Manage access |
 |---|---|---|---|---|---|---|
 | `discoverer` | yes | no | no | no | no | no |
@@ -574,7 +590,7 @@ authority, so it stays on the ordinary platform-admin contract.
 An active principal holding a catalog role that covers the requested kind may
 create a new disconnected top-level catalog root through the dedicated
 `create_root` application command, exposed on REST (`POST /api/v1/roots`), the
-browser UI (typed **Create root** form), and MCP (`blockwart.create_root`). This
+browser UI (**Add object**, top-level placement), and MCP (`blockwart.create_root`). This
 is a catalog write, not a role mutation, and it is the only creation path that
 does not require a placement parent.
 
@@ -596,12 +612,19 @@ lacks. The trusted channel must also match the credential: browser UI actors use
 their browser session, REST writes require an `api`-audience service token,
 and MCP writes require an `mcp`-audience service token.
 
-The browser **Create root** form narrows its own kind control to the kinds the
-acting principal may create, so a project creator sees a project-only form
-rather than a control that fails on submit, and the entry point disappears for
-a principal that may create no root at all. That projection is a convenience;
-the command re-resolves the same rule from current database state and remains
-the authoritative gate.
+The catalog's **Add object** dialog combines these root kinds with the child
+kinds the principal can place or attach to at least one authorized object.
+For each kind, top-level creation is available only under the rule above;
+other choices require `create_child` on a compatible parent. A project creator
+without other grants therefore sees only a top-level Project. With neither
+authority nor a usable parent, the entry point is absent. Placement previews
+and editable ID suggestions are local to the browser. The existing direct
+forms (`/?create_root=1`, `/?create=1`) remain available. On save, the same
+commands re-resolve permissions from current database state. The dialog also
+binds a child or attachment to the selected parent instance. If someone
+deletes the parent and creates another with the same ID, the command rejects
+the stale selection before creating anything. The dialog reloads the current
+permissions on a rejected save and never selects a replacement for you.
 
 The command reuses the canonical object schema, reference, provenance,
 ACL-shaped-key rejection, secret scanning, normalization, idempotency, and

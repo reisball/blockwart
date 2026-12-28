@@ -361,6 +361,36 @@
           {% endif %}
         </section>
 
+        {% if is_credential_reference %}
+          <section class="panel" aria-labelledby="reference-metadata">
+            <h2 class="section-title" id="reference-metadata">{{ t("reference_metadata.details") }}</h2>
+            {% if object.summary %}<p>{{ object.summary }}</p>{% endif %}
+            <dl class="fact-grid">
+              <div><dt>{{ t("reference_metadata.provider") }}</dt><dd>{{ object.data.get("provider") or t("asset.no_value") }}</dd></div>
+              <div><dt>{{ t("reference_metadata.access_type") }}</dt><dd>{{ object.data.get("scope", {}).get("access_type") or t("asset.no_value") }}</dd></div>
+            </dl>
+            <h3>{{ t("reference_metadata.uses", count=reference_consumers|length) }}</h3>
+            {% if reference_consumers %}
+              <ul class="plain-list">
+                {% for consumer in reference_consumers %}
+                  <li><a href="/objects/{{ consumer.id }}?{{ detail_query_string }}">{{ consumer.label }}</a> · <code>{{ consumer.kind }}:{{ consumer.id }}</code></li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="meta">{{ t("reference_metadata.no_uses") }}</p>
+            {% endif %}
+          </section>
+        {% elif credential_references %}
+          <section class="panel" aria-labelledby="service-references">
+            <h2 class="section-title" id="service-references">{{ t("reference_metadata.title") }}</h2>
+            <ul class="plain-list">
+              {% for reference in credential_references %}
+                <li><a href="/objects/{{ reference.id }}?{{ detail_query_string }}">{{ reference.label }}</a> · <code>{{ reference.id }}</code></li>
+              {% endfor %}
+            </ul>
+          </section>
+        {% endif %}
+
         {% include "_impact.html" %}
         {% if link_coverage %}{% include "_link_coverage.html" %}{% endif %}
 
@@ -375,6 +405,7 @@
                 <a class="button button-small button-muted" href="{{ detail_href if edit_section == 'reference-content' else detail_edit_hrefs['reference-content'] }}">{{ t("detail.cancel") if edit_section == 'reference-content' else t("detail.edit") }}</a>
               {% endif %}
             </div>
+            <p class="meta">{{ t("safe.not_applicable") }}</p>
             {% if edit_section == "reference-content" %}
               {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
               <p class="meta">{{ t("reference_content.replace_help") }}</p>

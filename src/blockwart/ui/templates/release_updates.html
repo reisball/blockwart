@@ -7,7 +7,9 @@
     {% include "_app_stylesheet.html" %}
   </head>
   <body>
-    <main class="page stack">
+    {% set nav_section = "release" %}
+    {% include "_navigation.html" %}
+    <main id="main-content" tabindex="-1" class="page stack">
       <header class="integrated-detail-heading">
         <a class="detail-back-button" href="/">← {{ t("nav.catalog") }}</a>
         <div><p class="eyebrow">{{ t("release_updates.eyebrow") }}</p><h1>{{ t("release_updates.title") }}</h1><span>{{ t("release_updates.help") }}</span></div>
