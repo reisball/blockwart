@@ -41,6 +41,7 @@ def test_real_git_source_requires_exact_reachable_clean_commit(tmp_path: Path) -
     repository = tmp_path / "source"
     repository.mkdir(mode=0o750)
     _git(repository, "init", "--quiet")
+    _git(repository, "config", "commit.gpgsign", "false")
     _git(repository, "config", "user.name", "Release Test")
     _git(repository, "config", "user.email", "release@example.invalid")
     tracked = repository / "tracked.txt"
@@ -84,6 +85,7 @@ def test_real_git_rejects_an_unreachable_commit_object(tmp_path: Path) -> None:
     repository = tmp_path / "source"
     repository.mkdir(mode=0o750)
     _git(repository, "init", "--quiet")
+    _git(repository, "config", "commit.gpgsign", "false")
     _git(repository, "config", "user.name", "Release Test")
     _git(repository, "config", "user.email", "release@example.invalid")
     tracked = repository / "tracked.txt"

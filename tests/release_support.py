@@ -21,7 +21,9 @@ from uuid import uuid4
 from pg_template import database
 from sqlalchemy import create_engine
 
+from blockwart.config import Settings
 from blockwart.db.migrations import DatabaseMigrationError, upgrade_database
+from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
 from blockwart.release.postgres import CANDIDATE_URL, run
 from blockwart.release.runtime import (
     PACKAGED_SCHEMA_PROBE,
@@ -94,10 +96,11 @@ class FakeImage:
     def readiness_payload(self, *, candidate: bool, database_url: str) -> Any:
         value = self.candidate_readiness if candidate else self.service_readiness
         if value == "ok":
-            with connect(database_url) as db:
-                revision = db.exec_driver_sql(
-                    "SELECT version_num FROM alembic_version"
-                ).scalar_one()
+            try:
+                revision = check_database_readiness(Settings(database_url=database_url)).revision
+            except DatabaseReadinessError:
+                # The packaged probe exits nonzero for a non-200 readiness response.
+                return "never"
             return {
                 "ok": True,
                 "revision": revision,
@@ -601,11 +604,22 @@ def restored_archive(archive: Path):
             yield connection
 
 
-def insert_object(url: str, key: str) -> None:
+def insert_object(url: str, key: str, *, catalog_owner: bool = True) -> None:
     with connect(url) as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO principals(id, principal_type, login, display_name, catalog_role) "
+            "VALUES ('release-owner', 'human', 'release.owner', 'Release Owner', %s) "
+            "ON CONFLICT (id) DO NOTHING",
+            ("catalog_owner" if catalog_owner else None,),
+        )
         connection.exec_driver_sql(
             "INSERT INTO catalog_objects(id, kind, label, status, lifecycle, health, data_json) "
             "VALUES (%s, 'host', 'Synthetic', 'active', 'active', 'healthy', '{}')",
+            (key,),
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO object_grants(principal_id, object_id, role, scope) "
+            "VALUES ('release-owner', %s, 'owner', 'self')",
             (key,),
         )
 

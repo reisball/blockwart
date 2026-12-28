@@ -29,7 +29,9 @@ from release_support import (
 )
 
 from blockwart.cli import release as release_cli
+from blockwart.config import Settings
 from blockwart.db.migrations import upgrade_database
+from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
 from blockwart.release import target
 from blockwart.release.canonical import (
     canonical_json_bytes,
@@ -376,6 +378,7 @@ def test_real_git_archive_context_excludes_ignored_private_files(
         return completed.stdout.strip()
 
     git("init", "--quiet")
+    git("config", "commit.gpgsign", "false")
     git("add", "Dockerfile", ".gitignore")
     git(
         "-c",
@@ -420,6 +423,8 @@ def test_exported_apply_requires_compare_and_set_argument(tmp_path: Path, releas
 # happy path
 # ----------------------------------------------------------------------
 def test_apply_completes_candidate_and_cutover(tmp_path: Path, release_db) -> None:
+    readiness = check_database_readiness(Settings(database_url=release_db))
+    assert readiness.checks["authorization"] == "ok"
     installation = Installation(tmp_path, release_db)
     installation.seed_running_release()
 
@@ -976,6 +981,30 @@ def test_timed_out_one_shot_candidate_is_removed_without_touching_unrelated(
     assert any(call[-1].endswith("-migration") for call in removals)
 
 
+def test_candidate_requires_complete_owner_coverage(tmp_path: Path, release_db) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+
+    def uncover_object(_digest: str) -> None:
+        candidate = next(
+            c for c in installation.host.containers.values() if "-candidate-" in c.name
+        )
+        url = candidate.database_url(candidate=True)
+        with connect(url) as db:
+            db.exec_driver_sql("DELETE FROM object_grants WHERE object_id = 'object-1'")
+        with pytest.raises(DatabaseReadinessError) as failure:
+            check_database_readiness(Settings(database_url=url))
+        assert failure.value.revision == SCHEMA_REVISION
+        assert failure.value.code == "owner_coverage_incomplete"
+
+    installation.host.candidate_start_side_effect = uncover_object
+    result = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert result.outcome == OUTCOME_FAILED
+    assert gate(result.report, "candidate_readiness")["status"] == "failed"
+    assert "cutover_service_stopped" not in gate_names(result.report)
+    assert check_database_readiness(Settings(database_url=release_db)).revision == SCHEMA_REVISION
+
+
 def test_candidate_readiness_failure_stops_before_cutover(tmp_path: Path, release_db) -> None:
     installation = Installation(tmp_path, release_db, image={"candidate_readiness": "never"})
     installation.seed_running_release()
@@ -1052,6 +1081,8 @@ def test_live_database_drift_after_candidate_preserves_new_writes_and_aborts(
     assert gate(outcome.report, "cutover_database_snapshot")["status"] == "failed"
     assert installation.host.containers["blockwart"].image == OLD_IMAGE
     assert row_count(installation.database_url) == 4
+    readiness = check_database_readiness(Settings(database_url=release_db))
+    assert readiness.checks["authorization"] == "ok"
     backup_directory = next(installation.layout["backups"].iterdir())
     assert row_count(backup_directory / "cutover.dump") == 4
     assert row_count(backup_directory / "failed.dump") == 4
@@ -1227,6 +1258,35 @@ def test_failed_rollback_is_reported_fail_closed_without_destroying_evidence(
     )
     persisted = sorted(installation.workflow.store.reports_dir.iterdir())
     assert persisted, "a fail-closed rollback still writes its report"
+
+
+def test_rollback_requires_active_catalog_owner(tmp_path: Path, alembic_database) -> None:
+    # The last active catalog owner cannot be demoted. Restore a legacy snapshot
+    # instead: only the new image supplies the missing role on each database.
+    url = alembic_database.database_url
+    insert_object(url, "legacy", catalog_owner=False)
+    installation = Installation(tmp_path, url, image={"service_integrity_ok": False})
+    installation.seed_running_release()
+
+    def promote_owner(digest: str) -> None:
+        if digest != NEW_IMAGE:
+            return
+        container = next(c for c in installation.host.containers.values() if c.image == digest)
+        with connect(container.database_url(candidate="-candidate-" in container.name)) as db:
+            db.exec_driver_sql("UPDATE principals SET catalog_role = 'catalog_owner'")
+
+    installation.host.candidate_start_side_effect = promote_owner
+    installation.host.service_start_side_effect = promote_owner
+    result = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert result.outcome == OUTCOME_ROLLBACK_FAILED
+    assert gate(result.report, "cutover_readiness")["status"] == "passed"
+    assert gate(result.report, "rollback_database_restored")["status"] == "passed"
+    assert gate(result.report, "rollback_readiness")["status"] == "failed"
+    assert result.report["rollback"]["service_contained"] is True
+    with pytest.raises(DatabaseReadinessError) as failure:
+        check_database_readiness(Settings(database_url=url))
+    assert failure.value.revision == SCHEMA_REVISION
+    assert failure.value.code == "catalog_owner_missing"
 
 
 def test_failed_rollback_verification_contains_the_unverified_service(

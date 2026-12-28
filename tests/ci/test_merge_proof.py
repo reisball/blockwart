@@ -25,6 +25,7 @@ class MergeProofTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name)
         self.git("init", "-q", "-b", "main")
+        self.git("config", "commit.gpgsign", "false")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.org")
         self.git("commit", "-q", "--allow-empty", "-m", "base")
