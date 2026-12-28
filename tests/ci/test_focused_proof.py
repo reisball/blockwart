@@ -12,8 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "ci"))
 
 import merge_proof  # noqa: E402
 from classify_changes import classify  # noqa: E402
-from focus import CLIENT, GRAPH, PRESENTATION  # noqa: E402
+from focus import CLIENT, GRAPH, PRESENTATION, TESTS  # noqa: E402
 
+CONTRACT_FILES = {
+    "docs/runbooks.md",
+    "src/blockwart/ui/locales/de.json",
+    "src/blockwart/ui/locales/en.json",
+}
 GUIDE = "docs/graph-explorer.md"
 CSS = "src/blockwart/ui/static/app.css"
 GRAPH_TEMPLATE = "src/blockwart/ui/templates/graph_explorer.html"
@@ -44,6 +49,7 @@ class FocusedProof(unittest.TestCase):
         for path in (
             GRAPH
             | PRESENTATION
+            | CONTRACT_FILES
             | {
                 GUIDE,
                 "docs/agent-skill.md",
@@ -91,6 +97,27 @@ class FocusedProof(unittest.TestCase):
                         classify(self.root, "push", {"before": self.base, "after": head}).mode,
                         "full",
                     )
+
+    def test_existing_translation_and_runbook_contracts_need_full(self):
+        for name in sorted(CONTRACT_FILES):
+            with self.subTest(path=name):
+                self.git("reset", "--hard", self.base)
+                self.assertTrue((self.root / name).is_file())
+                self.change(name)
+                head = self.commit()
+                push = classify(self.root, "push", {"before": self.base, "after": head})
+                self.assertEqual((self.result(head).mode, push.mode), ("full", "full"))
+
+    def test_app_css_includes_instruction_paragraph_contract(self):
+        for profile in ("presentation", "graph"):
+            with self.subTest(profile=profile):
+                self.git("reset", "--hard", self.base)
+                self.change(CSS)
+                if profile == "graph":
+                    self.change(GRAPH_TEMPLATE)
+                result = self.result(self.commit())
+                self.assertEqual((result.mode, result.profile), ("focused", profile))
+                self.assertIn("project_agent_instructions", TESTS[profile])
 
     def test_mixed_changes_never_skip_full(self):
         for name in (

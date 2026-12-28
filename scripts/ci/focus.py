@@ -25,7 +25,6 @@ GUIDES = frozenset(
         "docs/project-experiments.md",
         "docs/project-research-links.md",
         "docs/research-journeys.md",
-        "docs/runbooks.md",
         "docs/network-paths.md",
     }
 )
@@ -44,8 +43,6 @@ PRESENTATION = frozenset(
     {
         "src/blockwart/ui/static/app.css",
         "src/blockwart/ui/static/explorer.css",
-        "src/blockwart/ui/locales/de.json",
-        "src/blockwart/ui/locales/en.json",
     }
 )
 GRAPH = frozenset(
@@ -64,6 +61,7 @@ UI_TESTS = (
     "ui",
     "kind_registry_parity",
     "ui_auth_source",
+    "project_agent_instructions",
 )
 TESTS = {
     "client": (

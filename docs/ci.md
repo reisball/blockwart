@@ -151,16 +151,19 @@ before adding a path or changing how a listed file is used.
 - **Focused / client**: the specific skill guides, client selection example
   and its test from #459. Exercise the selection, full MCP workflows, manifest
   and project instructions. Only this profile allows new named files.
-- **Focused / presentation**: existing app/explorer styles or DE/EN catalogs.
-  Check key and placeholder parity, stylesheet and personalized caching,
-  rendering, field ordering, UI access, project context and graph views.
+- **Focused / presentation**: existing app/explorer styles. Check key and
+  placeholder parity, stylesheet and personalized caching, instruction
+  paragraph formatting, rendering, field ordering, UI access, project
+  context and graph views.
 - **Focused / graph**: graph navigation script, styles and three display
   templates, optionally together with their two guides and presentation
   assets. Include path traversal, query limits and client parity checks.
   Authorization handlers, Python services and shared templates are not listed.
 - **Full**: every other change, including the CI itself, mixed profiles,
   auth, shared code, packaging, lock files, migration, configuration, unknown
-  paths and uncertain Git history. New profiles exclude file deletions,
+  paths and uncertain Git history. The DE/EN catalogs supply text asserted
+  across features; `docs/runbooks.md` contains schema-checked examples.
+  Both require full verification. New profiles exclude file deletions,
   renames, symlinks, submodules and executable files. The original two root
   prose files still permit deletions and renames within that pair.
 
@@ -186,8 +189,8 @@ selected client for #459 and full for the other 39, including #424, #460
 and #502. File selection alone cannot fix full-run latency.
 
 The client command on the combined change set took 48s for 72 tests; the
-presentation command took 4m20s for 160 tests and the graph profile took
-4m58s for 226 tests. These local diagnostics
+presentation command took 4m53s for 196 tests and the graph profile took
+5m07s for 262 tests. These local diagnostics
 include disposable PostgreSQL startup and teardown but not hosted queue,
 checkout, install or the final gate. The under-two-minute docs and three-
 to-eight-minute focused goals are targets, not timing assertions. Compare

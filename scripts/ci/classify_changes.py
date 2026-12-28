@@ -11,8 +11,8 @@ from pathlib import Path
 
 from focus import profile
 
-# Audited non-packaged prose, not a Markdown glob. README, docs/, examples and
-# CHANGELOG (release evidence) deliberately remain on the full path.
+# Root prose only. The audited guides and examples use focus.profile;
+# README and CHANGELOG (release evidence) still require full verification.
 PROSE_FILES = frozenset({"CONTRIBUTING.md", "SECURITY.md"})
 
 # The historical exporter and its standalone tests consume none of these UI
