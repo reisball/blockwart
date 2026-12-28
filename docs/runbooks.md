@@ -8,6 +8,11 @@ returns command text exactly as supplied, but never invokes a shell, expands a
 placeholder, resolves a credential, retrieves a URL, deploys anything, or
 otherwise performs a Runbook step.
 
+In the browser editor, an unchanged command keeps its original line endings
+and whitespace, including leading and trailing newlines. The editor matches
+steps, rollback and recovery entries by ID within each list. A changed
+command is stored as submitted by the browser, without trimming.
+
 `blockwart.domain.object_schema` is the single field, rule, and public-error
 source used by UI creation/editing, REST/API v1, Agent API, MCP, OpenAPI,
 seed/import validation, search/context, and `blockwart.describe_schema`. The

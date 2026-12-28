@@ -93,6 +93,23 @@ live in `relationship_commands`, and service credential linking lives in
 `credential_commands`. Reuse the authority, revision, idempotency and audit
 helpers in `command_support`. Keep transaction ownership with the caller.
 
+## Browser edits and retries
+
+Clearing the summary, platform, a hardware field or a service information
+field removes that value. A partial edit that omits the control leaves its
+value alone, even when it updates a sibling field.
+
+An untouched blank finding does not count as research data. Filling in any
+part of the row subjects it to the usual finding and citation rules.
+If validation fails after you remove the last Project source or Runbook
+step, the correction form keeps the list empty. Opening the editor afresh
+still shows the saved rows until you submit a valid edit.
+
+Project, Runbook and Decision text lists use one nonblank line per entry
+when edited. Leaving the displayed text unchanged preserves the original
+entries, including embedded line breaks, order and duplicates. This also
+applies to scope lists in the Project workspace.
+
 Device and Decision editors bind form controls in `ui.object_forms`.
 These adapters prepare data and retry values only. They do not authorize or
 persist a change. The object update route passes the original revision to
@@ -101,6 +118,10 @@ Decision and Project editors, including the Project workspace, also keep
 the submitted visible-link confirmation when you correct a validation error.
 They never issue a fresh confirmation for a draft. If the revision or visible
 links have changed, reload the object and reconcile the edit before saving.
+
+An access method's **Remove on save** selection stays with its saved row
+when another removal is blocked. Correct the blocked selection before
+resubmitting. A concurrent change to the list invalidates the retry.
 
 Network and installed-software editors keep the submitted revision with the
 rows returned for correction. The credential-reference metadata editor

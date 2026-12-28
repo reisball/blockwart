@@ -165,6 +165,8 @@ For structured catalog edits, run
 `python -m pytest -q -s tests/browser/structured_forms.py` in the same setup.
 It verifies explicit UTC offsets outside the browser timezone, label selection,
 keyboard navigation, a rejected route and its corrected JSON round trip.
+It also submits blank research findings and checks stored command text
+after native Runbook form submissions.
 
 For [research previews](project-research-links.md), run
 `python -m pytest -q -s tests/browser/research_links.py` with the same setup.
@@ -178,7 +180,9 @@ setup for guided catalog creation. It checks keyboard navigation, placement
 and ownership hints, local ID suggestions, duplicate recovery, cancellation
 and both write paths in English and German at 1280 and 320 CSS pixels.
 It also submits Runbook and Decision forms with untouched and incomplete
-sources through both the dialog and the direct root form. Run
+sources through both the dialog and the direct root form. It exercises
+direct Host and System creation without JavaScript, required categories,
+kind switches and a Network creation retry. Run
 `python -m pytest -q tests/test_guided_creation.py` for database checks of
 parent replacement and permission changes during submission.
 

@@ -11,10 +11,15 @@ from catalog import seed
 from blockwart.config import Settings
 from blockwart.main import create_app
 from blockwart.schemas.catalog import CatalogObjectIn
-from blockwart.services.catalog import upsert_object
+from blockwart.services.catalog import get_object, upsert_object
 
 
 def test_structured_forms(alembic_database):
+    commands = ["\n  first\r\nsecond\n", "  other\nline  "]
+    procedure = [
+        {"id": f"c{i}", "title": "Check", "expected_effect": "None", "command": command}
+        for i, command in enumerate(commands)
+    ]
     with alembic_database.sessions.begin() as session:
         seed(session)
         for key, kind, fields in [
@@ -25,9 +30,13 @@ def test_structured_forms(alembic_database):
                     "runbook_status": "draft",
                     "approval_required": False,
                     "applies_to": ["host:edge-a"],
+                    "steps": procedure,
+                    "rollback": procedure,
+                    "recovery": procedure,
                 },
             ),
             ("sensor", "device", {"device": {"category": "sensor"}}),
+            ("study", "project", {"category": "research", "project_status": "planned"}),
         ]:
             upsert_object(
                 session,
@@ -64,3 +73,10 @@ def test_structured_forms(alembic_database):
             server.should_exit = True
             thread.join(timeout=10)
             assert not thread.is_alive()
+    with alembic_database.sessions() as session:
+        study = get_object(session, "study").data
+        assert study["current_summary"] == "No findings yet" and "findings" not in study
+        manual = get_object(session, "manual").data
+        for table in ("steps", "rollback", "recovery"):
+            expected = commands if table != "rollback" else [commands[0], "\r\n  edited  \r\n"]
+            assert [row["command"] for row in manual[table]] == expected

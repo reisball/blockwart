@@ -19,9 +19,23 @@ async function main() {
       await form.locator("button[type=submit]").press("Enter");
       assert.equal((await response).status(), expected, (await page.locator('[role="alert"]').allTextContents()).join(" "));
     };
+    await page.goto("/objects/study?edit=project");
+    const study = page.locator("form:has([name=project_status])");
+    await study.locator("[name=current_summary]").fill("No findings yet");
+    await study.locator("[data-add-row=project-findings]").click();
+    const grades = study.locator("[name=finding_evidence_grade]");
+    assert.equal(await grades.count(), 2);
+    assert.deepEqual(await grades.evaluateAll(fields => fields.map(f => f.value)), ["", ""]);
+    await save(study, 303);
+
     const manual = "/objects/manual?edit=runbook";
     await page.goto(manual);
     const form = page.locator("form:has([name=runbook_status])");
+    assert.equal(await form.locator("[name=step_command]").first().inputValue(), "\n  first\nsecond\n");
+    await form.locator("[name=purpose]").fill("New purpose");
+    await save(form, 303);
+    await page.goto(manual);
+    await form.locator("[name=rollback_command]").last().fill("\n  edited  \n");
     const verified = form.locator("[data-timestamp]:has([name=last_verified_at])");
     await verified.locator("[type=datetime-local]").fill("2028-03-01T00:15:12");
     const zone = verified.locator("[data-offset]");

@@ -240,6 +240,38 @@ def test_guided_network_requires_and_preserves_its_category(root_client, root_st
         assert json.loads(network.data_json)["network"]["category"] == "segment"
 
 
+def test_direct_forms_disable_inactive_controls_before_script(root_client, root_state):
+    _login(root_client, root_state["owner_session"])
+    for mode, kind in (("create_root", "host"), ("create", "system"), ("create_root", "device")):
+        page = root_client.get(f"/?{mode}=1&kind={kind}")
+        assert page.status_code == 200
+        device = _choices(page.text, "device_category").split(">", 1)[0].split()
+        assert "required" in device
+        assert ("disabled" in device) == (kind != "device")
+        platform = _choices(page.text, "platform").split(">", 1)[0].split()
+        assert ("disabled" in platform) == (kind != "system")
+        if mode == "create_root":
+            network = _choices(page.text, "new_network_category").split(">", 1)[0].split()
+            assert "disabled" in network
+
+
+def test_direct_network_category_is_required_and_retained(root_client, root_state):
+    _login(root_client, root_state["owner_session"])
+    page = root_client.get("/?create_root=1&kind=network")
+    options = _choices(page.text, "new_network_category")
+    assert 'value="segment"' in options
+    data = _ui_root_form(root_state, kind="network", new_network_category="segment")
+    missing = root_client.post("/roots", data={**data, "new_network_category": ""})
+    assert missing.status_code == 422
+    invalid = root_client.post("/roots", data={**data, "object_id": "bad id"})
+    assert invalid.status_code == 422
+    assert 'value="segment" selected' in _choices(invalid.text, "new_network_category")
+    assert root_client.post("/roots", data=data, follow_redirects=False).status_code == 303
+    with root_state["session_factory"]() as session:
+        network = session.get(CatalogObject, "ui-root")
+        assert json.loads(network.data_json)["network"]["category"] == "segment"
+
+
 def _parent_instance(state):
     with state["session_factory"]() as session:
         return session.get(CatalogObject, "runtime").instance_id

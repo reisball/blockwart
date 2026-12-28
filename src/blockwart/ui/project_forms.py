@@ -29,6 +29,7 @@ from blockwart.domain.object_schema import (
 from blockwart.domain.projects import project_category_fields
 from blockwart.domain.security import redact_secret_values
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.ui.forms import line_field_text, normalize_newlines, unchanged_text_list
 
 PROJECT_KIND = "project"
 
@@ -214,7 +215,7 @@ class ProjectForm:
         # REST/MCP and the existing Project fields keep their text contracts.
         instructions = self.values["agent_instructions"]
         if instructions is not None:
-            self.values["agent_instructions"] = _normalize_newlines(instructions)
+            self.values["agent_instructions"] = normalize_newlines(instructions)
         self.groups: dict[str, dict[str, str | None]] = {
             group: {key: local[f"{group}_{key}"] for key in keys}
             for group, keys in PROJECT_GROUP_FIELDS.items()
@@ -270,16 +271,6 @@ def _submitted_rows(
     ]
 
 
-def _normalize_newlines(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
-
-
-def _line_field_text(raw: Any) -> str:
-    if not isinstance(raw, list):
-        return ""
-    return "\n".join(item for item in raw if isinstance(item, str))
-
-
 def _apply_work_lists(
     data: dict[str, Any], form: ProjectForm, submitted_controls: frozenset[str] | None
 ) -> None:
@@ -289,9 +280,7 @@ def _apply_work_lists(
         value = form.values[field]
         # An entry can itself contain newlines. Splitting an unchanged textarea
         # would change the source fingerprint used to identify duplicate imports.
-        if value and _normalize_newlines(value) == _normalize_newlines(
-            _line_field_text(data.get(field))
-        ):
+        if unchanged_text_list(value, data.get(field)):
             continue
         _assign(data, field, split_form_lines(value))
 
@@ -321,7 +310,12 @@ def apply_project_form_data(
     for field_name in PROJECT_LINE_FIELDS:
         if field_name in _WORK_LIST_FIELDS:
             continue
-        items = split_form_lines(form.values.get(field_name))
+        raw = form.values.get(field_name)
+        if field_name in PROJECT_TEXT_LIST_FIELDS and unchanged_text_list(
+            raw, data.get(field_name)
+        ):
+            continue
+        items = split_form_lines(raw)
         for reference in (concealed_references or {}).get(field_name, []):
             if reference not in items:
                 items.append(reference)
@@ -391,6 +385,10 @@ def apply_project_workspace_form_data(
     _apply_work_lists(data, form, submitted_controls)
     for field_name in ("in_scope", "out_of_scope", *PROJECT_REFERENCE_LIST_FIELDS):
         raw = form.values.get(field_name)
+        if field_name in PROJECT_TEXT_LIST_FIELDS and unchanged_text_list(
+            raw, data.get(field_name)
+        ):
+            continue
         # Keep existing multiplicity on an unchanged projected reference list.
         # New entries still use the workspace's normal deduplication rules.
         if field_name in PROJECT_REFERENCE_LIST_FIELDS and split_form_lines(raw) == data.get(
@@ -461,7 +459,7 @@ def project_form_values(data: Mapping[str, Any]) -> dict[str, str]:
     if not isinstance(data.get("agent_instructions"), str):
         values["agent_instructions"] = ""
     for field_name in PROJECT_LINE_FIELDS:
-        values[field_name] = _line_field_text(data.get(field_name))
+        values[field_name] = line_field_text(data.get(field_name))
     for group, keys in PROJECT_GROUP_FIELDS.items():
         entry = data.get(group)
         entry = entry if isinstance(entry, Mapping) else {}

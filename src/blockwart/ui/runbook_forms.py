@@ -16,6 +16,7 @@ from blockwart.domain.object_schema import (
 from blockwart.domain.runbooks import RUNBOOK_RISKS, RUNBOOK_STATUSES
 from blockwart.domain.security import redact_secret_values
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.ui.forms import line_field_text, normalize_newlines, unchanged_text_list
 
 RUNBOOK_KIND = "runbook"
 RUNBOOK_TEXT_FIELDS = (
@@ -196,6 +197,19 @@ def _submitted_rows(
     ]
 
 
+def _stored_commands(rows: object) -> dict[str, str]:
+    """Match commands by stable local ID, not position after a row removal."""
+    if not isinstance(rows, list):
+        return {}
+    return {
+        row["id"]: row["command"]
+        for row in rows
+        if isinstance(row, Mapping)
+        and isinstance(row.get("id"), str)
+        and isinstance(row.get("command"), str)
+    }
+
+
 def apply_runbook_form_data(
     data: dict[str, Any],
     form: RunbookForm,
@@ -207,7 +221,12 @@ def apply_runbook_form_data(
     for field_name in RUNBOOK_SCALAR_FIELDS:
         _assign(data, field_name, str(form.values.get(field_name) or "").strip())
     for field_name in RUNBOOK_LINE_FIELDS:
-        items = split_form_lines(form.values.get(field_name))
+        raw = form.values.get(field_name)
+        if field_name in RUNBOOK_TEXT_LIST_FIELDS and unchanged_text_list(
+            raw, data.get(field_name)
+        ):
+            continue
+        items = split_form_lines(raw)
         for reference in (concealed_references or {}).get(field_name, []):
             if reference not in items:
                 items.append(reference)
@@ -218,6 +237,7 @@ def apply_runbook_form_data(
     data["approval_required"] = form.approval_required == "true"
 
     for table, columns in RUNBOOK_TABLES.items():
+        commands = _stored_commands(data.get(table)) if "command" in columns else {}
         entries: list[dict[str, str]] = []
         for row in form.tables[table]:
             entry: dict[str, str] = {}
@@ -226,6 +246,10 @@ def apply_runbook_form_data(
                 value = raw if column == "command" else raw.strip()
                 if value:
                     entry[column] = value
+            original = commands.get(entry.get("id", ""))
+            command = entry.get("command")
+            if original and command and normalize_newlines(original) == normalize_newlines(command):
+                entry["command"] = original
             if entry:
                 entries.append(entry)
         if entries:
@@ -240,12 +264,7 @@ def runbook_form_values(data: Mapping[str, Any]) -> dict[str, str]:
         for field_name in RUNBOOK_SCALAR_FIELDS
     }
     for field_name in RUNBOOK_LINE_FIELDS:
-        raw = data.get(field_name)
-        values[field_name] = (
-            "\n".join(str(item) for item in raw if isinstance(item, str))
-            if isinstance(raw, list)
-            else ""
-        )
+        values[field_name] = line_field_text(data.get(field_name))
     values["approval_required"] = (
         "true" if data.get("approval_required") is True else "false"
     )

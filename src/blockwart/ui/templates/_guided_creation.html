@@ -44,14 +44,7 @@
       {{ create_root_control("object_id") }}
       <p class="create-guide-parent" id="id-hint">{{ t("create.id_hint") }}</p>
       {% if "network" in guided_kinds %}
-        <label data-network-category>{{ t("create.network_category") }}
-          <select name="new_network_category" required>
-            <option value="">{{ t("asset.no_value") }}</option>
-            {% for category in network_categories %}
-              <option value="{{ category }}" {% if form.new_network_category == category %}selected{% endif %}>{{ t("network_category." ~ category) }}</option>
-            {% endfor %}
-          </select>
-        </label>
+        {{ network_category_control() }}
       {% endif %}
       <div class="form-grid" data-ordered-fields>
         {% for key in create_root_field_keys if key not in ("kind", "primary_name", "object_id") %}

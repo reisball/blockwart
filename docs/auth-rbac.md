@@ -675,12 +675,17 @@ other choices require `create_child` on a compatible parent. A project creator
 without other grants therefore sees only a top-level Project. With neither
 authority nor a usable parent, the entry point is absent. Placement previews
 and editable ID suggestions are local to the browser. The existing direct
-forms (`/?create_root=1`, `/?create=1`) remain available. On save, the same
-commands re-resolve permissions from current database state. The dialog also
-binds a child or attachment to the selected parent instance. If someone
-deletes the parent and creates another with the same ID, the command rejects
-the stale selection before creating anything. The dialog reloads the current
-permissions on a rejected save and never selects a replacement for you.
+forms (`/?create_root=1`, `/?create=1`) remain available. Without JavaScript,
+filter the catalog by kind first, then open the direct form. Only controls
+for that kind are enabled. A Network root requires a network category in
+both the direct form and the dialog.
+
+On save, the same commands re-resolve permissions from current database
+state. The dialog also binds a child or attachment to the selected parent
+instance. If someone deletes the parent and creates another with the same
+ID, the command rejects the stale selection before creating anything.
+The dialog reloads the current permissions on a rejected save and never
+selects a replacement for you.
 
 The command reuses the canonical object schema, reference, provenance,
 ACL-shaped-key rejection, secret scanning, normalization, idempotency, and
