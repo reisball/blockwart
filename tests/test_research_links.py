@@ -421,3 +421,46 @@ def test_same_mcp_reader_loses_peer_after_revocation(shared):
     assert incoming == {"items": [link], "next_cursor": None}
     revoke(s, approval)
     assert outgoing() == {"items": [], "next_cursor": None}
+
+
+@pytest.mark.parametrize(("channel", "root"), [("rest", "body"), ("mcp", "record")])
+def test_link_diagnostics_distinguish_fields_without_reflecting_input(study, channel, root):
+    import asyncio
+    import json
+
+    from blockwart.mcp.server import handle_call_tool
+
+    c, s = study
+    fields = {
+        "source_project_id",
+        "source_record_id",
+        "source_version",
+        "home_record_id",
+        "new_task_title",
+        "preview",
+    }
+    marker = "private-link-value"
+    unknown = "unpublished_link_key"
+    payload = {
+        "kind": "research_link",
+        "relation": "cite",
+        **{field: [marker] for field in fields},
+        unknown: marker,
+    }
+    if channel == "rest":
+        response = send(c, s, "work", payload)
+        assert response.status_code == 422
+        raw = response.text
+    else:
+        args = {
+            "object_id": "work",
+            "if_match": _etag(c, s),
+            "idempotency_key": uuid4().hex,
+            "record": payload,
+        }
+        result = asyncio.run(handle_call_tool("blockwart.save_project_record", args))
+        assert result.isError
+        raw = result.content[0].text
+    assert marker not in raw and unknown not in raw
+    details = json.loads(raw)["error"]["details"]
+    assert {d["location"] for d in details} == {root} | {f"{root}.{field}" for field in fields}
