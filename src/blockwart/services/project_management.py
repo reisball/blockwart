@@ -921,10 +921,9 @@ def _review_current(assessment, row, rows, events, *, now, seen=None):
         ):
             continue
         child = by_id[key]
-        # Exceptions permit the recorded unaccepted child scope. Its assessment,
-        # revision and proof versions remain in the basis, so subsequent changes
-        # still require renewed review.
-        if assessment["result"] == "exception" and key in assessment.get(
+        # A non-acceptance can record an unaccepted child. Its revision,
+        # assessment and proof versions still have to match the review basis.
+        if assessment["result"] in {"exception", "rejected", "reopened"} and key in assessment.get(
             "unaccepted_requirements", []
         ):
             continue

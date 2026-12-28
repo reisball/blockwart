@@ -33,6 +33,7 @@ from blockwart.services.research_links import research_destination_tag
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.project_context import router as context_router
+from blockwart.ui.project_forms import _normalize_newlines
 from blockwart.ui.project_research import (
     PAGE_BODY_LIMIT,
     answer_draft,
@@ -297,6 +298,13 @@ def project_records_ui(
     return response
 
 
+def _requirement_text(submitted, previous):
+    """Browsers submit CRLF even when an unchanged textarea was populated from LF."""
+    if previous is not None and _normalize_newlines(submitted) == _normalize_newlines(previous):
+        return previous
+    return submitted
+
+
 def _structured_values(form, kind, values):
     """Only posted controls replace fields: old browser clients cannot erase new metadata."""
     for field in FIELDS[kind]:
@@ -307,7 +315,9 @@ def _structured_values(form, kind, values):
         if field not in form:
             continue
         value = str(form.get(field) or "").strip()
-        if field == "related_objects":
+        if field == "description" and values.get("item_type") == "requirement":
+            values[field] = _requirement_text(value, values.get(field))
+        elif field == "related_objects":
             values[field] = list(dict.fromkeys(v.strip() for v in value.splitlines() if v.strip()))
         elif field == "github_id":
             values[field] = int(value) if value else None
@@ -335,8 +345,13 @@ def _structured_values(form, kind, values):
         if "criteria_present" in form:
             ids, descriptions = form.getlist("criterion_id"), form.getlist("criterion_description")
             required = set(form.getlist("criterion_required"))
+            previous = {c["id"]: c["description"] for c in values.get("criteria", [])}
             values["criteria"] = [
-                {"id": identity, "description": description, "required": str(index) in required}
+                {
+                    "id": identity,
+                    "description": _requirement_text(description, previous.get(identity)),
+                    "required": str(index) in required,
+                }
                 for index, (identity, description) in enumerate(zip(ids, descriptions, strict=True))
                 if identity or description
             ]
@@ -348,6 +363,10 @@ def _structured_values(form, kind, values):
                     key: str(form.get(f"requirement_{key}") or "").strip()
                     for key in ["original", "source_url", "change_reason", "disposition"]
                 }
+                for key in ("original", "change_reason"):
+                    requirement[key] = _requirement_text(
+                        requirement[key], (previous_requirement or {}).get(key)
+                    )
                 requirement["source_url"] = requirement["source_url"] or None
                 # Empty controls must not invent a baseline/revision on a no-op edit.
                 if previous_requirement is None and requirement == {

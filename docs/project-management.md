@@ -36,8 +36,9 @@ outside the current list instead of pretending the tree is complete. All records
 workspace have the project's rights; no per-record access grants or hidden-record count channel
 is introduced.
 
-Priority is low/normal/high/urgent. Responsibility labels remain descriptive; an optional active
-principal ID grants no permission and sends no notification. Deferred work, blocked work and
+Priority is low/normal/high/urgent. Filters and quick edits treat a missing priority on older
+records as normal. Responsibility labels remain descriptive; an optional active principal ID
+grants no permission and sends no notification. Deferred work, blocked work and
 ordering are distinct. Archived records preserve UUID/code, status, history, comments and links.
 An archived unfinished predecessor is still unfinished; archiving is not completion or acceptance.
 
@@ -50,7 +51,9 @@ Requirements have stable criterion IDs, descriptions, and an explicit mandatory 
 original requirement text is immutable once recorded. Current wording, disposition and change
 reason are separate. A title/description/criterion/requirement-content change increments the
 requirement revision and requires a reason; status/comments/assignment do not change that
-revision. Superseded, deferred and waived requirements are not represented as fulfilled.
+revision. The browser editor preserves stored line endings in unchanged requirement text and
+criteria. An LF/CRLF round trip neither changes the baseline nor creates a revision.
+Superseded, deferred and waived requirements are not represented as fulfilled.
 
 An evidence record identifies exactly one requirement and revision, criterion IDs, outcome
 (pass/fail/inconclusive), subject/build/run, scope, limitation, source URL and observed time.
@@ -71,10 +74,12 @@ An `assess` command records accepted/exception/rejected/reopened with authentica
 server time, reason, exact evidence snapshots and the dependency/revision basis. Accepted
 requirements need all mandatory criteria proven and mandatory relevant work finished; a use
 case also needs its relevant requirements accepted. An explicit, reasoned exception is a
-separately counted alternative and retains the missing scope. Excepted child scope is current
-at the moment of that explicit decision; later child assessments, requirement changes and
-changes to selected child proof versions require renewed review. No universal zero-error criterion
-or artificial detection criterion is invented. Informative/background criteria may be optional.
+separately counted alternative and retains the missing scope. Exceptions, rejections and
+reopenings stay current against their recorded unaccepted child scope. Later child assessments,
+requirement changes and changes to selected child proof versions require renewed review.
+A current rejection or reopening counts as neither acceptance nor an exception. No universal
+zero-error criterion or artificial detection criterion is invented. Informative/background
+criteria may be optional.
 
 Reopening work, changing relevant requirement content, or editing selected proof marks a prior
 assessment stale without deleting it. Reopening acceptance appends a new event. New conclusions
@@ -98,6 +103,8 @@ Comments render through the existing safe Markdown sanitizer. Every event has pr
 record, author ID/display snapshot, server origin/time. Discussion and assessments are not
 project chronology or technical audit. Event/history pagination has project/access/filter-bound
 cursors. Deleting/recreating a catalog project ID cannot expose former-instance discussions.
+Workspace lists and details read records and their events in one database statement, so an
+assessment cannot appear alongside a record version that predates it.
 
 Legacy POST/PUT require project `If-Match: "rev-N"` and retain full-replacement semantics for
 original fields. A legacy client omitting newly introduced PM fields preserves those fields.
@@ -107,6 +114,11 @@ On PUT, omitting a field that can be preserved and sending its default are diffe
 For example, retrying an omitted `priority` as `"normal"`, `relations` as `[]`, or a structured
 research page's `body` as `""` with the same key returns 409. Use a fresh key and the current
 project ETag for a deliberate change; normal validation still applies.
+
+Comments and unrelated patches leave concealed references intact without returning them.
+Explicitly submitted links require readable targets. Item and page edits must fit the limit of
+50 related objects after deduplication and preservation of concealed links. An overflow rejects
+the entire edit rather than truncating the list.
 
 Targeted actions use the exact `record_etag` returned by record reads, not the project revision.
 Two updates of one record have one CAS winner; independent records do not fail merely because
@@ -169,9 +181,11 @@ pull and full-SHA commit references. Duplicate repository identities/references 
 Existing source links and `issue_url` are preserved; adoption into structured references is
 explicit. Linking alone performs no network request or external write.
 
-Status authority is explicit: `local` keeps the stored work status; `github` requires exactly
-one leading linked **issue**. Other links never randomly select the status. A closed leading
-issue derives effective done only while fresh, never requirement/use-case acceptance. The local
+Status authority is explicit: `local` keeps the stored work status; only tasks can use
+`github`, with exactly one leading linked **issue**. When converting a GitHub-led task to a
+different item type, explicitly choose `local` in the same edit. Links can be retained.
+Other links do not determine the status. A closed leading issue derives effective done only
+while fresh, never requirement/use-case acceptance. The local
 status and its completion timestamp are preserved. Effective status is shared by filters,
 overdue calculations, summaries and UI/API/MCP. A stale/failed GitHub-led status is unknown,
 not successful completion; prior successful observations stay visible separately. For

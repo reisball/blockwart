@@ -434,9 +434,12 @@ def save_record(
     row = _record(session, project, record_id) if record_id else None
     if record_expected is not None and (row is None or record_etag(row) != record_expected):
         raise CommandPreconditionFailed("Record version changed")
-    if isinstance(payload, ProjectActionIn):
+    # A targeted action merges the stored record, not the editor's projection.
+    # Only references supplied by the caller are candidates for replacement.
+    changes = payload.changes if isinstance(payload, ProjectActionIn) else None
+    if changes is not None:
         data = json.loads(row.data_json)
-        data.update(payload.changes)
+        data.update(changes)
         try:
             payload = RECORD_ADAPTER.validate_python(data)
         except ValidationError as exc:
@@ -457,41 +460,29 @@ def save_record(
         for field in omitted:
             if field in prior:
                 data[field] = prior[field]
-    # Validate the actual merged representation, not only defaults supplied by
-    # an old client. This prevents persisting a schema-invalid hybrid.
+    if row and row.kind != payload.kind:
+        raise CommandValidationFailed("Record kind cannot be changed")
+    submitted = data if changes is None else {k: v for k, v in data.items() if k in changes}
+    _validate_refs(session, context, submitted)
+    if row:
+        # Keep concealed links out of the submitted set and preserve untouched
+        # fields exactly, including their order, for unrelated actions.
+        old_ref = prior.get("credential_reference")
+        if old_ref and ("credential_reference" in submitted or new_ref):
+            if not _visible_ref(session, access, old_ref):
+                if submitted.get("credential_reference") or new_ref:
+                    raise CommandNotFound("Referenced object not found")
+                data["credential_reference"] = old_ref
+        old_refs = prior.get("related_objects")
+        if old_refs and "related_objects" in submitted:
+            concealed = [ref for ref in old_refs if not _visible_ref(session, access, ref)]
+            data["related_objects"] = list(dict.fromkeys([*data["related_objects"], *concealed]))
+    # Apply the schema (including the link limit) to the final representation,
+    # after restoring both omitted fields and concealed links.
     try:
         data = RECORD_ADAPTER.validate_python(data).model_dump(mode="json")
     except ValidationError as exc:
         raise CommandValidationFailed.from_validation("Invalid merged record", exc) from exc
-    if row and row.kind != payload.kind:
-        raise CommandValidationFailed("Record kind cannot be changed")
-    # A hidden existing link must not be silently erased by an authorized projected edit.
-    if row:
-        old = json.loads(row.data_json)
-        for field in ("credential_reference", "related_objects"):
-            old_refs = old.get(field)
-            if (
-                field == "credential_reference"
-                and old_refs
-                and not _visible_ref(session, access, old_refs)
-            ):
-                if data.get(field) or new_ref:
-                    raise CommandNotFound("Referenced object not found")
-                data[field] = old_refs
-            elif field == "related_objects" and old_refs:
-                concealed = [ref for ref in old_refs if not _visible_ref(session, access, ref)]
-                data[field] = list(dict.fromkeys([*data.get(field, []), *concealed]))
-    visible_data = dict(data)
-    if row:
-        old = json.loads(row.data_json)
-        for field in ("credential_reference", "related_objects"):
-            if field == "credential_reference" and data.get(field) == old.get(field):
-                visible_data.pop(field, None)
-            elif field == "related_objects":
-                visible_data[field] = [
-                    ref for ref in data.get(field, []) if ref not in old.get(field, [])
-                ]
-    _validate_refs(session, context, visible_data)
     identity = row.id if row else str(uuid4())
     _validate_parent(session, project, identity, data)
     from blockwart.services.project_management import validate_record

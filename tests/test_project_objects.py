@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from blockwart.cli import database as database_cli
 from blockwart.db.session import transaction
-from blockwart.domain.auth import Permission, PrincipalContext, PrincipalType
+from blockwart.domain.auth import GrantScope, Permission, PrincipalContext, PrincipalType, Role
 from blockwart.domain.object_schema import (
     BUILTIN_SCHEMAS,
     PROJECT_CATEGORY_VALUES,
@@ -38,6 +38,7 @@ from blockwart.domain.ui_schema import (
 from blockwart.mcp.server import QUERY_FILTER_PROPERTIES, describe_schema_payload
 from blockwart.models import AuditEvent, CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.access import create_object_grant
 from blockwart.services.agent import get_agent_object_context, search_agent_objects
 from blockwart.services.audit import render_audit_summary_english
 from blockwart.services.catalog import upsert_object
@@ -46,7 +47,8 @@ from blockwart.services.commands import (
     WriteContext,
     update_catalog_object,
 )
-from blockwart.services.policy import PolicySnapshot
+from blockwart.services.identity import create_service_account
+from blockwart.services.policy import PolicySnapshot, policy_for_principal
 from blockwart.services.project_migration import (
     ProjectMigrationError,
     apply_project_migration_plan,
@@ -896,34 +898,51 @@ def test_project_write_requires_read_access_to_every_reference(
     with alembic_session_factory() as session:
         with transaction(session):
             upsert_object(session, _asset("target-asset"))
+            upsert_object(session, _asset("readable-asset"))
+            upsert_object(session, CatalogObjectIn(**minimal_object_example("runbook")))
             upsert_object(session, _project("write-project"))
+            writer = create_service_account(session, login="writer", display_name="Writer")
+            for target, role in (
+                ("write-project", Role.EDITOR),
+                ("readable-asset", Role.VIEWER),
+                ("example-runbook", Role.VIEWER),
+            ):
+                create_object_grant(
+                    session,
+                    principal_id=writer.id,
+                    object_id=target,
+                    role=role,
+                    scope=GrantScope.SELF,
+                )
         context = WriteContext(
-            principal=PrincipalContext(
-                id="writer",
-                principal_type=PrincipalType.SERVICE_ACCOUNT,
-                login="writer",
-                display_name="Writer",
-            ),
-            policy=PolicySnapshot(
-                "writer",
-                {"write-project": frozenset({Permission.WRITE})},
-                {},
-            ),
-            channel="api",
+            principal=writer, policy=policy_for_principal(session, writer.id), channel="api"
         )
-        for references in (
+        references = {
+            "related_assets": ["system:readable-asset"],
+            "related_runbooks": ["runbook:example-runbook"],
+        }
+        revision = session.get(CatalogObject, "write-project").revision
+
+        def update(**targets):
+            return update_catalog_object(
+                session,
+                context,
+                object_id="write-project",
+                payload=_project("write-project", **{**references, **targets}),
+                expected_revision=revision,
+            )
+
+        for target in (
             {"related_assets": ["system:target-asset"]},
             {"related_assets": ["system:missing-asset"]},
-            {"related_runbooks": ["runbook:target-asset"]},
+            {"related_runbooks": ["runbook:readable-asset"]},
         ):
-            with pytest.raises(CommandNotFound):
-                update_catalog_object(
-                    session,
-                    context,
-                    object_id="write-project",
-                    payload=_project("write-project", **references),
-                    expected_revision=1,
-                )
+            with pytest.raises(CommandNotFound, match="project reference target not found"):
+                update(**target)
+        control = update()
+        assert control.changed
+        for key, value in references.items():
+            assert control.catalog_object.data[key] == value
 
 
 # --------------------------------------------------------------------------
