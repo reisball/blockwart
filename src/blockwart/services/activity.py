@@ -266,10 +266,10 @@ def _parse_since(value: str | None) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(normalized.replace("Z", "+00:00"))
-    except ValueError as exc:
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(UTC)
+    except (ValueError, OverflowError) as exc:
         raise ActivityQueryError("since must be an RFC3339 timestamp") from exc
-    if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(UTC)
     # Stored audit timestamps are naive UTC; compare against the same frame.
     return parsed.replace(tzinfo=None)
 

@@ -296,6 +296,35 @@ def load_audit_details(row: AuditEvent, *, graph: bool = False) -> dict[str, Any
     }
 
 
+_RELATIONSHIP_SUMMARIES = {
+    "relationship_create": "Created relationship",
+    "relationship_metadata_replace": "Updated relationship metadata for",
+    "relationship_delete": "Removed relationship",
+    "seed_relationship_create": "Created relationship from seed",
+    "markdown_relationship_delete": "Removed relationship during Markdown import",
+}
+
+# These actions need no payload fields. In particular a safe operation may
+# describe intent, denial or completion; the action alone never implies success.
+_ACTION_SUMMARIES = {
+    "comment_create": "Added object comment",
+    "owner_adopt": "Assigned an owner to an ownerless object",
+    "legacy_owner_adoption": "Assigned owners to legacy objects",
+    "knowledge_apply": "Applied knowledge changes",
+    "knowledge_rollback": "Rolled back knowledge changes",
+    "project_record_save": "Saved project record",
+    "project_credential_reference_create": "Created project credential reference",
+    "project_research_link": "Linked project research",
+    "credential_safe_read": "Credential safe read request",
+    "credential_safe_history": "Credential safe history request",
+    "credential_safe_write": "Credential safe write request",
+    "credential_safe_restore": "Credential safe restore request",
+    "credential_safe_delete": "Credential safe deletion request",
+    "credential_safe_undelete": "Credential safe undeletion request",
+    "credential_safe_reconcile": "Credential safe reconciliation request",
+}
+
+
 def render_audit_summary_english(
     action: str,
     details: Mapping[str, Any],
@@ -335,6 +364,13 @@ def render_audit_summary_english(
             f"{_display_value(details.get('old_label'))} to "
             f"{_display_value(details.get('new_label'))}"
         ).strip()
+    if event == "create_root":
+        return f"Created {_text(details.get('object_ref'))} as a disconnected catalog root"
+    if event == "create_attached_device":
+        return (
+            f"Created {_text(details.get('object_ref'))} and attached it to "
+            f"{_text(details.get('parent_ref'))}"
+        )
     if event == "create_service_credential_reference":
         return (
             f"Created {_text(details.get('object_ref'))} for "
@@ -357,12 +393,8 @@ def render_audit_summary_english(
             "grant_revoke": "Revoked access from principal",
         }
         return f"{verbs[event]} {target}".strip()
-    if event == "comment_create":
-        return "Added object comment"
-    if event in {"relationship_create", "seed_relationship_create"}:
-        prefix = "Created relationship"
-        if event == "seed_relationship_create":
-            prefix = "Created relationship from seed"
+    if event in _RELATIONSHIP_SUMMARIES:
+        prefix = _RELATIONSHIP_SUMMARIES[event]
         triplet = " ".join(
             value
             for value in (
@@ -391,6 +423,8 @@ def render_audit_summary_english(
         return f"Normalized Decision contract for {_text(details.get('object_ref'))}".strip()
     if event == "project_normalize":
         return f"Normalized Project contract for {_text(details.get('object_ref'))}".strip()
+    if event == "runbook_normalize":
+        return f"Normalized Runbook contract for {_text(details.get('object_ref'))}".strip()
     if event == "placement_state_normalize":
         operation = _text(details.get("operation"))
         verb = (
@@ -399,7 +433,7 @@ def render_audit_summary_english(
             else "Cleared unassigned state"
         )
         return f"{verb} for {_text(details.get('object_ref'))}".strip()
-    return action
+    return _ACTION_SUMMARIES.get(event, "Recorded audit event")
 
 
 def _render_change(change: Mapping[str, Any]) -> str:

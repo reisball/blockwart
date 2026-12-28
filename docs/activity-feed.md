@@ -37,8 +37,12 @@ Each item is a compact envelope: `event_id`, `event_type`, `occurred_at`
 (RFC3339 UTC), the visible `object` reference (`ref`, `object_id`, `kind`,
 `label`), a safe short `summary` rendered by the reviewed audit renderer,
 `actor`, and a `detail_path` into the existing resource that owns the typed
-details. Comment bodies, audit diffs, and project state never enter the
-envelope.
+details. Root creation, relationship edits, normalization and project saves
+use the same descriptions as the object audit timeline. Project record
+contents and relationship metadata stay out of these summaries. Network
+paths keep the neutral “Network documentation changed” description. Unknown
+structured actions use “Recorded audit event” rather than dumping the payload.
+Comment bodies, audit diffs, and project state never enter the envelope.
 
 REST and MCP keep the API paths for comments and audit events. In the browser,
 a comment opens the object's comment timeline (`/objects/{id}/comments`); other
@@ -64,6 +68,8 @@ the current browser session and recheck access.
 ## Filters, Ordering, Pagination
 
 - `since`: RFC3339 timestamp; stored naive-UTC timestamps compare in UTC.
+  If applying the offset would move the instant outside UTC years 1–9999,
+  REST returns HTTP 400, just as for other invalid timestamps.
 - `event_type`, `kind`: closed vocabularies; unknown values are request errors.
 - `parent`: placement-subtree scope (canonical `hosts` edges), including the
   parent itself, resolved by a parent-anchored recursive CTE that only follows
