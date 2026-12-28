@@ -269,8 +269,9 @@ whole batch; the locks last until the transaction ends.
 The dry run prints a stable digest bound to the whole Runbook set and proposed
 changes. Apply rechecks that exact state before writing, rejects any diagnostic,
 and commits atomically. Successful changes increment only changed revisions and
-write `runbook_normalize` audit events carrying the plan digest. Reapplying an
-already materialized mapping is an audit-free no-op.
+write one `runbook_normalize` audit event per changed Runbook. Apply computes
+the approved plan digest once and includes it in every event for that batch.
+Reapplying an already materialized mapping is an audit-free no-op.
 
 ## Deutscher Vertrag
 
