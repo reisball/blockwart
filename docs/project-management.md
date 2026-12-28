@@ -54,10 +54,12 @@ revision. Superseded, deferred and waived requirements are not represented as fu
 
 An evidence record identifies exactly one requirement and revision, criterion IDs, outcome
 (pass/fail/inconclusive), subject/build/run, scope, limitation, source URL and observed time.
-The authenticated recorder and server time are retained in record history. Old evidence is
-preserved with its original meaning. Reuse on another requirement revision requires a distinct
-reasoned review event pinned to that exact evidence version. It is neither automatically reused
-nor deleted or blanket-invalidated. A component proof does not imply an E2E proof.
+The authenticated recorder and server time are retained in record history. Neither a patch nor
+a full replacement can change or remove the recorded requirement ID and revision. Record a
+new observation as separate evidence. To count historical evidence toward a later revision of
+the same requirement, use `reuse_evidence` with a reason. The review applies only to the exact
+evidence version recorded in the event; editing that proof requires a new review for reuse.
+A component proof does not imply an E2E proof.
 
 `context.fulfillment` independently derives criterion coverage from current or explicitly
 reused evidence. It reports the required denominator, passed criteria, mixed/inconclusive results,

@@ -312,6 +312,104 @@ def test_requirement_change_keeps_original_old_evidence_needs_explicit_reuse(
     )
 
 
+def _revised_requirement_with_proof(c, s):
+    req = requirement(c, s)
+    proof = evidence(c, s, req, criteria=["component", "e2e"])
+    changed = act(
+        c,
+        s,
+        req,
+        changes={
+            "description": "Revised wording, same criteria",
+            "requirement": {"original": "Customer baseline", "change_reason": "Clarification"},
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    revised = changed.json()["record"]
+    assert revised["requirement_revision"] == 2
+    return revised, proof
+
+
+@pytest.mark.parametrize("method", ["patch", "put"])
+def test_evidence_revision_binding_cannot_be_rewritten(project, root_client, root_state, method):
+    c, s = root_client, root_state
+    req, proof = _revised_requirement_with_proof(c, s)
+    moved = {**proof["data"]["evidence"], "requirement_revision": 2}
+    if method == "patch":
+        result = act(c, s, proof, changes={"evidence": moved})
+    else:
+        result = _save(c, s, {**proof["data"], "evidence": moved}, record_id=proof["id"])
+    assert result.status_code == 422, result.text
+    original = read(c, s, proof)
+    assert original["version"] == proof["version"]
+    assert original["data"] == proof["data"]
+    current = read(c, s, req)["context"]["fulfillment"]
+    assert current["status"] == "unverified" and current["evidence_ids"] == []
+    denied = act(
+        c, s, req, "assess", result="accepted", reason="Old proof only", evidence_ids=[proof["id"]]
+    )
+    assert denied.status_code == 422, denied.text
+
+
+def test_evidence_revision_binding_cannot_be_retargeted_or_removed(
+    project, root_client, root_state
+):
+    c, s = root_client, root_state
+    req = requirement(c, s)
+    proof = evidence(c, s, req)
+    other = requirement(c, s, title="Other requirement")
+    moved = {**proof["data"]["evidence"], "requirement_id": other["id"]}
+    assert act(c, s, proof, changes={"evidence": moved}).status_code == 422
+    assert act(c, s, proof, changes={"item_type": "task", "evidence": None}).status_code == 422
+    assert read(c, s, proof)["data"] == proof["data"]
+
+
+def test_evidence_reuse_version_expires_on_edit(project, root_client, root_state):
+    c, s = root_client, root_state
+    req, proof = _revised_requirement_with_proof(c, s)
+    ids = [proof["id"]]
+    assert act(c, s, req, "reuse_evidence", evidence_ids=ids).status_code == 422
+    reuse = act(c, s, req, "reuse_evidence", reason="Scope still applies", evidence_ids=ids)
+    assert reuse.status_code == 200, reuse.text
+    path = f"/api/v1/projects/work/workspace/events/{req['id']}?kind=reuse_evidence"
+    review = c.get(path, headers=_auth(s["owner_token"])).json()["items"][0]["data"]
+    assert review["requirement_revision"] == 2
+    assert review["evidence"] == [{"id": proof["id"], "version": proof["version"]}]
+    req = read(c, s, req)
+    assert req["context"]["fulfillment"]["status"] == "verified"
+    assess = {"result": "accepted", "reason": "Full scope covered", "evidence_ids": ids}
+    accepted = act(c, s, req, "assess", **assess)
+    assert accepted.status_code == 200, accepted.text
+
+    edited = {**proof["data"]["evidence"], "limitations": "Single environment"}
+    update = act(c, s, proof, changes={"evidence": edited})
+    assert update.status_code == 200, update.text
+    req = read(c, s, req)
+    assert req["context"]["assessment"]["stale"] is True
+    assert req["context"]["fulfillment"]["status"] == "unverified"
+    assert act(c, s, req, "assess", **assess).status_code == 422
+    reviewed = act(c, s, req, "reuse_evidence", reason="Reviewed limitations", evidence_ids=ids)
+    assert reviewed.status_code == 200, reviewed.text
+    assert act(c, s, read(c, s, req), "assess", **assess).status_code == 200
+
+
+def test_evidence_revision_binding_allows_a_new_observation(project, root_client, root_state):
+    c, s = root_client, root_state
+    req, proof = _revised_requirement_with_proof(c, s)
+    fresh = evidence(
+        c,
+        s,
+        req,
+        criteria=["component", "e2e"],
+        subject="Build 43 / run 8",
+        source_url="https://example.org/runs/8",
+        observed_at="2026-10-24T10:00:00Z",
+    )
+    current = read(c, s, req)["context"]["fulfillment"]
+    assert current["status"] == "verified" and current["evidence_ids"] == [fresh["id"]]
+    assert read(c, s, proof)["data"]["evidence"]["requirement_revision"] == 1
+
+
 def test_legacy_import_explicit_no_duplicate_no_source_overwrite(project, root_client, root_state):
     c, s = root_client, root_state
     with s["session_factory"]() as session:
