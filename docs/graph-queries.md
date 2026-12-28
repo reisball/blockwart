@@ -145,13 +145,31 @@ does not establish independence. Only paths visible to the current reader
 can appear. Reopen the analysis to refresh it. The default detail view
 does not run a graph query.
 
+A switch can have an empty impact list and still have connected equipment.
+Neither analysis follows `attached_to` or `uplinks_to`. On network objects,
+choose **Attachments** or **Uplinks** to see documented, visible neighbors
+one hop away in either direction. The links open the graph explorer even
+when no neighbors are visible. A connection alone does not prove a service
+dependency, an outage or a route.
+
 For the same result with the same permissions, use the graph GET or
 `blockwart.query_graph` with the object's typed `start_ref` and depth 2
 (or 4 after expanding). Use `direction=impact` without a relation filter,
 or `direction=outgoing` with just `catalog.depends_on` in `relations`.
 Both views use the default node, path and time budgets above. Incomplete
-results name the limit. At maximum depth, continue from a visible linked
-object; this starts a new query, not a continuation of the old snapshot.
+results name the limit. Even an empty partial list is inconclusive.
+
+- After a timeout, **Retry with the same limits** repeats the current
+  analysis, depth and catalog filters once. There is no automatic retry.
+- At a node, path or candidate limit, open a filtered one-hop view in the
+  [graph explorer](graph-explorer.md). Check direct dependents or hosted
+  objects for impact, or direct prerequisites for outgoing dependencies.
+  The explorer has its own smaller limits.
+- On a partial list, **Continue here** starts the same analysis from a
+  visible object at two hops. This is a new query, not an extension of
+  the original snapshot. Use Tab and Enter to follow a link and choose
+  **Previous analysis** to go back. If the browser does not share the
+  previous page or JavaScript is off, use browser Back instead.
 
 ## Project context
 
