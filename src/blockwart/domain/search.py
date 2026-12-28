@@ -1,8 +1,8 @@
 """The central, typed catalog search contract shared by every read surface.
 
-REST v1, the legacy Agent API, and the MCP wrapper converge on one query
-contract, one closed search projection, and one deterministic rank ladder, so
-the three surfaces cannot drift apart.
+The browser catalog, REST v1, the legacy Agent API and MCP share one
+closed projection and match predicate. The tree keeps its browse order;
+ranked lists use the deterministic ladder below.
 
 Three things are deliberately closed here:
 
@@ -103,6 +103,8 @@ _ASSET_SECONDARY_FIELDS: tuple[str, ...] = (
     "network.model",
     "installed_software[].name",
     "owner",
+    "purpose",
+    "labels[]",
 )
 
 # The closed per-kind search projection. A path absent from this table is never

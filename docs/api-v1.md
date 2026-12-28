@@ -266,7 +266,8 @@ The `relevance` order publishes this fixed precedence, best first:
 5. the top-level summary;
 6. another explicitly allowlisted bounded field: `network.location`,
    `network.manufacturer`, `network.model`, `installed_software[].name`,
-   `owner`, Decision `context`, `rationale`, `consequences`, and
+   `owner`, asset `purpose` and `labels[]` (operator tags), Decision
+   `context`, `rationale`, `consequences`, and
    `alternatives`, Runbook `in_scope`, `out_of_scope`, `approval_requirement`,
    and step titles, and Project `next_actions`, `open_questions`, `blockers`,
    `in_scope`, and `out_of_scope`.
@@ -274,6 +275,23 @@ The `relevance` order publishes this fixed precedence, best first:
 Equal ranks are ordered by label and then by ID, so repeated identical queries
 return identical pages. A query without `q` gives every object the same rank
 and therefore keeps that stable label/ID order.
+
+The browser catalog (`/?q=...&kind=host`, for example) uses this same
+normal-mode predicate for its visible kinds. Multiple words form **one**
+normalized substring in **one** field: `Büro Lindenhalle` can match a
+location, but words from a location and a summary are not joined.
+Discover-only entries match identity, never details. A blank query leaves
+only the selected filters. Use the kind filter, not a kind name as free text.
+The browser preserves its grouped tree and browse order, not relevance
+pagination. A visible ancestor may help locate a matching child; it is not
+an extra hit. Navigation totals describe the visible catalog, not the result.
+
+Previously the browser also matched arbitrary serialized keys, data and
+provenance, but missed escaped characters. Asset purpose and the UI's
+`labels[]` remain useful operator fields, so REST and MCP now match them
+too, at the lowest tier. Generic `tags` extensions, port notes, nested
+access-method purposes, JSON keys and import bookkeeping are not search
+fields. A secondary match does not make that field a snippet.
 
 Everything else is deliberately unsearchable: the serialized `data` document,
 the canonical provenance header (including `source_ref` and `managed_by`),
