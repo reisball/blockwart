@@ -1,0 +1,223 @@
+"""Bounded project, record and reverse navigation for the same reader."""
+
+# ruff: noqa: F811
+import json
+
+import pytest
+from catalog_root_support import _authorization, _login, root_client, root_state  # noqa: F401
+from instance_support import replace_instance
+from test_graph_transactions import _asset
+from test_project_management import act, evidence, make, requirement
+from test_project_records import _save
+from test_project_workspace import _create_project
+
+from blockwart.domain.auth import GrantScope, Role
+from blockwart.models import CatalogObject
+from blockwart.services.access import create_object_grant, revoke_object_grant
+from blockwart.services.catalog import upsert_object
+from blockwart.services.identity import create_human_principal, issue_browser_session
+from blockwart.ui import project_context as ui
+
+
+@pytest.fixture
+def work(root_client, root_state):
+    _create_project(root_client, root_state["owner_token"], "work")
+    _login(root_client, root_state["owner_session"])
+    return root_client, root_state
+
+
+BASE = "/projects/work/context"
+
+
+def graph(client, state, *, record_id=None, direction="outgoing"):
+    params = {
+        "start_ref": "project:work",
+        "direction": direction,
+        "relations": list(ui.RELATIONS) if record_id else ["project.contains", *ui.RELATIONS],
+        "depth": 2 if direction == "outgoing" else 1,
+        "max_paths": 96,
+        "max_nodes": 64,
+    }
+    if record_id:
+        params["record_id"] = record_id
+    response = client.get(
+        "/api/v1/graph", headers=_authorization(state["owner_token"]), params=params
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_empty_and_unavailable_are_distinct(work, monkeypatch):
+    client, state = work
+    assert BASE in client.get("/projects/work").text
+    response = client.get(BASE)
+    assert response.status_code == 200 and "No visible links" in response.text
+    assert not graph(client, state)["nodes"]
+    assert client.get(BASE, params={"record_id": "missing"}).status_code == 404
+    assert client.post(BASE).status_code == 405
+    monkeypatch.setattr(ui, "graph_installed", lambda session: False)
+    out = client.get(BASE).text
+    assert "Project context unavailable" in out and "No visible links" not in out
+
+
+def test_project_and_record_explanations_with_historical_citation(work):
+    client, state = work
+    blocker = make(client, state, "Needs a decision", item_type="blocker")
+    task = make(
+        client,
+        state,
+        "Original proposal",
+        related_objects=["host:existing-object"],
+        relations=[{"relation": "blocked_by", "target_id": blocker["id"]}],
+    )
+    page = _save(
+        client,
+        state,
+        {
+            "kind": "page",
+            "title": "Source notes",
+            "lifecycle": "historical",
+            "body": "Do not copy this body",
+            "relations": [{"relation": "documents", "target_id": task["id"]}],
+        },
+    ).json()["record"]
+    assert act(client, state, task, changes={"title": "Revised proposal"}).is_success
+    result = graph(client, state)
+    out = client.get(BASE).text
+    assert "Revised proposal" in out and "Needs a decision" in out
+    assert "Source notes" in out and "Do not copy this body" not in out
+    assert "Historical" in out and "Current" not in out.split("Source notes", 1)[1][:120]
+    assert "Unresolved blockers" in out and "Open work" in out
+    for node in result["nodes"]:
+        assert (node.get("record_id") or node["ref"]) in out
+    assert "host:existing-object" in out and "Indirect" in out
+    assert "/objects/existing-object?analysis=impact#impact-analysis" in out
+    focus = BASE + "?record_id=" + page["id"]
+    assert focus in client.get("/projects/work/workspace/record/" + page["id"]).text
+    detail = client.get(focus).text
+    expected = graph(client, state, record_id=page["id"])
+    assert expected["paths"][0][0]["target_version"] == 1
+    assert "Referenced content has changed" in detail
+    assert "Cited version: v1" in detail and "Revised proposal" in detail
+    target = "/projects/work/workspace/record/" + task["id"]
+    assert target + "?cited_version=1#history" in detail
+    citation = client.get(target + "?cited_version=1").text.split('id="history"')[1]
+    assert "Original proposal" in citation and "Revised proposal" not in citation
+    assert "All versions" in citation and "<details open>" in citation
+    assert client.get(target + "?cited_version=10000").status_code == 404
+    incoming = client.get(BASE, params={"direction": "incoming", "record_id": task["id"]}).text
+    assert "Source notes" in incoming and target + "?cited_version=1#history" in incoming
+    assert (
+        graph(client, state, record_id=task["id"], direction="incoming")["nodes"][0]["record_id"]
+        == page["id"]
+    )
+
+
+def test_evidence_and_completion_are_not_acceptance(work):
+    client, state = work
+    req = requirement(client, state)
+    proof = evidence(client, state, req)
+    make(client, state, "Proposed choice", item_type="decision")
+    make(client, state, "Implementation", status="done")
+    html = client.get(BASE).text
+    assert "Proposed choice" in html and "Decisions" in html
+    assert "Completed or archived work" in html and "Implementation" in html
+    assert proof["id"] in html and "Scoped proof" in html
+    assert "Not assessed for this revision" in html and "is not acceptance" in html
+    reverse = client.get(BASE, params={"record_id": req["id"], "direction": "incoming"})
+    assert "Scoped proof" in reverse.text and "evidence bound to" in reverse.text
+
+
+def test_reused_project_does_not_inherit_records(work):
+    client, state = work
+    task = make(client, state, "Previous instance")
+    with state["session_factory"]() as session, session.begin():
+        replace_instance(session, "work")
+    out = client.get(BASE)
+    assert out.status_code == 200 and "Previous instance" not in out.text
+    assert task["id"] not in out.text
+    assert client.get(BASE, params={"record_id": task["id"]}).status_code == 404
+
+
+def test_visibility_shared_asset_reverse_and_revocation(work):
+    client, state = work
+    with state["session_factory"]() as session, session.begin():
+        viewer = create_human_principal(
+            session,
+            login="context.reader",
+            display_name="Reader",
+            password="context-synthetic-password",
+        )
+        browser = issue_browser_session(session, principal_id=viewer.id, ttl_seconds=3600)
+        upsert_object(session, _asset("provider", "service"), write_audit=False)
+        for key, kind in [("operations", "runbook"), ("choice", "decision")]:
+            session.add(CatalogObject(id=key, kind=kind, label=key, data_json="{}"))
+        session.flush()
+        project = session.get(CatalogObject, "work")
+        project.data_json = json.dumps(
+            {
+                **json.loads(project.data_json),
+                "related_assets": ["service:provider"],
+                "related_runbooks": ["runbook:operations"],
+                "related_decisions": ["decision:choice"],
+            }
+        )
+        session.add(
+            CatalogObject(
+                id="second",
+                kind="project",
+                label="Second",
+                data_json=json.dumps({"related_assets": ["service:provider"]}),
+            )
+        )
+        session.flush()
+        grants = {}
+        for key in ["work", "second", "provider", "operations"]:
+            grants[key] = create_object_grant(
+                session,
+                principal_id=viewer.id,
+                object_id=key,
+                role=Role.VIEWER,
+                scope=GrantScope.SELF,
+            ).id
+    _login(client, browser)
+    first = client.get(BASE).text
+    assert "service:provider" in first and "runbook:operations" in first
+    assert "decision:choice" not in first
+    reverse = (
+        client.get("/objects/provider?analysis=impact")
+        .text.split('id="impact-analysis"')[1]
+        .split("</section>")[0]
+    )
+    assert "project:work" in reverse and "project:second" in reverse
+    assert BASE in reverse and "/projects/second/context" in reverse
+    with state["session_factory"]() as session, session.begin():
+        for key in ("provider", "second"):
+            assert revoke_object_grant(session, grant_id=grants[key])
+    after = client.get(BASE).text
+    assert "service:provider" not in after and "runbook:operations" in after
+    assert client.get("/projects/second/context").status_code == 404
+
+
+def test_changed_target_does_not_mix_versions(work, monkeypatch):
+    client, state = work
+    task = make(client, state, "At graph read")
+    query = ui.query_graph
+
+    def change_after_read(*args, **kwargs):
+        result = query(*args, **kwargs)
+        assert act(client, state, task, changes={"title": "New information"}).is_success
+        return result
+
+    monkeypatch.setattr(ui, "query_graph", change_after_read)
+    out = client.get(BASE).text
+    assert "Project context unavailable" in out
+    assert "New information" not in out and "At graph read" not in out
+
+
+def test_partial_is_not_empty(work, monkeypatch):
+    client, _ = work
+    monkeypatch.setattr(ui, "query_graph", lambda *a, **k: ui.Walk((), (), ("time",)))
+    out = client.get(BASE).text
+    assert "Incomplete result" in out and "Time budget" in out
+    assert "No visible links" not in out

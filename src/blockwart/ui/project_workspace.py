@@ -26,6 +26,7 @@ from blockwart.services.project_workspace import (
 )
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
+from blockwart.ui.project_context import router as context_router
 from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
@@ -36,6 +37,7 @@ from blockwart.ui.security import (
 from blockwart.ui.write_commands import execute_ui_command, ui_write_context
 
 router = APIRouter(include_in_schema=False, dependencies=[Depends(require_browser_read_access)])
+router.include_router(context_router)
 FIELDS = {
     "item": [
         "description",
@@ -452,6 +454,7 @@ def project_record_detail_ui(
     event_kind: str | None = None,
     event_cursor: str | None = None,
     history_cursor: str | None = None,
+    cited_version: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
 ):
     access = read_access_from_request(request)
     if event_kind not in {
@@ -481,9 +484,12 @@ def project_record_detail_ui(
             snapshot=snapshot,
         )
         history = record_history(
-            session, access, object_id=object_id, record_id=record_id, cursor=history_cursor,
-            snapshot=snapshot,
+            session, access, object_id=object_id, record_id=record_id,
+            cursor=None if cited_version else history_cursor,
+            snapshot=snapshot, version_number=cited_version,
         )
+        if cited_version and not history.items:
+            raise CommandNotFound("Project record version not found")
         ctx = _context(request, session, access, project, snapshot)
     except CommandNotFound as exc:
         raise HTTPException(404, "Resource not found") from exc
@@ -492,6 +498,7 @@ def project_record_detail_ui(
     ctx.update(
         {
             "record": record,
+            "cited_version": cited_version,
             "show_github_freshness": record.id in ctx["github_led"]
             or not ctx["github_led"].isdisjoint(
                 (record.context.get("assessment") or {}).get("basis", {})
