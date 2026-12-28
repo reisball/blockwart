@@ -612,18 +612,15 @@ class ReleaseWorkflow:
             if state.database_url != self._database_url():
                 raise ReleaseError("environment_drift", gate="cutover_service_started")
             state.cutover_started = True
-            result = self.engine.run_detached(
+            self._start_service(
+                state,
                 self._service_run_argv(
                     state.image_digest,
                     build_revision=self.spec.source.commit,
                 ),
+                phase="cutover",
                 timeout_seconds=self.spec.timeouts.cutover_seconds,
             )
-            if result.timed_out:
-                raise ReleaseError("cutover_timeout", gate="cutover_service_started")
-            if not result.ok:
-                raise ReleaseError("cutover_start_failed", gate="cutover_service_started")
-            state.service_id = self._started_id(result, gate="cutover_service_started")
         with gates.gate("cutover_runtime_layout"):
             self._verify_service_runtime_layout(
                 name,
@@ -952,7 +949,8 @@ class ReleaseWorkflow:
         with gates.gate("rollback_service_started"):
             if state.database_url != self._database_url():
                 raise ReleaseError("environment_drift", gate="rollback_service_started")
-            result = self.engine.run_detached(
+            self._start_service(
+                state,
                 self._service_run_argv(
                     state.previous_image_digest,
                     build_revision=(
@@ -961,13 +959,9 @@ class ReleaseWorkflow:
                         else self.spec.source.commit
                     ),
                 ),
+                phase="rollback",
                 timeout_seconds=self.spec.timeouts.rollback_seconds,
             )
-            if result.timed_out:
-                raise ReleaseError("rollback_timeout", gate="rollback_service_started")
-            if not result.ok:
-                raise ReleaseError("rollback_start_failed", gate="rollback_service_started")
-            state.service_id = self._started_id(result, gate="rollback_service_started")
         with gates.gate("rollback_runtime_layout"):
             self._verify_service_runtime_layout(
                 name,
@@ -1019,13 +1013,30 @@ class ReleaseWorkflow:
                 raise ReleaseError("rollback_integrity_failed", gate="rollback_integrity")
         evidence["service_restored"] = True
 
-    @staticmethod
-    def _started_id(result: CommandResult, *, gate: str) -> str:
-        # Bind to this run's output, not whoever owns the name afterwards.
-        container_id = result.stdout.strip()
+    def _start_service(
+        self, state: _ApplyState, argv: Sequence[str], *, phase: str, timeout_seconds: int
+    ) -> None:
+        # A failed or timed-out start can leave a created or running container.
+        # Record our own ID before start, never adopt an occupant by name.
+        gate = f"{phase}_service_started"
+        deadline = self.clock.monotonic() + timeout_seconds
+        created = self.engine.create_container(argv, timeout_seconds=timeout_seconds)
+        if created.timed_out:
+            raise ReleaseError(f"{phase}_timeout", gate=gate)
+        if not created.ok:
+            raise ReleaseError(f"{phase}_start_failed", gate=gate)
+        container_id = created.stdout.strip()
         if not is_digest(container_id):
             raise ReleaseError("service_identity_unverified", gate=gate)
-        return container_id
+        state.service_id = container_id
+        remaining = math.ceil(deadline - self.clock.monotonic())
+        if remaining <= 0:
+            raise ReleaseError(f"{phase}_timeout", gate=gate)
+        started = self.engine.start_container(container_id, timeout_seconds=remaining)
+        if started.timed_out:
+            raise ReleaseError(f"{phase}_timeout", gate=gate)
+        if not started.ok:
+            raise ReleaseError(f"{phase}_start_failed", gate=gate)
 
     def _stop_service(self, state: _ApplyState, *, phase: str) -> None:
         """Stop only a verified instance and prove absence before database work."""

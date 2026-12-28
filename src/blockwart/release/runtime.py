@@ -332,6 +332,12 @@ class ContainerEngine:
             return HealthObservation(status="unknown", last_probe_end=None)
         return parse_health(result.stdout)
 
+    def create_container(self, argv: Sequence[str], *, timeout_seconds: int) -> CommandResult:
+        return self._run(("create", *argv), timeout_seconds=timeout_seconds)
+
+    def start_container(self, container_id: str, *, timeout_seconds: int) -> CommandResult:
+        return self._run(("start", container_id), timeout_seconds=timeout_seconds)
+
     def run_detached(self, argv: Sequence[str], *, timeout_seconds: int) -> CommandResult:
         return self._run(("run", "--detach", *argv), timeout_seconds=timeout_seconds)
 

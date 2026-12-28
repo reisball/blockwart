@@ -322,7 +322,9 @@ integrity gates. For both cutover and rollback the controller probes
 checks the expected schema and build revisions. Only the unpublished
 candidate uses an in-container readiness probe.
 
-Cutover and rollback track the full IDs returned by their own detached starts.
+Cutover and rollback capture the full ID returned by `create` and use it to
+`start` the service within the same timeout budget. This lets rollback identify
+the instance even if the start fails or times out after creation.
 A different occupant is never adopted for removal. After hooks, the published
 instance must still be running with that ID, the resolved image and the expected
 layout before success is recorded. If rollback cannot verify the stopped state,

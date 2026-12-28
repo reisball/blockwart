@@ -264,6 +264,27 @@ class FakeHost:
         if verb == "image" and arguments[1] == "rm":
             self.images.pop(arguments[2], None)
             return _ok(command, "")
+        if verb == "create":
+            name = arguments[arguments.index("--name") + 1]
+            if name in self.containers:
+                return _result(command, 1, "", "name already in use")
+            self._start_from_argv(name, _image_reference(arguments, self.images), arguments)
+            self.containers[name].status = "created"
+            return _ok(command, self.containers[name].container_id)
+        if verb == "start":
+            for instance in self.containers.values():
+                if instance.container_id != arguments[-1]:
+                    continue
+                image = self.images[instance.image]
+                if image.service_start_timeout:
+                    return CommandResult(command, 124, "", "", timed_out=True)
+                if not image.service_start_ok:
+                    return _result(command, 1, "", "start failed")
+                instance.status = "running"
+                if self.service_start_side_effect is not None:
+                    self.service_start_side_effect(instance.image)
+                return _ok(command, instance.container_id)
+            return _result(command, 1, "", "no such container")
         if verb == "run":
             return self._run_container(command, arguments)
         if verb == "exec":

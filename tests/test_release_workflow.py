@@ -1811,3 +1811,43 @@ def test_service_rechecked_after_successful_hook(
         assert installation.workflow.store.read_pointer(CURRENT_POINTER).release_id == (
             PREVIOUS_RELEASE_ID
         )
+
+
+@pytest.mark.parametrize("phase", ["cutover", "rollback"])
+@pytest.mark.parametrize("timeout", [False, True])
+def test_service_start_failure_after_creation(
+    tmp_path: Path, release_db, monkeypatch, phase, timeout
+) -> None:
+    installation = Installation(tmp_path, release_db)
+    installation.seed_running_release()
+    host = installation.host
+    if phase == "rollback":
+        installation.new_image.service_check_ok = False
+    run = host._container
+    leftover = None
+
+    def fail_after_create(command):
+        nonlocal leftover
+        result = run(command)
+        if command[1] == "start" or (
+            command[1:3] == ("run", "--detach") and "blockwart" in command
+        ):
+            service = host.containers["blockwart"]
+            if service.image == (NEW_IMAGE if phase == "cutover" else OLD_IMAGE):
+                leftover = service.container_id
+                service.status = "running" if timeout else "created"
+                return CommandResult(command, 1, "", "start interrupted", timed_out=timeout)
+        return result
+
+    monkeypatch.setattr(host, "_container", fail_after_create)
+    outcome = installation.workflow.apply(expect_current=PREVIOUS_RELEASE_ID)
+    assert leftover is not None
+    assert gate(outcome.report, f"{phase}_service_started")["status"] == "failed"
+    assert any(c[1] == "rm" and c[-1] == leftover for c in host.calls)
+    if phase == "cutover":
+        assert outcome.outcome == OUTCOME_ROLLED_BACK
+        assert host.containers["blockwart"].image == OLD_IMAGE
+    else:
+        assert outcome.outcome == OUTCOME_ROLLBACK_FAILED
+        assert outcome.report["rollback"]["service_contained"]
+        assert "blockwart" not in host.containers
