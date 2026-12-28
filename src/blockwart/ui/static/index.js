@@ -294,6 +294,11 @@
 
   function focusDetailHeading() {
     requestAnimationFrame(() => {
+      const panel = location.hash === "#impact-analysis" && document.getElementById("impact-analysis");
+      if (panel) {
+        panel.focus();
+        return;
+      }
       document.querySelector("[data-detail-heading]")?.focus({preventScroll: true});
     });
   }

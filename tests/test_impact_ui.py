@@ -2,6 +2,9 @@
 
 # ruff: noqa: F811
 import json
+import re
+from html import unescape
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from catalog_root_support import _authorization, _login, root_client, root_state  # noqa: F401
@@ -278,3 +281,107 @@ def test_task_explains_its_project(root_client, root_state):
     assert href in out and "belongs to" in out and "project:work" in out
     linked = root_client.get(href)
     assert linked.status_code == 200 and "Check maintenance" in linked.text
+
+
+def _impact_link(html, label):
+    match = re.search(r'href="([^"]+)"[^>]*>' + re.escape(label) + r'</a>', html)
+    assert match, label
+    return unescape(match[1])
+
+
+@pytest.mark.parametrize(
+    ("mode", "direction", "relations", "empty"),
+    [
+        ("impact", "impact", (), "No visible paths"),
+        ("prerequisites", "outgoing", ("catalog.depends_on",), "No visible dependencies"),
+    ],
+)
+def test_retry_same_query_after_empty_timeout(
+    chain, root_client, monkeypatch, mode, direction, relations, empty
+):
+    from blockwart.services.graph_walk import Walk
+    from blockwart.ui import impact
+
+    calls = []
+    query = impact.query_graph
+
+    def timeout_twice(engine, principal, start, **options):
+        calls.append((start, options))
+        if len(calls) <= 2:
+            return Walk((), (), ("time",))
+        return query(engine, principal, start, **options)
+
+    monkeypatch.setattr(impact, "query_graph", timeout_twice)
+    allowed = dict(
+        view="topology", topology_mode="network", network_category="switch", services="1",
+        q="a & b", kind="project", return_state="synthetic-state", analysis=mode, depth="4",
+    )
+    out = panel(root_client, "p", **allowed, timeout_ms=9000, relation="unknown", max_paths=999)
+    assert "Time budget exhausted" in out and "Incomplete result" in out and empty not in out
+    assert "No paths returned before the limit" in out and "Retry" in out
+    assert len(calls) == 1 and calls[0][0] == "project:p"
+    for count, marker in [(2, {"impact_retry": "1"}), (3, {})]:
+        retry = _impact_link(out, "Retry with the same limits")
+        target = urlsplit(retry)
+        assert target.path == "/objects/p" and target.fragment == "impact-analysis"
+        assert parse_qs(target.query) == {
+            k: [v] for k, v in (allowed | marker).items()
+        }
+        response = root_client.get(retry)
+        assert response.status_code == 200 and len(calls) == count and calls[0] == calls[-1]
+        out = response.text.split('id="impact-analysis"', 1)[1].split("</section>", 1)[0]
+    assert empty in out and "Incomplete result" not in out and "Retry" not in out
+    assert calls[0][1].items() >= dict(
+        direction=direction, relations=relations, depth=4, max_nodes=512, max_paths=256,
+        timeout_ms=2000,
+    ).items()
+
+
+@pytest.mark.parametrize(
+    ("limit", "mode", "start", "direction", "neighbor", "notice"),
+    [
+        ("nodes", "impact", "provider", "incoming", "consumer", "Node limit reached"),
+        ("paths", "prerequisites", "consumer", "outgoing", "provider", "Path limit reached"),
+        ("work", "impact", "provider", "incoming", "consumer", "Too many candidates"),
+    ],
+)
+def test_oversized_result_links_to_filtered_graph(
+    chain, root_client, monkeypatch, limit, mode, start, direction, neighbor, notice
+):
+    from blockwart.services.graph_walk import Walk
+    from blockwart.ui import impact
+
+    monkeypatch.setattr(impact, "query_graph", lambda *a, **kw: Walk((), (), (limit,)))
+    out = panel(root_client, start, analysis=mode)
+    assert notice in out and "Check up to four" not in out
+    link = _impact_link(out, "Direct dependents" if mode == "impact" else "Direct prerequisites")
+    assert urlsplit(link).path == "/objects/graph/explore"
+    assert parse_qs(urlsplit(link).query) == {
+        "start_ref": ["service:" + start], "direction": [direction],
+        "relation": ["catalog.depends_on"], "depth": ["1"],
+    }
+    graph = root_client.get(link)
+    assert graph.status_code == 200 and f'service:{neighbor}</h2>' in graph.text
+    assert "service:hidden" not in graph.text and "13 nodes" in graph.text
+
+
+def test_continue_from_visible_destination_and_back(chain, root_client, root_state):
+    out = panel(root_client, analysis="impact", view="topology", q="h")
+    assert "More steps are possible" in out and "Check up to four" in out
+    assert 'tabindex="-1"' in out and "browser Back" in out
+    label = "Continue here: service:provider"
+    link = unescape(re.search(r'href="([^"]+)"\s+aria-label="' + label + '"', out)[1])
+    target = urlsplit(link)
+    assert target.path == "/objects/provider" and target.fragment == "impact-analysis"
+    assert parse_qs(target.query) == {
+        "view": ["topology"], "q": ["h"], "analysis": ["impact"], "depth": ["2"],
+    }
+    assert "hidden" not in link and "service:hidden" not in out
+    continued = root_client.get(link)
+    assert continued.status_code == 200 and "service:consumer" in continued.text
+    assert "service:hidden" not in continued.text
+    with root_state["session_factory"]() as session, session.begin():
+        for grant in chain:
+            assert revoke_object_grant(session, grant_id=grant)
+    refreshed = panel(root_client, analysis="impact")
+    assert "Incomplete result" not in refreshed and "Continue here" not in refreshed

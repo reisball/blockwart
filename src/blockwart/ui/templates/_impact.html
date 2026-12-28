@@ -6,7 +6,10 @@
     <a href="/objects/{{ key }}?{{ detail_query_string }}">{{ node.ref }}</a>
   {% endif %}
 {%- endmacro %}
-<section class="panel" id="impact-analysis" aria-labelledby="impact-title">
+{% macro direct_links(relation, direction, label) -%}
+  <a href="/objects/graph/explore?start_ref={{ object.kind }}:{{ object.id }}&amp;direction={{ direction }}&amp;relation=catalog.{{ relation }}&amp;depth=1">{{ t(label) }}</a>
+{%- endmacro %}
+<section class="panel" id="impact-analysis" tabindex="-1" aria-labelledby="impact-title">
   <div class="panel-head">
     <h2 class="section-title" id="impact-title">{{ t("impact.title") }}</h2>
     {% if analysis %}<a href="{{ detail_href }}#impact-analysis">{{ t("impact.close") }}</a>{% endif %}
@@ -27,12 +30,28 @@
     {% elif analysis.truncated %}
       <p role="status"><strong>{{ t("impact.partial") }}</strong>
         {% for reason in analysis.truncated %}{{ t("impact.limit_" ~ reason) }}{% endfor %}
-        {% if "depth" in analysis.truncated and analysis.depth == 2 %}
-          <a href="{{ detail_href }}&amp;analysis={{ analysis.mode }}&amp;depth=4#impact-analysis">{{ t("impact.extend") }}</a>
-        {% else %}
-          {{ t("impact.next") }}
-        {% endif %}
+        {% if not analysis.groups %}{{ t("impact.partial_empty") }}{% endif %}
       </p>
+      {% if "depth" in analysis.truncated and analysis.depth == 2 %}
+        <a href="{{ detail_href }}&amp;analysis={{ analysis.mode }}&amp;depth=4#impact-analysis">{{ t("impact.extend") }}</a>
+      {% else %}
+        <div class="button-row">
+          {# A same-URL fragment jump would not request a fresh snapshot. #}
+          {% set retry = "" if request.query_params.get("impact_retry") == "1" else "&impact_retry=1" %}
+          <a class="button button-small"
+             href="{{ detail_href }}&amp;analysis={{ analysis.mode }}&amp;depth={{ analysis.depth }}{{ retry }}#impact-analysis">{{ t("impact.retry") }}</a>
+          {% if "nodes" in analysis.truncated or "paths" in analysis.truncated or "work" in analysis.truncated %}
+            {{ t("impact.narrow") }}
+            {% if analysis.mode == "impact" %}
+              {{ direct_links("depends_on", "incoming", "impact.dependents") }}
+              {% if object.kind in ["host", "system"] %}{{ direct_links("hosts", "outgoing", "impact.hosted") }}{% endif %}
+            {% else %}
+              {{ direct_links("depends_on", "outgoing", "impact.required") }}
+            {% endif %}
+          {% endif %}
+        </div>
+      {% endif %}
+      <p class="meta">{{ t("impact.back") }}</p>
     {% elif not analysis.groups %}
       <p>{{ t("impact.empty_" ~ analysis.mode) }}</p>
     {% endif %}
@@ -42,6 +61,10 @@
         {% for node, proofs in destinations.items() %}
           <li>
             <strong>{{ node_link(node) }}</strong>
+            {% if analysis.truncated and not node.record_id %}
+              <a href="/objects/{{ node.ref.split(':', 1)[1] }}?{{ detail_query_string }}&amp;analysis={{ analysis.mode }}&amp;depth=2#impact-analysis"
+                 aria-label="{{ t('impact.continue') }}: {{ node.ref }}">{{ t("impact.continue") }}</a>
+            {% endif %}
             {% if node.ref.startswith("project:") %}
               <a href="/projects/{{ node.ref.split(':', 1)[1] }}/context{% if node.record_id %}?record_id={{ node.record_id }}{% endif %}">{{ t("context.title") }}</a>
             {% endif %}

@@ -150,8 +150,18 @@ For the same result with the same permissions, use the graph GET or
 (or 4 after expanding). Use `direction=impact` without a relation filter,
 or `direction=outgoing` with just `catalog.depends_on` in `relations`.
 Both views use the default node, path and time budgets above. Incomplete
-results name the limit. At maximum depth, continue from a visible linked
-object; this starts a new query, not a continuation of the old snapshot.
+results name the limit. Even an empty partial list is inconclusive.
+
+- After a timeout, **Retry with the same limits** repeats the current
+  analysis, depth and catalog filters once. There is no automatic retry.
+- At a node, path or candidate limit, open a filtered one-hop view in the
+  [graph explorer](graph-explorer.md). Check direct dependents or hosted
+  objects for impact, or direct prerequisites for outgoing dependencies.
+  The explorer has its own smaller limits.
+- On a partial list, **Continue here** starts the same analysis from a
+  visible object at two hops. This is a new query, not an extension of
+  the original snapshot. Use Tab and Enter to follow a link, then browser
+  Back to return to the original analysis.
 
 ## Project context
 
