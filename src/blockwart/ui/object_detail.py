@@ -380,7 +380,6 @@ def _detail_template_context(
     device_graph: Mapping[str, Any] | None = None,
     network_topology: Mapping[str, Any] | None = None,
     relationship_form: Mapping[str, Any] | None = None,
-    data_json_override: str | None = None,
     form_rows: Mapping[str, list[Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     catalog_object = read_model.catalog_object
@@ -705,14 +704,10 @@ def _detail_template_context(
             else ""
         ),
         "credential_references": service_references(catalog_object, read_model.all_objects),
-        "data_json": (
-            data_json_override
-            if data_json_override is not None
-            else json.dumps(
-                _without_credential_references(metadata_data),
-                indent=2,
-                sort_keys=True,
-            )
+        "data_json": json.dumps(
+            _without_credential_references(metadata_data),
+            indent=2,
+            sort_keys=True,
         ),
         "created_at_display": _metadata_timestamp(
             catalog_object.created_at,

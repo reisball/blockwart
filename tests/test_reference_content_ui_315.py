@@ -7,14 +7,15 @@ import re
 import pytest
 from catalog_root_support import root_client, root_state  # noqa: F401
 from reference_content_history import insert_reference_history
+from sqlalchemy import select
 
 from blockwart.db.session import transaction
 from blockwart.domain.auth import GrantScope, Role
 from blockwart.domain.provenance import CatalogProvenance
-from blockwart.models import CatalogObject
+from blockwart.models import AuditEvent, CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
-from blockwart.services.catalog import upsert_object
+from blockwart.services.catalog import get_object, upsert_object
 from blockwart.services.identity import create_human_principal, issue_browser_session
 from blockwart.ui.security import AUTH_CSRF_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME
 
@@ -167,6 +168,81 @@ def test_readable_content_is_not_part_of_metadata_editor(reference_browser):
         stored = json.loads(session.get(CatalogObject, REFERENCE_ID).data_json)
     assert stored["reference"] == CONTENT
     assert stored["provider"] == "vaultwarden"
+
+
+@pytest.mark.parametrize("can_read_content", [False, True])
+@pytest.mark.parametrize("concurrent", [None, "before_error", "before_retry"])
+def test_metadata_validation_retry_preserves_document_and_revision(
+    reference_browser, can_read_content, concurrent
+):
+    roles = [Role.EDITOR]
+    if can_read_content:
+        roles.append(Role.REFERENCE_CONTENT_READER)
+    client, browser, factory = reference_browser(*roles)
+    path = f"/objects/{REFERENCE_ID}"
+
+    def save_scope(access_type):
+        with factory() as session, transaction(session):
+            upsert_object(
+                session,
+                CatalogObjectIn(
+                    id=REFERENCE_ID,
+                    kind="credential_reference",
+                    label="Operator reference",
+                    data={**DATA, "scope": {"access_type": access_type}},
+                    provenance=PROVENANCE,
+                ),
+            )
+
+    def snapshot():
+        with factory() as session:
+            events = select(AuditEvent.id).where(AuditEvent.object_id == REFERENCE_ID)
+            return get_object(session, REFERENCE_ID), set(session.scalars(events))
+
+    save_scope("ssh")
+    initial = client.get(f"{path}?edit=overview")
+    if concurrent == "before_error":
+        save_scope("web")
+    before = snapshot()
+    failed = client.post(
+        path,
+        data={
+            "csrf_token": browser.csrf_token,
+            "if_match": initial.headers["etag"],
+            "data_json": '{"provider":"rejected-input",',
+        },
+        follow_redirects=False,
+    )
+    assert failed.status_code == 422
+    assert snapshot() == before
+    assert "rejected-input" not in failed.text
+    assert (LOCATOR in failed.text) == can_read_content
+    assert (HISTORICAL_LOCATOR in failed.text) == can_read_content
+    panel = failed.text.split('name="data_json"', 1)[0].rsplit("<form ", 1)[1]
+    match = re.search(r'name="if_match" value="([^"]*)"', panel)
+    assert match
+    metadata = json.loads(_textarea(failed, "data_json"))
+    assert "reference" not in metadata
+    if concurrent == "before_retry":
+        save_scope("web")
+    current, _ = snapshot()
+    retry = client.post(
+        path,
+        data={
+            "csrf_token": browser.csrf_token,
+            "if_match": html.unescape(match[1]),
+            "data_json": json.dumps({**metadata, "provider": "vaultwarden"}),
+        },
+        follow_redirects=False,
+    )
+    assert retry.status_code == (412 if concurrent else 303)
+    stored, _ = snapshot()
+    if concurrent:
+        assert stored == current
+    else:
+        assert stored.revision == current.revision + 1
+        assert stored.data == {**current.data, "provider": "vaultwarden"}
+    assert metadata == {key: value for key, value in before[0].data.items() if key != "reference"}
 
 
 @pytest.mark.parametrize("json_form", [False, True])

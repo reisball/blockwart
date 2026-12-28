@@ -52,6 +52,66 @@ def _revision(editor_html):
     return unescape(match[1])
 
 
+@pytest.mark.parametrize("concurrent", [False, True])
+@pytest.mark.parametrize(
+    ("section", "original", "extra", "draft", "correction", "expected"),
+    [
+        (
+            "network",
+            {"ip": "192.0.2.1"},
+            {"ip": "192.0.2.2"},
+            {"address_ip": "invalid-ip", "address_interface": "draft0"},
+            {"address_ip": "192.0.2.3"},
+            {"ip": "192.0.2.3", "interface": "draft0"},
+        ),
+        (
+            "installed-software",
+            {"name": "First", "version": "1"},
+            {"name": "Second", "version": "2"},
+            {"software_name": "Draft", "software_version": "   "},
+            {"software_version": "3"},
+            {"name": "Draft", "version": "3"},
+        ),
+    ],
+)
+def test_row_validation_retry_keeps_original_revision(
+    editor, section, original, extra, draft, correction, expected, concurrent
+):
+    client, state, form = editor
+    path = f"{OBJECT}/{section}"
+
+    def data(rows):
+        if section == "network":
+            return {"network": {"addresses": rows}}
+        return {"installed_software": rows}
+
+    _save(state, "host", data([original]))
+    etag = client.get(f"{OBJECT}?edit={section}").headers["etag"]
+    if concurrent:
+        _save(state, "host", data([original, extra]))
+    before = _stored(state)
+    failed = client.post(
+        path, data={**form, "if_match": etag, **draft}, follow_redirects=False
+    )
+    assert failed.status_code == 422
+    assert _stored(state) == before
+    assert failed.headers["etag"] == client.get(OBJECT).headers["etag"]
+
+    # Submit the returned row and hidden controls, not the empty add-row template.
+    panel = failed.text.split(f'action="{path}', 1)[1].split("<template", 1)[0]
+    fields = {
+        key: unescape(value)
+        for key, value in re.findall(r'<input[^>]* name="([^"]+)" value="([^"]*)"', panel)
+    }
+    assert draft.items() <= fields.items()
+    retry = client.post(path, data={**fields, **correction}, follow_redirects=False)
+    assert retry.status_code == (412 if concurrent else 303)
+    assert fields["if_match"] == etag
+    stored = _stored(state)
+    assert stored.revision == 2
+    assert data([original, extra] if concurrent else [expected]).items() <= stored.data.items()
+
+
 @pytest.mark.parametrize(("kind", "saved", "field", "prefix"), KNOWLEDGE)
 @pytest.mark.parametrize("invalid", [False, True])
 def test_knowledge_retry_does_not_overwrite_concurrent_edit(
