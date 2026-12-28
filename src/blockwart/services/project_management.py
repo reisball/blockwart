@@ -230,9 +230,7 @@ def validate_record(session, context, project, identity, data, previous, *, lega
     if origin and not previous:
         if not legacy_import:
             raise CommandValidationFailed("Legacy provenance requires the import action")
-        values = json.loads(project.data_json).get(origin["field"], [])
-        if origin["index"] >= len(values) or values[origin["index"]] != origin["text"]:
-            raise CommandPreconditionFailed("Legacy entry changed")
+        values = _legacy_source(project, **origin)
         existing, ambiguous = _legacy_match(
             rows, _all_events(session, project), origin["field"], values, origin["index"]
         )
@@ -723,6 +721,19 @@ def legacy_entries(project_data, snapshot):
     return legacy
 
 
+def _legacy_source(project, *, field, index, text):
+    """Match the overview's list/string eligibility without renumbering historical entries."""
+    values = json.loads(project.data_json).get(field)
+    if (
+        not isinstance(values, list)
+        or not 0 <= index < len(values)
+        or not isinstance(values[index], str)
+        or values[index] != text
+    ):
+        raise CommandPreconditionFailed("Legacy entry changed")
+    return values
+
+
 def _legacy_match(rows, events, field, values, index):
     """Unique text survives reordering; identical occurrences need exact provenance.
 
@@ -764,9 +775,7 @@ def _legacy_import_target(
 ) -> ProjectRecord | ProjectItemIn:
     """Resolve the current occurrence only on a receipt miss, under the project lock."""
     field, index, text = origin.field, origin.index, origin.text
-    current = json.loads(project.data_json).get(field, [])
-    if index >= len(current) or current[index] != text:
-        raise CommandPreconditionFailed("Legacy entry changed")
+    current = _legacy_source(project, field=field, index=index, text=text)
     existing, ambiguous = _legacy_match(
         _rows(session, project), _all_events(session, project), field, current, index
     )

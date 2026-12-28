@@ -36,6 +36,7 @@ from blockwart.schemas.project_workspace import (
     ProjectSearchPageOut,
     RecordKind,
 )
+from blockwart.services import commands
 from blockwart.services.access import lock_principal_rows
 from blockwart.services.audit import add_audit_event
 from blockwart.services.catalog import typed_reference_holders, upsert_object
@@ -49,10 +50,8 @@ from blockwart.services.commands import (
     _assign_creator_owner,
     _require_knowledge_reference_access,
     authorize_object_command,
-    lookup_idempotency_response,
     parse_if_match,
     refresh_write_context,
-    reserve_idempotency_record,
     revision_etag,
 )
 from blockwart.services.pagination import paginate_items
@@ -385,9 +384,9 @@ def save_record(
     )
     if check_only:
         idem = None
-        replay = lookup_idempotency_response(session, context, **arguments)
+        replay = commands.lookup_idempotency_response(session, context, **arguments)
     else:
-        idem, replay = reserve_idempotency_record(session, context, **arguments)
+        idem, replay = commands.reserve_idempotency_record(session, context, **arguments)
     lock_principal_rows(session, (context.principal.id,))
     locked = session.scalar(
         select(CatalogObject)
