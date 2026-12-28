@@ -884,8 +884,10 @@ def _derive_monitoring(candidate, evaluated, emit) -> None:
     if not monitoring.get("enabled") and not invalid:
         # An absent or disabled monitoring document is exactly "not monitored".
         return
-    evaluated["monitoring"] += 1
     evaluated["endpoint"] += 1
+    # A target is still configured while paused, but no observation is evaluated.
+    if invalid or not monitoring.get("collection_paused"):
+        evaluated["monitoring"] += 1
     if invalid:
         emit(candidate, "monitoring_config_invalid", detail_code="invalid_monitoring_config")
         return
