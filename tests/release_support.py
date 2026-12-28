@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from pg_template import database
 from sqlalchemy import create_engine
@@ -110,6 +111,8 @@ class FakeImage:
 class FakeContainer:
     name: str
     image: str
+    container_id: str = field(default_factory=lambda: uuid4().hex + uuid4().hex)
+    status: str = "running"
     health_index: int = 0
     mounts: tuple[tuple[str, str, str, bool], ...] = ()
     published_ports: tuple[tuple[str, str, str], ...] = ()
@@ -261,12 +264,18 @@ class FakeHost:
         if verb == "image" and arguments[1] == "rm":
             self.images.pop(arguments[2], None)
             return _ok(command, "")
-        if verb == "container" and arguments[1] == "inspect":
-            return self._container_inspect(command, arguments)
         if verb == "run":
             return self._run_container(command, arguments)
         if verb == "exec":
             return self._exec(command, arguments)
+        if verb in {"stop", "rm", "container", "exec"}:
+            position = 1 if verb == "exec" else -1
+            for instance in self.containers.values():
+                if instance.container_id == arguments[position]:
+                    arguments[position] = instance.name
+                    break
+        if verb == "container" and arguments[1] == "inspect":
+            return self._container_inspect(command, arguments)
         if verb == "stop":
             if self.stop_timeout:
                 self.stop_timeout = False
@@ -310,14 +319,14 @@ class FakeHost:
         name = arguments[-1]
         container = self.containers.get(name)
         if container is None:
-            return _result(command, 1, "", "no such container")
+            return _result(command, 1, "", f"Error: No such container: {name}")
         template = arguments[arguments.index("--format") + 1]
         if template == "{{.Id}}":
-            return _ok(command, f"container-{name}")
+            return _ok(command, container.container_id)
         if template == "{{.Image}}":
             return _ok(command, container.image)
         if template == "{{.State.Status}}":
-            return _ok(command, "running")
+            return _ok(command, container.status)
         if template == "{{json .State.Health}}":
             return _ok(command, json.dumps(self._health_payload(container)))
         if template == "{{json .}}":
@@ -330,6 +339,10 @@ class FakeHost:
                 command,
                 json.dumps(
                     {
+                        "Id": container.container_id,
+                        "Name": "/" + container.name,
+                        "Image": container.image,
+                        "State": {"Status": container.status},
                         "Config": {"Env": list(container.environment)},
                         "HostConfig": {
                             "RestartPolicy": {"Name": container.restart_policy},
@@ -386,11 +399,12 @@ class FakeHost:
             if not started:
                 return _result(command, 1, "", "start failed")
             self._start_from_argv(name, reference, arguments)
+            started_id = self.containers[name].container_id
             if candidate and self.candidate_start_side_effect is not None:
                 self.candidate_start_side_effect(reference)
             if not candidate and self.service_start_side_effect is not None:
                 self.service_start_side_effect(reference)
-            return _ok(command, f"container-{name}")
+            return _ok(command, started_id)
         if name:
             self._start_from_argv(name, reference, arguments)
         if trailing[:2] == ["blockwart-db", "upgrade"] and image.migration_timeout:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from blockwart.release.canonical import is_digest
 from blockwart.release.errors import ReleaseError
 
 # Every command this workflow runs is an explicit argv list executed without a
@@ -130,6 +131,7 @@ class HealthObservation:
     status: str
     last_probe_end: datetime | None
     failing_streak: int = 0
+    last_exit_code: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +151,10 @@ class ContainerConfiguration:
     release report or exception.
     """
 
+    container_id: str
+    name: str
+    image: str
+    status: str
     mounts: tuple[tuple[str, str, str, bool], ...]
     published_ports: tuple[tuple[str, str, str], ...]
     environment: tuple[str, ...]
@@ -220,20 +226,32 @@ class ContainerEngine:
     def remove_image_reference(self, reference: str) -> CommandResult:
         return self._run(("image", "rm", reference))
 
-    def container_exists(self, name: str) -> bool:
-        return self._run(("container", "inspect", "--format", "{{.Id}}", name)).ok
-
-    def container_image_id(self, name: str) -> str | None:
-        result = self._run(("container", "inspect", "--format", "{{.Image}}", name))
-        if not result.ok:
+    def container_id(self, name: str, *, gate: str) -> str | None:
+        """Return a full ID or confirmed absence; never infer absence from a failure."""
+        if self.binary == "podman":
+            exists = self._run(("container", "exists", name))
+            if not exists.timed_out and exists.returncode == 1:
+                return None
+            if not exists.ok:
+                raise ReleaseError("container_inspect_failed", gate=gate)
+        result = self._run(("container", "inspect", "--format", "{{.Id}}", name))
+        if result.ok and is_digest(result.stdout.strip()):
+            return result.stdout.strip()
+        # Docker has no distinct not-found exit code. Accept only the exact
+        # single-target diagnostic; any other daemon/CLI error is inconclusive.
+        if (
+            self.binary == "docker"
+            and not result.timed_out
+            and result.returncode == 1
+            and not result.stdout.strip()
+            and result.stderr.strip() in {
+                f"Error: No such container: {name}",
+                f"Error response from daemon: No such container: {name}",
+                f"Error: No such object: {name}",
+            }
+        ):
             return None
-        return result.stdout.strip() or None
-
-    def container_state(self, name: str) -> str | None:
-        result = self._run(("container", "inspect", "--format", "{{.State.Status}}", name))
-        if not result.ok:
-            return None
-        return result.stdout.strip() or None
+        raise ReleaseError("container_inspect_failed", gate=gate)
 
     def container_configuration(self, name: str) -> ContainerConfiguration | None:
         result = self._run(("container", "inspect", "--format", "{{json .}}", name))
@@ -241,6 +259,10 @@ class ContainerEngine:
             return None
         try:
             payload = json.loads(result.stdout.strip())
+            container_id = payload["Id"]
+            name = payload["Name"]
+            image = payload["Image"]
+            status = payload["State"]["Status"]
             config = payload["Config"]
             host = payload["HostConfig"]
             raw_mounts = payload["Mounts"]
@@ -251,7 +273,11 @@ class ContainerEngine:
         except (KeyError, TypeError, json.JSONDecodeError):
             return None
         if (
-            not isinstance(raw_mounts, list)
+            not is_digest(container_id)
+            or not isinstance(name, str)
+            or not isinstance(image, str)
+            or not isinstance(status, str)
+            or not isinstance(raw_mounts, list)
             or not isinstance(raw_ports, dict)
             or not isinstance(raw_environment, list)
             or not isinstance(restart_policy, str)
@@ -286,6 +312,10 @@ class ContainerEngine:
         if any(not isinstance(item, str) or "=" not in item for item in raw_environment):
             return None
         return ContainerConfiguration(
+            container_id=container_id,
+            name=name.removeprefix("/"),
+            image=image,
+            status=status,
             mounts=tuple(sorted(mounts)),
             published_ports=tuple(sorted(ports)),
             environment=tuple(raw_environment),
@@ -334,14 +364,18 @@ def parse_health(raw: str) -> HealthObservation:
     status = payload.get("Status")
     log = payload.get("Log")
     last_end: datetime | None = None
+    exit_code = None
     if isinstance(log, list) and log:
         entry = log[-1]
         if isinstance(entry, dict):
             last_end = parse_container_timestamp(entry.get("End"))
+            if type(entry.get("ExitCode")) is int:
+                exit_code = entry["ExitCode"]
     streak = payload.get("FailingStreak")
     return HealthObservation(
         status=status if isinstance(status, str) and status else "unknown",
         last_probe_end=last_end,
+        last_exit_code=exit_code,
         failing_streak=streak if isinstance(streak, int) else 0,
     )
 
