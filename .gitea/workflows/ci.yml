@@ -326,13 +326,16 @@ jobs:
           REGRESSION_RESULT: ${{ needs.regression.result }}
           PARTS: "${{ needs.regression.outputs.part0 }}:${{ needs.regression.outputs.part1 }}:${{ needs.regression.outputs.part2 }}:${{ needs.regression.outputs.part3 }}"
         run: |
-          [ "$CLASSIFY_RESULT" = success ] || exit 1
-          actual="$DOCS_RESULT:$MERGE_RESULT:$FOCUSED_RESULT:$FULL_RESULT:$REGRESSION_RESULT"
-          case "$MODE" in
-            docs)    [ "$actual" = success:skipped:skipped:skipped:skipped ] ;;
-            merge)   [ "$actual" = skipped:success:skipped:skipped:skipped ] ;;
-            focused) [ "$actual" = skipped:skipped:success:skipped:skipped ] ;;
-            full)    [ "$actual" = skipped:skipped:skipped:success:success ] &&
-                     [ "$PARTS" = passed:passed:passed:passed ] ;;
-            *) exit 1 ;;
-          esac
+          require_proof() {
+            [ "$CLASSIFY_RESULT" = success ] || return 1
+            actual="$DOCS_RESULT:$MERGE_RESULT:$FOCUSED_RESULT:$FULL_RESULT:$REGRESSION_RESULT"
+            case "$MODE" in
+              docs)    [ "$actual" = success:skipped:skipped:skipped:skipped ] ;;
+              merge)   [ "$actual" = skipped:success:skipped:skipped:skipped ] ;;
+              focused) [ "$actual" = skipped:skipped:success:skipped:skipped ] ;;
+              full)    [ "$actual" = skipped:skipped:skipped:success:success ] &&
+                       [ "$PARTS" = passed:passed:passed:passed ] ;;
+              *) return 1 ;;
+            esac
+          }
+          require_proof

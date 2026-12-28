@@ -186,7 +186,8 @@ selected client for #459 and full for the other 39, including #424, #460
 and #502. File selection alone cannot fix full-run latency.
 
 The client command on the combined change set took 48s for 72 tests; the
-presentation command took 4m20s for 160 tests. These local diagnostics
+presentation command took 4m20s for 160 tests and the graph profile took
+4m58s for 226 tests. These local diagnostics
 include disposable PostgreSQL startup and teardown but not hosted queue,
 checkout, install or the final gate. The under-two-minute docs and three-
 to-eight-minute focused goals are targets, not timing assertions. Compare
@@ -294,7 +295,8 @@ actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
 ```
 
 The workflow tests execute the actual required-gate shell across all combinations
-of routing and proof outcomes, and execute the actual lightweight shell in a
+of routing and proof outcomes (93,750 combinations plus 16 malformed or
+missing partition results), and execute the actual lightweight shell in a
 disposable repository after a concrete prose-only push. This is local routing
 and command proof, not a claim that a hosted GitHub/Gitea run has completed.
 
