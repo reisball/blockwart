@@ -3687,20 +3687,32 @@ def delete_object_from_ui(
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
     if_match: Annotated[str, Form()],
+    confirm_delete: Annotated[str, Form()],
 ):
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
-    execute_ui_command(
-        session,
-        context,
-        lambda: delete_catalog_object(
+    if confirm_delete != object_id:
+        raise HTTPException(status_code=422, detail="Invalid deletion confirmation")
+    try:
+        execute_ui_command(
             session,
             context,
-            object_id=object_id,
-            expected_revision=if_match,
-        ),
-    )
-    return RedirectResponse(url="/", status_code=303)
+            lambda: delete_catalog_object(
+                session,
+                context,
+                object_id=object_id,
+                expected_revision=if_match,
+            ),
+        )
+    except HTTPException as exc:
+        key = {412: "delete.stale", 409: "delete.blocked"}.get(exc.status_code)
+        if key is None:
+            raise
+        return _detail_form_error_response(
+            request, session, object_id, edit_section="delete",
+            error=translation_context(request)["t"](key), status_code=exc.status_code,
+        )
+    return RedirectResponse(url="/?notice=object-deleted", status_code=303)
 
 
 def _detail_form_error_response(

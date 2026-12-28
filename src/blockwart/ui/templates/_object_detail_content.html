@@ -88,6 +88,7 @@
       <span>{{ object.kind }}:{{ object.id }}</span>
     </div>
   </header>
+  {% if edit_section == "delete" and error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
   {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
   {% if object.visibility == "stub" %}
     <div class="page detail-grid integrated-detail-grid">
@@ -300,11 +301,19 @@
             </div>
           {% endif %}
           {% if can_delete and edit_section != "overview" %}
-            <form class="button-row" method="post" action="/objects/{{ object.id }}/delete">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-              <input type="hidden" name="if_match" value="{{ object_etag }}" />
-              <button class="button button-small button-muted" type="submit">{{ t("permission.delete") }}</button>
-            </form>
+            <details data-object-delete>
+              <summary class="button button-small button-muted" id="delete-object">{{ t("permission.delete") }}…</summary>
+              <form method="post" action="/objects/{{ object.id }}/delete">
+                <p><strong>{{ object.label }}</strong> · {{ t("kind." ~ object.kind) }} · <code>{{ object.kind }}:{{ object.id }}</code></p>
+                <p>{{ t("delete.warning") }}</p>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <input type="hidden" name="if_match" value="{{ object_etag }}" />
+                <div class="button-row">
+                  <a class="button button-muted" href="{{ detail_href }}#delete-object" data-delete-cancel>{{ t("detail.cancel") }}</a>
+                  <button class="button" type="submit" name="confirm_delete" value="{{ object.id }}">{{ t("delete.confirm") }}</button>
+                </div>
+              </form>
+            </details>
           {% endif %}
         </section>
 

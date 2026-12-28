@@ -198,6 +198,46 @@ async function editFlow(page, operator) {
   console.log("Dependency added/removed and maintenance started/ended after reload");
 }
 
+async function deletionFlow(page, operator) {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.goto("/objects/spare");
+  const box = page.locator("[data-object-delete]");
+  if (!operator) {
+    assert.equal(await box.count(), 0);
+    return;
+  }
+  const sent = [];
+  page.on("request", r => {
+    if (r.method() === "POST" && new URL(r.url()).pathname.endsWith("/delete")) {
+      const fields = new URLSearchParams(r.postData());
+      sent.push([new URL(r.url()).pathname, fields.get("confirm_delete"), fields.get("if_match")]);
+    }
+  });
+  const trigger = box.locator("summary");
+  await trigger.focus();
+  for (const key of ["Escape", "Enter"]) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    assert.ok(await box.locator("[data-delete-cancel]").evaluate(e => e === document.activeElement));
+    await page.keyboard.press(key);
+    assert.ok(await trigger.evaluate(e => e === document.activeElement && !e.parentElement.open));
+    assert.deepEqual(sent, []);
+  }
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  assert.ok(await box.locator("button").evaluate(e => e === document.activeElement));
+  const tag = await box.locator("[name=if_match]").inputValue();
+  assert.ok(tag);
+  await Promise.all([
+    page.waitForURL("/?notice=object-deleted"),
+    page.keyboard.press("Enter"),
+  ]);
+  assert.equal(await page.locator(".notice[role=status]").innerText(), "Catalog object deleted.");
+  assert.deepEqual(sent, [["/objects/spare/delete", "spare", tag]]);
+  console.log("Deletion: Escape, cancel, focus return, one explicit revision-bound POST");
+}
+
 async function main() {
   assert.ok(process.env.BLOCKWART_CHROMIUM, "Set BLOCKWART_CHROMIUM to the browser executable");
   const browser = await chromium.launch({ executablePath: process.env.BLOCKWART_CHROMIUM });
@@ -224,6 +264,7 @@ async function main() {
         }
       }
       await editFlow(page, user === "operator");
+      await deletionFlow(page, user === "operator");
       assert.deepEqual(errors, []);
       await page.close();
     }

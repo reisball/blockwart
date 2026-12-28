@@ -35,6 +35,7 @@ def seed(session):
         ("web", "service", "Web"),
         ("db", "service", "Database"),
         ("plan", "project", "Rollout"),
+        ("spare", "host", "Unlinked spare"),
     ]:
         data = {"schema_version": 1}
         if kind == "project":

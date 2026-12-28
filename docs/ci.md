@@ -144,7 +144,7 @@ node -p 'require("playwright-core/package.json").version'
 python -m pytest -q -s tests/browser/catalog.py
 ```
 
-The check starts the application on a temporary loopback port with six synthetic
+The check starts the application on a temporary loopback port with seven synthetic
 objects in a fresh test database. It signs in as a German-speaking viewer and
 an English-speaking catalog owner. At 320, 390, 768, 1280 and 1440 CSS pixels
 it filters by hardware, searches with **Ctrl+K**, selects the second host with
@@ -156,6 +156,10 @@ controls. The owner checks required-field feedback, adds and removes a
 dependency, verifies both endpoints, starts and ends maintenance and checks
 the active lifecycle and saved manual state after reload. These are emulated
 viewports, not physical devices.
+
+On an unlinked test host the browser also checks that the reader cannot
+delete, that Escape and Cancel restore keyboard focus without a request,
+and that explicit confirmation submits the intended revision exactly once.
 
 The normal CI suite covers server-rendered pages, permissions and impact queries;
 its Node field-order checks do not run a browser. This local check requires the

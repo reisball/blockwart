@@ -330,7 +330,7 @@
     <script src="/static/theme.js?v=054" defer></script>
     <script src="/static/create_field_order.js?v=001" defer></script>
     <script src="/static/index.js?v=065" defer></script>
-    <script src="/static/detail.js?v=004" defer></script>
+    <script src="/static/detail.js?v=005" defer></script>
   </head>
   <body class="explorer-body explorer-{{ view }}">
     <header class="explorer-topbar">
@@ -555,6 +555,9 @@
           {% if detail_mode %}
             {% include "_object_detail_content.html" %}
           {% else %}
+          {% if request.query_params.get("notice") == "object-deleted" %}
+            <p class="notice" role="status">{{ t("delete.success") }}</p>
+          {% endif %}
           <header class="content-heading">
             <div>
               <p class="eyebrow">{{ t("catalog.eyebrow") }}</p>
