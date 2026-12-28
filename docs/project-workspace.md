@@ -7,6 +7,10 @@ The typed PM extension (#287) is described in [project-management.md](project-ma
 It adds semantic requirements, safe single-record actions, task discussion, explicit acceptance,
 legacy adoption and opt-in repository observations while preserving the original contracts below.
 
+For ideas, source revisions, comparison cells and provisional recommendations, see
+[Research in the workspace](project-research.md). This opt-in page format reuses the
+existing page, search, history and record-detail operations.
+
 ## Compatibility and persistence
 
 Revision `20261022_0027` creates only `project_records`, their instance/kind index, and

@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import ObjectVisibility, Permission
+from blockwart.domain.project_research import read_page
 from blockwart.domain.projects import project_authorized_data, project_record_overdue
 from blockwart.domain.references import TypedReference
 from blockwart.domain.search import normalize_search_text
@@ -52,6 +53,7 @@ from blockwart.services.commands import (
 )
 from blockwart.services.pagination import paginate_items
 from blockwart.services.policy import policy_for_principal
+from blockwart.services.project_research import search_text
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.read_access import ReadAccess
 
@@ -401,6 +403,8 @@ def save_record(
             "new_credential_reference",
         }
         prior = json.loads(row.data_json)
+        if "body" not in payload.model_fields_set and read_page(prior):
+            data["body"] = prior["body"]
         for field in set(type(payload).model_fields) - original_fields - payload.model_fields_set:
             if field in prior:
                 data[field] = prior[field]
@@ -595,6 +599,8 @@ def search_workspace(
         ).all()
     for row in rows:
         data = _projected_data(session, access, row.data_json, snapshot)
+        if row.kind == "page":
+            data["body"] = search_text(data)
         # Secret locations and even visible credential IDs are not indexed as prose.
         text = "\n".join(
             value

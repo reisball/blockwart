@@ -34,6 +34,7 @@ from blockwart.services.commands import (
     CommandValidationFailed,
 )
 from blockwart.services.pagination import paginate_items
+from blockwart.services.project_research import research_context, validate_research
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import (
     _record,
@@ -155,6 +156,7 @@ def validate_record(session, context, project, identity, data, previous, *, lega
                     raise CommandValidationFailed("Only narrative references carry target versions")
                 if session.get(ProjectRecordVersion, (edge["target_id"], version)) is None:
                     raise CommandValidationFailed("Referenced record version does not exist")
+    validate_research(session, identity, data, old if previous else None, graph)
     # Dependency, ordering and supersession are separate DAGs. Hierarchy is
     # checked independently; reference-only links need not be acyclic.
     for family in ({"depends_on", "blocked_by"}, {"precedes"}, {"supersedes"}):
@@ -259,7 +261,12 @@ def _requirement_at_revision(session, row, revision):
 
 def get_record(session, access, *, object_id, record_id, snapshot=None):
     project = read_project(session, access, object_id)
-    return record_out(session, access, _record(session, project, record_id, snapshot), snapshot)
+    snapshot = snapshot or ProjectSnapshot(session, project.instance_id)
+    row = _record(session, project, record_id, snapshot)
+    result = record_out(session, access, row, snapshot)
+    if research := research_context(session, snapshot, row.id, result.data):
+        result.context["research"] = research
+    return result
 
 
 def record_events(
