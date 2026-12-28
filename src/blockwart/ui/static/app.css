@@ -194,6 +194,7 @@ p {
 
 h1 {
   margin-bottom: 2px;
+  overflow-wrap: anywhere;
   font-size: 30px;
   line-height: 1.12;
   letter-spacing: 0;

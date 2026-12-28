@@ -130,6 +130,33 @@ cluster. Preinstall the tools on runners without that access.
 Remove only your example server after
 testing with `docker stop blockwart-dev-postgres`.
 
+## Local browser check: catalog and impact
+
+Use the disposable PostgreSQL server and locked development install above.
+The optional browser check also needs Node.js, a locally installed Chromium or
+Chrome executable, and `playwright-core` available to Node. For example, with
+a separate directory containing the Node module:
+
+```bash
+export NODE_PATH=/path/to/browser-tools/node_modules
+export BLOCKWART_CHROMIUM=/path/to/chromium
+node -p 'require("playwright-core/package.json").version'
+python -m pytest -q -s tests/browser/catalog.py
+```
+
+The check starts the application on a temporary loopback port with six synthetic
+objects in a fresh test database. It signs in as a German-speaking viewer and
+an English-speaking catalog owner. At 320, 390, 768, 1280 and 1440 CSS pixels
+it filters by hardware, searches with **Ctrl+K**, selects the second host with
+**Space**, opens details and impact with **Enter**, then uses **Shift+Tab**
+and the catalog back link. It checks focus visibility, selected host, filters,
+permission-dependent actions, table scrolling and page widths, including graph,
+projects and workspace search. These are emulated viewports, not physical devices.
+
+The normal CI suite covers server-rendered pages, permissions and impact queries;
+its Node field-order checks do not run a browser. This local check requires the
+explicit file path and is not part of default pytest discovery or the CI gate.
+
 ## Choosing a CI proof
 
 Both hosts retain the required **`verify`** check. Pull requests and pushes to

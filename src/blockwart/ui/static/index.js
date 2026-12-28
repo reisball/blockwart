@@ -77,7 +77,7 @@
     });
     if (node.tagName !== "BUTTON") {
       node.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") {
+        if (event.target !== node || (event.key !== "Enter" && event.key !== " ")) {
           return;
         }
         event.preventDefault();
@@ -288,18 +288,17 @@
         ? document.querySelector(`${selectedSelector} .row-detail`)
         : document.querySelector("[data-inspector-details]");
       focusTarget?.focus({preventScroll: true});
+      // Keep the trigger visible even when the inspector moved below the table.
+      focusTarget?.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
     });
     return true;
   }
 
   function focusDetailHeading() {
     requestAnimationFrame(() => {
-      const panel = location.hash === "#impact-analysis" && document.getElementById("impact-analysis");
-      if (panel) {
-        panel.focus();
-        return;
-      }
-      document.querySelector("[data-detail-heading]")?.focus({preventScroll: true});
+      const impact = location.hash === "#impact-analysis";
+      const heading = document.querySelector(impact ? "#impact-title" : "[data-detail-heading]");
+      heading?.focus({preventScroll: Boolean(location.hash) && !impact});
     });
   }
 
