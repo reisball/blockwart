@@ -41,6 +41,66 @@ def test_host_port_binding_survives_normalization(capability, method, port, alia
         assert resolve_monitoring_target(first.data).target.url == "http://app.example:8080/health"
 
 
+@pytest.mark.parametrize(
+    ("raw", "access", "capability", "url"),
+    [
+        ("ssh", "ssh", "SSH", "ssh://host.example"),
+        ("SSH", "ssh", "SSH", "ssh://host.example"),
+        (" ssh ", "ssh", "SSH", "ssh://host.example"),
+        (" WEB ", "admin_web", "Web", "https://host.example"),
+        (" Api ", "admin_api", "REST API", "https://host.example/api"),
+        ("other", "other", "TCP", "tcp://host.example:1234"),
+    ],
+)
+def test_promotion_uses_canonical_access_type(raw, access, capability, url):
+    def promote(method):
+        return normalize_interface_data(
+            {"access_methods": [{"type": method, "endpoint": url}]}, kind="service"
+        )
+
+    first = promote(raw)
+    assert first.data["access_methods"][0]["type"] == access
+    assert first.data["endpoints"][0]["type"] == capability
+    assert first.data == promote(access).data
+    repeated = normalize_interface_data(first.data, kind="service")
+    assert repeated.data == first.data
+    assert not repeated.changed
+
+
+@pytest.mark.parametrize(
+    ("host", "port", "alias"),
+    [
+        ("2001:db8::1", 22, "ssh://[2001:db8::1]:22"),
+        ("[2001:db8::1]", 22, "ssh://[2001:db8::1]:22"),
+        ("2001:db8::1", None, "tcp://[2001:db8::1]"),
+        ("192.0.2.1", 22, "ssh://192.0.2.1:22"),
+        ("host.example", 22, "ssh://host.example:22"),
+    ],
+)
+def test_generated_alias_round_trip(host, port, alias):
+    data = _service("SSH" if port else "TCP", "ssh" if port else "other", port)
+    data["endpoints"][0]["host"] = host
+    first = normalize_interface_data(data, kind="service")
+    assert first.data["access_methods"][0]["endpoint"] == alias
+    repeated = normalize_interface_data(first.data, kind="service")
+    assert repeated.data == first.data
+    assert not repeated.changed
+    data["access_methods"][0]["endpoint"] = alias
+    assert normalize_interface_data(data, kind="service").data == first.data
+
+
+def test_ipv6_alias_keeps_explicit_url_and_rejects_different_port():
+    data = _service("SSH", "ssh", 22)
+    endpoint = data["endpoints"][0]
+    endpoint["host"] = "2001:db8::1"
+    data["access_methods"][0]["endpoint"] = "ssh://[2001:db8::1]:2222"
+    with pytest.raises(InterfaceContractError, match="endpoint_id does not match"):
+        normalize_interface_data(data, kind="service")
+    endpoint["url"] = data["access_methods"][0]["endpoint"] = "ssh://[2001:db8::1]/path"
+    result = normalize_interface_data(data, kind="service")
+    assert result.data["access_methods"][0]["endpoint"] == endpoint["url"]
+
+
 def test_binding_disambiguates_identical_aliases():
     data = _service("Web", "admin_web", 8080)
     data["endpoints"].append({"id": "api", "type": "REST API", "url": "http://app.example:8080"})

@@ -98,7 +98,9 @@ runs the same contract before each write. The compatibility alias
 so existing UI reads do not break.
 A bound method resolves by ID first. Its optional alias must match the
 referenced URL (or the generated `protocol://host:port` for a host/port
-endpoint) on new writes. Only declared endpoints can satisfy explicit bindings;
+endpoint) on new writes. Generated aliases bracket IPv6 literals once, with
+or without a port (for example `ssh://[2001:db8::1]:22`). An explicit URL
+takes precedence. Only declared endpoints can satisfy explicit bindings;
 a URL promoted from another method cannot supply a missing ID. If an
 older network edit left a stale alias in storage, reads use the referenced
 endpoint without changing the row. Interface normalization reports
@@ -107,6 +109,9 @@ endpoint without changing the row. Interface normalization reports
 Changing a URL in the access form clears that method's previous binding
 without editing the listener. The unbound URL resolves to an existing
 matching endpoint or is promoted to a new one during normalization.
+Promotion derives the capability from the normalized access type: `SSH` and
+` ssh ` both yield `ssh` access and an `SSH` endpoint. The aliases `web` and
+`api` yield `Web` and `REST API`; `other` yields `TCP`.
 The form displays the resolved endpoint even for an ID-only method.
 Editing only the authentication mode keeps the original binding without
 adding an optional alias. An omitted method type displays as `other` and
