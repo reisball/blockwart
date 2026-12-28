@@ -7,7 +7,9 @@
     {% include "_app_stylesheet.html" %}
   </head>
   <body>
-    <main class="page stack">
+    {% set nav_section = "search" %}
+    {% include "_navigation.html" %}
+    <main id="main-content" tabindex="-1" class="page stack">
       <header>
         <a href="/projects">← {{ t('project.workspace.overview_title') }}</a>
         <h1>{{ t('workspace.search.title') }}</h1>

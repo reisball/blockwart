@@ -180,13 +180,24 @@ to bypass ownership readiness. Start with a **copy** of the
 and label, without secrets. For an existing source collection use the
 [reviewed Markdown/YAML workflow](markdown-import.md).
 
-Within the demo, you can also practice: choose **Create root**, type **Hardware** (`host`), and
-record a new physical machine with an ID, **Hostname** and **Summary**. Use **Add asset** with that host
-as parent for a **Host** (`system`), then with that runtime as parent for a
-**Service**. Required
-fields and permitted kinds come from the current form. Create a draft Runbook
-root, fill its purpose/steps/verification, and enter `service:demo-service` in
-**Applies to** (replace that reference when recording your own service).
+In the demo catalog, choose **Add object**, then **Hardware** (`host`).
+The placement is **At the top level, without a parent**. Enter a **Hostname**,
+check or change the suggested ID, add a **Summary**, and save. If the ID is
+already in use, change it in the returned form and try again. Blockwart does
+not reserve IDs or create objects while you choose.
+
+Use **Add object** again for a **Host** (`system`) under that machine, then
+a **Service** under the runtime. Only permitted types and compatible parents
+are offered. You become Owner of each new object. A placed child also inherits
+subtree permissions; a top-level object or attached device does not. If the
+parent becomes unavailable or is replaced, choose a placement again before
+saving.
+
+Create a draft Runbook root, fill its purpose/steps/verification, and enter
+`service:demo-service` in **Applies to** (replace that reference when recording
+your own service). For Runbooks and Decisions, you can leave the default
+source row untouched. If you start a source, enter its title and URL, plus a
+source ID for a Runbook, or remove that row.
 Reopen those records and confirm placement and references. The bootstrap human
 has these rights; other accounts need explicit object grants/root authority.
 

@@ -26,15 +26,14 @@
     <script src="/static/graph.js" defer></script>
   </head>
   <body>
-    <main class="page stack graph">
+    {% set nav_section = "topology" %}
+    {% include "_navigation.html" %}
+    <main id="main-content" tabindex="-1" class="page stack graph">
       <nav class="button-row" aria-label="{{ t('graph.title') }}">
         <a href="/">{{ t("detail.back") }}</a>
         <button type="button" class="button button-muted button-small" id="graph-back" hidden>← {{ t("graph.back") }}</button>
         <noscript>{{ t("graph.history") }}</noscript>
         <a href="{{ link() }}">{{ t("graph.refresh") }}</a>
-        {% for language in supported_locales %}
-          {% if language != locale %}<a href="{{ link(lang=language) }}" lang="{{ language }}">{{ t("language." ~ language) }}</a>{% endif %}
-        {% endfor %}
       </nav>
       <header>
         <p class="eyebrow">{{ t("graph.title") }}</p>

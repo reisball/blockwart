@@ -128,6 +128,7 @@ def graph_explorer(
             "start": start,
             "key": _key,
             "link": link,
+            "language_url": lambda lang: link(lang=lang),
             "paths": paths,
             "choice": choice,
             "direction": direction,

@@ -5,7 +5,7 @@
   {% if external_access.items %}
   <ul>{% for entry in external_access.items %}
     <li><a href="{{ entry.href }}">{{ entry.title }}</a>{% if entry.purpose %} — {{ entry.purpose }}{% endif %}
-      {% if entry.credential %}<span class="meta"> · <a href="{{ entry.credential.href }}">{{ entry.credential.label }}</a>{% if entry.credential.access_type %} ({{ entry.credential.access_type }}){% endif %}</span>{% endif %}
+      {% if entry.credential %}<span class="meta"> · <a href="{{ entry.credential.href }}{% if detail_query_string %}?{{ detail_query_string }}{% endif %}">{{ entry.credential.label }}</a>{% if entry.credential.access_type %} ({{ entry.credential.access_type }}){% endif %}</span>{% endif %}
     </li>
   {% endfor %}</ul>
   {% else %}<p class="meta">{{ t('project.access_preview.empty') }}</p>{% endif %}

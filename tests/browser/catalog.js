@@ -88,7 +88,25 @@ async function checkSelection(page) {
 async function catalogFlow(page, language, operator) {
   await page.goto("/");
   await withinPage(page);
-  assert.equal(await page.locator(".explorer-top-actions .primary-button").count(), operator ? 2 : 0);
+  const actions = page.locator(".explorer-top-actions .primary-button");
+  assert.equal(await actions.count(), operator ? 1 : 0);
+  assert.equal(await page.locator("[data-add-object]").count(), operator ? 1 : 0);
+  if (operator) {
+    await actions.press("Enter");
+    const dialog = page.locator("[data-add-dialog]");
+    const kind = dialog.locator("select[name=kind]");
+    const placement = dialog.locator("[name=relation_target_ref]");
+    await kind.selectOption("host");
+    assert.equal(await placement.inputValue(), "root");
+    assert.ok(await dialog.locator('[data-owner="root"]').isVisible());
+    await kind.selectOption("system");
+    await placement.selectOption("host:edge-a");
+    assert.equal(await placement.inputValue(), "host:edge-a");
+    assert.ok(await dialog.locator('[data-owner="hosts"]').isVisible());
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state: "hidden"});
+    await visibleFocus(page, "[data-add-object]");
+  }
   assert.equal(await page.locator(".top-search button").innerText(),
     language === "de" ? "Suchen" : "Search");
   assert.ok(await page.locator('.mode-nav a[href="/workspace/search"]').isVisible());

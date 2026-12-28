@@ -312,8 +312,9 @@ def test_index_shows_kind_counts(client: TestClient) -> None:
     assert response.status_code == 200
     assert '<html lang="en" data-view="catalog" data-page="catalog">' in response.text
     assert "Asset catalog" in response.text
-    assert "All assets" in response.text
-    assert "<b>28</b>" in response.text
+    assert "All assets<b>52</b>" in response.text
+    assert "Credential references<b>24</b>" in response.text
+    assert "kind=credential_reference" in response.text
     assert "system" in response.text
     assert "network" in response.text
     assert "service" in response.text

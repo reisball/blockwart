@@ -67,6 +67,7 @@ from blockwart.schemas.catalog import (
     OBJECT_KINDS as ATTENTION_OBJECT_KINDS,
 )
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.schemas.v1 import MAX_OBJECT_ID_LENGTH
 from blockwart.services.access import LastOwnerError
 from blockwart.services.activity import (
     ActivityQueryError,
@@ -126,6 +127,7 @@ from blockwart.services.queries import (
     query_network_topology,
 )
 from blockwart.services.read_access import ReadAccess
+from blockwart.services.reference_navigation import reference_consumers
 from blockwart.services.release_monitoring import (
     check_authorized_service_release,
     query_release_overview,
@@ -148,6 +150,7 @@ from blockwart.ui.object_detail import (
 )
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
+    CATALOG_KINDS,
     DECISION_KIND,
     DECISION_REFERENCE_LIST_FIELDS,
     DECISION_TEXT_FIELDS,
@@ -262,6 +265,7 @@ def _index_template_context(
     can_write_enabled: bool,
     form_kind: str | None = None,
     show_create_root_form: bool = False,
+    guided: bool = False,
     selected_asset_ref_override: str = "",
     detail_mode: bool = False,
     detail_query_string: str = "",
@@ -283,7 +287,8 @@ def _index_template_context(
         kind for kind in OBJECT_KINDS if acting_principal.may_create_root_kind(kind)
     )
     can_create_root = bool(root_kind_options)
-    show_create_root_form = show_create_root_form and can_create_root
+    retry_root = guided and error and show_create_root_form
+    show_create_root_form = not guided and show_create_root_form and can_create_root
     selected_form_kind = (
         form_kind if form_kind in OBJECT_KINDS else str(form.get("kind") or OBJECT_KINDS[0])
     )
@@ -320,18 +325,42 @@ def _index_template_context(
     create_parent_options = _create_parent_options(
         create_parents,
         read_model.display_names,
+        read_model.create_parent_instances,
     )
     # `create_child` is a generic object grant.  A principal can therefore
     # hold it on an object such as a service or an ordinary network segment
     # that no supported create-flow kind may actually use as its parent.  Do
     # not advertise or open a dead-end create flow in that case.
-    show_create_form = show_create_form and bool(create_parent_options)
+    show_create_form = not guided and show_create_form and bool(create_parent_options)
     create_kind_options = _create_kind_options(
         create_parent_options,
         localized_schemas,
         translator,
     )
     creatable_kinds = [str(option["kind"]) for option in create_kind_options if option["enabled"]]
+    guided_kinds = tuple(
+        key for key in OBJECT_KINDS if key in root_kind_options or key in creatable_kinds
+    )
+    guided_kind = ""
+    guided_target = ""
+    if guided:
+        # A filter is a useful starting point, not permission to create that kind.
+        # Never silently change the submitted kind or placement on a retry.
+        if (form_kind or kind) in guided_kinds:
+            guided_kind = form_kind or kind
+        elif not error and len(guided_kinds) == 1:
+            guided_kind = guided_kinds[0]
+        if guided_kind:
+            selected_form_kind = guided_kind
+            if retry_root and guided_kind in root_kind_options:
+                guided_target = "root"
+            elif any(
+                parent["ref"] == form.get("relation_target_ref")
+                and parent["instance_id"] == form.get("parent_instance_id")
+                and guided_kind in parent["child_kinds"]
+                for parent in create_parent_options
+            ):
+                guided_target = form["relation_target_ref"]
     if show_create_form and selected_form_kind not in creatable_kinds:
         # Never open the child create form on a type this principal cannot
         # place. Canonical placement wins over attachment so the ordinary case
@@ -382,7 +411,7 @@ def _index_template_context(
         "network_categories": tuple(sorted(NETWORK_CATEGORIES)),
         "include_inherited_services": include_inherited_services,
         "is_filtered": bool(q or kind),
-        "object_kinds": OBJECT_KINDS,
+        "object_kinds": CATALOG_KINDS if view == "catalog" else OBJECT_KINDS,
         "object_statuses": OBJECT_STATUSES_UI,
         "platform_types": PLATFORM_TYPES,
         "environment_values": ENVIRONMENT_VALUES,
@@ -423,6 +452,11 @@ def _index_template_context(
         "error": error,
         "form": form,
         "systems": read_model.systems,
+        "show_guided_form": guided and bool(guided_kinds or error),
+        "guided_kinds": guided_kinds,
+        "guided_kind": guided_kind,
+        "guided_target": guided_target,
+        "max_object_id_length": MAX_OBJECT_ID_LENGTH,
         "create_parent_options": create_parent_options,
         "create_kind_options": create_kind_options,
         "create_guide": create_guide,
@@ -454,6 +488,7 @@ def _index_template_context(
 def _create_parent_options(
     create_parents: list[Any],
     display_names: dict[str, str],
+    parent_instances: dict[str, str],
 ) -> list[dict[str, Any]]:
     """Describe every authorized parent the child create flow can actually use.
 
@@ -471,6 +506,7 @@ def _create_parent_options(
             {
                 "ref": f"{target.kind}:{target.id}",
                 "id": target.id,
+                "instance_id": parent_instances[target.id],
                 "kind": target.kind,
                 "label": display_names.get(target.id, target.id),
                 "child_kinds": child_kinds,
@@ -565,8 +601,9 @@ def index(
     network_category: str = "",
     services: str = "",
 ):
-    normalized_kind = kind if kind in OBJECT_KINDS else ""
     selected_view = view if view in {"catalog", "topology"} else "catalog"
+    kinds = CATALOG_KINDS if selected_view == "catalog" else OBJECT_KINDS
+    normalized_kind = kind if kind in kinds else ""
     selected_topology_mode = (
         topology_mode if topology_mode in {"placement", "network"} else "placement"
     )
@@ -577,6 +614,7 @@ def index(
         read_access_from_request(request),
         query=q,
         kind=normalized_kind or None,
+        include_references=selected_view == "catalog",
         include_network_topology=(
             selected_view == "topology" and selected_topology_mode == "network"
         ),
@@ -587,7 +625,7 @@ def index(
         Permission.CREATE_CHILD in target.capabilities for target in read_model.relation_targets
     )
     form = _empty_form()
-    if normalized_kind:
+    if normalized_kind in OBJECT_KINDS:
         form["kind"] = normalized_kind
     if normalized_kind == "decision":
         form["decision_status"] = str(minimal_object_data("decision")["decision_status"])
@@ -612,6 +650,7 @@ def index(
             error=None,
             show_create_form=create_enabled and create == "1",
             show_create_root_form=create_root == "1",
+            guided=request.query_params.get("add") == "1",
             can_write_enabled=False,
             topology_mode=selected_topology_mode,
             network_category=selected_network_category,
@@ -1271,6 +1310,7 @@ def _render_object_detail(
         access,
         query=str(navigation["q"]),
         kind=str(navigation["kind"]) or None,
+        include_references=navigation["view"] == "catalog",
     )
     object_ref = f"{detail_read_model.catalog_object.kind}:{detail_read_model.catalog_object.id}"
     if detail_read_model.catalog_object.visibility == "stub":
@@ -1399,6 +1439,10 @@ def _render_object_detail(
     context.update(navigation)
     context["analysis"] = analysis
     obj = detail_read_model.catalog_object
+    if context.get("is_credential_reference"):
+        context["reference_consumers"] = reference_consumers(session, detail_read_model)
+        settings = request.app.state.settings
+        context["safe_configured"] = bool(settings.safe_url.rstrip("/") and settings.safe_auth_file)
     if obj.visibility == "detail" and obj.kind in RELATIONSHIP_RULES["routes_via"].from_kinds:
         destination = request.query_params.get("destination", "").strip()
         try:
@@ -1696,6 +1740,63 @@ def revoke_object_grant_from_ui(
     )
 
 
+def _create_error_response(
+    request: Request,
+    session: Session,
+    form: dict[str, Any],
+    error: str,
+    status_code: int,
+    *,
+    root: bool,
+) -> HTMLResponse:
+    """Rebuild choices from current permissions, not submitted option lists."""
+    form = redact_secret_values(form)
+    navigation = _detail_navigation_context(request, form["id"])
+    guided = request.query_params.get("add") == "1"
+    if guided:
+        # The command may have rejected a grant or catalog role that was still
+        # present on entry. Refresh both the browse policy and request principal.
+        session.expire_all()
+        require_browser_read_access(request, session)
+        # Either command can return to the same editor. Supply blank rows for
+        # switching to a knowledge type, but keep the sanitized submitted values.
+        form = {**_empty_form(), **form}
+    read_model = query_catalog_browse(
+        session,
+        read_access_from_request(request),
+        query=navigation["q"],
+        kind=navigation["kind"] or None,
+        include_references=navigation["view"] == "catalog",
+        include_network_topology=(
+            navigation["view"] == "topology" and navigation["topology_mode"] == "network"
+        ),
+        network_category=navigation["network_category"] or None,
+        include_inherited_services=navigation["include_inherited_services"],
+    )
+    return templates.TemplateResponse(
+        request,
+        "index.html",
+        context=_index_template_context(
+            request,
+            read_model,
+            q=navigation["q"],
+            kind=navigation["kind"],
+            view=navigation["view"],
+            topology_mode=navigation["topology_mode"],
+            network_category=navigation["network_category"],
+            include_inherited_services=navigation["include_inherited_services"],
+            form=form,
+            error=error,
+            show_create_form=not root,
+            show_create_root_form=root,
+            guided=guided,
+            can_write_enabled=True,
+            form_kind=form["kind"],
+        ),
+        status_code=status_code,
+    )
+
+
 @router.post(
     "/objects",
     response_class=HTMLResponse,
@@ -1720,20 +1821,13 @@ def save_object(
     data_json: Annotated[str, Form()] = "{}",
     hosted_on_system_id: Annotated[str, Form()] = "",
     relation_target_ref: Annotated[str, Form()] = "",
+    parent_instance_id: Annotated[str | None, Form()] = None,
     relation_type: Annotated[str, Form()] = "hosts",
     idempotency_key: Annotated[str, Form(max_length=128)] = "",
 ):
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
-    if not access.policy.authorized_ids(Permission.CREATE_CHILD):
-        execute_ui_command(
-            session,
-            context,
-            lambda: _raise_command_denial(
-                object_id="<placement-parent>",
-                permission=Permission.CREATE_CHILD,
-            ),
-        )
+    can_create_child = bool(access.policy.authorized_ids(Permission.CREATE_CHILD))
     form = {
         "id": object_id,
         "kind": kind,
@@ -1751,10 +1845,20 @@ def save_object(
         "data_json": data_json,
         "hosted_on_system_id": hosted_on_system_id,
         "relation_target_ref": relation_target_ref,
+        "parent_instance_id": parent_instance_id,
         "relation_type": relation_type,
         "idempotency_key": idempotency_key,
     }
     try:
+        if not can_create_child:
+            execute_ui_command(
+                session,
+                context,
+                lambda: _raise_command_denial(
+                    object_id="<placement-parent>",
+                    permission=Permission.CREATE_CHILD,
+                ),
+            )
         data = _parse_object_form_data(data_json)
         _reject_secret_shaped_form_data(data)
         ui_schema = get_ui_schema(kind)
@@ -1811,9 +1915,14 @@ def save_object(
                 permission=Permission.CREATE_CHILD,
             ),
         )
-        parent = get_object(session, parent_id)
+        parent = session.get(CatalogObject, parent_id)
         if parent is None or parent.kind != parent_kind:
             raise ValueError("Parent reference does not match the authorized object")
+        # For older guided submissions with only a typed reference, bind the
+        # preflight row through commit. Keep direct forms' idempotency unchanged.
+        if parent_instance_id is None and request.query_params.get("add") == "1":
+            parent_instance_id = parent.instance_id
+            form["parent_instance_id"] = parent_instance_id
         command_result = None
         if kind == DEVICE_OBJECT_KIND:
             if relation_type != ATTACHMENT_RELATION_TYPE:
@@ -1825,6 +1934,7 @@ def save_object(
                     session,
                     context,
                     parent_id=parent_id,
+                    expected_parent_instance_id=parent_instance_id,
                     payload=payload,
                     metadata={},
                     idempotency_key=idempotency_key,
@@ -1841,39 +1951,26 @@ def save_object(
                     session,
                     context,
                     parent_id=parent_id,
+                    expected_parent_instance_id=parent_instance_id,
                     payload=payload,
                     idempotency_key=idempotency_key,
                     idempotency_ttl_seconds=request.app.state.settings.idempotency_ttl_seconds,
                 ),
             )
     except (HTTPException, json.JSONDecodeError, ValidationError, ValueError) as exc:
+        if not can_create_child and request.query_params.get("add") != "1":
+            # Preserve the direct endpoint's early denial response.
+            raise
         form["data_json"] = SAFE_DATA_JSON_FALLBACK
-        read_model = query_catalog_browse(
-            session,
-            read_access_from_request(request),
-        )
-        return templates.TemplateResponse(
+        return _create_error_response(
             request,
-            "index.html",
-            context=_index_template_context(
-                request,
-                read_model,
-                q="",
-                kind="",
-                view="catalog",
-                form=form,
-                error=(
-                    form_error(request, exc)
-                    if isinstance(exc, HTTPException)
-                    else _decision_form_error(request, exc)
-                    if kind == DECISION_KIND
-                    else form_error(request, exc)
-                ),
-                show_create_form=True,
-                can_write_enabled=True,
-                form_kind=kind,
-            ),
-            status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
+            session,
+            form,
+            _decision_form_error(request, exc)
+            if kind == DECISION_KIND and not isinstance(exc, HTTPException)
+            else form_error(request, exc),
+            exc.status_code if isinstance(exc, HTTPException) else 422,
+            root=False,
         )
     notice = "device-created-replayed" if command_result.replayed else "device-created"
     return RedirectResponse(
@@ -1884,6 +1981,16 @@ def save_object(
         ),
         status_code=303,
     )
+
+
+def _create_source_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Ignore only blank browser rows, including the preset original-source type."""
+    return [
+        row
+        for row in rows
+        if row["source_type"].strip() not in ("", "original")
+        or any(value.strip() for key, value in row.items() if key != "source_type")
+    ]
 
 
 @router.post(
@@ -1904,6 +2011,7 @@ def save_root(
     platform: Annotated[str, Form()] = "",
     environment: Annotated[str | None, Form()] = None,
     hostname: Annotated[str | None, Form()] = None,
+    new_network_category: Annotated[str, Form()] = "",
     device_category: Annotated[str | None, Form()] = None,
     device_manufacturer: Annotated[str | None, Form()] = None,
     device_model: Annotated[str | None, Form()] = None,
@@ -1932,18 +2040,7 @@ def save_root(
 ):
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
-    # Fail closed before any kind-specific form field is parsed. The command
-    # re-resolves the same rule from current database state and stays the
-    # authoritative gate.
-    if not access.principal.may_create_root_kind(kind):
-        execute_ui_command(
-            session,
-            context,
-            lambda: _raise_command_denial(
-                object_id="<catalog-root>",
-                permission=Permission.CREATE_CHILD,
-            ),
-        )
+    can_create_root = access.principal.may_create_root_kind(kind)
     decision_values = {
         "decision_status": decision_status,
         "context": decision_context,
@@ -1976,6 +2073,7 @@ def save_root(
         "platform": platform,
         "environment": environment or DEFAULT_ENVIRONMENT,
         "hostname": hostname or "",
+        "new_network_category": new_network_category,
         "device_category": device_category or "",
         "device_manufacturer": device_manufacturer or "",
         "device_model": device_model or "",
@@ -1991,14 +2089,29 @@ def save_root(
         },
     }
     try:
+        # Keep denial inside draft recovery, before parsing any mutation data.
+        # The command still rechecks the current authority before creation.
+        if not can_create_root:
+            execute_ui_command(
+                session,
+                context,
+                lambda: _raise_command_denial(
+                    object_id="<catalog-root>",
+                    permission=Permission.CREATE_CHILD,
+                ),
+            )
         data: dict[str, Any] = {}
         if kind == DECISION_KIND:
-            _apply_decision_form_data(data, decision_values, decision_docs)
+            _apply_decision_form_data(data, decision_values, _create_source_rows(decision_docs))
             _reject_secret_shaped_form_data(data)
         if kind == PROJECT_KIND:
             apply_project_form_data(data, project_form)
             _reject_secret_shaped_form_data(data)
         if kind == RUNBOOK_KIND:
+            # Keep the original sanitized rows for a retry, even if the user
+            # removed every source. Only populated rows belong in the payload.
+            form["runbook_rows"]["sources"] = safe_runbook_form_rows(runbook_form, "sources")
+            runbook_form.tables["sources"] = _create_source_rows(runbook_form.tables["sources"])
             apply_runbook_form_data(data, runbook_form)
             _reject_secret_shaped_form_data(data)
         ui_schema = get_ui_schema(kind)
@@ -2014,6 +2127,8 @@ def save_root(
             data[ENVIRONMENT_DATA_KEY] = environment
         primary_value = (primary_name or hostname or label or object_id).strip()
         _apply_primary_name(data, ui_schema, primary_value)
+        if kind == "network" and new_network_category:
+            data["network"] = {"category": new_network_category}
         if kind == DEVICE_OBJECT_KIND:
             _apply_device_fields(
                 data,
@@ -2041,48 +2156,29 @@ def save_root(
             ),
         )
     except (HTTPException, ValidationError, ValueError) as exc:
+        if not can_create_root and request.query_params.get("add") != "1":
+            # Preserve the direct endpoint's early denial response.
+            raise
         if kind == DECISION_KIND:
             form.update(_safe_decision_form_values(decision_values))
             form["decision_docs"] = _safe_decision_form_docs(decision_docs)
         if kind == PROJECT_KIND:
             form.update(safe_project_form_values(project_form))
-        if kind == RUNBOOK_KIND:
-            form.update(safe_runbook_form_values(runbook_form))
-            form["runbook_rows"] = {
-                table: safe_runbook_form_rows(runbook_form, table) or blank_runbook_rows(table)
-                for table in RUNBOOK_TABLES
-            }
-        read_model = query_catalog_browse(
-            session,
-            read_access_from_request(request),
-        )
-        return templates.TemplateResponse(
+        return _create_error_response(
             request,
-            "index.html",
-            context=_index_template_context(
-                request,
-                read_model,
-                q="",
-                kind="",
-                view="catalog",
-                form=form,
-                error=(
-                    form_error(request, exc)
-                    if isinstance(exc, HTTPException)
-                    else _decision_form_error(request, exc)
-                    if kind == DECISION_KIND
-                    else _project_form_error(request, exc)
-                    if kind == PROJECT_KIND
-                    else _runbook_form_error(request, exc)
-                    if kind == RUNBOOK_KIND
-                    else form_error(request, exc)
-                ),
-                show_create_form=False,
-                show_create_root_form=True,
-                can_write_enabled=True,
-                form_kind=kind,
-            ),
-            status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
+            session,
+            form,
+            form_error(request, exc)
+            if isinstance(exc, HTTPException)
+            else _decision_form_error(request, exc)
+            if kind == DECISION_KIND
+            else _project_form_error(request, exc)
+            if kind == PROJECT_KIND
+            else _runbook_form_error(request, exc)
+            if kind == RUNBOOK_KIND
+            else form_error(request, exc),
+            exc.status_code if isinstance(exc, HTTPException) else 422,
+            root=True,
         )
     return RedirectResponse(
         url=_detail_redirect_url(request, command_result.catalog_object.id),

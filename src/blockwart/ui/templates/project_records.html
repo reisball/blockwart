@@ -5,7 +5,10 @@
 {% macro tree(nodes) -%}<ul>{% for node in nodes %}<li>{{ record_link(node.record) }} · {{ t('project.records.option.' ~ node.record.data.item_type) }}{% if node.filtered %} <span class="badge">{{ t('project.pm.filtered_branch') }}</span>{% endif %}{% if node.missing %} <span class="badge">{{ t('project.pm.missing_parent') }}</span>{% endif %}{% if node.children %}<details open><summary>{{ t('project.pm.children') }} ({{ node.children|length }})</summary>{{ tree(node.children) }}</details>{% endif %}</li>{% endfor %}</ul>{%- endmacro %}
 <!doctype html>
 <html lang="{{ locale }}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>{{ object.label }} · {{ t('project.records.title') }}</title>{% include "_app_stylesheet.html" %}</head>
-<body><main class="page stack">
+<body>
+  {% set nav_section = "projects" %}
+  {% include "_navigation.html" %}
+  <main id="main-content" tabindex="-1" class="page stack">
 <header><a href="/projects/{{ object.id }}">← {{ object.label }}</a><h1>{{ t('project.records.title') }}</h1></header>
 {% set show_records = not review_view or editing or history or research_type %}
 {% if answer_rejected %}

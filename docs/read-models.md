@@ -13,6 +13,8 @@ and value adapters to `ui/object_fields.py`. Keep database queries in services.
 
 ## Catalog read model
 
+[Catalog scale baseline / Messung der Katalogkosten](catalog-scale.md)
+
 The catalog model is the faithful read representation of a stored object. It
 includes the validated catalog data, canonical lifecycle and health, placement
 state, root-to-parent path, timestamps, and safe record-integrity diagnostics.

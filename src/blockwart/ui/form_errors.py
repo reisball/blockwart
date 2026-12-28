@@ -41,6 +41,7 @@ _MESSAGES = {
     "comment body contains secret-like content": "validation.secret",
     "an equivalent direct grant already exists": "validation.duplicate_grant",
     "object revision changed": "validation.object_revision",
+    "placement parent replaced": "validation.parent_replaced",
     "Platform admin permission denied": "validation.admin_denied",
     "Catalog owner administration requires dual platform-admin and catalog-owner role": (
         "validation.dual_role"

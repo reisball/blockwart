@@ -44,9 +44,25 @@ Locale resolution uses this precedence:
 3. `Accept-Language`
 4. English
 
-A valid query selection is persisted for one year. Every HTML surface includes
-the same language switcher: catalog, topology, object details/editing, schema
-settings, and identity access.
+A valid query selection is persisted for one year. On the catalog, topology,
+object, project, search, attention, activity and release pages, choose **Deutsch**
+or **English** in the shared header. The switch keeps the current view, filters,
+selection and fragment. With JavaScript enabled, it replaces the current history
+entry rather than adding a second copy, and removes the persisted `lang` parameter
+so Back does not silently change the preference again.
+
+The header marks the current section and provides a keyboard skip link to the
+main content. **Settings → Appearance and language** also offers **Dark** and
+**Light**. The browser stores this choice locally and applies it before loading
+the shared stylesheet. Sign-in keeps its own presentation controls; administrative
+pages link to Settings instead.
+
+Use the browser's Back button to return to a selection. On browsers with the
+Navigation API, the header also offers **Back** when the previous entry is
+another same-origin GET page with this header. Direct visits still have ordinary
+catalog or parent links. Form error responses keep their original editors and
+do not offer a language link to a POST-only address. Changing pages or languages
+does not save unsent form data.
 
 The identity login form localizes its default-off persistence control as **Keep
 me signed in** in English and **Angemeldet bleiben** in German. Its submitted

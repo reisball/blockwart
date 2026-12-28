@@ -966,6 +966,7 @@ def create_child_object(
     context: WriteContext,
     *,
     parent_id: str,
+    expected_parent_instance_id: str | None = None,
     payload: CatalogObjectIn,
     idempotency_key: str,
     idempotency_ttl_seconds: int,
@@ -978,11 +979,14 @@ def create_child_object(
         context,
         object_id=parent_id,
         permission=Permission.CREATE_CHILD,
+        expected_instance_id=expected_parent_instance_id,
     )
     request_payload = {
         "parent_id": parent_id,
         "payload": payload.model_dump(mode="json"),
     }
+    if expected_parent_instance_id is not None:
+        request_payload["parent_instance_id"] = expected_parent_instance_id
     record, replay = reserve_idempotency_record(
         session,
         context,
@@ -1178,6 +1182,7 @@ def create_attached_device(
     context: WriteContext,
     *,
     parent_id: str,
+    expected_parent_instance_id: str | None = None,
     payload: CatalogObjectIn,
     metadata: Mapping[str, object] | None,
     idempotency_key: str,
@@ -1198,6 +1203,7 @@ def create_attached_device(
         context,
         object_id=parent_id,
         permission=Permission.CREATE_CHILD,
+        expected_instance_id=expected_parent_instance_id,
     )
     if payload.kind != "device":
         raise CommandConflict("attached device creation requires kind=device")
@@ -1207,6 +1213,8 @@ def create_attached_device(
         "payload": payload.model_dump(mode="json"),
         "metadata": canonical_metadata,
     }
+    if expected_parent_instance_id is not None:
+        request_payload["parent_instance_id"] = expected_parent_instance_id
     record, replay = reserve_idempotency_record(
         session,
         context,

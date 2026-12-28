@@ -7,7 +7,9 @@
     {% include "_app_stylesheet.html" %}
   </head>
   <body>
-    <main class="page stack">
+    {% set nav_section = "projects" %}
+    {% include "_navigation.html" %}
+    <main id="main-content" tabindex="-1" class="page stack">
       <header>
         <a href="/projects/{{ project.id|urlencode }}#chronology">← {{ project.label }}</a>
         <h1>{{ t('project.workspace.chronology') }}</h1>

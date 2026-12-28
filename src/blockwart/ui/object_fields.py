@@ -43,6 +43,7 @@ REFERENCE_UI_SCHEMA = UiTypeSchema(
     create_fields=(),
     panels=(),
 )
+CATALOG_KINDS = (*OBJECT_KINDS, REFERENCE_UI_SCHEMA.kind)
 PROJECT_KIND = "project"
 DECISION_TEXT_FIELDS = ("context", "decision", "rationale")
 DECISION_TIMESTAMP_FIELDS = ("decided_at", "effective_at", "review_after")

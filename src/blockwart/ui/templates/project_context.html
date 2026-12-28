@@ -36,7 +36,10 @@
   <title>{{ label }} · {{ t("context.title") }}</title>
   {% include "_app_stylesheet.html" %}
 </head>
-<body><main class="page stack">
+<body>
+  {% set nav_section = "projects" %}
+  {% include "_navigation.html" %}
+  <main id="main-content" tabindex="-1" class="page stack">
   <header>
     <a href="/projects/{{ object_id }}">← {{ label }}</a>
     <h1>{{ t("context.title") }}</h1>

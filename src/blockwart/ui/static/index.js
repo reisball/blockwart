@@ -192,6 +192,8 @@
     return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
   }
 
+  const navigationLinks = Array.from(document.querySelectorAll(".explorer-topbar a"));
+
   function captureExplorerState(trigger) {
     const triggerAsset = trigger.closest("[data-asset-ref]")?.dataset.assetRef
       || selectedAssetRef
@@ -208,6 +210,7 @@
       query: explorerContext.query || "",
       kind: explorerContext.kind || "",
       selectedRef: triggerAsset,
+      navigationIndex: navigationLinks.indexOf(trigger),
       scrollTop: Number(mainScroll?.scrollTop || 0),
       windowScrollY: Number(window.scrollY || 0),
       maximumTreeDepth,
@@ -284,9 +287,10 @@
       const selectedSelector = state.selectedRef
         ? `[data-asset-ref="${CSS.escape(state.selectedRef)}"]`
         : "";
-      const focusTarget = state.triggerKind === "row-detail" && selectedSelector
-        ? document.querySelector(`${selectedSelector} .row-detail`)
-        : document.querySelector("[data-inspector-details]");
+      const focusTarget = navigationLinks[state.navigationIndex] ||
+        (state.triggerKind === "row-detail" && selectedSelector
+          ? document.querySelector(`${selectedSelector} .row-detail`)
+          : document.querySelector("[data-inspector-details]"));
       focusTarget?.focus({preventScroll: true});
       // Keep the trigger visible even when the inspector moved below the table.
       focusTarget?.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
@@ -343,7 +347,7 @@
   }
 
   if (!isDetailPage) {
-    for (const trigger of document.querySelectorAll("[data-detail-trigger]")) {
+    for (const trigger of [...navigationLinks, ...document.querySelectorAll("[data-detail-trigger]")]) {
       trigger.addEventListener("click", (event) => {
         if (
           event.defaultPrevented
@@ -352,6 +356,7 @@
           || event.ctrlKey
           || event.shiftKey
           || event.altKey
+          || trigger.lang === document.documentElement.lang
         ) {
           return;
         }
@@ -363,6 +368,13 @@
         if (target.origin !== location.origin) {
           return;
         }
+        if (trigger.matches(".mode-nav a.active, .language-switcher a")) {
+          // Same view, possibly in another language. Reuse the normal restore path.
+          target.searchParams.set("restore", token);
+          trigger.href = target.href;
+          return;
+        }
+        if (!trigger.hasAttribute("data-detail-trigger")) return;
         event.preventDefault();
         target.searchParams.set("return_state", token);
         location.assign(target.href);
@@ -380,16 +392,22 @@
     }
   });
 
+  const addObject = document.querySelector("[data-add-object]");
+  if (addObject) addObject.hidden = false;
+  const addDialog = document.querySelector("[data-add-dialog]");
+  if (addObject && !addDialog && location.hash === "#add-object") {
+    // Restore the opener after closing, without changing the saved catalog URL.
+    addObject.focus();
+    history.replaceState(history.state, "", location.pathname + location.search);
+  }
   const createKindSelect = document.querySelector("[data-kind-select]");
   const platformField = document.querySelector("[data-platform-field]");
   const primaryNameLabel = document.querySelector("[data-primary-name-label]");
   const relationshipLabel = document.querySelector("[data-relationship-label]");
   const relationTargetSelect = document.querySelector("[data-relation-target-select]");
   const relationTypeInput = document.querySelector("[data-relation-type-input]");
-  const createRootForm = document.querySelector("[data-create-root-form]");
-  const createFields = Array.from(
-    (createRootForm || document).querySelectorAll("[data-create-field]"),
-  );
+  const orderedFields = document.querySelector("[data-create-root-form], [data-ordered-fields]");
+  const createFields = Array.from(document.querySelectorAll("[data-create-field]"));
   const createGuide = document.querySelector("[data-create-guide]");
   const createParentSummary = document.querySelector("[data-create-parent-summary]");
 
@@ -452,24 +470,24 @@
     }
   }
 
-  function reorderCreateRootFields(schema) {
-    const anchor = createRootForm?.querySelector("[data-create-field-order-anchor]");
+  function reorderCreateControls(schema) {
+    const anchor = orderedFields?.querySelector("[data-create-field-order-anchor]");
     const reorderCreateFields = window.BlockwartCreateFieldOrder?.reorderCreateFields;
     if (!anchor || !reorderCreateFields) {
       return;
     }
-    const fieldsByKey = new Map(createFields.map((field) => [
-      field.getAttribute("data-create-field"),
-      field,
-    ]));
-    reorderCreateFields(createRootForm, anchor, fieldsByKey, schema.create_field_definitions);
+    const fieldsByKey = new Map(
+      createFields.filter(field => orderedFields.contains(field))
+        .map(field => [field.dataset.createField, field]),
+    );
+    reorderCreateFields(orderedFields, anchor, fieldsByKey, schema.create_field_definitions);
   }
 
   function updateCreateFields() {
     if (!createKindSelect) {
       return;
     }
-    const selectedKind = createKindSelect.value;
+    const selectedKind = createKindSelect.value || addDialog?.dataset.draftKind;
     const schema = uiSchemas[selectedKind] || {};
     const guide = schema.create_guide || null;
     const relationType = guide?.relation_type || "hosts";
@@ -478,7 +496,7 @@
     const fieldDefinitions = new Map(
       (schema.create_field_definitions || []).map((field) => [field.key, field]),
     );
-    reorderCreateRootFields(schema);
+    reorderCreateControls(schema);
     if (primaryNameLabel && schema.primary_name_label) {
       primaryNameLabel.textContent = schema.primary_name_label;
     }
@@ -543,4 +561,64 @@
     updateCreateParentSummary(schema.create_guide?.relation_type || "hosts");
   });
   updateCreateFields();
+
+  if (addDialog) {
+    const form = addDialog.querySelector("form");
+    const placement = form.elements.relation_target_ref;
+    const [prompt, ...candidates] = Array.from(placement.options);
+    const name = form.elements.primary_name;
+    const id = form.elements.object_id;
+    // A suggested ID follows the name only until edited. Posted IDs always win.
+    let manual = Boolean(id.value);
+    id.addEventListener("input", () => { manual = Boolean(id.value); });
+    name.addEventListener("input", () => {
+      if (manual) return;
+      const slug = name.value.normalize("NFKD").toLowerCase()
+        .replace(/ß/g, "ss").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/g, "-")
+        .slice(0, id.maxLength).replace(/^-|-$/g, "");
+      id.value = slug || (name.value.trim() ? createKindSelect.value : "");
+    });
+
+    function previewPlacement() {
+      const root = placement.value === "root";
+      const instance = placement.selectedOptions[0]?.dataset.parentInstanceId || "";
+      form.elements.parent_instance_id.value = instance;
+      const mode = root ? "root" : instance && relationTypeInput.value;
+      const action = new URL(form.action);
+      action.pathname = root ? "/roots" : "/objects";
+      form.action = action.href;
+      form.querySelector('[type="submit"]').disabled = !mode || !createKindSelect.value;
+      for (const hint of form.querySelectorAll("[data-owner]")) {
+        hint.hidden = hint.dataset.owner !== mode;
+      }
+      createGuide.querySelector(".create-guide-placement").hidden = !mode || root;
+      const note = createGuide.querySelector("[data-create-guide-note]");
+      note.hidden = !mode || root || !note.textContent.trim();
+    }
+
+    function chooseKind(initial) {
+      const kind = createKindSelect.value;
+      const previous = placement.value;
+      const options = candidates.filter(option => optionChildKinds(option).includes(kind));
+      placement.replaceChildren(prompt, ...options);
+      // Do not turn a revoked/removed parent into consent to another placement.
+      const retry = initial && addDialog.hasAttribute("data-draft-kind");
+      placement.value = retry ? previous : options.length === 1 ? options[0].value : "";
+      form.querySelector("[data-placement]").hidden = !kind;
+      createGuide.hidden = !uiSchemas[kind]?.create_guide;
+      form.querySelector("[data-add-details]").hidden = !kind && !addDialog.dataset.draftKind;
+      const category = form.querySelector("[data-network-category]");
+      if (category) setFieldEnabled(category, kind === "network");
+      previewPlacement();
+    }
+
+    createKindSelect.addEventListener("change", () => chooseKind(false));
+    placement.addEventListener("change", previewPlacement);
+    chooseKind(true);
+    addDialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      addDialog.querySelector("[data-add-close]").click();
+    });
+    addDialog.showModal();
+  }
 })();

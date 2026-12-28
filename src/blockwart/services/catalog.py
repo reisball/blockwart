@@ -251,14 +251,28 @@ def list_audit_events_for_object(
     return events
 
 
+def _ordered_object_rows(session: Session) -> list[CatalogObject]:
+    statement = select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
+    return list(session.scalars(statement).all())
+
+
+def list_objects_with_instances(
+    session: Session,
+) -> tuple[list[CatalogObjectOut], dict[str, str]]:
+    """Pair the browse projection with identities from the same rows, not a second read."""
+    rows = _ordered_object_rows(session)
+    return _schemas_with_placement(session, rows, all_objects=rows), {
+        row.id: row.instance_id for row in rows
+    }
+
+
 def list_objects(
     session: Session,
     *,
     lifecycle: AssetLifecycle | None = None,
     health: AssetHealth | None = None,
 ) -> list[CatalogObjectOut]:
-    statement = select(CatalogObject).order_by(CatalogObject.kind, CatalogObject.label)
-    rows = list(session.scalars(statement).all())
+    rows = _ordered_object_rows(session)
     filtered = _filter_asset_state(rows, lifecycle=lifecycle, health=health)
     return _schemas_with_placement(session, filtered, all_objects=rows)
 

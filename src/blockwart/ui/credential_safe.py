@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from blockwart.api.deps import get_session
 from blockwart.services.credential_safe import SafeAction, operate
 from blockwart.ui.i18n import translation_context
+from blockwart.ui.object_detail import _detail_navigation_context
 from blockwart.ui.rendering import templates
 from blockwart.ui.security import (
     read_access_from_request,
@@ -32,7 +33,8 @@ def safe_action(request: Request, object_id: str,
                 operation_id: Annotated[str, Form()] = ""):
     def render(*, result=None, error=None, status=200):
         return templates.TemplateResponse(request, "credential_safe_result.html", {
-            **translation_context(request), "object_id": object_id, "action": action,
+            **translation_context(request), "action": action,
+            "safe_back_href": _detail_navigation_context(request, object_id)["safe_back_href"],
             "result": result, "error": error,
         }, status_code=status)
 

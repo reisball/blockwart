@@ -6,6 +6,10 @@ traffic, change the application configuration, move external data or provide
 a downgrade. See the [graph contract](graph-contract.md). Do not point the
 0.2 application at the converted database. Runtime cutover is a separate step.
 
+For a comparison of starting states and the **proposed** first successor,
+see the [installed graph upgrade contract](graph-upgrade-contract.md)
+([Deutsch](graph-upgrade-contract.de.md)).
+
 ## Fresh installation versus import
 
 For a **new** catalog, point `BLOCKWART_DATABASE_URL` at a dedicated empty

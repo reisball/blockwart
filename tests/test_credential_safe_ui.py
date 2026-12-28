@@ -43,6 +43,12 @@ def test_no_prefetch_explicit_reveal_and_blind_write(
                          "metadata": {"version": 1}}}
 
     monkeypatch.setattr(Bao, "request", backend)
+    state = client.app.state
+    monkeypatch.setattr(
+        state, "settings", state.settings.model_copy(
+            update={"safe_url": "https://example.invalid", "safe_auth_file": "/synthetic-489"}
+        ),
+    )
     page = client.get(f"/objects/{REFERENCE_ID}?lang=en")
     assert page.status_code == 200 and SYNTHETIC not in page.text
     assert ('value="read"' in page.text) is (read_status == 200)
