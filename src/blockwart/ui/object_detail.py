@@ -54,6 +54,7 @@ from blockwart.services.commands import (
 from blockwart.services.credential_safe import MAX_VERSIONS, PRESETS
 from blockwart.services.queries import (
     CatalogDetailReadModel,
+    preferred_attachments,
     primary_name_value,
 )
 from blockwart.services.reference_navigation import service_references
@@ -1250,11 +1251,9 @@ def _device_chain_rows(
         and edge.get("to_ref") in node_by_ref
     ]
     children_by_parent: dict[str, list[Mapping[str, Any]]] = {}
-    child_refs: set[str] = set()
-    for edge in edges:
-        child_ref = str(edge["from_ref"])
+    upstream = preferred_attachments(edges)
+    for edge in upstream.values():
         parent_ref = str(edge["to_ref"])
-        child_refs.add(child_ref)
         children_by_parent.setdefault(parent_ref, []).append(edge)
 
     def node_key(ref: str) -> tuple[str, str]:
@@ -1291,7 +1290,7 @@ def _device_chain_rows(
         for child_edge in sorted(children_by_parent.get(ref, []), key=edge_key):
             add_branch(str(child_edge["from_ref"]), depth + 1, child_edge)
 
-    roots = sorted(set(node_by_ref) - child_refs, key=node_key)
+    roots = sorted(node_by_ref.keys() - upstream.keys(), key=node_key)
     for root_ref in roots:
         add_branch(root_ref, 0)
     for remaining_ref in sorted(set(node_by_ref) - visited, key=node_key):
