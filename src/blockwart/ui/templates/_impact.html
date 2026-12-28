@@ -15,6 +15,9 @@
     {% if analysis %}<a href="{{ detail_href }}#impact-analysis">{{ t("impact.close") }}</a>{% endif %}
   </div>
   <div class="button-row">
+    {% if analysis %}
+      <button type="button" class="button button-small button-muted" data-impact-back hidden>{{ t("impact.previous") }}</button>
+    {% endif %}
     {% for mode in ["impact", "prerequisites"] %}
       <a class="button button-small{% if not analysis or analysis.mode != mode %} button-muted{% endif %}"
          href="{{ detail_href }}&amp;analysis={{ mode }}#impact-analysis"

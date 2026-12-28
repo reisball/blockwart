@@ -136,6 +136,7 @@
   "impact.required": "Direkte Voraussetzungen",
   "impact.hosted": "Gehostete Objekte",
   "impact.continue": "Hier weiterprüfen",
+  "impact.previous": "Vorherige Analyse",
   "impact.back": "Nach dem Öffnen eines Links führt „Zurück“ im Browser wieder zu dieser Analyse.",
   "impact.network": "Beide Analysen lassen Anschlüsse und Uplinks aus. Eine Verbindung allein belegt keine Abhängigkeit. Direkte Verbindungen im Graphen in beide Richtungen prüfen:",
   "impact.attachments": "Anschlüsse",

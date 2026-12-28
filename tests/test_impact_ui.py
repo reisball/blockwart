@@ -379,6 +379,7 @@ def test_continue_from_visible_destination_and_back(chain, root_client, root_sta
     assert "hidden" not in link and "service:hidden" not in out
     continued = root_client.get(link)
     assert continued.status_code == 200 and "service:consumer" in continued.text
+    assert 'data-impact-back hidden>Previous analysis</button>' in continued.text
     assert "service:hidden" not in continued.text
     with root_state["session_factory"]() as session, session.begin():
         for grant in chain:

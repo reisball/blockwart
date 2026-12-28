@@ -136,6 +136,7 @@
   "impact.required": "Direct prerequisites",
   "impact.hosted": "Hosted objects",
   "impact.continue": "Continue here",
+  "impact.previous": "Previous analysis",
   "impact.back": "After following a link, use browser Back to return to this analysis.",
   "impact.network": "Both analyses exclude attachments and uplinks. Connectivity alone does not prove a dependency. Explore direct connections in both directions in the graph:",
   "impact.attachments": "Attachments",

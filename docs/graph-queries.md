@@ -167,8 +167,9 @@ results name the limit. Even an empty partial list is inconclusive.
   The explorer has its own smaller limits.
 - On a partial list, **Continue here** starts the same analysis from a
   visible object at two hops. This is a new query, not an extension of
-  the original snapshot. Use Tab and Enter to follow a link, then browser
-  Back to return to the original analysis.
+  the original snapshot. Use Tab and Enter to follow a link and choose
+  **Previous analysis** to go back. If the browser does not share the
+  previous page or JavaScript is off, use browser Back instead.
 
 ## Project context
 
