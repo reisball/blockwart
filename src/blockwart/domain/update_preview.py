@@ -20,6 +20,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from blockwart.domain.catalog_data import same_json_value
+
 # Bump deliberately when the safe preview contract itself changes shape.
 PREVIEW_CONTRACT_VERSION = "1"
 # Domain separator for the preview digest. NUL bytes cannot occur in the
@@ -160,7 +162,7 @@ def _walk(
         new_rendered = rendered_after.get(key, _ABSENT)
         old_digest = digest_before.get(key, _ABSENT)
         new_digest = digest_after.get(key, _ABSENT)
-        if old_value is not _ABSENT and new_value is not _ABSENT and old_value == new_value:
+        if same_json_value(old_value, new_value):
             continue
         if _can_recurse(
             old_value,

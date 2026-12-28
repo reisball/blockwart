@@ -20,7 +20,7 @@ from blockwart.domain.auth import (
     Permission,
     PrincipalContext,
 )
-from blockwart.domain.catalog_data import load_catalog_data
+from blockwart.domain.catalog_data import load_catalog_data, same_json_value
 from blockwart.domain.decisions import (
     decision_reference_paths,
     iter_decision_references,
@@ -633,7 +633,7 @@ def _structured_changes(
     for field in sorted(set(before) | set(after)):
         old_value = before.get(field)
         new_value = after.get(field)
-        if old_value == new_value:
+        if same_json_value(old_value, new_value):
             continue
         if field == "data" and isinstance(old_value, dict) and isinstance(new_value, dict):
             changes.extend(_nested_changes(old_value, new_value))
@@ -652,7 +652,7 @@ def _nested_changes(
         field = f"{path}.{key}" if path else key
         old_value = before.get(key)
         new_value = after.get(key)
-        if old_value == new_value:
+        if same_json_value(old_value, new_value):
             continue
         if isinstance(old_value, dict) and (
             isinstance(new_value, dict) or new_value is None
