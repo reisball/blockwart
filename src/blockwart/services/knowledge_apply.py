@@ -21,7 +21,10 @@ from blockwart.db.migrations import check_database_revision
 from blockwart.db.session import build_engine, build_read_only_engine
 from blockwart.domain.auth import CatalogRole, Permission
 from blockwart.domain.provenance import load_provenance
-from blockwart.domain.relationships import canonical_relationship_metadata_json
+from blockwart.domain.relationships import (
+    canonical_relationship_metadata_json,
+    iter_typed_reference_strings,
+)
 from blockwart.domain.security import find_acl_data_violations, find_secret_violations
 from blockwart.models import AuditEvent, CatalogObject, ObjectComment, Principal, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
@@ -599,7 +602,7 @@ def _transaction_preflight(
     plan: Mapping[str, Any],
     allow_replay: bool,
 ) -> dict[str, Any] | None:
-    _require_authorization(session, principal_id, target_snapshot)
+    _require_authorization(session, principal_id, contract)
     prior = _prior_apply_details(session, str(plan["plan_digest"]), contract)
     if prior is not None:
         if not allow_replay:
@@ -640,20 +643,24 @@ def _transaction_preflight(
 def _require_authorization(
     session: Session,
     principal_id: str,
-    snapshot: TargetSnapshot,
+    contract: ApplyContract,
 ) -> None:
     principal = session.get(Principal, principal_id)
     if principal is None or not principal.active:
         raise KnowledgeApplyError("authorization_failed")
     policy = policy_for_principal(session, principal_id)
-    # The ready snapshot covers exactly the targets, data references and
-    # edge endpoints. Every absent object is a creation by this batch.
-    for state in snapshot.objects:
-        if state.state == "absent":
-            if principal.catalog_role != CatalogRole.CATALOG_OWNER:
-                raise KnowledgeApplyError("authorization_failed")
-            continue
-        object_id = state.ref.split(":", 1)[1]
+    new_ids = {target.object_id for target in contract.targets if target.expected_revision is None}
+    if new_ids and principal.catalog_role != CatalogRole.CATALOG_OWNER:
+        raise KnowledgeApplyError("authorization_failed")
+    required_ids = {target.object_id for target in contract.targets}
+    for target in contract.targets:
+        # Match the planner's evidence set, including references without an edge.
+        required_ids.update(
+            ref.split(":", 1)[1] for ref in iter_typed_reference_strings(target.candidate.data)
+        )
+    for relation in contract.relations:
+        required_ids.update((relation.from_ref.split(":", 1)[1], relation.to_ref.split(":", 1)[1]))
+    for object_id in required_ids - new_ids:
         if not policy.can(Permission.DISCOVER, object_id) or not policy.can(
             Permission.WRITE, object_id
         ):
