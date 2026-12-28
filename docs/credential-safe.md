@@ -209,8 +209,10 @@ catalog ETag. A concurrent mutation wins once; stale CAS gets 409 and missing
 CAS gets 428. Deletion uses a **CAS tombstone**, not OpenBao's non-conditional
 delete endpoint, so it cannot accidentally delete a concurrent newer version.
 An old version is still explicitly readable while the current version is
-deleted. Restoring a saved password does **not** change the password on any
-target system.
+deleted. For a historical read, restore or undelete, the backend must confirm
+the requested version in its response metadata. Missing or inconsistent version
+metadata returns 503 without revealing the value or dispatching a write.
+Restoring a saved password does **not** change the password on any target system.
 
 Current `read_reference_content` authorizes reveal and history, including old
 values. Current `write_reference_content` authorizes mutations, but never
