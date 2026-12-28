@@ -10,6 +10,13 @@ from sqlalchemy.orm import Session
 from blockwart.domain.references import TypedReference
 from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordEvent
 
+CITATION_REVIEW = "citation_review"
+
+
+def workspace_events():
+    """Only research link reads check both projects; never publish reviews here."""
+    return select(ProjectRecordEvent).where(ProjectRecordEvent.kind != CITATION_REVIEW)
+
 
 class ProjectSnapshot:
     """Never reuse after a write or across projects, requests or sessions."""
@@ -23,7 +30,7 @@ class ProjectSnapshot:
             .order_by(ProjectRecord.created_at, ProjectRecord.id)
         ).all()
         self.events = session.scalars(
-            select(ProjectRecordEvent)
+            workspace_events()
             .where(ProjectRecordEvent.project_instance_id == instance_id)
             .order_by(ProjectRecordEvent.created_at, ProjectRecordEvent.id)
         ).all()

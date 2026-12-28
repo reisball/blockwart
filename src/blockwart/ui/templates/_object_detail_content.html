@@ -1,8 +1,10 @@
+{% from "_knowledge_inputs.html" import timestamp, reference_picker with context %}
+{% from "_project_navigation.html" import project_nav, decision_help with context %}
 {% macro project_reference_list(items) -%}
   {% if items %}
     <ul class="plain-list">
       {% for item in items %}
-        <li>{% if item.id %}<a href="/objects/{{ item.id }}?{{ detail_query_string }}">{{ item.label }}</a> <code>{{ item.ref }}</code>{% else %}<code>{{ item.ref }}</code>{% endif %}</li>
+        <li>{% if item.id %}<a href="/objects/{{ item.id }}?{{ detail_query_string }}&amp;from_project={{ object.id|urlencode }}">{{ item.label }}</a> <code>{{ item.ref }}</code>{% else %}<code>{{ item.ref }}</code>{% endif %}</li>
       {% endfor %}
     </ul>
   {% else %}<p class="meta">{{ t("project.empty.references") }}</p>{% endif %}
@@ -21,6 +23,7 @@
     <textarea name="{{ field_name }}" placeholder="{{ schema_fields_by_key[field_name].placeholder }}">{{ project_form[field_name] }}</textarea>
     <span class="meta">{{ schema_fields_by_key[field_name].placeholder }}</span>
   </label>
+  {{ reference_picker(field_name, schema_fields_by_key[field_name].label) }}
 {%- endmacro %}
 
 {% macro project_text_field(field_name) -%}
@@ -31,10 +34,8 @@
 {%- endmacro %}
 
 {% macro project_time_field(field_name) -%}
-  <label>{{ schema_fields_by_key[field_name].label }}
-    <input name="{{ field_name }}" value="{{ project_form[field_name] }}" autocomplete="off" placeholder="2026-08-11T12:00:00Z" />
-    <span class="meta">{{ schema_fields_by_key[field_name].placeholder }}</span>
-  </label>
+  {% set field = schema_fields_by_key[field_name] %}
+  {{ timestamp(field_name, field.label, project_form[field_name], field.placeholder) }}
 {%- endmacro %}
 
 {% macro decision_reference_list(items) -%}
@@ -58,9 +59,9 @@
 {% macro runbook_edit_table(table, columns, prefix) -%}
   <fieldset><legend>{{ schema_fields_by_key[table].label }}</legend>
     <div class="table-wrap"><table class="table edit-table"><thead><tr>{% for column in columns %}<th>{{ t("runbook.entry." ~ column) }}</th>{% endfor %}<th><span class="visually-hidden">{{ t("runbook.collection.actions") }}</span></th></tr></thead><tbody data-row-list="runbook-{{ table }}-edit">
-    {% for row in runbook_table_rows[table] %}<tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}">{% for source_type in runbook_source_types %}<option value="{{ source_type }}"{% if row[column] == source_type %} selected{% endif %}>{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false">{{ row[column] }}</textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="{{ row[column] }}" autocomplete="off" />{% endif %}</td>{% endfor %}<td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("runbook.collection.remove") }}</button></td></tr>{% endfor %}
+    {% for row in runbook_table_rows[table] %}<tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in runbook_source_types %}<option value="{{ source_type }}"{% if row[column] == source_type %} selected{% endif %}>{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false">{{ row[column] }}</textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="{{ row[column] }}" autocomplete="off" />{% endif %}</td>{% endfor %}<td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("runbook.collection.remove") }}</button></td></tr>{% endfor %}
     </tbody></table></div>
-    <template data-row-template="runbook-{{ table }}-edit"><tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}">{% for source_type in runbook_source_types %}<option value="{{ source_type }}">{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false"></textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="" autocomplete="off" />{% endif %}</td>{% endfor %}<td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("runbook.collection.remove") }}</button></td></tr></template>
+    <template data-row-template="runbook-{{ table }}-edit"><tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in runbook_source_types %}<option value="{{ source_type }}">{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false"></textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="" autocomplete="off" />{% endif %}</td>{% endfor %}<td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("runbook.collection.remove") }}</button></td></tr></template>
     <button class="button button-small button-muted" type="button" data-add-row="runbook-{{ table }}-edit">{{ t("runbook.collection.add") }}</button>
   </fieldset>
 {%- endmacro %}
@@ -88,6 +89,15 @@
       <span>{{ object.kind }}:{{ object.id }}</span>
     </div>
   </header>
+  {% if project_return %}
+    {% set return_to_project %}
+      <a href="/projects/{{ project_return.project.id }}{% if project_return.record %}/workspace/record/{{ project_return.record.id }}{% endif %}">← {{ project_return.project.label }}{% if project_return.record %} · {{ project_return.record.short_code or project_return.record.id }}{% endif %}</a>
+    {% endset %}
+    <div class="button-row">
+      {{ return_to_project }}
+      <a href="#audit">{{ t('audit.title') }}</a>
+    </div>
+  {% endif %}
   {% if edit_section == "delete" and error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
   {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
   {% if object.visibility == "stub" %}
@@ -125,6 +135,7 @@
       </section>
     </div>
   {% else %}
+  {% if object.kind == "project" %}{{ project_nav(object.id, 'catalog') }}{% endif %}
   <div class="page detail-grid integrated-detail-grid">
       <section class="stack">
         <section class="panel">
@@ -435,8 +446,11 @@
               {% for table in runbook_detail.legacy_rows_blocked %}<div class="error" role="alert">{{ t("runbook.validation.legacy_rows", section=schema_fields_by_key[table].label) }}</div>{% endfor %}
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
               {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ knowledge_etag }}" />
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ editor_etag }}" />
                 {% for field in ui_schema.schema_fields if field.storage_path.startswith("data_json.") and field.key not in ["prerequisites", "steps", "verification", "rollback", "recovery", "sources"] %}
+                  {% if field.key in ["last_verified_at", "review_after"] %}
+                    {{ timestamp(field.key, field.label, runbook_form[field.key], field.placeholder) }}
+                  {% else %}
                   <label>{{ field.label }}
                     {% if field.key == "runbook_status" %}<select name="runbook_status" required>{% for option in runbook_statuses %}<option value="{{ option }}"{% if runbook_form.runbook_status == option %} selected{% endif %}>{{ t("runbook.status." ~ option) }}</option>{% endfor %}</select>
                     {% elif field.key == "risk_level" %}<select name="risk_level"><option value="">{{ t("asset.no_value") }}</option>{% for option in runbook_risks %}<option value="{{ option }}"{% if runbook_form.risk_level == option %} selected{% endif %}>{{ t("runbook.risk." ~ option) }}</option>{% endfor %}</select>
@@ -446,6 +460,8 @@
                     {% else %}<input name="{{ field.key }}" value="{{ runbook_form[field.key] }}" autocomplete="off" placeholder="{{ field.placeholder }}" />{% endif %}
                     <span class="meta">{{ field.placeholder }}</span>
                   </label>
+                  {{ reference_picker(field.key, field.label) }}
+                  {% endif %}
                 {% endfor %}
                 {{ runbook_edit_table("prerequisites", ["id", "description"], "prerequisite") }}
                 {{ runbook_edit_table("steps", ["id", "title", "description", "command", "expected_effect"], "step") }}
@@ -488,7 +504,7 @@
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
               {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                <input type="hidden" name="if_match" value="{{ knowledge_etag }}" />
+                <input type="hidden" name="if_match" value="{{ editor_etag }}" />
                 <fieldset>
                   <legend>{{ t("project.section.classification") }}</legend>
                   <label>{{ schema_fields_by_key.category.label }}
@@ -560,6 +576,7 @@
                   <button class="button button-small button-muted" type="button" data-add-row="project-sources">{{ t("project.source.add") }}</button>
                 </fieldset>
                 {{ project_text_field("current_summary") }}
+                <p class="meta">{{ t("project.pm.source_help") }} <a href="/projects/{{ object.id }}#work-lists">{{ t("project.nav.list_status") }}</a></p>
                 {{ project_line_field("open_questions") }}
                 {{ project_line_field("blockers") }}
                 {{ project_line_field("recommendations") }}
@@ -694,6 +711,7 @@
             <section class="panel" aria-labelledby="project-state-title">
               <h2 class="section-title" id="project-state-title">{{ t("project.section.state") }}</h2>
               <h3>{{ schema_fields_by_key.current_summary.label }}</h3>{{ project_text(project_detail.current_summary) }}
+              <p class="meta">{{ t("project.pm.source_help") }} <a href="/projects/{{ object.id }}#work-lists">{{ t("project.nav.list_status") }}</a></p>
               <h3>{{ schema_fields_by_key.open_questions.label }}</h3>{{ project_text_list(project_detail.open_questions_list) }}
               <h3>{{ schema_fields_by_key.blockers.label }}</h3>{{ project_text_list(project_detail.blockers_list) }}
               <h3>{{ schema_fields_by_key.recommendations.label }}</h3>{{ project_text_list(project_detail.recommendations_list) }}
@@ -775,6 +793,7 @@
             </section>
             <section class="panel" aria-labelledby="project-related-title">
               <h2 class="section-title" id="project-related-title">{{ t("project.section.relationships") }}</h2>
+              {{ decision_help() }}
               <h3>{{ schema_fields_by_key.related_assets.label }}</h3>{{ project_reference_list(project_detail.related_assets_links) }}
               <h3>{{ schema_fields_by_key.related_runbooks.label }}</h3>{{ project_reference_list(project_detail.related_runbooks_links) }}
               <h3>{{ schema_fields_by_key.related_decisions.label }}</h3>{{ project_reference_list(project_detail.related_decisions_links) }}
@@ -796,7 +815,7 @@
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
               {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                <input type="hidden" name="if_match" value="{{ knowledge_etag }}" />
+                <input type="hidden" name="if_match" value="{{ editor_etag }}" />
                 <label>{{ schema_fields_by_key.decision_status.label }}
                   <select name="decision_status" required>{% for decision_status in decision_statuses %}<option value="{{ decision_status }}"{% if decision_form.decision_status == decision_status %} selected{% endif %}>{{ t("decision.status." ~ decision_status) }}</option>{% endfor %}</select>
                 </label>
@@ -809,10 +828,8 @@
                 <fieldset>
                   <legend>{{ t("decision.section.validity") }}</legend>
                   {% for field_name in ["decided_at", "effective_at", "review_after"] %}
-                    <label>{{ schema_fields_by_key[field_name].label }}
-                      <input name="{{ field_name }}" value="{{ decision_form[field_name] }}" autocomplete="off" placeholder="2026-08-11T12:00:00Z" />
-                      <span class="meta">{{ schema_fields_by_key[field_name].placeholder }}</span>
-                    </label>
+                    {% set field = schema_fields_by_key[field_name] %}
+                    {{ timestamp(field_name, field.label, decision_form[field_name], field.placeholder) }}
                   {% endfor %}
                 </fieldset>
                 {% for field_name in ["alternatives", "consequences"] %}
@@ -826,20 +843,23 @@
                     <textarea name="{{ field_name }}" placeholder="{{ schema_fields_by_key[field_name].placeholder }}">{{ decision_form[field_name] }}</textarea>
                     <span class="meta">{{ schema_fields_by_key[field_name].placeholder }}</span>
                   </label>
+                  {{ reference_picker(field_name, schema_fields_by_key[field_name].label) }}
                 {% endfor %}
                 <label>{{ schema_fields_by_key.superseded_by.label }}
                   <input name="superseded_by" value="{{ decision_form.superseded_by }}" autocomplete="off" placeholder="{{ schema_fields_by_key.superseded_by.placeholder }}" />
                   <span class="meta">{{ schema_fields_by_key.superseded_by.placeholder }}</span>
                 </label>
+                {{ reference_picker("superseded_by", schema_fields_by_key.superseded_by.label) }}
                 <fieldset>
                   <legend>{{ schema_fields_by_key.docs.label }}</legend>
+                  <input type="hidden" name="decision_docs_submitted" value="1" />
                   <p class="meta">{{ schema_fields_by_key.docs.placeholder }}</p>
                   <div class="table-wrap"><table class="table edit-table">
                     <thead><tr><th>{{ t("decision.source.type") }}</th><th>{{ t("decision.source.title") }}</th><th>{{ t("decision.source.url") }}</th><th>{{ t("decision.source.published_at") }}</th><th><span class="visually-hidden">{{ t("decision.collection.actions") }}</span></th></tr></thead>
                     <tbody data-row-list="decision-docs">
                       {% for source in decision_docs_rows %}
                         <tr>
-                          <td><select name="doc_source_type">{% for source_type in decision_source_types %}<option value="{{ source_type }}"{% if source.source_type == source_type %} selected{% endif %}>{{ t("decision.source_type." ~ source_type) }}</option>{% endfor %}</select></td>
+                          <td><select name="doc_source_type"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in decision_source_types %}<option value="{{ source_type }}"{% if source.source_type == source_type %} selected{% endif %}>{{ t("decision.source_type." ~ source_type) }}</option>{% endfor %}</select></td>
                           <td><input name="doc_title" value="{{ source.title or '' }}" maxlength="200" autocomplete="off" /></td>
                           <td><input name="doc_url" value="{{ source.url or '' }}" type="url" maxlength="2048" inputmode="url" autocomplete="off" placeholder="https://example.invalid/source" /></td>
                           <td><input name="doc_published_at" value="{{ source.published_at or '' }}" autocomplete="off" placeholder="2026-08-11T12:00:00Z" /></td>
@@ -848,7 +868,7 @@
                       {% endfor %}
                     </tbody>
                   </table></div>
-                  <template data-row-template="decision-docs"><tr><td><select name="doc_source_type">{% for source_type in decision_source_types %}<option value="{{ source_type }}">{{ t("decision.source_type." ~ source_type) }}</option>{% endfor %}</select></td><td><input name="doc_title" value="" maxlength="200" autocomplete="off" /></td><td><input name="doc_url" value="" type="url" maxlength="2048" inputmode="url" autocomplete="off" placeholder="https://example.invalid/source" /></td><td><input name="doc_published_at" value="" autocomplete="off" placeholder="2026-08-11T12:00:00Z" /></td><td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("decision.collection.remove") }}</button></td></tr></template>
+                  <template data-row-template="decision-docs"><tr><td><select name="doc_source_type"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in decision_source_types %}<option value="{{ source_type }}">{{ t("decision.source_type." ~ source_type) }}</option>{% endfor %}</select></td><td><input name="doc_title" value="" maxlength="200" autocomplete="off" /></td><td><input name="doc_url" value="" type="url" maxlength="2048" inputmode="url" autocomplete="off" placeholder="https://example.invalid/source" /></td><td><input name="doc_published_at" value="" autocomplete="off" placeholder="2026-08-11T12:00:00Z" /></td><td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("decision.collection.remove") }}</button></td></tr></template>
                   <button class="button button-small button-muted" type="button" data-add-row="decision-docs">{{ t("decision.source.add") }}</button>
                 </fieldset>
                 <div class="button-row"><button type="submit">{{ t("detail.save") }}</button><a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a></div>
@@ -1345,7 +1365,7 @@
               {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
               <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                <input type="hidden" name="if_match" value="{{ object_etag }}" />
+                <input type="hidden" name="if_match" value="{{ editor_etag }}" />
                 {% for field in device_fields %}
                   <label>{{ field.label }}{% if field.key == "device_category" %} <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">{{ t("form.required") }}</span>{% endif %}
                     {% if field.key == "device_category" %}
@@ -2133,7 +2153,8 @@
         </section>
 
         <section class="panel">
-          <h2 class="section-title">{{ t("audit.title") }}</h2>
+          <h2 class="section-title" id="audit">{{ t("audit.title") }}</h2>
+          {% if project_return %}{{ return_to_project }}{% endif %}
           {% if audit_events %}
             <ul class="audit-log">
               {% for event in audit_events %}

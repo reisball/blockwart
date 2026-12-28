@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -767,6 +768,11 @@ def _parse_rfc3339(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     normalized = f"{value[:-1]}+00:00" if value.endswith(("Z", "z")) else value
+    # Keep compact ISO offsets accepted by existing clients, but reject
+    # overflow before fromisoformat can carry excess minutes into hours.
+    offset = re.search(r"[+-][0-9]{2}:?([0-9]{2})(?::?([0-9]{2}))?(?:[.,][0-9]+)?\Z", normalized)
+    if offset and any(int(part) >= 60 for part in offset.groups("00")):
+        return None
     try:
         parsed = datetime.fromisoformat(normalized)
         return parsed.astimezone(UTC) if parsed.tzinfo is not None else None

@@ -43,12 +43,20 @@ class ResearchEndpointOut(BaseModel):
     current_lifecycle: str
 
 
+class CitationVersions(BaseModel):
+    """The two exact pins, within a single pair of citing and cited records."""
+
+    home_version: int = Field(ge=1, le=2147483647)
+    source_version: int = Field(ge=1, le=2147483647)
+
+
 class ResearchLinkOut(BaseModel):
     relation: LinkRelation
     home: ResearchEndpointOut
     source: ResearchEndpointOut
     created_task: bool
     needs_review: bool
+    superseded_by: CitationVersions | None
 
 
 class ResearchLinksOut(BaseModel):

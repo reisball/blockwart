@@ -57,6 +57,7 @@ from blockwart.services.ownership import ownerless_object_ids
 from blockwart.services.pagination import SortDirection, paginate_items
 from blockwart.services.policy import GlobalPolicySource
 from blockwart.services.project_management import effective_record_status
+from blockwart.services.project_snapshot import workspace_events
 from blockwart.services.queries import (
     build_monitoring_index,
     build_release_monitoring_index,
@@ -386,7 +387,7 @@ def _task_inputs(
         .execution_options(populate_existing=True)
     ).all()
     events = session.scalars(
-        select(ProjectRecordEvent)
+        workspace_events()
         .where(ProjectRecordEvent.project_instance_id.in_(projects))
         .order_by(ProjectRecordEvent.created_at, ProjectRecordEvent.id)
     ).all()

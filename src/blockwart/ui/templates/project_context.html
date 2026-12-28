@@ -1,3 +1,4 @@
+{% from "_project_navigation.html" import project_nav, object_href, decision_help with context %}
 {% macro link(node) -%}
   {% set key = node.ref.split(':', 1)[1] %}
   {% if node.record_id %}
@@ -5,7 +6,7 @@
   {% elif node.ref.startswith('project:') %}
     <a href="/projects/{{ key }}">{{ node.ref }}</a>
   {% else %}
-    <a href="/objects/{{ key }}">{{ node.ref }}</a>
+    <a href="{{ object_href(key, object_id, record_id) }}">{{ node.ref }}</a>
   {% endif %}
 {%- endmacro %}
 {% macro relation(step) -%}
@@ -46,6 +47,7 @@
     {% if record_id %}<a href="/projects/{{ object_id }}/workspace/record/{{ record_id }}">{{ t("context.focus") }}: {{ focus_label }}</a>{% endif %}
     {% if focus_proof %}{{ binding(focus_proof) }}{% endif %}
   </header>
+  {{ project_nav(object_id, 'record_context' if record_id else 'context') }}
   <nav class="button-row" aria-label="{{ t('context.title') }}">
     {% for mode in ["outgoing", "incoming"] %}
       <a class="button button-small{% if mode != direction or objects_only %} button-muted{% endif %}"
@@ -84,6 +86,7 @@
     {% for group, destinations in groups.items() %}
       <section class="panel">
         <h2>{{ t("context." ~ group) }}</h2>
+        {% if group == 'decisions' %}{{ decision_help() }}{% endif %}
         <ul class="plain-list">
         {% for node, paths in destinations.items() %}
           {% set entry = summaries[node] %}

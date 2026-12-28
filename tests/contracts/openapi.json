@@ -3387,6 +3387,29 @@
         "title": "CatalogRoleMutationIn",
         "type": "object"
       },
+      "CitationVersions": {
+        "description": "The two exact pins, within a single pair of citing and cited records.",
+        "properties": {
+          "home_version": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Home Version",
+            "type": "integer"
+          },
+          "source_version": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Source Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "home_version",
+          "source_version"
+        ],
+        "title": "CitationVersions",
+        "type": "object"
+      },
       "CommentCommandOut": {
         "properties": {
           "comment": {
@@ -7142,6 +7165,16 @@
           },
           "source": {
             "$ref": "#/components/schemas/ResearchEndpointOut"
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitationVersions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7149,7 +7182,8 @@
           "home",
           "source",
           "created_task",
-          "needs_review"
+          "needs_review",
+          "superseded_by"
         ],
         "title": "ResearchLinkOut",
         "type": "object"

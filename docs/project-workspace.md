@@ -1,6 +1,6 @@
 # Project items, knowledge pages and external accesses
 
-The focused Project view links to `/projects/{id}/workspace`. This is a deliberately small
+Choose a project at `/projects` to open its home at `/projects/{id}`. This is a deliberately small
 project-management layer, not an issue-tracker replacement. It supports English and German.
 
 The typed PM extension (#287) is described in [project-management.md](project-management.md).
@@ -12,6 +12,31 @@ For ideas, source revisions, comparison cells and provisional recommendations, s
 existing page, search, history and record-detail operations.
 For versioned citations across projects or explicitly promoting an idea,
 see [Research links](project-research-links.md).
+
+## Finding the right place to update work
+
+Project home, the workspace, context and the full catalog record share project navigation.
+For example, open **Project workspace** → a record → **Record context** → a related host.
+**Audit** shows that host's technical history; follow the project name and record code back
+to the same record. **Version history** belongs to the record, while **Professional chronology**
+belongs to the project. The existing UUID and short-code links still work directly. Following
+a link neither updates state nor grants access. A missing or unreadable origin or mismatched
+record does not provide a return link.
+
+The next action on the Projects list is a source preview, not a live task status. Follow it
+to the lists on Project home. For example, suppose *When can we switch?* occurs twice:
+
+1. Until explicitly imported, each occurrence belongs to the project list. Edit the list text
+   on Project home; there is no separate work status yet.
+2. Import only the second occurrence in the workspace. Its original text stays visible, but
+   its link now leads to the record for status updates, even after completion. The first
+   occurrence still belongs to the list. The record shows the original position, source
+   text and import event. If identity becomes ambiguous, reconcile it instead of importing again.
+
+For a GitHub-led task, change the effective status on the leading issue. The local status
+remains editable on that same record but does not override the issue.
+See [canonical homes and explicit adoption](project-management.md#canonical-homes-and-explicit-legacy-adoption)
+for the authority rules, including how to link decisions.
 
 ## Compatibility and persistence
 
@@ -143,7 +168,7 @@ Example item payload:
 
 ## Project view, chronology and search
 
-The focused Project view shows pending/overdue counts and a five-item preview, links to all three
+The focused Project view shows pending/overdue counts and a five-item preview, links to all four
 record collections, and edits canonical lifecycle status, responsibility and timestamps with the
 existing Project validator and optimistic concurrency. Omitted controls in older form clients do
 not erase these fields. Submitted empty date/responsibility controls explicitly clear their
@@ -162,6 +187,10 @@ system or synchronizes a linked repository issue. Normalized Unicode/case-insens
 matching and stable `(kind,id)` pagination are deterministic; there is no model/semantic search.
 
 ## Verification map
+
+`tests/test_project_work_authority.py` follows English and German links through the project
+and catalog views and covers permissions, occurrence identity, source preservation, status
+authority and explicit decision references.
 
 `tests/test_project_records.py` covers lifecycles/reopening, stable IDs, status history, deadlines,
 filters, hierarchy cycles and cross-Project isolation, pages/version pagination, search,

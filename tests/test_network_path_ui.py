@@ -342,3 +342,34 @@ def test_path_form_commands_record_original_instances(browsers, alembic_session_
         ]
         for event in recorded:
             assert json.loads(event.details_json)["path_instances"] == instances
+
+
+def test_route_editor_field_errors_and_complete_replacement(browsers, alembic_session_factory):
+    from sqlalchemy import select
+
+    from blockwart.models import Relationship
+
+    owner, _ = browsers
+    target = "service:path-vpn"
+    assert _save(owner, target, [HOST_ROUTE]).status_code == 303
+    etag = owner.get(SOURCE).headers["etag"]
+    bad = {"destination": "192.0.2.1/24", "egress_interface": "draft0", "snat": False}
+    rejected = _save(owner, target, [HOST_ROUTE, bad], etag=etag)
+    assert rejected.status_code == 422 and rejected.headers["etag"] == etag
+    edit = unescape(rejected.text).split("Replace entire list · service:path-vpn", 1)[1]
+    form = edit.split("</form>", 1)[0]
+    assert 'data-path-column="destination"' in form
+    assert 'data-path-error="1:destination"' in form and "CIDR" in form
+    assert "draft0" in form and "192.0.2.1/24" in form and "snat" in form
+    assert 'name="entries_json"' in form
+    corrected = [HOST_ROUTE, bad | {"destination": "192.0.2.0/24"}]
+    assert _save(owner, target, corrected, etag=etag).status_code == 303
+    with alembic_session_factory() as session:
+        edge = session.scalar(
+            select(Relationship).where(
+                Relationship.from_ref == "host:path-client",
+                Relationship.relation_type == "routes_via",
+                Relationship.to_ref == target,
+            )
+        )
+        assert json.loads(edge.metadata_json) == {"routes": corrected}

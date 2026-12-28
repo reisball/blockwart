@@ -54,7 +54,7 @@
                   <td><span class="badge">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span></td>
                   <td>{{ t("project.category." ~ project.category) if project.category else t("asset.no_value") }}</td>
                   <td class="preserve-lines">{{ project.current_summary or t("asset.no_value") }}</td>
-                  <td>{{ project.next_action or t("asset.no_value") }}</td>
+                  <td>{% if project.next_action %}<a href="/projects/{{ project.id }}#work-lists">{{ project.next_action }}</a>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
                   <td>{% if project.last_professional_activity %}<span class="badge chronology-{{ project.last_professional_activity.kind }}">{{ t("project.chronology.kind." ~ project.last_professional_activity.kind) }}</span><br /><time>{{ project.last_professional_activity.created_at }}</time>{% else %}{{ t("project.workspace.no_activity") }}{% endif %}</td>
                 </tr>
               {% endfor %}

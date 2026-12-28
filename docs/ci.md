@@ -161,6 +161,18 @@ On an unlinked test host the browser also checks that the reader cannot
 delete, that Escape and Cancel restore keyboard focus without a request,
 and that explicit confirmation submits the intended revision exactly once.
 
+For structured catalog edits, run
+`python -m pytest -q -s tests/browser/structured_forms.py` in the same setup.
+It verifies explicit UTC offsets outside the browser timezone, label selection,
+keyboard navigation, a rejected route and its corrected JSON round trip.
+
+For [research previews](project-research-links.md), run
+`python -m pytest -q -s tests/browser/research_links.py` with the same setup.
+Two synthetic projects exercise in-place inspection followed by cancellation
+and confirmation for a citation, its replacement and a new task. The check
+also simulates hiding and restoring the tab to verify that the preview is
+discarded without resubmitting the form.
+
 Run `python -m pytest -q -s tests/browser/guided_creation.py` with the same
 setup for guided catalog creation. It checks keyboard navigation, placement
 and ownership hints, local ID suggestions, duplicate recovery, cancellation

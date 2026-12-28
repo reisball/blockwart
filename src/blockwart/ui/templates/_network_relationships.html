@@ -20,9 +20,62 @@
           </select>
         </label>
       {% endif %}
-      <label>{{ t("network_path.entries") }}
-        <textarea name="entries_json" rows="5" spellcheck="false" required>{{ relationship_form.entries_json if retry else (entries|tojson(indent=2) if entries else '') }}</textarea>
-      </label>
+      <div data-path-editor>
+        {% if retry %}
+          {% for index, column in relationship_form.path_errors %}
+            <p class="error" role="alert" data-path-error="{{ index }}:{{ column }}">
+              {{ t("network_path.row", number=index + 1) }}: {{ t("network_path.error_" ~ column) }}
+            </p>
+          {% endfor %}
+        {% endif %}
+        <label>{{ t("network_path.entries") }}
+          <textarea name="entries_json" rows="5" spellcheck="false" required>{{ relationship_form.entries_json if retry else (entries|tojson(indent=2) if entries else '') }}</textarea>
+        </label>
+        <fieldset class="form-grid" hidden>
+          <legend>{{ t("network_path.rows") }}</legend>
+          <div class="form-grid" data-path-list></div>
+          <template>
+            <fieldset class="form-grid">
+              <legend>{{ t("network_path.row", number="#") }}</legend>
+              {% if editor.relation == "routes_via" %}
+                <label>{{ t("network_path.cidr") }}
+                  <input data-path-column="destination" placeholder="192.0.2.0/24" maxlength="49" required />
+                </label>
+                <label>{{ t("network_path.ingress") }} {{ t("form.optional") }}
+                  <input data-path-column="ingress_interface" maxlength="128" />
+                </label>
+                <label>{{ t("network_path.egress") }} {{ t("form.optional") }}
+                  <input data-path-column="egress_interface" maxlength="128" />
+                </label>
+                <label>SNAT {{ t("form.optional") }}
+                  <select data-path-column="snat">
+                    <option value="">{{ t("asset.no_value") }}</option>
+                    <option value="true">{{ t("value.yes") }}</option>
+                    <option value="false">{{ t("value.no") }}</option>
+                  </select>
+                </label>
+              {% else %}
+                <label>{{ t("network_path.interface") }}
+                  <input data-path-column="interface" maxlength="128" required />
+                </label>
+                <label>{{ t("network_path.kind") }}
+                  <select data-path-column="kind" required>
+                    <option value="">{{ t("asset.no_value") }}</option>
+                    {% for kind in ["segment", "overlay"] %}
+                      <option value="{{ kind }}">{{ t("network_path.kind_" ~ kind) }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+              {% endif %}
+              <button type="button" class="button button-muted" data-path-remove>{{ t("network_path.remove_row") }}</button>
+            </fieldset>
+          </template>
+          <div class="button-row">
+            <button type="button" data-path-add>{{ t("network_path.add_row") }}</button>
+            <button type="button" class="button button-muted" data-path-json>{{ t("network_path.use_json") }}</button>
+          </div>
+        </fieldset>
+      </div>
       <button type="submit">{{ t("network_path.replace") if target_ref else t("relationship.save") }}</button>
     </form>
     {% if target_ref %}

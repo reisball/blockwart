@@ -1,0 +1,38 @@
+{% macro project_nav(project_id, current, kind='item') -%}
+  {% set home = '/projects/' ~ project_id %}
+  <nav class="button-row" aria-label="{{ t('project.nav.views', project=project_id) }}">
+    {% for name, path, key in [
+      ('home', home, 'project.nav.home'),
+      ('workspace', home ~ '/workspace?kind=' ~ kind, 'project.records.title'),
+      ('context', home ~ '/context', 'context.title'),
+      ('chronology', home ~ '#chronology', 'project.workspace.chronology'),
+      ('catalog', '/objects/' ~ project_id, 'project.workspace.full_record')
+    ] %}
+      <a class="button button-small{% if name != current %} button-muted{% endif %}"
+         href="{{ path }}"{% if name == current %} aria-current="page"{% endif %}>{{ t(key) }}</a>
+    {% endfor %}
+  </nav>
+{%- endmacro %}
+
+{% macro object_href(target, project_id, record_id=none) -%}
+  /objects/{{ target }}?from_project={{ project_id|urlencode }}{% if record_id %}&amp;from_record={{ record_id|urlencode }}{% endif %}
+{%- endmacro %}
+
+{% macro decision_help() -%}
+  <p class="meta">{{ t("project.pm.decision_help") }}</p>
+{%- endmacro %}
+
+{% macro authority(entry, project_id, targets) -%}
+  {% if entry.authority == 'record' %}
+    {% set target = targets[entry.record_id] %}
+    <a href="/projects/{{ project_id }}/workspace/record/{{ entry.record_id }}">{{ t('project.pm.imported') }} · {{ target.short_code }} · {{ target.data.title }}</a>
+    {% if target.effective_status is defined %}
+      · {{ t('project.records.option.' ~ target.effective_status) if target.effective_status else t('project.pm.unknown') }}
+      {% if target.data.get('archived') %} · {{ t('project.records.option.archived') }}{% endif %}
+    {% endif %}
+  {% elif entry.authority == 'reconciliation_required' %}
+    <p role="status">{{ t('project.pm.legacy_reconcile') }}</p>
+  {% else %}
+    <strong>{{ t('project.pm.list_leads') }}</strong>
+  {% endif %}
+{%- endmacro %}

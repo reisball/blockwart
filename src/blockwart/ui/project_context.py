@@ -133,6 +133,27 @@ def _project_results(
     return summaries, groups, _summary(session, focus_proof, snapshot) if focus_proof else None
 
 
+def project_return(request, session, access, object_map):
+    """Resolve an optional origin, never a return URL or a grant on either endpoint."""
+    project_id = request.query_params.get("from_project")
+    if not project_id:
+        return None
+    source = object_map.get(f"project:{project_id}")
+    if not source or source.visibility != "detail":
+        return None
+    record_id = request.query_params.get("from_record")
+    if not record_id:
+        return {"project": source, "record": None}
+    if len(record_id) > 36:
+        return None
+    try:
+        project = read_project(session, access, project_id)
+        record = _record(session, project, record_id)
+    except CommandNotFound:
+        return None
+    return {"project": source, "record": record}
+
+
 @router.get("/projects/{object_id}/context")
 def project_context_ui(
     request: Request,

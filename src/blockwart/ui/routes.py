@@ -147,6 +147,7 @@ from blockwart.ui.object_detail import (
     _new_owner_scope,
     _project_detail_data,
     _supports_device_attachment_parent,
+    reference_choices,
 )
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
@@ -175,6 +176,8 @@ from blockwart.ui.object_fields import (
     SERVICE_INFORMATION_OBJECT_KINDS,
 )
 from blockwart.ui.object_forms import (
+    DecisionForm,
+    DeviceForm,
     _access_form_rows,
     _apply_decision_form_data,
     _apply_device_fields,
@@ -193,7 +196,10 @@ from blockwart.ui.object_forms import (
     _submitted_gatus_document,
     _validated_address_rows,
     _validated_port_rows,
+    path_field_errors,
+    retain_omitted_references,
 )
+from blockwart.ui.project_context import project_return
 from blockwart.ui.project_forms import (
     PROJECT_CATEGORY_OPTIONS,
     PROJECT_EVIDENCE_GRADE_OPTIONS,
@@ -960,6 +966,11 @@ def _draft_etag(if_match: str) -> str:
         return ""
 
 
+def _draft_links_tag(submitted: str | None) -> str | None:
+    """Keep only the original well-formed digest; the command checks freshness."""
+    return submitted if submitted and re.fullmatch(r"[a-f0-9]{64}", submitted) else None
+
+
 def _project_workspace_response(
     request: Request,
     session: Session,
@@ -968,7 +979,9 @@ def _project_workspace_response(
     error: str | None = None,
     edit: bool = False,
     submitted_form: ProjectForm | None = None,
+    submitted_controls: frozenset[str] | None = None,
     submitted_etag: str = "",
+    submitted_links_tag: str | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
     access = read_access_from_request(request)
@@ -1012,7 +1025,9 @@ def _project_workspace_response(
             "sources"
         )
         if submitted_form is not None:
-            form_values.update(safe_project_form_values(submitted_form))
+            form_values.update(
+                safe_project_form_values(submitted_form, submitted_controls=submitted_controls)
+            )
             source_rows = safe_project_form_rows(submitted_form, "sources") or source_rows
         context = {
             "title": f"{project.label} - Blockwart",
@@ -1026,11 +1041,12 @@ def _project_workspace_response(
                 session, access, [session.get(CatalogObject, object_id)],
             ).get(object_id),
             "project_form": form_values,
+            "reference_choices": reference_choices(read_model) if edit and can_write else {},
             "source_rows": source_rows,
             "project_source_types": PROJECT_SOURCE_TYPE_OPTIONS,
             "project_reference_kinds": PROJECT_REFERENCE_KIND_OPTIONS,
             "chronology": chronology,
-            "item_summary": item_summary(session, access, object_id),
+            "item_summary": item_summary(session, access, object_id, project_data=project.data),
             "chronology_next_cursor": chronology_page.next_cursor if chronology_page else None,
             "project_statuses": PROJECT_STATUS_OPTIONS,
             "chronology_kinds": (
@@ -1047,7 +1063,11 @@ def _project_workspace_response(
                 if submitted_form is None
                 else _draft_etag(submitted_etag)
             ),
-            "links_tag": None if error else form_links_tag(project.kind, project.data),
+            "links_tag": (
+                _draft_links_tag(submitted_links_tag)
+                if error
+                else form_links_tag(project.kind, project.data)
+            ),
             "chronology_idempotency_key": f"ui-project-chronology-{uuid4().hex}",
             "csrf_token": request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
             **i18n,
@@ -1110,6 +1130,7 @@ def update_project_workspace(
             raise HTTPException(status_code=404, detail="Catalog object not found")
         data = visible_knowledge_data(existing.kind, existing.data, access.policy)
         _require_editable_links(existing.kind, data)
+        retain_omitted_references(existing.kind, data, project_form.values, submitted_controls)
         apply_project_workspace_form_data(
             data,
             project_form,
@@ -1153,7 +1174,9 @@ def update_project_workspace(
             ),
             edit=True,
             submitted_form=project_form,
+            submitted_controls=submitted_controls,
             submitted_etag=if_match,
+            submitted_links_tag=if_links_match,
             status_code=400,
         )
     return RedirectResponse(f"/projects/{object_id}", status_code=303)
@@ -1282,7 +1305,8 @@ def _render_object_detail(
     can_write_enabled: bool,
     relationship_form: Mapping[str, Any] | None = None,
     data_json_override: str | None = None,
-    knowledge_if_match: str | None = None,
+    editor_if_match: str | None = None,
+    editor_if_links_match: str | None = None,
     form_rows: Mapping[str, list[Mapping[str, Any]]] | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
@@ -1431,14 +1455,20 @@ def _render_object_detail(
         ).get(object_id)
     # Only the retained draft belongs to the submitted revision. Other forms
     # and the response ETag still describe the current read model.
-    context["knowledge_etag"] = (
+    context["editor_etag"] = (
         context.get("object_etag")
-        if knowledge_if_match is None
-        else _draft_etag(knowledge_if_match)
+        if editor_if_match is None
+        else _draft_etag(editor_if_match)
     )
+    if editor_if_match is not None and edit_section in {DECISION_KIND, PROJECT_KIND, RUNBOOK_KIND}:
+        context["links_tag"] = _draft_links_tag(editor_if_links_match)
     context.update(navigation)
     context["analysis"] = analysis
     obj = detail_read_model.catalog_object
+    if request.method == "GET" and obj.visibility == "detail":
+        context["project_return"] = project_return(
+            request, session, access, detail_read_model.object_map
+        )
     if context.get("is_credential_reference"):
         context["reference_consumers"] = reference_consumers(session, detail_read_model)
         settings = request.app.state.settings
@@ -2272,6 +2302,7 @@ def save_relationship(
         ValueError,
     ) as exc:
         error = form_error(request, exc)
+        draft = _path_entries_draft(entries_json)
         return _render_object_detail(
             request,
             session,
@@ -2281,7 +2312,8 @@ def save_relationship(
             can_write_enabled=True,
             relationship_form={
                 "relation_type": relation_type,
-                "entries_json": _path_entries_draft(entries_json),
+                "entries_json": draft,
+                "path_errors": path_field_errors(relation_type, draft),
                 "if_match": _draft_etag(if_match),
                 "target_ref": target_ref,
                 "source_interface": source_interface,
@@ -2723,6 +2755,8 @@ def update_object(
     request: Request,
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
+    device_form: Annotated[DeviceForm, Depends()],
+    decision_form: Annotated[DecisionForm, Depends()],
     project_form: Annotated[ProjectForm, Depends()],
     submitted_controls: Annotated[frozenset[str], Depends(submitted_project_controls)],
     runbook_form: Annotated[RunbookForm, Depends()],
@@ -2745,30 +2779,8 @@ def update_object(
     hardware_memory: Annotated[str | None, Form()] = None,
     hardware_gpu: Annotated[str | None, Form()] = None,
     hardware_storage: Annotated[str | None, Form()] = None,
-    device_category: Annotated[str | None, Form()] = None,
-    device_manufacturer: Annotated[str | None, Form()] = None,
-    device_model: Annotated[str | None, Form()] = None,
     service_sources: Annotated[str | None, Form()] = None,
     service_running_version: Annotated[str | None, Form()] = None,
-    decision_status: Annotated[str | None, Form()] = None,
-    decision_context: Annotated[str | None, Form(alias="context")] = None,
-    decision: Annotated[str | None, Form()] = None,
-    rationale: Annotated[str | None, Form()] = None,
-    alternatives: Annotated[str | None, Form()] = None,
-    consequences: Annotated[str | None, Form()] = None,
-    decided_at: Annotated[str | None, Form()] = None,
-    effective_at: Annotated[str | None, Form()] = None,
-    review_after: Annotated[str | None, Form()] = None,
-    applies_to: Annotated[str | None, Form()] = None,
-    related_projects: Annotated[str | None, Form()] = None,
-    related_runbooks: Annotated[str | None, Form()] = None,
-    related_decisions: Annotated[str | None, Form()] = None,
-    supersedes: Annotated[str | None, Form()] = None,
-    superseded_by: Annotated[str | None, Form()] = None,
-    doc_source_type: Annotated[list[str] | None, Form()] = None,
-    doc_title: Annotated[list[str] | None, Form()] = None,
-    doc_url: Annotated[list[str] | None, Form()] = None,
-    doc_published_at: Annotated[list[str] | None, Form()] = None,
     data_json: Annotated[str | None, Form()] = None,
     if_links_match: Annotated[str | None, Form()] = None,
     if_match: Annotated[str, Form()] = "",
@@ -2805,40 +2817,6 @@ def update_object(
             service_sources,
             service_running_version,
         )
-    )
-    submitted_device = any(
-        value is not None
-        for value in (
-            device_category,
-            device_manufacturer,
-            device_model,
-        )
-    )
-    decision_values = {
-        "decision_status": decision_status,
-        "context": decision_context,
-        "decision": decision,
-        "rationale": rationale,
-        "alternatives": alternatives,
-        "consequences": consequences,
-        "decided_at": decided_at,
-        "effective_at": effective_at,
-        "review_after": review_after,
-        "applies_to": applies_to,
-        "related_projects": related_projects,
-        "related_runbooks": related_runbooks,
-        "related_decisions": related_decisions,
-        "supersedes": supersedes,
-        "superseded_by": superseded_by,
-    }
-    decision_docs = _decision_submitted_docs(
-        doc_source_type,
-        doc_title,
-        doc_url,
-        doc_published_at,
-    )
-    submitted_decision = any(value is not None for value in decision_values.values()) or any(
-        value is not None for value in (doc_source_type, doc_title, doc_url, doc_published_at)
     )
     try:
         existing_object = get_object(session, object_id)
@@ -2926,20 +2904,8 @@ def update_object(
                 gpu=hardware_gpu if "hardware_gpu" in allowed_hardware_fields else None,
                 storage=hardware_storage if "hardware_storage" in allowed_hardware_fields else None,
             )
-        if target_kind == DEVICE_OBJECT_KIND and submitted_device:
-            allowed_device_fields = {
-                str(field["key"])
-                for field in schema_field_payload(ui_schema)
-                if str(field["key"]).startswith("device_")
-            }
-            _apply_device_fields(
-                data,
-                category=device_category if "device_category" in allowed_device_fields else None,
-                manufacturer=(
-                    device_manufacturer if "device_manufacturer" in allowed_device_fields else None
-                ),
-                model=device_model if "device_model" in allowed_device_fields else None,
-            )
+        if target_kind == DEVICE_OBJECT_KIND and device_form.submitted:
+            device_form.apply(data, ui_schema)
         if target_kind in SERVICE_INFORMATION_OBJECT_KINDS and submitted_service_information:
             allowed_service_information_fields = {
                 str(field["key"])
@@ -2959,6 +2925,15 @@ def update_object(
                     else None
                 ),
             )
+        if data_json is None and target_kind == existing_object.kind:
+            knowledge_form = {
+                PROJECT_KIND: project_form,
+                RUNBOOK_KIND: runbook_form,
+            }.get(target_kind)
+            if knowledge_form is not None:
+                retain_omitted_references(
+                    target_kind, data, knowledge_form.values, submitted_controls,
+                )
         if target_kind == PROJECT_KIND and submitted_project:
             if "agent_instructions" in submitted_controls:
                 project_form.values["agent_instructions"] = (
@@ -2967,6 +2942,7 @@ def update_object(
             apply_project_form_data(
                 data,
                 project_form,
+                submitted_controls=submitted_controls,
                 preserve_legacy_sources=project_has_legacy_rows(data, "sources"),
             )
         if target_kind == RUNBOOK_KIND and submitted_runbook:
@@ -2975,13 +2951,8 @@ def update_object(
                 runbook_form,
                 preserve_legacy_sources=runbook_has_legacy_rows(data, "sources"),
             )
-        if target_kind == DECISION_KIND and submitted_decision:
-            _apply_decision_form_data(
-                data,
-                decision_values,
-                decision_docs,
-                preserve_legacy_docs=_decision_has_legacy_docs(data),
-            )
+        if target_kind == DECISION_KIND and decision_form.submitted:
+            decision_form.apply(data, preserve_legacy_docs=_decision_has_legacy_docs(data))
         _reject_secret_shaped_form_data(data)
         payload = CatalogObjectIn(
             id=object_id,
@@ -3020,7 +2991,7 @@ def update_object(
         # Shared controls (review_after, related_projects, ...) also populate
         # the decision fields. Only reopen the stored object's own editor.
         stored_kind = read_model.catalog_object.kind
-        decision_edit = stored_kind == DECISION_KIND and submitted_decision
+        decision_edit = stored_kind == DECISION_KIND and decision_form.submitted
         project_edit = stored_kind == PROJECT_KIND and submitted_project
         runbook_edit = stored_kind == RUNBOOK_KIND and submitted_runbook
         return _render_object_detail(
@@ -3049,7 +3020,7 @@ def update_object(
                 else "runbook"
                 if runbook_edit
                 else "device"
-                if submitted_device
+                if device_form.submitted
                 else "service-information"
                 if submitted_service_information
                 else "hardware"
@@ -3058,15 +3029,17 @@ def update_object(
             ),
             can_write_enabled=True,
             data_json_override=SAFE_DATA_JSON_FALLBACK,
-            knowledge_if_match=if_match,
+            editor_if_match=if_match,
+            editor_if_links_match=if_links_match,
             form_rows=(
-                {
-                    "decision_form": [_safe_decision_form_values(decision_values)],
-                    "decision_docs": _safe_decision_form_docs(decision_docs),
-                }
+                decision_form.draft_rows()
                 if decision_edit
                 else {
-                    "project_form": [safe_project_form_values(project_form)],
+                    "project_form": [
+                        safe_project_form_values(
+                            project_form, submitted_controls=submitted_controls
+                        )
+                    ],
                     **{
                         f"project_{table}": safe_project_form_rows(project_form, table)
                         for table in PROJECT_TABLES
@@ -3081,16 +3054,8 @@ def update_object(
                     },
                 }
                 if runbook_edit
-                else {
-                    "device_fields": [
-                        {
-                            "category": device_category or "",
-                            "manufacturer": device_manufacturer or "",
-                            "model": device_model or "",
-                        }
-                    ]
-                }
-                if submitted_device
+                else device_form.draft_rows()
+                if device_form.submitted
                 else None
             ),
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,

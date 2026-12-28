@@ -8,9 +8,16 @@ check policy, or prove reachability.
 ## Recording the example
 
 In the source object's relationship editor choose the logical membership or
-route section, select a target, and enter the corresponding JSON list. To edit
-an existing target, replace its complete list, keeping the entries you still
-need. The REST and MCP relationship commands use the same lists in metadata;
+route section and select a target. Add one row per entry. For a route, enter
+the destination network (for example `192.0.2.0/24`, not `192.0.2.1/24`).
+Interfaces are optional. Leaving SNAT blank means it is not documented;
+choosing **No** records an explicit `false`. Tab between controls and activate
+**Add entry** with Enter to focus the next row. Correct any highlighted field
+and save again. **Edit as JSON** transfers the current rows to the text field;
+this field also works without JavaScript.
+
+Saving an existing target replaces its complete list: keep the entries you
+still need. The REST and MCP relationship commands use the same lists in metadata;
 use the current source ETag. Each directed triplet holds one list of 1–128
 distinct entries. Delete by triplet, without resending the list. In the UI,
 remove the entire direct link to withdraw its last entry.
