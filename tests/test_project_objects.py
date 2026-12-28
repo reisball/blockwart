@@ -2077,3 +2077,91 @@ def test_project_kind_is_registered_in_every_read_boundary() -> None:
 
     assert "project" in UI_VISIBLE_KINDS
     assert "project" in QUERY_FILTER_PROPERTIES["kind"]["enum"]
+
+
+def test_project_detail_source_validation_scales_with_sources(
+    root_client,  # noqa: F811
+    root_state,  # noqa: F811
+    monkeypatch,
+):
+    from blockwart.domain import object_schema
+
+    sources = [dict(RESEARCH_SOURCE, id=f"source-{i}") for i in range(50)]
+    findings = [
+        {
+            "id": f"f{i}",
+            "statement": f"Evidence {i}",
+            "evidence_grade": "source_backed",
+            "source_ids": [sources[i % len(sources)]["id"]],
+        }
+        for i in range(100)
+    ]
+    with root_state["session_factory"]() as session, transaction(session):
+        for size in (1, 100):
+            upsert_object(
+                session,
+                _project(f"study-{size}", "research", sources=sources, findings=findings[:size]),
+            )
+    _browser_session(root_client, root_state)
+    checks = 0
+    original = object_schema._validate_value
+
+    def counted(field, path, value):
+        nonlocal checks
+        if field.path == "sources[]":
+            checks += 1
+        return original(field, path, value)
+
+    monkeypatch.setattr(object_schema, "_validate_value", counted)
+    totals = []
+    for size in (1, 100):
+        checks = 0
+        detail = root_client.get(f"/objects/study-{size}")
+        assert detail.status_code == 200 and f"Evidence {size - 1}" in detail.text
+        totals.append(checks)
+    assert totals == [len(sources), len(sources)]
+
+
+def test_project_detail_keeps_legacy_source_and_finding_warnings(
+    root_client,  # noqa: F811
+    root_state,  # noqa: F811
+):
+    finding = {
+        "id": "observed",
+        "statement": "Valid result",
+        "evidence_grade": "source_backed",
+        "source_ids": ["rfc-9110"],
+    }
+    data = {
+        "schema_version": 1,
+        "category": "research",
+        "project_status": "planned",
+        "sources": [RESEARCH_SOURCE, {"id": "invalid", "title": "Malformed entry"}],
+        "findings": [
+            finding,
+            dict(finding, id="f2", statement="Bad citation", source_ids=["missing"]),
+            dict(finding, id="f3", statement="Bad source", source_ids=["invalid"]),
+            dict(finding, id="f4", statement="Twice", source_ids=["rfc-9110", "rfc-9110"]),
+        ],
+    }
+    with root_state["session_factory"]() as session, transaction(session):
+        session.add(
+            CatalogObject(
+                id="old-research",
+                kind="project",
+                label="Old research",
+                status="active",
+                data_json=json.dumps(data),
+                provenance_json="{}",
+                revision=1,
+            )
+        )
+    _browser_session(root_client, root_state)
+    for url in ("/objects/old-research", "/objects/old-research?edit=project"):
+        page = root_client.get(url)
+        assert page.status_code == 200
+        assert "HTTP Semantics" in page.text and "Valid result" in page.text
+        assert "Legacy Structured sources values" in page.text
+        assert "Legacy Findings values" in page.text
+        for invalid in ("Malformed entry", "Bad citation", "Bad source", "Twice"):
+            assert invalid not in page.text

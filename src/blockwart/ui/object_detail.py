@@ -103,7 +103,6 @@ from blockwart.ui.project_forms import (
     blank_project_rows,
     canonical_project_rows,
     project_form_values,
-    project_has_legacy_rows,
     split_form_lines,
 )
 from blockwart.ui.runbook_forms import (
@@ -494,8 +493,10 @@ def _detail_template_context(
     can_edit_network_endpoints = catalog_object.kind in NETWORK_ENDPOINT_EDIT_KINDS
     can_edit_device = catalog_object.kind == DEVICE_OBJECT_KIND
     submitted_rows = form_rows or {}
-    runbook_detail = _runbook_detail_data(object_data, read_model.object_map)
-    runbook_form_state = runbook_form_values(object_data)
+    # Runbooks and projects both define "sources", with different row schemas.
+    runbook_data = object_data if catalog_object.kind == RUNBOOK_KIND else {}
+    runbook_detail = _runbook_detail_data(runbook_data, read_model.object_map)
+    runbook_form_state = runbook_form_values(runbook_data)
     submitted_runbook_forms = submitted_rows.get("runbook_form") or []
     if submitted_runbook_forms:
         runbook_form_state.update(
@@ -504,12 +505,13 @@ def _detail_template_context(
     runbook_table_rows = {
         table: _mapping_rows_override(
             submitted_rows.get(f"runbook_{table}"),
-            canonical_runbook_rows(object_data, table) or blank_runbook_rows(table),
+            canonical_runbook_rows(runbook_data, table) or blank_runbook_rows(table),
         )
         for table in RUNBOOK_TABLES
     }
-    project_detail = _project_detail_data(object_data, read_model.object_map)
-    project_form_state = project_form_values(object_data)
+    project_data = object_data if catalog_object.kind == PROJECT_KIND else {}
+    project_detail = _project_detail_data(project_data, read_model.object_map)
+    project_form_state = project_form_values(project_data)
     submitted_project_forms = submitted_rows.get("project_form") or []
     if submitted_project_forms:
         project_form_state.update(
@@ -518,7 +520,7 @@ def _detail_template_context(
     project_table_rows = {
         table: _mapping_rows_override(
             submitted_rows.get(f"project_{table}"),
-            canonical_project_rows(object_data, table) or blank_project_rows(table),
+            project_detail[table] or blank_project_rows(table),
         )
         for table in PROJECT_TABLES
     }
@@ -1009,11 +1011,20 @@ def _project_detail_data(
 ) -> dict[str, Any]:
     form_values = project_form_values(data)
     category = form_values.get("category", "")
+    sources = canonical_project_rows(data, "sources")
+    tables = {
+        "sources": sources,
+        "findings": canonical_project_rows(data, "findings", sources=sources),
+        "measurements": canonical_project_rows(data, "measurements"),
+    }
     result: dict[str, Any] = {
         **form_values,
+        **tables,
         "category_fields": list(project_category_fields(category)),
         "legacy_rows_blocked": sorted(
-            table for table in PROJECT_TABLES if project_has_legacy_rows(data, table)
+            table
+            for table, rows in tables.items()
+            if isinstance(data.get(table), list) and len(rows) != len(data[table])
         ),
     }
     for field_name in PROJECT_TEXT_LIST_FIELDS:
@@ -1023,8 +1034,6 @@ def _project_detail_data(
             data.get(field_name),
             object_map,
         )
-    for table in PROJECT_TABLES:
-        result[table] = canonical_project_rows(data, table)
     return result
 
 
