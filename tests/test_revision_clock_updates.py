@@ -53,24 +53,35 @@ def test_seed_interleaving_must_not_reuse_a_published_etag(db, monkeypatch):
     auth = {"Authorization": "Bearer " + token}
     saved = {}
     with TestClient(app) as client:
+        original_apply = seeds._apply_seed
         original_check = seeds.ensure_kind_change_allowed
 
-        def interleave(session, row, kind):
+        def interleave(session, *args, **kwargs):
+            # Keep revision 1 in this session's identity map. A synchronous
+            # writer must finish before the seed takes its ordered row locks.
+            row = session.get(seeds.CatalogObject, "reused")
             assert row.revision == 1
-            etag = '"rev-1"'
             for revision in (2, 3, 4):
-                # Seed already holds Owner locks. Do not synchronously call an
-                # authorized API writer that is correctly serialized behind it.
                 with engine.begin() as writer:
-                    writer.execute(text(
-                        "UPDATE catalog_objects SET label=:label, revision=:revision "
-                        "WHERE id='reused'"
-                    ), {"label": f"Published {revision}", "revision": revision})
-                etag = f'"rev-{revision}"'
-            saved["old_etag"] = etag
-            original_check(session, row, kind)
+                    writer.execute(text("SET LOCAL lock_timeout = '2s'"))
+                    published = writer.execute(
+                        text(
+                            "UPDATE catalog_objects SET label=:label, revision=:revision "
+                            "WHERE id='reused' RETURNING revision"
+                        ),
+                        {"label": f"Published {revision}", "revision": revision},
+                    ).scalar_one()
+                    assert published == revision
+            assert row.revision == 1
+            return original_apply(session, *args, **kwargs)
 
-        monkeypatch.setattr(seeds, "ensure_kind_change_allowed", interleave)
+        def check_refreshed(session, row, kind):
+            assert (row.revision, row.label) == (4, "Published 4")
+            saved["old_etag"] = f'"rev-{row.revision}"'
+            return original_check(session, row, kind)
+
+        monkeypatch.setattr(seeds, "_apply_seed", interleave)
+        monkeypatch.setattr(seeds, "ensure_kind_change_allowed", check_refreshed)
         with sessions() as s, transaction(s):
             seeds.import_seed_payload(
                 s,
