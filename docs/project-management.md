@@ -144,7 +144,10 @@ Each reference is explicit. Linking does not duplicate, convert, accept or synch
 decision. Completing the project item does not change the catalog Decision's status.
 
 `import-legacy` requires field, occurrence index, exact original text and project revision.
-The source is preserved. Adoption provenance is server-controlled: generic record creation
+Only strings in a list are eligible, at their original indices even in mixed historical
+lists. The browser encodes the selection to preserve LF, CRLF and lone CR exactly. A missing
+or changed entry, including a non-list source, fails the precondition (412) without adopting
+anything. The source is preserved. Adoption provenance is server-controlled: generic record creation
 cannot supply `legacy_origin`; it must use the dedicated import action, which also reconciles
 occurrence identity under the shared project lock. Mapping is project-instance/field/index/text-bound, deduplicated beyond
 idempotency-key expiry and across different request keys. A server event retains source revision,
@@ -171,7 +174,10 @@ one leading linked **issue**. Other links never randomly select the status. A cl
 issue derives effective done only while fresh, never requirement/use-case acceptance. The local
 status and its completion timestamp are preserved. Effective status is shared by filters,
 overdue calculations, summaries and UI/API/MCP. A stale/failed GitHub-led status is unknown,
-not successful completion; prior successful observations stay visible separately.
+not successful completion; prior successful observations stay visible separately. For
+GitHub-led tasks, `last_success` retains the most recent attempt that observed the leading
+issue successfully, including any secondary failures. For local authority it requires all
+links to succeed. Only `last_attempt` can supply current GitHub status.
 
 A successful leading observation is fresh through **900 seconds** (inclusive). Each
 workspace snapshot uses one instant for status and assessment checks. Once the observation
@@ -192,8 +198,13 @@ write, credential provisioning or automatic integration activation is included.
 
 The observer uses fixed api.github.com:443, public-address policy, all-answer DNS admission,
 a pinned socket, hostname-verified TLS, GET only, no redirects/proxies/retries, bounded headers/
-body/deadline and a total manual action budget. Sync uses short current-authority/source
-preflight and completion transactions;
+body/deadline and an eight-second acquisition budget per manual sync. Each GET has at most
+three seconds or the remaining budget, whichever is shorter. After expiry, completed results
+are kept and unattempted links report `budget_exhausted`. Repository metadata is requested
+at most once per sync, even on failure. Other repositories remain eligible within the budget;
+a new sync with a fresh idempotency key can retry the failed lookup.
+
+Sync uses short current-authority/source preflight and completion transactions;
 no database transaction spans external acquisition. Completion rechecks Project
 instance/revision, record ETag and repository configuration before committing;
 concurrent edits reject stale completion rather than being overwritten. No
