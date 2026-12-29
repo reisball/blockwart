@@ -705,6 +705,21 @@ def query_catalog_topology(
     )
 
 
+def preferred_attachments[T: Mapping[str, Any]](edges: Sequence[T]) -> dict[str, T]:
+    """Select the upstream edge for each child before walking roots in display order."""
+    def rank(edge: T) -> tuple[bool, str]:
+        metadata = edge.get("metadata")
+        primary = isinstance(metadata, Mapping) and metadata.get("primary") is True
+        return not primary, str(edge["to_ref"])
+
+    chosen: dict[str, T] = {}
+    for edge in edges:
+        child = str(edge["from_ref"])
+        if child not in chosen or rank(edge) < rank(chosen[child]):
+            chosen[child] = edge
+    return chosen
+
+
 def query_device_graph(
     session: Session,
     object_id: str,
@@ -737,12 +752,11 @@ def query_device_graph(
     ]
 
     incident_edges: dict[str, list[RelationshipReadModel]] = {}
-    outgoing_edges: dict[str, list[RelationshipReadModel]] = {}
+    upstream_edges = preferred_attachments(attached_edges)
     incoming_edges: dict[str, list[RelationshipReadModel]] = {}
     for edge in attached_edges:
         incident_edges.setdefault(edge["from_ref"], []).append(edge)
         incident_edges.setdefault(edge["to_ref"], []).append(edge)
-        outgoing_edges.setdefault(edge["from_ref"], []).append(edge)
         incoming_edges.setdefault(edge["to_ref"], []).append(edge)
 
     edge_set: dict[tuple[str, str, str], RelationshipReadModel] = {}
@@ -759,14 +773,7 @@ def query_device_graph(
     upstream_path: list[str] = []
     cursor_ref = current_ref
     seen_upstream = {current_ref}
-    while candidates := outgoing_edges.get(cursor_ref):
-        parent_edge = min(
-            candidates,
-            key=lambda edge: (
-                edge["metadata"].get("primary") is not True,
-                edge["to_ref"],
-            ),
-        )
+    while parent_edge := upstream_edges.get(cursor_ref):
         parent_ref = parent_edge["to_ref"]
         if parent_ref in seen_upstream:
             break
@@ -1523,9 +1530,8 @@ def _explorer_device_chains(
             if edge["from_ref"] in component and edge["to_ref"] in component
         ]
         children_by_parent: dict[str, list[RelationshipReadModel]] = {}
-        child_refs: set[str] = set()
-        for edge in component_edges:
-            child_refs.add(edge["from_ref"])
+        upstream = preferred_attachments(component_edges)
+        for edge in upstream.values():
             children_by_parent.setdefault(edge["to_ref"], []).append(edge)
 
         def asset_key(ref: str) -> tuple[str, str]:
@@ -1566,7 +1572,7 @@ def _explorer_device_chains(
             ):
                 add_branch(child_edge["from_ref"], depth + 1, child_edge)
 
-        roots = sorted(component - child_refs, key=asset_key)
+        roots = sorted(component - upstream.keys(), key=asset_key)
         for root_ref in roots:
             add_branch(root_ref, 0)
         for remaining_ref in sorted(component - visited, key=asset_key):

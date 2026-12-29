@@ -3,13 +3,25 @@
 {% macro token(suffix='save', record=none) -%}
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ etag }}" /><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ suffix }}" />{% if record %}<input type="hidden" name="record_etag" value="{{ record.record_etag }}" />{% endif %}
 {%- endmacro %}
-{% macro structured(value) -%}
-{% if value is mapping %}<dl>{% for field, nested in value.items() %}{% set key = 'project.pm.' ~ field %}{% set label = t(key) %}{% if label == key %}{% set key = 'project.records.field.' ~ field %}{% set label = t(key) %}{% endif %}<dt>{{ field|replace('_', ' ') if label == key else label }}</dt><dd>{{ structured(nested) }}</dd>{% endfor %}</dl>
+{% macro structured(value, field='', parent='') -%}
+{% if value is mapping %}
+  <dl>{% for key, nested in value.items() %}
+    {% set label_key = 'project.pm.' ~ key %}
+    {% set label = t(label_key) %}
+    {% if label == label_key %}
+      {% set label_key = 'project.records.field.' ~ key %}
+      {% set label = t(label_key) %}
+    {% endif %}
+    <dt>{{ key|replace('_', ' ') if label == label_key else label }}</dt>
+    <dd>{{ structured(nested, key, field) }}</dd>
+  {% endfor %}</dl>
 {% elif value is boolean %}{{ t('project.pm.yes') if value else t('project.pm.no') }}
-{% elif value is sequence and value is not string %}<ul>{% for nested in value %}<li>{{ structured(nested) }}</li>{% endfor %}</ul>
-{% elif value is string and by_id.get(value) %}{{ record_link(by_id[value]) }}
+{% elif value is sequence and value is not string %}<ul>{% for nested in value %}<li>{{ structured(nested, field, parent) }}</li>{% endfor %}</ul>
 {% elif value is none %}—
-{% else %}{% set key = 'project.records.option.' ~ value %}{% set label = t(key) %}{{ value if label == key else label }}{% endif %}
+{% elif value is string and (field in ['parent_id', 'target_id', 'requirement_id', 'repository_id', 'open_work', 'unaccepted_requirements', 'evidence_ids'] or (field == 'id' and parent == 'evidence')) and by_id.get(value) %}{{ record_link(by_id[value]) }}
+{% elif field in ['kind', 'item_type', 'status', 'priority', 'status_authority', 'authority', 'lifecycle', 'relation', 'disposition', 'outcome', 'result', 'state', 'error'] -%}
+  {% set key = 'project.records.option.' ~ value %}{% set label = t(key) %}{{ value if label == key else label -}}
+{% else %}{{ value }}{% endif %}
 {%- endmacro %}
 <!doctype html><html lang="{{ locale }}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>{{ record.short_code }} · {{ record.data.title }}</title>{% include "_app_stylesheet.html" %}</head><body>
   {% set nav_section = "projects" %}
@@ -78,6 +90,51 @@
 {% if record.data.get('item_type') in ['requirement', 'use_case'] %}<section class="panel"><h2>{{ t('project.pm.assessment') }}</h2><p>{{ t('project.pm.assessment_help') }}</p>{% for action in ['assess', 'reuse_evidence'] if action != 'reuse_evidence' or record.data.item_type == 'requirement' %}<form method="post" class="form-grid">{{ token(action, record) }}<input type="hidden" name="action" value="{{ action }}" /><fieldset><legend>{{ t('project.pm.' ~ action) }}</legend>{% if action == 'assess' %}<label>{{ t('project.pm.result') }}<select name="result">{% for result in ['accepted', 'exception', 'rejected', 'reopened'] %}<option value="{{ result }}">{{ t('project.records.option.' ~ result) }}</option>{% endfor %}</select></label>{% endif %}<label>{{ t('project.pm.reason') }}<textarea name="reason" maxlength="2000" required></textarea></label><fieldset><legend>{{ t('project.pm.evidence') }}</legend>{% for item in items if item.data.get('evidence') and item.data.evidence.requirement_id == record.id %}<label><input type="checkbox" name="evidence_ids" value="{{ item.id }}" />{{ item.short_code }} · {{ item.data.title }} · r{{ item.data.evidence.requirement_revision }} · {{ t('project.records.option.' ~ item.data.evidence.outcome) }}</label>{% else %}<p>{{ t('project.workspace.empty_value') }}</p>{% endfor %}</fieldset><button>{{ t('project.pm.' ~ action) }}</button></fieldset></form>{% endfor %}</section>{% endif %}
 {% if record.data.get('item_type') == 'task' and record.data.get('github_references') %}<section class="panel"><h2>{{ t('project.pm.sync_github') }}</h2><p>{{ t('project.pm.github_help') }}</p><form method="post">{{ token('sync', record) }}<input type="hidden" name="action" value="sync_github" /><button>{{ t('project.pm.sync_github') }}</button></form></section>{% endif %}
 {% endif %}
-<section class="panel" id="events"><h2>{{ t('project.pm.events') }} ({{ events.total }})</h2><form method="get"><label>{{ t('project.pm.events') }}<select name="event_kind"><option value="">{{ t('project.records.all') }}</option>{% for choice in ['comment', 'patch', 'assess', 'reuse_evidence', 'sync_github', 'import_legacy'] %}<option value="{{ choice }}"{% if event_kind == choice %} selected{% endif %}>{{ t('project.pm.' ~ choice) }}</option>{% endfor %}</select></label><button>{{ t('project.records.filter') }}</button></form>{% for event in events.items %}<article><h3>{{ t('project.pm.' ~ event.kind) }}</h3><p class="meta">{{ event.author_label }} · {{ event.created_at }} · {{ event.origin }}</p><div class="comment-body">{{ event_bodies[event.id] }}</div><dl>{% for field, value in event.data.items() if field not in ['body', 'reason', 'action'] and value not in [none, '', [], {}] %}<dt>{{ t('project.pm.' ~ field) }}</dt><dd>{{ structured(value) }}</dd>{% endfor %}</dl></article>{% else %}<p>{{ t('project.workspace.empty_value') }}</p>{% endfor %}{% if events.next_cursor %}<a href="?event_kind={{ event_kind }}&amp;event_cursor={{ events.next_cursor|urlencode }}#events">{{ t('project.records.more') }}</a>{% endif %}</section>
-<section class="panel" id="history"><h2>{{ t('project.records.history') }}</h2>{% if cited_version %}<p>{{ t('context.citation', version=cited_version) }} · <a href="?event_kind={{ event_kind|urlencode }}#history">{{ t('context.all_versions') }}</a></p>{% endif %}{% for version in history.items %}<details{% if cited_version %} open{% endif %}><summary>v{{ version.version }} · {{ version.author_label }} · {{ version.created_at }}</summary>{% if research and research.type == 'answer' %}<a href="?version={{ version.version }}">{{ t('research.open_answer') }} v{{ version.version }}</a>{% endif %}<dl>{% for field, value in version.data.items() %}<dt>{{ t('project.pm.local_status') if field == 'status' else t('project.records.field.' ~ field) }}</dt><dd class="preserve-lines">{{ structured(value) }}</dd>{% endfor %}</dl></details>{% endfor %}{% if history.next_cursor %}<a href="?history_cursor={{ history.next_cursor|urlencode }}#history">{{ t('project.records.more') }}</a>{% endif %}</section>
+<section class="panel" id="events">
+  <h2>{{ t('project.pm.events') }} ({{ events.total }})</h2>
+  <form method="get">
+    {% for name, value in history_selection.items() %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}" />
+    {% endfor %}
+    <label>{{ t('project.pm.events') }}
+      <select name="event_kind">
+        <option value="">{{ t('project.records.all') }}</option>
+        {% for choice in ['comment', 'patch', 'assess', 'reuse_evidence', 'sync_github', 'import_legacy'] %}
+          <option value="{{ choice }}"{% if event_kind == choice %} selected{% endif %}>{{ t('project.pm.' ~ choice) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button>{{ t('project.records.filter') }}</button>
+  </form>
+  {% for event in events.items %}
+    <article>
+      <h3>{{ t('project.pm.' ~ event.kind) }}</h3>
+      <p class="meta">{{ event.author_label }} · {{ event.created_at }} · {{ event.origin }}</p>
+      <div class="comment-body">{{ event_bodies[event.id] }}</div>
+      <dl>{% for field, value in event.data.items() if field not in ['body', 'reason', 'action'] and value not in [none, '', [], {}] %}
+        <dt>{{ t('project.pm.' ~ field) }}</dt><dd>{{ structured(value, field) }}</dd>
+      {% endfor %}</dl>
+    </article>
+  {% else %}<p>{{ t('project.workspace.empty_value') }}</p>{% endfor %}
+  {% if events.next_cursor %}
+    <a href="?{{ dict(history_selection, event_kind=event_kind, event_cursor=events.next_cursor)|urlencode }}#events">{{ t('project.records.more') }}</a>
+  {% endif %}
+</section>
+<section class="panel" id="history">
+  <h2>{{ t('project.records.history') }}</h2>
+  {% if cited_version %}
+    <p>{{ t('context.citation', version=cited_version) }} · <a href="?{{ event_selection|urlencode }}#history">{{ t('context.all_versions') }}</a></p>
+  {% endif %}
+  {% for version in history.items %}
+    <details{% if cited_version %} open{% endif %}><summary>v{{ version.version }} · {{ version.author_label }} · {{ version.created_at }}</summary>
+      {% if research and research.type == 'answer' %}<a href="?version={{ version.version }}">{{ t('research.open_answer') }} v{{ version.version }}</a>{% endif %}
+      <dl>{% for field, value in version.data.items() %}
+        <dt>{{ t('project.pm.local_status') if field == 'status' else t('project.records.field.' ~ field) }}</dt><dd class="preserve-lines">{{ structured(value, field) }}</dd>
+      {% endfor %}</dl>
+    </details>
+  {% endfor %}
+  {% if history.next_cursor %}
+    <a href="?{{ dict(event_selection, history_cursor=history.next_cursor)|urlencode }}#history">{{ t('project.records.more') }}</a>
+  {% endif %}
+</section>
 </main></body></html>

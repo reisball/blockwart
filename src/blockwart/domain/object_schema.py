@@ -2220,34 +2220,7 @@ def _reject_ambiguous_project_evidence(data: Mapping[str, Any]) -> None:
     source_ids = _unique_entry_ids(data.get("sources"), "data.sources", rule=rule)
     _unique_entry_ids(data.get("findings"), "data.findings", rule=rule)
 
-    findings = data.get("findings")
-    if isinstance(findings, list):
-        for index, finding in enumerate(findings):
-            if not isinstance(finding, Mapping):
-                continue
-            cited = finding.get("source_ids")
-            if not isinstance(cited, list):
-                continue
-            seen_citations: set[str] = set()
-            for cited_index, cited_id in enumerate(cited):
-                if not isinstance(cited_id, str):
-                    continue
-                path = f"data.findings[{index}].source_ids[{cited_index}]"
-                if cited_id not in source_ids:
-                    raise ObjectSchemaError(
-                        path,
-                        "must name an id declared in data.sources",
-                        violation=VIOLATION_VALUE_NOT_ALLOWED,
-                        rule=rule,
-                    )
-                if cited_id in seen_citations:
-                    raise ObjectSchemaError(
-                        path,
-                        "cites the same source twice",
-                        violation=VIOLATION_VALUE_NOT_ALLOWED,
-                        rule=rule,
-                    )
-                seen_citations.add(cited_id)
+    _validate_project_citations(data, source_ids)
 
     timeline = data.get("timeline_reference")
     if (
@@ -2278,6 +2251,59 @@ def _reject_ambiguous_project_evidence(data: Mapping[str, Any]) -> None:
                     rule=rule,
                 )
             seen_measurements.add(key)
+
+
+def _validate_project_citations(data: Mapping[str, Any], source_ids: set[str]) -> None:
+    rule = public_rule_name(_reject_ambiguous_project_evidence)
+    findings = data.get("findings")
+    if isinstance(findings, list):
+        for index, finding in enumerate(findings):
+            if not isinstance(finding, Mapping):
+                continue
+            cited = finding.get("source_ids")
+            if not isinstance(cited, list):
+                continue
+            seen_citations: set[str] = set()
+            for cited_index, cited_id in enumerate(cited):
+                if not isinstance(cited_id, str):
+                    continue
+                path = f"data.findings[{index}].source_ids[{cited_index}]"
+                if cited_id not in source_ids:
+                    raise ObjectSchemaError(
+                        path,
+                        "must name an id declared in data.sources",
+                        violation=VIOLATION_VALUE_NOT_ALLOWED,
+                        rule=rule,
+                    )
+                if cited_id in seen_citations:
+                    raise ObjectSchemaError(
+                        path,
+                        "cites the same source twice",
+                        violation=VIOLATION_VALUE_NOT_ALLOWED,
+                        rule=rule,
+                    )
+                seen_citations.add(cited_id)
+
+
+def project_citation_index(sources: list[dict[str, Any]]) -> set[str]:
+    """Apply collection limits and uniqueness once to individually validated source rows."""
+    validate_fields(
+        {"sources": sources},
+        tuple(field for field in PROJECT_COMMON_FIELDS if field.path == "sources"),
+    )
+    return _unique_entry_ids(
+        sources, "data.sources", rule=public_rule_name(_reject_ambiguous_project_evidence)
+    )
+
+
+def normalize_project_finding(raw: Any, source_ids: set[str]) -> dict[str, Any]:
+    """Validate a historical finding in isolation against a known source index."""
+    data = normalize_object_data("project", {"findings": [raw]})
+    validate_fields(data, PROJECT_RESEARCH_FIELDS)
+    _require_project_conditional_fields(data)
+    _validate_project_citations(data, source_ids)
+    _validate_project_timestamp_order(data)
+    return data["findings"][0]
 
 
 def _validate_project_timestamp_order(data: Mapping[str, Any]) -> None:
