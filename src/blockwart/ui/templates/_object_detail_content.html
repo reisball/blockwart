@@ -1124,7 +1124,7 @@
                 {% endif %}
               {% endif %}
             </div>
-            <p class="notice">{{ t("monitoring.collection." ~ monitoring_collection) }}</p>
+            <p class="notice">{{ t("monitoring.collection." ~ monitoring.collection) }}</p>
             {% if edit_section == "monitoring" %}
               {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
               {% if monitoring.diagnostic %}<div class="error" role="status">{{ t("monitoring.diagnostic." ~ monitoring.diagnostic) }}</div>{% endif %}
@@ -1160,14 +1160,19 @@
               </form>
             {% else %}
               {% if monitoring.diagnostic %}<div class="error" role="status">{{ t("monitoring.diagnostic." ~ monitoring.diagnostic) }}</div>{% endif %}
+              {% if monitoring.health_disagreement %}<p class="notice"><strong>{{ t("monitoring.health_disagreement") }}</strong></p>{% endif %}
               <dl class="fact-grid">
                 <div><dt>{{ t("monitoring.enabled") }}</dt><dd>{{ t("monitoring.yes") if monitoring.enabled else t("monitoring.no") }}</dd></div>
                 <div><dt>{{ t("monitoring.provider") }}</dt><dd>{% if monitoring.provider %}{{ t("monitoring.provider." ~ monitoring.provider) }}{% else %}{{ t("asset.no_value") }}{% endif %}</dd></div>
                 <div><dt>{{ t("monitoring.interval_seconds") }}</dt><dd>{% if monitoring.interval_seconds is not none %}{{ monitoring.interval_seconds }} s{% if not monitoring.interval_overridden %} · {{ t("monitoring.server_default") }}{% endif %}{% else %}{{ t("asset.no_value") }}{% endif %}</dd></div>
+                <div><dt>{{ t("asset.manual_health") }}</dt><dd>{{ t("health." ~ (monitoring.manual_health or "unknown")) }}</dd></div>
                 <div><dt>{{ t("monitoring.effective_health") }}</dt><dd>{{ t("health." ~ (monitoring.effective_health or "unknown")) }}</dd></div>
+                <div><dt>{{ t("monitoring.effective_health_source") }}</dt><dd>{{ t("monitoring.source." ~ monitoring.effective_health_source) }}</dd></div>
+                <div><dt>{{ t("asset.lifecycle") }}</dt><dd>{{ t("lifecycle." ~ object.lifecycle) }}</dd></div>
+                <div><dt>{{ t("asset.legacy_status") }}</dt><dd>{{ t("status." ~ object.status) }}</dd></div>
                 <div><dt>{{ t("monitoring.state") }}</dt><dd>{{ t("monitoring.state." ~ monitoring.state) }}</dd></div>
                 <div><dt>{{ t("monitoring.observed_state") }}</dt><dd>{{ t("monitoring.state." ~ monitoring.observed_state) }}</dd></div>
-                {% if monitoring.last_checked_at or (monitoring_collection == "active" and not monitoring.last_received_at) %}
+                {% if monitoring.last_checked_at or (monitoring.collection == "active" and not monitoring.last_received_at) %}
                   <div><dt>{{ t("monitoring.freshness") }}</dt><dd>{{ t("monitoring.freshness." ~ monitoring.freshness) }}</dd></div>
                 {% endif %}
                 <div><dt>{{ t("monitoring.http_status") }}</dt><dd>{{ monitoring.http_status or t("asset.no_value") }}</dd></div>
@@ -1180,6 +1185,7 @@
                 <div><dt>{{ t("monitoring.last_success_at") }}</dt><dd>{{ monitoring.last_success_at or t("asset.no_value") }}</dd></div>
                 <div><dt>{{ t("monitoring.next_due_at") }}</dt><dd>{{ monitoring.next_due_at or t("asset.no_value") }}</dd></div>
               </dl>
+              <p class="meta">{{ t("monitoring.compatibility_help") }}</p>
               <h3>{{ t("monitoring.target") }}</h3>
               {% if monitoring.target %}<p><code>{{ monitoring.target.url }}</code></p><p class="meta">{{ t("monitoring.target_source." ~ monitoring.target.source) }} · {{ monitoring.target.endpoint_id }}</p>{% else %}<p class="meta">{{ t("monitoring.target_missing") }}</p>{% endif %}
               <h3>{{ t("monitoring.gatus_title") }}</h3>

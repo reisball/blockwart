@@ -55,7 +55,12 @@ The selectable sections are `knowledge`, `orientation`, `network`, `integrity`,
 For readable Services, the `monitoring` section contains both independent
 projections: availability monitoring and public release monitoring. Selecting
 the section does not run either probe. Release observations remain
-target-bound and never affect `health` or `effective_health`.
+target-bound and never affect `health` or `effective_health`. Use
+`projection=context` with `fields=["monitoring"]` for the
+[manual and measured health comparison](service-monitoring.md#reading-service-health).
+The core `status` is the compatibility value, not a check verdict. The
+`monitoring` object includes `manual_health`, `collection`,
+`effective_health_source` and `health_disagreement` alongside the observation.
 
 A mask can only narrow: the resolved read is the intersection of the profile,
 the surface, and the mask, plus the always-present core. Asking for `detail`
@@ -220,17 +225,17 @@ Synthetic 50-hit search page (`GET /api/v1/objects?limit=50`):
 
 | Profile | Bytes | Estimated tokens | Share of full |
 |---|---|---|---|
-| `full` | 74,735 | 18,684 | 100% |
-| `context` | 53,460 | 13,365 | 72% |
-| `compact` | 20,165 | 5,042 | 27% |
+| `full` | 81,638 | 20,410 | 100% |
+| `context` | 57,763 | 14,441 | 71% |
+| `compact` | 21,180 | 5,295 | 26% |
 
 Synthetic 20-object known-id batch (`POST /api/v1/object-contexts`):
 
 | Profile | Bytes | Estimated tokens | Share of full |
 |---|---|---|---|
-| `full` | 72,234 | 18,059 | 100% |
-| `context` | 32,640 | 8,160 | 45% |
-| `compact` | 7,952 | 1,988 | 11% |
+| `full` | 76,061 | 19,016 | 100% |
+| `context` | 34,122 | 8,531 | 45% |
+| `compact` | 8,749 | 2,188 | 12% |
 
 Generated write contract (`blockwart.describe_schema`):
 

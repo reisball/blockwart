@@ -167,6 +167,32 @@ Project chronology. PostgreSQL retains the direct update/delete guards.
 The historical downgrade guard refused to discard typed chronology; the
 [0.3 migration](graph-migration.md) is forward-only.
 
+### Compact project triage
+
+For active projects, try
+`GET /api/v1/projects?project_status=active&projection=compact&max_result_bytes=48000`
+or `blockwart.list_projects({"project_status":"active","projection":"compact","max_result_bytes":48000})`.
+Omit `projection` or use `full` for the unchanged overview. The compact page
+adds `projection: "compact"`. Each row contains only `id`, `ref`, `label`,
+`revision`, `category`, `project_status`, `next_action` and `last_activity_at`
+(the latest chronology timestamp or `null`). The action is the first string
+in the canonical `next_actions` list, or `null` if missing. It is never
+shortened, inferred from chronology or replaced by a workspace task.
+
+Optional `max_result_bytes` (512–262144) bounds either projection in UTF-8
+bytes, not client characters. REST measures the JSON body; MCP measures the
+serialized SDK tool result including the escaped JSON text, not the outer
+JSON-RPC frame. Both include the envelope and cursor. Only complete rows
+are returned, so follow `next_cursor` even on short pages, until it is
+`null`. Keep the same principal, permissions, filters, sort and direction;
+the budget, projection and row limit can change. If requested, `total`
+remains the authorized filtered count, not the page length.
+
+If no nonempty page fits, REST returns HTTP 413 and MCP returns a tool
+error, both with code `payload_too_large`. Retry from the same input cursor
+(or the start) with `compact` or a larger budget. If even one action is too
+large for the client, report an incomplete list rather than skipping it.
+
 ## Research example
 
 This completed research keeps questions, evidence, limitations, conclusions, and next steps

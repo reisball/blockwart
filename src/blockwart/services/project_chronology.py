@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from blockwart.domain.auth import ObjectVisibility
@@ -20,9 +21,13 @@ from blockwart.domain.provenance import parse_rfc3339_utc
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import CatalogObject, ObjectComment
 from blockwart.schemas.projects import (
+    CompactProjectOverviewItemOut,
+    CompactProjectOverviewPageOut,
     ProjectChronologyEntryOut,
     ProjectChronologyKind,
     ProjectOverviewItemOut,
+    ProjectOverviewPageOut,
+    ProjectOverviewProjection,
     ProjectOverviewSort,
 )
 from blockwart.schemas.v1 import SortDirection
@@ -52,11 +57,12 @@ class ProjectChronologyCommandResult:
     replayed: bool = False
 
 
-@dataclass(frozen=True, slots=True)
-class ProjectOverviewPage:
-    items: list[ProjectOverviewItemOut]
-    next_cursor: str | None
-    total: int | None
+ProjectOverviewPage = ProjectOverviewPageOut | CompactProjectOverviewPageOut
+ProjectOverviewItem = ProjectOverviewItemOut | CompactProjectOverviewItemOut
+
+
+class ProjectPageTooLarge(ValueError):
+    """No complete nonempty page fits the caller's result budget."""
 
 
 def query_project_chronology_page(
@@ -186,6 +192,14 @@ def recent_project_chronology_for_object(
     return [project_chronology_out(row) for row in rows]
 
 
+def _project_instances(projects: list[CatalogObject]) -> ColumnElement[bool]:
+    return tuple_(
+        ObjectComment.object_id,
+        ObjectComment.object_instance_id,
+        ObjectComment.object_created_at,
+    ).in_([(row.id, row.instance_id, row.created_at) for row in projects])
+
+
 def recent_project_chronology_for_objects(
     session: Session,
     objects: list[CatalogObject],
@@ -195,20 +209,13 @@ def recent_project_chronology_for_objects(
     projects = [row for row in objects if row.kind == "project"]
     if not projects:
         return {}
-    keys = [(row.id, row.instance_id, row.created_at) for row in projects]
     row_number = func.row_number().over(
         partition_by=ObjectComment.object_id,
         order_by=[ObjectComment.created_at.desc(), ObjectComment.id.desc()],
     ).label("rn")
     inner = (
         select(ObjectComment, row_number)
-        .where(
-            tuple_(
-                ObjectComment.object_id,
-                ObjectComment.object_instance_id,
-                ObjectComment.object_created_at,
-            ).in_(keys)
-        )
+        .where(_project_instances(projects))
         .subquery()
     )
     comment_alias = aliased(ObjectComment, inner)
@@ -232,6 +239,8 @@ def query_project_overview_page(
     sort: ProjectOverviewSort,
     direction: SortDirection,
     include_total: bool,
+    projection: ProjectOverviewProjection = "full",
+    page_fits: Callable[[ProjectOverviewPage], bool] | None = None,
 ) -> ProjectOverviewPage:
     # Authorization happens before filtering and before chronology reads. Stubs
     # therefore cannot match hidden fields or contribute activity timestamps/counts.
@@ -257,31 +266,56 @@ def query_project_overview_page(
             continue
         filtered.append((project, data))
 
-    latest = recent_project_chronology_for_objects(
-        session,
-        [project for project, _ in filtered],
-        limit=1,
-    )
-    items = [
-        ProjectOverviewItemOut(
-            capabilities=access.capabilities_for(project.id),
+    authorized = [project for project, _ in filtered]
+    compact = projection == "compact"
+    latest = {}
+    timestamps = {}
+    if compact and authorized:
+        # Ties need no body or attribution: only the latest instant is published.
+        statement = (
+            select(ObjectComment.object_id, func.max(ObjectComment.created_at))
+            .where(_project_instances(authorized))
+            .group_by(ObjectComment.object_id)
+        )
+        timestamps = {
+            key: format_rfc3339_utc(value) for key, value in session.execute(statement)
+        }
+    elif not compact:
+        latest = recent_project_chronology_for_objects(session, authorized, limit=1)
+
+    items: list[ProjectOverviewItem] = []
+    for project, data in filtered:
+        common = dict(
             ref=f"project:{project.id}",
             id=project.id,
             label=project.label,
             revision=project.revision,
             category=supported_value(data.get("category"), PROJECT_CATEGORIES),
             project_status=supported_value(data.get("project_status"), PROJECT_STATUSES),
-            agent_instructions=_optional_string(data.get("agent_instructions")),
-            current_summary=_optional_string(data.get("current_summary")),
             next_action=_first_string(data.get("next_actions")),
-            last_professional_activity=(
-                latest[project.id][0]
-                if latest.get(project.id)
-                else None
-            ),
         )
-        for project, data in filtered
-    ]
+        if compact:
+            items.append(
+                CompactProjectOverviewItemOut(**common, last_activity_at=timestamps.get(project.id))
+            )
+        else:
+            activity = latest.get(project.id)
+            items.append(
+                ProjectOverviewItemOut(
+                    **common,
+                    capabilities=access.capabilities_for(project.id),
+                    agent_instructions=_optional_string(data.get("agent_instructions")),
+                    current_summary=_optional_string(data.get("current_summary")),
+                    last_professional_activity=activity[0] if activity else None,
+                )
+            )
+
+    # Projection and byte budget change neither membership nor sort keys.
+    query = {
+        "access": access.cursor_scope,
+        "project_category": project_category,
+        "project_status": project_status,
+    }
     page = paginate_items(
         items,
         key=lambda item: _overview_sort_key(item, sort),
@@ -289,19 +323,53 @@ def query_project_overview_page(
         resource="projects",
         sort=sort,
         direction=direction,
-        query={
-            "access": access.cursor_scope,
-            "project_category": project_category,
-            "project_status": project_status,
-        },
+        query=query,
         cursor=cursor,
         include_total=include_total,
     )
-    return ProjectOverviewPage(
+    page_type = CompactProjectOverviewPageOut if compact else ProjectOverviewPageOut
+    result = page_type(
         items=page.items,
         next_cursor=page.next_cursor,
         total=page.total,
+        sort=sort,
+        direction=direction,
     )
+    if page_fits is None or page_fits(result):
+        return result
+    return _fit_overview_page(result, query, page_fits)
+
+
+def _fit_overview_page(
+    page: ProjectOverviewPage,
+    query: dict[str, object],
+    fits: Callable[[ProjectOverviewPage], bool],
+) -> ProjectOverviewPage:
+    # Without a cursor, serialized prefix sizes grow monotonically. Find the
+    # largest possible shorter prefix, then check actual cursors: a long label
+    # can make an earlier cursor larger than a later row plus its cursor.
+    low, high = 0, len(page.items)
+    while high - low > 1:
+        count = (low + high) // 2
+        prefix = page.model_copy(update={"items": page.items[:count], "next_cursor": None})
+        if fits(prefix):
+            low = count
+        else:
+            high = count
+    for count in range(low, 0, -1):
+        primary, tie_breaker = _overview_sort_key(page.items[count - 1], page.sort)
+        cursor = encode_page_cursor(
+            resource="projects",
+            sort=page.sort,
+            direction=page.direction,
+            query=query,
+            primary=primary,
+            tie_breaker=tie_breaker,
+        )
+        prefix = page.model_copy(update={"items": page.items[:count], "next_cursor": cursor})
+        if fits(prefix):
+            return prefix
+    raise ProjectPageTooLarge
 
 
 def project_chronology_out(row: ObjectComment) -> ProjectChronologyEntryOut:
@@ -332,10 +400,12 @@ def _instance_filters(project: CatalogObject) -> tuple[object, object, object]:
 
 
 def _overview_sort_key(
-    item: ProjectOverviewItemOut,
+    item: ProjectOverviewItem,
     sort: ProjectOverviewSort,
 ) -> tuple[str, str]:
     if sort == "last_activity":
+        if isinstance(item, CompactProjectOverviewItemOut):
+            return (item.last_activity_at or "", item.id)
         activity = item.last_professional_activity
         return (activity.created_at if activity is not None else "", item.id)
     if sort == "label":

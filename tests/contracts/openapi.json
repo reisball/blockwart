@@ -2125,6 +2125,16 @@
       "AgentServiceMonitoring": {
         "description": "The provider-neutral monitoring projection shared by every surface.\n\nIt carries no vendor-specific payload, so adding a provider cannot change\nthis contract. ``state`` is the value a client may act on; ``observed_state``\nis the last stored result even when it has gone stale.\n\n``last_checked_at`` is the instant the observation is evidence **for**, and\n``last_received_at`` the instant this deployment acquired it. They are equal\nfor a provider that observes what it acquires, and differ for a pull\nprovider that reads evidence a source produced earlier. Freshness always\nfollows ``last_checked_at``, so re-reading an old snapshot cannot present\nit as current. A pull provider publishes no ``target``: its source URL is\ndeployment state, not catalog content.",
         "properties": {
+          "collection": {
+            "enum": [
+              "active",
+              "disabled",
+              "paused",
+              "invalid"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
           "diagnostic": {
             "anyOf": [
               {
@@ -2164,6 +2174,15 @@
               }
             ],
             "title": "Effective Health"
+          },
+          "effective_health_source": {
+            "enum": [
+              "manual",
+              "observation",
+              "unknown"
+            ],
+            "title": "Effective Health Source",
+            "type": "string"
           },
           "enabled": {
             "title": "Enabled",
@@ -2207,6 +2226,11 @@
             "title": "Freshness",
             "type": "string"
           },
+          "health_disagreement": {
+            "description": "A fresh healthy/down check contradicts an explicit down/healthy assessment.",
+            "title": "Health Disagreement",
+            "type": "boolean"
+          },
           "http_status": {
             "anyOf": [
               {
@@ -2236,6 +2260,7 @@
           "last_checked_at": {
             "anyOf": [
               {
+                "maxLength": 64,
                 "type": "string"
               },
               {
@@ -2276,6 +2301,24 @@
               }
             ],
             "title": "Latency Ms"
+          },
+          "manual_health": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unknown",
+                  "healthy",
+                  "degraded",
+                  "down",
+                  "maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Health"
           },
           "next_due_at": {
             "anyOf": [
@@ -2335,13 +2378,17 @@
           }
         },
         "required": [
+          "manual_health",
+          "collection",
+          "state",
+          "observed_state",
+          "freshness",
+          "effective_health_source",
+          "health_disagreement",
           "enabled",
           "provider",
           "interval_seconds",
-          "interval_overridden",
-          "state",
-          "observed_state",
-          "freshness"
+          "interval_overridden"
         ],
         "title": "AgentServiceMonitoring",
         "type": "object"
@@ -3625,6 +3672,162 @@
         "title": "CommentPageOut",
         "type": "object"
       },
+      "CompactProjectOverviewItemOut": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "implementation",
+                  "migration",
+                  "research",
+                  "experiment",
+                  "incident_review",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Activity At"
+          },
+          "next_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Action"
+          },
+          "project_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "planned",
+                  "active",
+                  "paused",
+                  "completed",
+                  "cancelled",
+                  "archived"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Status"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ref",
+          "id",
+          "label",
+          "revision",
+          "category",
+          "project_status",
+          "next_action",
+          "last_activity_at"
+        ],
+        "title": "CompactProjectOverviewItemOut",
+        "type": "object"
+      },
+      "CompactProjectOverviewPageOut": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompactProjectOverviewItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "projection": {
+            "const": "compact",
+            "default": "compact",
+            "title": "Projection",
+            "type": "string"
+          },
+          "sort": {
+            "enum": [
+              "last_activity",
+              "label",
+              "id"
+            ],
+            "title": "Sort",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items",
+          "sort",
+          "direction"
+        ],
+        "title": "CompactProjectOverviewPageOut",
+        "type": "object"
+      },
       "CriterionIn": {
         "additionalProperties": false,
         "properties": {
@@ -4195,6 +4398,46 @@
           "kind"
         ],
         "title": "Membership",
+        "type": "object"
+      },
+      "Outcome": {
+        "properties": {
+          "clears_unassigned": {
+            "title": "Clears Unassigned",
+            "type": "boolean"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/Upsert"
+          },
+          "outcome": {
+            "enum": [
+              "add",
+              "replace",
+              "noop"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "previous_metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Metadata"
+          }
+        },
+        "required": [
+          "operation",
+          "outcome",
+          "previous_metadata",
+          "clears_unassigned"
+        ],
+        "title": "Outcome",
         "type": "object"
       },
       "OwnDirectGrantListOut": {
@@ -6975,6 +7218,85 @@
         "title": "RelationIn",
         "type": "object"
       },
+      "RelationshipBatchIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "preview",
+              "apply"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/Upsert"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "preview_digest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Digest"
+          }
+        },
+        "required": [
+          "action",
+          "operations"
+        ],
+        "title": "RelationshipBatchIn",
+        "type": "object"
+      },
+      "RelationshipBatchOut": {
+        "properties": {
+          "action": {
+            "enum": [
+              "preview",
+              "apply"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/Outcome"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "preview_digest": {
+            "title": "Preview Digest",
+            "type": "string"
+          },
+          "revisions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Revision"
+            },
+            "title": "Revisions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "preview_digest",
+          "outcomes",
+          "revisions"
+        ],
+        "title": "RelationshipBatchOut",
+        "type": "object"
+      },
       "RequirementIn": {
         "additionalProperties": false,
         "properties": {
@@ -7270,6 +7592,24 @@
           "next_cursor"
         ],
         "title": "ResearchLinksOut",
+        "type": "object"
+      },
+      "Revision": {
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "string"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          }
+        },
+        "required": [
+          "before",
+          "after"
+        ],
+        "title": "Revision",
         "type": "object"
       },
       "Role": {
@@ -7608,6 +7948,658 @@
           "name"
         ],
         "title": "ServiceTokenRotateIn",
+        "type": "object"
+      },
+      "Upsert": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "hosts"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "operations_runbook_for"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "depends_on"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "supports"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "feeds"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "exposes"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "documents"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "uses"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "related_to"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "attached_to"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "link_kind": {
+                      "enum": [
+                        "bluetooth",
+                        "ethernet",
+                        "gpio",
+                        "mesh",
+                        "other",
+                        "power",
+                        "serial",
+                        "usb",
+                        "virtual",
+                        "wifi",
+                        "zigbee"
+                      ],
+                      "type": "string"
+                    },
+                    "note": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    },
+                    "source_interface": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "target_interface_or_port": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "member_of"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "memberships": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interface": {
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "title": "Interface",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "segment",
+                              "overlay"
+                            ],
+                            "title": "Kind",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "interface",
+                          "kind"
+                        ],
+                        "title": "Membership",
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "memberships"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "metadata"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "routes_via"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "routes": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "destination": {
+                            "description": "IPv4 or IPv6 network in CIDR notation, with no host bits.",
+                            "maxLength": 49,
+                            "title": "Destination",
+                            "type": "string"
+                          },
+                          "egress_interface": {
+                            "anyOf": [
+                              {
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Egress Interface"
+                          },
+                          "ingress_interface": {
+                            "anyOf": [
+                              {
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Ingress Interface"
+                          },
+                          "snat": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Snat"
+                          }
+                        },
+                        "required": [
+                          "destination"
+                        ],
+                        "title": "Route",
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "routes"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "metadata"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "relation_type": {
+                  "const": "uplinks_to"
+                }
+              },
+              "required": [
+                "relation_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "metadata": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "link_kind": {
+                      "enum": [
+                        "bluetooth",
+                        "ethernet",
+                        "gpio",
+                        "mesh",
+                        "other",
+                        "power",
+                        "serial",
+                        "usb",
+                        "virtual",
+                        "wifi",
+                        "zigbee"
+                      ],
+                      "type": "string"
+                    },
+                    "mode": {
+                      "enum": [
+                        "access",
+                        "bridged",
+                        "mesh",
+                        "other",
+                        "routed",
+                        "trunk"
+                      ],
+                      "type": "string"
+                    },
+                    "note": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    },
+                    "source_interface": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "target_interface_or_port": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "from_ref": {
+            "maxLength": 192,
+            "minLength": 3,
+            "title": "From Ref",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": false,
+            "properties": {
+              "link_kind": {
+                "enum": [
+                  "bluetooth",
+                  "ethernet",
+                  "gpio",
+                  "mesh",
+                  "other",
+                  "power",
+                  "serial",
+                  "usb",
+                  "virtual",
+                  "wifi",
+                  "zigbee"
+                ],
+                "type": "string"
+              },
+              "memberships": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "interface": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "title": "Interface",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "segment",
+                        "overlay"
+                      ],
+                      "title": "Kind",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "interface",
+                    "kind"
+                  ],
+                  "title": "Membership",
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "mode": {
+                "enum": [
+                  "access",
+                  "bridged",
+                  "mesh",
+                  "other",
+                  "routed",
+                  "trunk"
+                ],
+                "type": "string"
+              },
+              "note": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "primary": {
+                "type": "boolean"
+              },
+              "routes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "destination": {
+                      "description": "IPv4 or IPv6 network in CIDR notation, with no host bits.",
+                      "maxLength": 49,
+                      "title": "Destination",
+                      "type": "string"
+                    },
+                    "egress_interface": {
+                      "anyOf": [
+                        {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Egress Interface"
+                    },
+                    "ingress_interface": {
+                      "anyOf": [
+                        {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Ingress Interface"
+                    },
+                    "snat": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Snat"
+                    }
+                  },
+                  "required": [
+                    "destination"
+                  ],
+                  "title": "Route",
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "source_interface": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "target_interface_or_port": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "title": "Metadata",
+            "type": "object"
+          },
+          "object_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Object Id",
+            "type": "string"
+          },
+          "relation_type": {
+            "enum": [
+              "hosts",
+              "operations_runbook_for",
+              "depends_on",
+              "supports",
+              "feeds",
+              "exposes",
+              "documents",
+              "uses",
+              "related_to",
+              "attached_to",
+              "member_of",
+              "routes_via",
+              "uplinks_to"
+            ],
+            "title": "Relation Type",
+            "type": "string"
+          },
+          "to_ref": {
+            "maxLength": 192,
+            "minLength": 3,
+            "title": "To Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_ref",
+          "relation_type",
+          "to_ref",
+          "object_id"
+        ],
+        "title": "Upsert",
         "type": "object"
       },
       "V1ActivityItemOut": {
@@ -8008,6 +9000,16 @@
             "title": "Reason Code",
             "type": "string"
           },
+          "service_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V1AttentionServiceStatusOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "severity": {
             "enum": [
               "critical",
@@ -8103,6 +9105,145 @@
           "direction"
         ],
         "title": "V1AttentionPageOut",
+        "type": "object"
+      },
+      "V1AttentionServiceStatusOut": {
+        "additionalProperties": false,
+        "description": "Health context on service lifecycle, monitoring and endpoint rows only.",
+        "properties": {
+          "collection": {
+            "enum": [
+              "active",
+              "disabled",
+              "paused",
+              "invalid"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "compatibility_status": {
+            "description": "Legacy status from lifecycle and manual health, not check availability.",
+            "enum": [
+              "active",
+              "inactive",
+              "deleted"
+            ],
+            "title": "Compatibility Status",
+            "type": "string"
+          },
+          "effective_health": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unknown",
+                  "healthy",
+                  "degraded",
+                  "down",
+                  "maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Health"
+          },
+          "effective_health_source": {
+            "enum": [
+              "manual",
+              "observation",
+              "unknown"
+            ],
+            "title": "Effective Health Source",
+            "type": "string"
+          },
+          "freshness": {
+            "enum": [
+              "pending",
+              "fresh",
+              "stale"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "health_disagreement": {
+            "description": "A fresh healthy/down check contradicts an explicit down/healthy assessment.",
+            "title": "Health Disagreement",
+            "type": "boolean"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "lifecycle": {
+            "enum": [
+              "planned",
+              "active",
+              "retired"
+            ],
+            "title": "Lifecycle",
+            "type": "string"
+          },
+          "manual_health": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unknown",
+                  "healthy",
+                  "degraded",
+                  "down",
+                  "maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Health"
+          },
+          "observed_state": {
+            "enum": [
+              "unknown",
+              "healthy",
+              "down",
+              "check_error"
+            ],
+            "title": "Observed State",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "healthy",
+              "down",
+              "check_error"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manual_health",
+          "collection",
+          "state",
+          "observed_state",
+          "freshness",
+          "effective_health_source",
+          "health_disagreement",
+          "lifecycle",
+          "compatibility_status"
+        ],
+        "title": "V1AttentionServiceStatusOut",
         "type": "object"
       },
       "V1AttentionSignalOut": {
@@ -25679,6 +26820,42 @@
               "title": "Include Total",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Compact omits instructions, summaries and chronology bodies.",
+            "in": "query",
+            "name": "projection",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "Compact omits instructions, summaries and chronology bodies.",
+              "enum": [
+                "full",
+                "compact"
+              ],
+              "title": "Projection",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UTF-8 byte budget for the complete result, including the page cursor.",
+            "in": "query",
+            "name": "max_result_bytes",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 262144,
+                  "minimum": 512,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTF-8 byte budget for the complete result, including the page cursor.",
+              "title": "Max Result Bytes"
+            }
           }
         ],
         "responses": {
@@ -25686,7 +26863,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectOverviewPageOut"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectOverviewPageOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CompactProjectOverviewPageOut"
+                    }
+                  ],
+                  "title": "Response List V1 Projects Api V1 Projects Get"
                 }
               }
             },
@@ -25751,6 +26936,16 @@
               }
             },
             "description": "Precondition failed"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Project row exceeds budget"
           },
           "422": {
             "content": {
@@ -28406,6 +29601,153 @@
           }
         ],
         "summary": "Update Project Record",
+        "tags": [
+          "api-v1-readonly"
+        ]
+      }
+    },
+    "/api/v1/relationship-batch": {
+      "post": {
+        "description": "Preview or atomically apply upserts bound to all endpoint revisions.",
+        "operationId": "upsert_v1_relationships_api_v1_relationship_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelationshipBatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationshipBatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Relationship batch too large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upsert V1 Relationships",
         "tags": [
           "api-v1-readonly"
         ]

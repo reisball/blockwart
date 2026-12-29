@@ -439,13 +439,16 @@ def _detail_template_context(
     installed_software = _installed_software_summary(object_data)
     service_components = service_components_view(object_data)
     monitoring = read_model.monitoring
+    # A standalone reader may not know that this app has paused its poller.
+    # Preserve the recorded evidence without advertising a live comparison.
+    if (
+        monitoring is not None
+        and monitoring["collection"] == "active"
+        and not request.app.state.settings.monitoring_poller_enabled
+    ):
+        monitoring = {**monitoring, "collection": "paused", "health_disagreement": False}
     release_monitoring = read_model.release_monitoring
     monitoring_document = object_data.get("monitoring")
-    collection = "disabled"
-    if monitoring is not None and monitoring["enabled"]:
-        collection = "active" if request.app.state.settings.monitoring_poller_enabled else "paused"
-    if monitoring is not None and monitoring["diagnostic"] == "invalid_monitoring_config":
-        collection = "invalid"
     monitoring_form = {
         "enabled": bool(
             isinstance(monitoring_document, Mapping) and monitoring_document.get("enabled") is True
@@ -619,7 +622,6 @@ def _detail_template_context(
         "supports_monitoring": catalog_object.kind == "service",
         "monitoring": monitoring,
         "monitoring_form": monitoring_form,
-        "monitoring_collection": collection,
         "monitoring_providers": MONITORING_PROVIDER_VALUES,
         "supports_release_monitoring": catalog_object.kind == "service",
         "release_monitoring": release_monitoring,

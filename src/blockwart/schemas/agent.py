@@ -6,6 +6,8 @@ from blockwart.domain.asset_state import AssetHealth, AssetLifecycle, OperatingE
 from blockwart.domain.auth import Permission
 from blockwart.domain.decisions import DecisionStatus
 from blockwart.domain.monitoring import (
+    EffectiveHealthSource,
+    MonitoringCollection,
     MonitoringDiagnostic,
     MonitoringErrorCode,
     MonitoringFreshness,
@@ -60,7 +62,23 @@ class AgentMonitoringTarget(BaseModel):
     endpoint_id: str
 
 
-class AgentServiceMonitoring(BaseModel):
+class ServiceHealthEvidence(BaseModel):
+    """Current health and bounded evidence, not a second incident or a write contract."""
+
+    manual_health: AssetHealth | None
+    collection: MonitoringCollection
+    state: MonitoringState
+    observed_state: MonitoringState
+    freshness: MonitoringFreshness
+    last_checked_at: str | None = Field(default=None, max_length=64)
+    effective_health: AssetHealth | None = None
+    effective_health_source: EffectiveHealthSource
+    health_disagreement: bool = Field(
+        description="A fresh healthy/down check contradicts an explicit down/healthy assessment."
+    )
+
+
+class AgentServiceMonitoring(ServiceHealthEvidence):
     """The provider-neutral monitoring projection shared by every surface.
 
     It carries no vendor-specific payload, so adding a provider cannot change
@@ -82,17 +100,12 @@ class AgentServiceMonitoring(BaseModel):
     interval_overridden: bool
     target: AgentMonitoringTarget | None = None
     diagnostic: MonitoringDiagnostic | None = None
-    state: MonitoringState
-    observed_state: MonitoringState
-    freshness: MonitoringFreshness
     http_status: int | None = None
     latency_ms: int | None = None
     error_code: MonitoringErrorCode | None = None
-    last_checked_at: str | None = None
     last_received_at: str | None = None
     last_success_at: str | None = None
     next_due_at: str | None = None
-    effective_health: AssetHealth | None = None
 
 
 class AgentGithubReleaseTarget(BaseModel):

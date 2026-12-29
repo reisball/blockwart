@@ -461,6 +461,7 @@ class AttentionItem:
     description: str
     detail_code: str | None = None
     observed_at: str | None = None
+    service_status: dict[str, Any] | None = None
 
     @property
     def key(self) -> tuple[str, str]:
@@ -516,6 +517,7 @@ class AttentionObjectInput:
     provenance_verified_at: str | None
     provenance_stale_after: str | None
     data: Mapping[str, Any]
+    compatibility_status: str | None = None
     monitoring: Mapping[str, Any] | None = None
     release_monitoring: Mapping[str, Any] | None = None
     has_suitable_runbook: bool = False
@@ -615,6 +617,7 @@ def build_attention_derivation(
                 description=spec.description,
                 detail_code=detail_code,
                 observed_at=observed_at,
+                service_status=_service_status(candidate, spec.category),
             )
         )
 
@@ -791,6 +794,34 @@ def _object_target(candidate: AttentionObjectInput) -> AttentionTarget:
     )
 
 
+def _service_status(
+    candidate: AttentionObjectInput | None, category: AttentionCategory
+) -> dict[str, Any] | None:
+    """Attach evidence to an existing signal, never classify it as another incident."""
+    if (
+        candidate is None
+        or candidate.kind != "service"
+        or category not in {"lifecycle", "monitoring", "endpoint"}
+        or candidate.monitoring is None
+    ):
+        return None
+    # Deliberately omit the target, provider configuration and diagnostics.
+    view = candidate.monitoring
+    return {
+        "lifecycle": candidate.lifecycle,
+        "compatibility_status": candidate.compatibility_status,
+        "manual_health": view["manual_health"],
+        "collection": view["collection"],
+        "state": view["state"],
+        "observed_state": view["observed_state"],
+        "freshness": view["freshness"],
+        "last_checked_at": view["last_checked_at"],
+        "effective_health": view["effective_health"],
+        "effective_health_source": view["effective_health_source"],
+        "health_disagreement": view["health_disagreement"],
+    }
+
+
 def _validated_item(item: AttentionItem) -> AttentionItem:
     if item.reason_code not in ATTENTION_REASONS:
         raise AttentionContractError("unknown attention reason code")
@@ -886,7 +917,7 @@ def _derive_monitoring(candidate, evaluated, emit) -> None:
         return
     evaluated["endpoint"] += 1
     # A target is still configured while paused, but no observation is evaluated.
-    if invalid or not monitoring.get("collection_paused"):
+    if invalid or monitoring.get("collection") != "paused":
         evaluated["monitoring"] += 1
     if invalid:
         emit(candidate, "monitoring_config_invalid", detail_code="invalid_monitoring_config")
@@ -894,7 +925,7 @@ def _derive_monitoring(candidate, evaluated, emit) -> None:
     diagnostic = monitoring.get("diagnostic")
     if isinstance(diagnostic, str):
         emit(candidate, "endpoint_target_unresolved", detail_code=diagnostic)
-    if monitoring.get("collection_paused"):
+    if monitoring.get("collection") == "paused":
         return
     last_checked_at = monitoring.get("last_checked_at")
     if candidate.health == "maintenance":

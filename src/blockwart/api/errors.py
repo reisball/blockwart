@@ -28,6 +28,7 @@ from blockwart.domain.validation_errors import (
     violation_for_validation_type,
 )
 from blockwart.schemas.errors import ApiErrorResponse
+from blockwart.schemas.relationship_batch import MAX_REQUEST_BYTES
 from blockwart.schemas.v1 import MAX_BATCH_REQUEST_BODY_BYTES
 
 CORRELATION_ID_HEADER = "X-Correlation-ID"
@@ -119,11 +120,13 @@ class _BatchRequestBodyBoundMiddleware:
         if (
             scope.get("type") != "http"
             or scope.get("method") != "POST"
-            or scope.get("path") != _BATCH_OBJECT_CONTEXTS_PATH
+            or scope.get("path") not in {_BATCH_OBJECT_CONTEXTS_PATH, "/api/v1/relationship-batch"}
         ):
             await self.app(scope, receive, send)
             return
 
+        limit = (MAX_BATCH_REQUEST_BODY_BYTES if scope["path"] == _BATCH_OBJECT_CONTEXTS_PATH
+                 else MAX_REQUEST_BYTES)
         content_length = None
         for key, value in scope.get("headers", []):
             if key == b"content-length":
@@ -133,7 +136,7 @@ class _BatchRequestBodyBoundMiddleware:
                     content_length = None
                 break
 
-        if content_length is not None and content_length > MAX_BATCH_REQUEST_BODY_BYTES:
+        if content_length is not None and content_length > limit:
             await _send_batch_too_large(scope, send)
             return
 
@@ -145,7 +148,7 @@ class _BatchRequestBodyBoundMiddleware:
             if message["type"] == "http.request":
                 body = message.get("body", b"")
                 total += len(body)
-                if total > MAX_BATCH_REQUEST_BODY_BYTES:
+                if total > limit:
                     too_large = True
                     break
                 chunks.append(body)

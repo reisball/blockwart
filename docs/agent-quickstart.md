@@ -189,6 +189,11 @@ change that audience. The sequence above does not authorize a write.
    `capability_sets`/`capability_set` rather than inferring rights from labels.
    Use `get_attention` for known maintenance signals and `get_activity` for
    recent authorized changes; neither triggers a probe or source import.
+   For [service health](service-monitoring.md#reading-service-health), use
+   `get_object_contexts({"object_ids":["svc-a"],"projection":"context","fields":["monitoring"]})`.
+   Inspect `monitoring.health_disagreement` or the same flag in
+   [attention evidence](attention.md#compare-service-health-in-one-read)
+   before interpreting a manual warning as a measured outage.
 2. **Discover the exact writable contract.** For object creation or replacement,
    narrow `blockwart.describe_schema` by `kind` and fully qualified `write_intent`.
    Keep `write_intents` for authorization and creation-path metadata. For

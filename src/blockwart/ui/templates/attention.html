@@ -101,7 +101,23 @@
                     {% endif %}
                   </td>
                   <td><span class="badge attention-state-{{ item.signal_state }}">{{ t("attention.signal_state." ~ item.signal_state) }}</span></td>
-                  <td>{% if item.detail_code %}<code>{{ item.detail_code }}</code><br />{% endif %}{% if item.observed_at %}<time>{{ item.observed_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
+                  <td>
+                    {% set evidence = item.service_status %}
+                    {% if item.detail_code %}<code>{{ item.detail_code }}</code><br />{% endif %}
+                    {% if item.observed_at and (not evidence or item.observed_at != evidence.last_checked_at) %}
+                      <time>{{ item.observed_at }}</time>
+                    {% elif not evidence %}{{ t("asset.no_value") }}{% endif %}
+                    {% if evidence %}
+                      {% if evidence.health_disagreement %}<div><strong>{{ t("monitoring.health_disagreement") }}</strong></div>{% endif %}
+                      <div>{{ t("asset.manual_health") }}: {{ t("health." ~ (evidence.manual_health or "unknown")) }}</div>
+                      <div>{{ t("monitoring.observed_state") }}: {{ t("monitoring.state." ~ evidence.observed_state) }} · {{ t("attention.reason.monitoring_never_observed") if evidence.freshness == "pending" else t("monitoring.freshness." ~ evidence.freshness) }}</div>
+                      <div>{{ t("monitoring.last_checked_at") }}: {% if evidence.last_checked_at %}<time>{{ evidence.last_checked_at }}</time>{% else %}{{ t("asset.no_value") }}{% endif %}</div>
+                      <div>{{ t("monitoring.state") }}: {{ t("monitoring.state." ~ evidence.state) }} · {{ t("monitoring.mode." ~ evidence.collection) }}</div>
+                      <div>{{ t("monitoring.effective_health") }}: {{ t("health." ~ (evidence.effective_health or "unknown")) }} ({{ t("monitoring.source." ~ evidence.effective_health_source) }})</div>
+                      <div class="meta">{{ t("asset.lifecycle") }}: {{ t("lifecycle." ~ evidence.lifecycle) }} · {{ t("asset.legacy_status") }}: {{ t("status." ~ evidence.compatibility_status) }}</div>
+                      <div class="meta">{{ t("monitoring.compatibility_help") }}</div>
+                    {% endif %}
+                  </td>
                 </tr>
               {% endfor %}
             </tbody>

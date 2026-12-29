@@ -17,7 +17,30 @@ from blockwart.mcp.server import TOOLS, local_contract_metadata, validate_runtim
 
 
 def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
-    assert contract_metadata(TOOLS, build_revision="issue-746") == {
+    assert contract_metadata(TOOLS, build_revision="issue-758") == {
+        "build_revision": "issue-758",
+        "contract_version": "1",
+        "manifest_digest": "44b45cf630da82d833dd1d7b9e31aee7b0f89f0a9b73565d3377f40c2309c7d8",
+        "tool_count": 53,
+    }
+
+
+def _before_agent_status_workflows() -> list[JSON]:
+    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    operation = previous.pop("blockwart.relationship_batch")
+    assert operation["inputSchema"]["properties"]["operations"]["maxItems"] == 32
+    projects = previous["blockwart.list_projects"]
+    fields = projects["inputSchema"]["properties"]
+    assert fields.pop("projection")["enum"] == ["full", "compact"]
+    assert fields.pop("max_result_bytes")["minimum"] == 512
+    projects["description"] = projects["description"].removesuffix(
+        " Use projection=compact for triage and max_result_bytes for bounded pages."
+    )
+    return list(previous.values())
+
+
+def test_agent_status_workflows_preserve_the_prior_catalog() -> None:
+    assert contract_metadata(_before_agent_status_workflows(), build_revision="issue-746") == {
         "build_revision": "issue-746",
         "contract_version": "1",
         "manifest_digest": "abbbd48c4d56b5995826705379aede94c6ec50704b9e2c5e3bdd3e980d7eabb4",
@@ -27,7 +50,7 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
 
 def _before_bounded_workflows() -> list[JSON]:
     """Reverse only the four reviewed changes relative to 6ac83a4."""
-    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    previous = {tool["name"]: tool for tool in _before_agent_status_workflows()}
     version = previous.pop("blockwart.service_version")
     assert version["inputSchema"]["properties"]["action"]["enum"] == ["read", "preview", "apply"]
     batch = previous["blockwart.get_object_contexts"]["inputSchema"]["properties"]
@@ -392,7 +415,7 @@ def test_reduced_catalog_is_incompatible_before_normal_tool_use() -> None:
 
     diagnosis = diagnose_contract(local, api=reduced)
 
-    assert local["tool_count"] == 52
+    assert local["tool_count"] == 53
     assert reduced["tool_count"] == 22
     assert diagnosis["status"] == "incompatible"
     assert diagnosis["classification"] == "wrapper_drift"

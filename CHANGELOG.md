@@ -44,6 +44,16 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 
 ### New
 
+- [Service health evidence](docs/attention.md) shows manual and observed health,
+  freshness and effective state together. Fresh opposing healthy/down verdicts
+  are flagged, not counted as another incident (#758).
+- [Atomic relationship batches](docs/api-v1.md#atomic-relationship-batches)
+  preview and apply up to 32 explicit upserts with one revision-bound digest.
+  Existing single-edge commands remain available (#759).
+- [Compact project triage](docs/projects.md#compact-project-triage) lists next
+  actions without long summaries or chronology bodies, with optional byte-bounded
+  pages over REST and MCP (#760). Upgrade the API before refreshing MCP clients.
+
 - Page [audit summaries and redacted event parts](docs/audit-event-parts.md),
   set a [client byte budget for MCP batches](docs/mcp.md#fit-a-batch-into-a-client-result-budget)
   and request admin principal metadata without expanding assignments (#746–748).

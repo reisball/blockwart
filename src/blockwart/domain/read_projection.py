@@ -32,6 +32,9 @@ from blockwart.domain.auth import Permission
 # Adding a new selectable section is additive and does not require a bump.
 READ_PROJECTION_VERSION = 1
 
+MIN_RESULT_BYTES = 512
+MAX_RESULT_BYTES = 262_144
+
 ProjectionProfile = Literal["compact", "context", "full"]
 ProjectionSection = Literal[
     "knowledge",
