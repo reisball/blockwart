@@ -23,22 +23,21 @@ from blockwart.domain.object_schema import (
 from blockwart.domain.security import redact_secret_values
 from blockwart.domain.ui_schema import UiTypeSchema, schema_field_payload
 from blockwart.ui.form_errors import LocalizedFormError
-from blockwart.ui.forms import ParsedForm
+from blockwart.ui.forms import ParsedForm, unchanged_text_list
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
     DECISION_REFERENCE_LIST_FIELDS,
     DECISION_TEXT_FIELDS,
     DECISION_TEXT_LIST_FIELDS,
     DECISION_TIMESTAMP_FIELDS,
-    ENDPOINT_TYPES,
     PATH_RELATIONS,
     _display_access_methods,
     _endpoint_form_type,
+    _endpoint_type_options,
     _list_of_mappings,
     _normalize_endpoint_type,
     _padded_mappings,
     _split_form_lines,
-    _split_multivalue,
 )
 
 
@@ -152,15 +151,26 @@ def _validated_address_rows(
                 translator("validation.network_ip_required", row=row_number)
             )
         try:
-            ip_address(ip_value)
+            address = ip_address(ip_value)
         except ValueError as exc:
             raise LocalizedFormError(
                 translator("validation.network_ip_invalid", row=row_number)
             ) from exc
         payload = dict(original)
         payload["ip"] = ip_value
-        payload.pop("network", None)
+        if ip_value != original.get("ip"):
+            payload.pop("network", None)
+            if "family" in original:
+                payload["family"] = f"ipv{address.version}"
+        # Older rows display network as a fallback; a separate scope is not a subnet.
+        if not original.get("scope") and "network" in original:
+            if scope == original["network"]:
+                scope = ""
+            else:
+                payload.pop("network", None)
         for key, value in {"interface": interface, "scope": scope}.items():
+            if value == original.get(key):
+                continue
             if value:
                 payload[key] = value
             else:
@@ -222,12 +232,13 @@ def _apply_endpoint_rows(
             raise LocalizedFormError(
                 translator("validation.endpoint_type_required", row=row_number)
             )
-        if not _normalize_endpoint_type(endpoint_type):
+        options = _endpoint_type_options(original)
+        if not _normalize_endpoint_type(endpoint_type, options):
             raise LocalizedFormError(
                 translator(
                     "validation.endpoint_type_invalid",
                     row=row_number,
-                    allowed=", ".join(ENDPOINT_TYPES),
+                    allowed=", ".join(options),
                 )
             )
         if not url:
@@ -496,7 +507,12 @@ def _apply_decision_form_data(
     for field_name in (*DECISION_TEXT_LIST_FIELDS, *DECISION_REFERENCE_LIST_FIELDS):
         if field_name not in values:
             continue
-        items = _split_form_lines(values[field_name])
+        raw = values[field_name]
+        if field_name in DECISION_TEXT_LIST_FIELDS and unchanged_text_list(
+            raw, data.get(field_name)
+        ):
+            continue
+        items = _split_form_lines(raw)
         for reference in (concealed_references or {}).get(field_name, []):
             if reference not in items:
                 items.append(reference)
@@ -530,13 +546,13 @@ def _apply_decision_form_data(
 def _apply_hardware_fields(
     data: dict[str, Any],
     *,
-    model: str | None,
-    cpu_vendor: str | None,
-    cpu_name: str | None,
-    cpu_cores: str | None,
-    memory: str | None,
-    gpu: str | None,
-    storage: str | None,
+    model: str | None = None,
+    cpu_vendor: str | None = None,
+    cpu_name: str | None = None,
+    cpu_cores: str | None = None,
+    memory: str | None = None,
+    gpu: str | None = None,
+    storage: str | None = None,
 ) -> None:
     existing_hardware = data.get("hardware")
     hardware = dict(existing_hardware if isinstance(existing_hardware, Mapping) else {})
@@ -588,14 +604,16 @@ def _apply_service_information_fields(
         else {}
     )
     if sources is not None:
-        source_values = _split_multivalue(sources)
+        source_values = _split_form_lines(sources)
         if source_values:
             service_information["sources"] = source_values
         else:
             service_information.pop("sources", None)
     if running_version is not None:
-        service_information["running_version"] = running_version.strip()
-    service_information = {key: value for key, value in service_information.items() if value}
+        if version := running_version.strip():
+            service_information["running_version"] = version
+        else:
+            service_information.pop("running_version", None)
     if service_information:
         data["service_information"] = service_information
     else:
@@ -769,15 +787,20 @@ def _endpoint_payload(
     port_value: object,
 ) -> dict[str, Any]:
     payload = dict(endpoint)
-    normalized_type = _normalize_endpoint_type(endpoint_type)
+    options = _endpoint_type_options(endpoint)
+    normalized_type = _normalize_endpoint_type(endpoint_type, options)
     if not normalized_type:
-        allowed = ", ".join(ENDPOINT_TYPES)
+        allowed = ", ".join(options)
         raise ValueError(f"endpoint type must be one of: {allowed}")
     port = int(port_value) if str(port_value).strip() else None
     old_url = endpoint.get("url")
     submitted_url = str(url).strip()
     previous_address = str(old_url or endpoint.get("host") or "").strip()
     type_changed = _endpoint_form_type(endpoint) != normalized_type
+    if not type_changed and submitted_url == previous_address and port == endpoint.get("port"):
+        # An unedited URL must not overwrite independently stored parts with URL defaults.
+        normalize_endpoint(payload)
+        return payload
     # Keep independent protocol and path on type/port edits or bare host
     # renames. A new address with a new type needs fresh protocol defaults.
     if (

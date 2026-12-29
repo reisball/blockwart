@@ -36,7 +36,7 @@ from blockwart.services.commands import (
     parse_if_match,
     revision_etag,
 )
-from blockwart.services.identity import record_security_event
+from blockwart.services.identity import principal_search_filter, record_security_event
 from blockwart.services.ownership import (
     InitialOwnerError,
     ObjectOwnerCoverage,
@@ -295,19 +295,9 @@ def search_manageable_principals(
         raise CommandConflict("principal search requires 2 to 100 characters")
     if limit < 1 or limit > 20:
         raise CommandConflict("principal search limit must be between 1 and 20")
-    folded = normalized.casefold()
     principals = session.scalars(
         select(Principal)
-        .where(
-            Principal.active.is_(True),
-            or_(
-                Principal.login.contains(normalized, autoescape=True),
-                func.lower(Principal.display_name).contains(
-                    folded,
-                    autoescape=True,
-                ),
-            ),
-        )
+        .where(Principal.active.is_(True), principal_search_filter(normalized))
         .order_by(func.lower(Principal.login), Principal.id)
         .limit(limit)
     ).all()
@@ -1082,4 +1072,9 @@ def _validate_grant_target(
     try:
         validate_grant_target(role, scope, object_kind=row.kind)
     except ValueError as exc:
-        raise CommandConflict(str(exc), code="invalid_reference_content_grant") from exc
+        code = (
+            "invalid_responsibility_grant"
+            if scope == GrantScope.RESPONSIBILITY
+            else "invalid_reference_content_grant"
+        )
+        raise CommandConflict(str(exc), code=code) from exc

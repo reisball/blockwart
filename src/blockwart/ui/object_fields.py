@@ -22,6 +22,7 @@ from blockwart.schemas.catalog import (
 from blockwart.services.queries import (
     RelatedRelationshipReadModel,
 )
+from blockwart.ui.forms import line_field_text
 from blockwart.ui.project_forms import (
     project_form_values,
 )
@@ -91,12 +92,7 @@ def _decision_form_values(data: Mapping[str, Any]) -> dict[str, str]:
         )
     }
     for field_name in (*DECISION_TEXT_LIST_FIELDS, *DECISION_REFERENCE_LIST_FIELDS):
-        raw = data.get(field_name)
-        values[field_name] = (
-            "\n".join(str(item) for item in raw if isinstance(item, str))
-            if isinstance(raw, list)
-            else ""
-        )
+        values[field_name] = line_field_text(data.get(field_name))
     return values
 
 
@@ -158,12 +154,20 @@ def _access_methods(
 
 def _endpoint_form_type(endpoint: Mapping[str, Any]) -> str:
     """Compare submissions against the same selection shown for sparse rows."""
-    return _normalize_endpoint_type(
-        endpoint.get("type") or endpoint.get("name") or endpoint.get("label")
-    )
+    stored = str(endpoint.get("type") or "").strip()
+    display = stored or endpoint.get("name") or endpoint.get("label")
+    return _normalize_endpoint_type(display) or stored
 
 
-def _normalize_endpoint_type(value: object) -> str:
+def _endpoint_type_options(endpoint: Mapping[str, Any]) -> tuple[str, ...]:
+    # Only the stored row can extend the editor choices, never a submitted draft.
+    current = _endpoint_form_type(endpoint)
+    if current and current not in ENDPOINT_TYPES:
+        return (*ENDPOINT_TYPES, current)
+    return ENDPOINT_TYPES
+
+
+def _normalize_endpoint_type(value: object, options: tuple[str, ...] = ENDPOINT_TYPES) -> str:
     raw = str(value or "").strip()
     if not raw:
         return ""
@@ -183,11 +187,7 @@ def _normalize_endpoint_type(value: object) -> str:
         "hec": "HEC",
         "ssh": "SSH",
     }
-    return aliases.get(compact, raw if raw in ENDPOINT_TYPES else "")
-
-
-def _split_multivalue(value: str) -> list[str]:
-    return [item.strip() for item in value.replace("\n", ",").split(",") if item.strip()]
+    return aliases.get(compact, raw if raw in options else "")
 
 
 def _padded_mappings(value: Any, count: int) -> list[dict[str, Any]]:

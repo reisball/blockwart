@@ -41,8 +41,12 @@ Locale resolution uses this precedence:
 
 1. `?lang=en` or `?lang=de`
 2. the `blockwart-language` cookie
-3. `Accept-Language`
+3. `Accept-Language` (highest weight first; an omitted weight means 1)
 4. English
+
+Blockwart ignores browser language ranges with zero or invalid weights. For
+example, `fr, de;q=0` falls back to English because French is unsupported and
+German is excluded.
 
 A valid query selection is persisted for one year. On the catalog, topology,
 object, project, search, attention, activity and release pages, choose **Deutsch**
@@ -63,6 +67,9 @@ another same-origin GET page with this header. Direct visits still have ordinary
 catalog or parent links. Form error responses keep their original editors and
 do not offer a language link to a POST-only address. Changing pages or languages
 does not save unsent form data.
+
+On the sign-in page, switching languages opens a fresh form with `GET /auth`,
+even after a failed sign-in. It does not resubmit the previous attempt.
 
 The identity login form localizes its default-off persistence control as **Keep
 me signed in** in English and **Angemeldet bleiben** in German. Its submitted
@@ -101,7 +108,15 @@ blockwart-schema-overrides
 blockwart-schema-overrides --apply
 ```
 
-Apply creates `<configured-path>.v1.bak` with mode `0600` before atomically
+Older layouts load without rewriting the file. The loader appends missing
+`environment` (where supported) and project `agent_instructions` fields with
+their defaults, preserving existing labels and order. The field must be
+absent from both the settings and the order; inconsistent or duplicated
+order entries, duplicate JSON keys and unknown fields still fail validation.
+
+An explicit migration persists these additions even in a version 2 file.
+A second run reports no changes. Apply creates `<configured-path>.v1.bak`
+(or `.v2.bak` for a version 2 source) with mode `0600` before atomically
 writing version 2. An existing backup is never overwritten. The active file is
 unchanged when validation or backup creation fails.
 

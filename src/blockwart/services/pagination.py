@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -14,6 +15,9 @@ CursorKey = tuple[str, str]
 
 _CURSOR_VERSION = 1
 _MAX_CURSOR_LENGTH = 2048
+# A 255-character label may take six bytes per character after Unicode
+# case folding or JSON escaping, plus the 128-byte ID and cursor envelope.
+_MAX_CURSOR_JSON_BYTES = 2048
 
 
 class InvalidCursor(ValueError):
@@ -174,10 +178,15 @@ def _encode_cursor(
     }
     serialized = json.dumps(
         payload,
-        ensure_ascii=True,
+        ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
+    # UTF-8 fits even a full supplementary-plane label. Only exceptionally
+    # expanded keys (e.g. repeated Greek combining sequences) need compression.
+    # The prefix cannot start a JSON object; old v1 cursors stay readable.
+    if len(serialized) * 4 > _MAX_CURSOR_LENGTH * 3:
+        serialized = b"z" + zlib.compress(serialized)
     return base64.urlsafe_b64encode(serialized).decode("ascii").rstrip("=")
 
 
@@ -197,8 +206,13 @@ def _decode_cursor(
             altchars=b"-_",
             validate=True,
         )
+        if raw.startswith(b"z"):
+            inflater = zlib.decompressobj()
+            raw = inflater.decompress(raw[1:], _MAX_CURSOR_JSON_BYTES)
+            if not inflater.eof or inflater.unused_data:
+                raise InvalidCursor("Cursor is malformed")
         payload = json.loads(raw.decode("utf-8"))
-    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, zlib.error) as exc:
         raise InvalidCursor("Cursor is malformed") from exc
     if not isinstance(payload, dict):
         raise InvalidCursor("Cursor payload is invalid")

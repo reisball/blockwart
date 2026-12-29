@@ -172,7 +172,8 @@ class ProjectItemIn(RecordBase):
         if len(set(links)) != len(links):
             reject_input(type(self).__name__, [(("relations",), "unique_relations")])
         if self.status_authority == "github" and (
-            not self.leading_reference
+            self.item_type != "task"
+            or not self.leading_reference
             or self.leading_reference.kind != "issue"
             or self.leading_reference.model_dump_json() not in refs
         ):

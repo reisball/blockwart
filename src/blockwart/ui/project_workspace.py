@@ -1,6 +1,7 @@
 """Accessible, structured browser workspace; all writes use shared commands."""
 
 from typing import Annotated
+from urllib.parse import unquote
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
@@ -29,7 +30,7 @@ from blockwart.services.project_workspace import (
     search_workspace,
 )
 from blockwart.services.research_links import research_destination_tag
-from blockwart.ui.forms import ParsedForm
+from blockwart.ui.forms import ParsedForm, normalize_newlines
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.project_context import router as context_router
 from blockwart.ui.project_research import (
@@ -296,6 +297,13 @@ def project_records_ui(
     return response
 
 
+def _requirement_text(submitted, previous):
+    """Browsers submit CRLF even when an unchanged textarea was populated from LF."""
+    if previous is not None and normalize_newlines(submitted) == normalize_newlines(previous):
+        return previous
+    return submitted
+
+
 def _structured_values(form, kind, values):
     """Only posted controls replace fields: old browser clients cannot erase new metadata."""
     for field in FIELDS[kind]:
@@ -306,7 +314,9 @@ def _structured_values(form, kind, values):
         if field not in form:
             continue
         value = str(form.get(field) or "").strip()
-        if field == "related_objects":
+        if field == "description" and values.get("item_type") == "requirement":
+            values[field] = _requirement_text(value, values.get(field))
+        elif field == "related_objects":
             values[field] = list(dict.fromkeys(v.strip() for v in value.splitlines() if v.strip()))
         elif field == "github_id":
             values[field] = int(value) if value else None
@@ -334,8 +344,13 @@ def _structured_values(form, kind, values):
         if "criteria_present" in form:
             ids, descriptions = form.getlist("criterion_id"), form.getlist("criterion_description")
             required = set(form.getlist("criterion_required"))
+            previous = {c["id"]: c["description"] for c in values.get("criteria", [])}
             values["criteria"] = [
-                {"id": identity, "description": description, "required": str(index) in required}
+                {
+                    "id": identity,
+                    "description": _requirement_text(description, previous.get(identity)),
+                    "required": str(index) in required,
+                }
                 for index, (identity, description) in enumerate(zip(ids, descriptions, strict=True))
                 if identity or description
             ]
@@ -347,6 +362,10 @@ def _structured_values(form, kind, values):
                     key: str(form.get(f"requirement_{key}") or "").strip()
                     for key in ["original", "source_url", "change_reason", "disposition"]
                 }
+                for key in ("original", "change_reason"):
+                    requirement[key] = _requirement_text(
+                        requirement[key], (previous_requirement or {}).get(key)
+                    )
                 requirement["source_url"] = requirement["source_url"] or None
                 # Empty controls must not invent a baseline/revision on a no-op edit.
                 if previous_requirement is None and requirement == {
@@ -425,6 +444,10 @@ def save_project_record_ui(
             else None
         )
         values = dict(editing.data) if editing else {}
+        # The editor never submits provenance. A first save of an older item
+        # materializes null; don't treat it as an explicit reset on retry.
+        if values.get("legacy_origin") is None:
+            values.pop("legacy_origin", None)
         if values and values["kind"] != kind:
             raise CommandNotFound("Record not found")
         values.update({"kind": kind, "title": title})
@@ -653,14 +676,18 @@ def import_legacy_ui(
     access = read_access_from_request(request)
     try:
         index = int(str(form.get("index") or ""))
+        text = str(form.get("text") or "")
+        # Forms rendered before the encoding marker sent plain text.
+        if form.get("text_encoding") == "url":
+            text = unquote(text, errors="strict")
         if (
             index < 0
             or form.get("field") not in {"open_questions", "blockers", "next_actions"}
-            or not str(form.get("text") or "").strip()
+            or not text.strip()
         ):
             raise ValueError("Invalid legacy entry")
     except ValueError as exc:
-        raise HTTPException(422, "Invalid legacy index") from exc
+        raise HTTPException(422, "Invalid legacy entry") from exc
     context = ui_write_context(request, access)
     try:
         execute_ui_command(
@@ -672,7 +699,7 @@ def import_legacy_ui(
                 object_id=object_id,
                 field=str(form.get("field") or ""),
                 index=index,
-                text=str(form.get("text") or ""),
+                text=text,
                 expected_revision=str(form.get("if_match") or ""),
                 idempotency_key=str(form.get("idempotency_key") or ""),
                 idempotency_ttl_seconds=request.app.state.settings.idempotency_ttl_seconds,

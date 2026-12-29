@@ -1557,3 +1557,16 @@ def test_empty_filtered_result_and_invalid_application_inputs_are_controlled(
             _page(session, _access(readable={"healthy"}), signal_state="not_applicable")
         with pytest.raises(AttentionQueryError):
             _page(session, _access(readable={"healthy"}), limit=101)
+
+
+def test_unresolved_projection_keeps_exact_references_but_not_prose(alembic_session_factory):
+    readable = {"attention-unresolved-0", "source", "notes"}
+    with alembic_session_factory() as session, transaction(session):
+        for key in readable:
+            upsert_object(session, _asset(key))
+        session.get_one(CatalogObject, "source").data_json = '{"note":"host:missing"}'
+        session.get_one(CatalogObject, "notes").data_json = '{"note":"host: maintenance window"}'
+    with alembic_session_factory() as session:
+        page = _page(session, _access(readable=readable), category="relationship_integrity")
+        assert _reasons(page) == [("host:source", "relationship_target_unresolved")]
+        assert "host:missing" not in repr(page)

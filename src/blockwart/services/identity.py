@@ -12,7 +12,9 @@ from uuid import UUID, uuid4
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
-from sqlalchemy import delete, func, or_, select, update
+from psycopg2.errors import UniqueViolation
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import (
@@ -120,6 +122,15 @@ def normalize_login(value: str) -> str:
     return normalized
 
 
+def principal_search_filter(query: str) -> ColumnElement[bool]:
+    # Logins are case-folded on write. For display names let PostgreSQL
+    # compare both operands: Python casefold can expand a character (ß -> ss).
+    return or_(
+        Principal.login.contains(query.casefold(), autoescape=True),
+        Principal.display_name.icontains(query, autoescape=True),
+    )
+
+
 def normalize_display_name(value: str) -> str:
     normalized = " ".join(value.split())
     if not normalized or len(normalized) > 255:
@@ -155,6 +166,20 @@ def password_needs_rehash(password_hash: str) -> bool:
         return True
 
 
+def _insert_principal(session: Session, principal: Principal) -> None:
+    session.add(principal)
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        # A concurrent insert can win after the normalized login lookup.
+        if (
+            isinstance(exc.orig, UniqueViolation)
+            and exc.orig.diag.constraint_name == "uq_principals_login"
+        ):
+            raise IdentityConflict("principal login already exists") from None
+        raise
+
+
 def create_human_principal(
     session: Session,
     *,
@@ -182,8 +207,7 @@ def create_human_principal(
         created_at=timestamp,
         updated_at=timestamp,
     )
-    session.add(principal)
-    session.flush()
+    _insert_principal(session, principal)
     session.add(
         PasswordCredential(
             principal_id=principal.id,
@@ -222,8 +246,7 @@ def create_service_account(
         created_at=timestamp,
         updated_at=timestamp,
     )
-    session.add(principal)
-    session.flush()
+    _insert_principal(session, principal)
     return principal_context(principal)
 
 

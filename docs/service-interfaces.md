@@ -72,9 +72,21 @@ only when the protocol proves the capability. An HTTP URL without a declared
 business capability becomes generic `HTTP`; it is never guessed to be Web,
 REST, metrics, or a webhook.
 
+In the network editor each existing row also offers its stored capability
+when it falls outside the five standard choices (Web, REST API, MCP, HEC,
+SSH). For example, changing a host's IP does not require reclassifying its
+Database or SMB endpoint. New rows still require a type and an address.
+The editor keeps an imported address's subnet separate from its scope.
+Replacing an IP drops the old subnet and updates the address family if the
+row already has one.
+
 A service with endpoints has `interface.state=available`. A known internal
 worker with `endpoint_required=false` becomes `not_applicable`. Every other
 service without an endpoint is explicitly `incomplete`.
+The network editor applies these rules when adding the first or removing
+the last endpoint of a service with an explicit interface. Other edits keep
+the existing classification. An endpoint bound by ID cannot be removed
+while its access method still references it.
 
 ## Read and write compatibility
 

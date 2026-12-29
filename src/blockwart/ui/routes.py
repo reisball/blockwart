@@ -30,7 +30,7 @@ from blockwart.domain.decisions import (
     DECISION_STATUS_VALUES,
     DecisionIntegrityError,
 )
-from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE
+from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE, normalize_interface_data
 from blockwart.domain.object_schema import (
     DEVICE_CATEGORIES,
     INSTALLED_SOFTWARE_KINDS,
@@ -1031,7 +1031,7 @@ def _project_workspace_response(
             form_values.update(
                 safe_project_form_values(submitted_form, submitted_controls=submitted_controls)
             )
-            source_rows = safe_project_form_rows(submitted_form, "sources") or source_rows
+            source_rows = safe_project_form_rows(submitted_form, "sources")
         context = {
             "title": f"{project.label} - Blockwart",
             "object": project,
@@ -2804,25 +2804,20 @@ def update_object(
             permission=Permission.WRITE,
         ),
     )
-    submitted_hardware = any(
-        value is not None
-        for value in (
-            hardware_model,
-            hardware_cpu_vendor,
-            hardware_cpu_name,
-            hardware_cpu_cores,
-            hardware_memory,
-            hardware_gpu,
-            hardware_storage,
-        )
-    )
-    submitted_service_information = any(
-        value is not None
-        for value in (
-            service_sources,
-            service_running_version,
-        )
-    )
+    hardware_values = {
+        "hardware_model": hardware_model,
+        "hardware_cpu_vendor": hardware_cpu_vendor,
+        "hardware_cpu_name": hardware_cpu_name,
+        "hardware_cpu_cores": hardware_cpu_cores,
+        "hardware_memory": hardware_memory,
+        "hardware_gpu": hardware_gpu,
+        "hardware_storage": hardware_storage,
+    }
+    submitted_hardware = hardware_values.keys() & submitted_controls
+    # FastAPI converts submitted empty strings to None, just like missing controls.
+    submitted_service_information = {
+        "service_sources", "service_running_version"
+    } & submitted_controls
     try:
         existing_object = get_object(session, object_id)
         if existing_object is None:
@@ -2854,7 +2849,7 @@ def update_object(
             if primary_name == primary_name_value(existing_object):
                 primary_name = None
             if summary is not None and summary.replace("\r\n", "\n") == existing_object.summary:
-                summary = None
+                summary = existing_object.summary
         primary_value = None
         if primary_name is not None or hostname is not None or label is not None:
             primary_value = (primary_name or hostname or label or "").strip()
@@ -2864,8 +2859,8 @@ def update_object(
             environment != DEFAULT_ENVIRONMENT or ENVIRONMENT_DATA_KEY in data
         ):
             data[ENVIRONMENT_DATA_KEY] = environment
-        if platform is not None:
-            cleaned_platform = platform.strip()
+        if "platform" in submitted_controls:
+            cleaned_platform = (platform or "").strip()
             if ui_schema.supports_platform:
                 if cleaned_platform and cleaned_platform not in PLATFORM_TYPES:
                     raise ValueError("Unsupported platform")
@@ -2886,28 +2881,13 @@ def update_object(
             if container:
                 data["container"] = container
         if target_kind in HARDWARE_OBJECT_KINDS and submitted_hardware:
-            allowed_hardware_fields = {
-                str(field["key"])
-                for field in schema_field_payload(ui_schema)
-                if str(field["key"]).startswith("hardware_")
-            }
+            allowed = {field["key"] for field in schema_field_payload(ui_schema)}
             _apply_hardware_fields(
                 data,
-                model=hardware_model if "hardware_model" in allowed_hardware_fields else None,
-                cpu_vendor=(
-                    hardware_cpu_vendor
-                    if "hardware_cpu_vendor" in allowed_hardware_fields
-                    else None
-                ),
-                cpu_name=(
-                    hardware_cpu_name if "hardware_cpu_name" in allowed_hardware_fields else None
-                ),
-                cpu_cores=(
-                    hardware_cpu_cores if "hardware_cpu_cores" in allowed_hardware_fields else None
-                ),
-                memory=hardware_memory if "hardware_memory" in allowed_hardware_fields else None,
-                gpu=hardware_gpu if "hardware_gpu" in allowed_hardware_fields else None,
-                storage=hardware_storage if "hardware_storage" in allowed_hardware_fields else None,
+                **{
+                    key.removeprefix("hardware_"): hardware_values[key] or ""
+                    for key in submitted_hardware & allowed
+                },
             )
         if target_kind == DEVICE_OBJECT_KIND and device_form.submitted:
             device_form.apply(data, ui_schema)
@@ -2915,17 +2895,17 @@ def update_object(
             allowed_service_information_fields = {
                 str(field["key"])
                 for field in schema_field_payload(ui_schema)
-                if str(field["key"]).startswith("service_")
+                if field["key"] in submitted_service_information
             }
             _apply_service_information_fields(
                 data,
                 sources=(
-                    service_sources
+                    (service_sources or "")
                     if "service_sources" in allowed_service_information_fields
                     else None
                 ),
                 running_version=(
-                    service_running_version
+                    (service_running_version or "")
                     if "service_running_version" in allowed_service_information_fields
                     else None
                 ),
@@ -2966,7 +2946,9 @@ def update_object(
             status=status or existing_object.status or "active",
             lifecycle=lifecycle,
             health=health,
-            summary=existing_object.summary if summary is None else summary or None,
+            summary=(
+                (summary or None) if "summary" in submitted_controls else existing_object.summary
+            ),
             data=data,
         )
         execute_ui_command(
@@ -3670,6 +3652,15 @@ def update_network(
             )
         if existing_object.kind in NETWORK_ENDPOINT_EDIT_KINDS:
             _apply_endpoint_rows(data, submitted_rows["network_endpoints"], translator)
+            if (
+                existing_object.kind == "service"
+                and isinstance(data.get("interface"), dict)
+                and bool(existing_object.data.get("endpoints")) != bool(data["endpoints"])
+            ):
+                # Only reclassify explicit interfaces crossing the first/last endpoint.
+                previous = data.pop("interface")
+                classified = normalize_interface_data(data, kind="service").data["interface"]
+                data["interface"] = {**previous, **classified}
         _reject_secret_shaped_form_data(data)
         payload = CatalogObjectIn(
             id=existing_object.id,
@@ -3839,6 +3830,9 @@ def update_access(
             data=data,
         )
     except (ValidationError, ValueError) as exc:
+        # Retain all requested actions, even rows after the first validation error.
+        for row in submitted_rows:
+            row["remove"] = row["index"] in requested
         # Do not re-query the saved list and bind these rows to newer indexes.
         return _render_object_detail(
             request,

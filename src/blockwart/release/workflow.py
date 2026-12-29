@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import shutil
 import sys
 import tarfile
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 from blockwart.release.backup import (
     BackupReceipt,
@@ -62,6 +62,7 @@ from blockwart.release.spec import (
 from blockwart.release.state import (
     CURRENT_POINTER,
     PREVIOUS_POINTER,
+    ManagedImageTag,
     Pointer,
     ReleaseStore,
     release_lock,
@@ -228,15 +229,8 @@ class ReleaseWorkflow:
                     gates.record(name, GATE_STATUS_PLANNED)
                 manifest = None
                 if image_digest is not None:
-                    artifacts = build_artifacts(
-                        self.spec, source=source, image_tag=self._image_tag()
-                    )
-                    manifest = build_manifest(
-                        self.spec,
-                        source=source,
-                        image_digest=image_digest,
-                        packaged_schema_revision=self.spec.expected_schema_revision,
-                        artifacts=artifacts,
+                    manifest, _ = self._bundle_contents(
+                        source, image_digest, self.spec.expected_schema_revision
                     )
                 replayed = current is not None and current.release_id == self.release_id
                 if replayed:
@@ -400,13 +394,8 @@ class ReleaseWorkflow:
         with gates.gate("packaged_schema"):
             state.packaged_schema_revision = self._verify_packaged_schema(state.image_digest)
         with gates.gate("bundle_written"):
-            artifacts = build_artifacts(self.spec, source=source, image_tag=self._image_tag())
-            manifest = build_manifest(
-                self.spec,
-                source=source,
-                image_digest=state.image_digest,
-                packaged_schema_revision=state.packaged_schema_revision,
-                artifacts=artifacts,
+            manifest, artifacts = self._bundle_contents(
+                source, state.image_digest, state.packaged_schema_revision
             )
             record = self.store.write_bundle(
                 self.release_id, manifest=manifest, artifacts=artifacts
@@ -738,7 +727,7 @@ class ReleaseWorkflow:
         gates: GateLog,
         state: _ApplyState,
         diagnostics: list[dict[str, str]],
-    ) -> str:
+    ) -> None:
         protected = [self.release_id]
         if state.committed_previous is not None:
             protected.append(state.committed_previous.release_id)
@@ -747,6 +736,8 @@ class ReleaseWorkflow:
             # pre-transaction current/previous pointer pair.
             protected.append(state.previous.release_id)
         try:
+            if state.pending_rollback_tag is not None:
+                self.store.remember_image_tag(state.pending_rollback_tag)
             removed = self.store.prune(
                 retention=self.spec.state.retention, protected=protected
             )
@@ -755,8 +746,8 @@ class ReleaseWorkflow:
                 retention=self.spec.state.retention,
                 protected=(state.backup_directory(self.paths),),
             )
-            image_references_removed = self._prune_image_references(removed)
-        except (ReleaseError, OSError):
+            image_references_removed = self._prune_image_references(protected)
+        except (ReleaseError, OSError, ValueError):
             # Bounded housekeeping never invalidates a verified release; the
             # active and rollback bundles are protected either way.
             gates.record("retention_applied", GATE_STATUS_FAILED, "retention_incomplete")
@@ -777,22 +768,37 @@ class ReleaseWorkflow:
         }
 
     def _prune_image_references(
-        self, removed_release_ids: Sequence[str]
+        self, protected: Sequence[str]
     ) -> tuple[str, ...]:
+        tags = self.store.read_image_tags()
+        pending: list[ManagedImageTag] = []
         removed: list[str] = []
-        for release_id in removed_release_ids:
-            for reference in (
-                f"{self.spec.image.repository}:{release_id}",
-                f"{self.spec.image.repository}:rollback-{release_id}",
-            ):
-                if self.engine.image_id(reference) is None:
+        failed = False
+        for tag in tags:
+            if tag.runtime != self.engine.binary:
+                pending.append(tag)
+                continue
+            if (release_id := tag.release_id) is not None:
+                directory = self.store.bundle_dir(release_id)
+                if release_id in protected or directory.exists() or directory.is_symlink():
+                    pending.append(tag)
                     continue
-                result = self.engine.remove_image_reference(reference)
-                if not result.ok:
-                    raise ReleaseError(
-                        "retention_image_remove_failed", gate="retention_applied"
-                    )
-                removed.append(reference)
+            try:
+                # A missing or reassigned tag is no longer ours. Inconclusive
+                # inspection and removal errors must leave the binding pending.
+                if self.engine.image_id(tag.reference, gate="retention_applied") != tag.digest:
+                    continue
+                if self.engine.remove_image_reference(tag.reference).ok:
+                    removed.append(tag.reference)
+                    continue
+            except (ReleaseError, OSError, UnicodeError):
+                pass
+            failed = True
+            pending.append(tag)
+        if pending != tags:
+            self.store.write_image_tags(pending)
+        if failed:
+            raise ReleaseError("retention_image_remove_failed", gate="retention_applied")
         return tuple(removed)
 
     # ------------------------------------------------------------------
@@ -835,10 +841,11 @@ class ReleaseWorkflow:
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
                 )
-                restored_digest, failed_database_preserved = restore_live_database(
+                restored_digest, _ = restore_live_database(
                     backup_path=state.backup_path(self.paths),
                     database_url=state.database_url,
                     evidence_path=state.failed_database_path(self.paths),
+                    on_preserved=lambda: evidence.update(failed_database_preserved=True),
                     expected_sha256=state.backup.backup_sha256,
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
@@ -849,18 +856,18 @@ class ReleaseWorkflow:
                         gate="rollback_database_restored",
                     )
                 evidence["database_restored"] = True
-                evidence["failed_database_preserved"] = failed_database_preserved
             self._restore_previous_service(gates=gates, state=state, evidence=evidence)
             with gates.gate("rollback_pointers_restored"):
                 self._restore_pointers(state)
                 evidence["pointers_restored"] = True
         except ReleaseError as exc:
+            evidence["rollback_error"] = {"gate": exc.gate, "code": exc.code}
+            state.rollback_evidence = evidence
             contained, containment_error = self._contain_failed_service(state)
             evidence["service_contained"] = contained
             if containment_error is not None:
                 evidence["containment_error"] = containment_error
-            evidence["rollback_error"] = {"gate": exc.gate, "code": exc.code}
-            state.rollback_evidence = evidence
+            self._capture_failure_pointers(state, diagnostics)
             raise ReleaseRollbackError(
                 exc.code, gate=exc.gate, original_code=failure.code
             ) from exc
@@ -1101,7 +1108,25 @@ class ReleaseWorkflow:
             ) else "rollback_containment_failed"
         except ReleaseError as exc:
             code = exc.code
+        except Exception:
+            # Even an unexpected runtime error must not mask the rollback failure.
+            code = "rollback_containment_failed"
         return False, {"gate": gate, "code": code}
+
+    def _capture_failure_pointers(
+        self, state: _ApplyState, diagnostics: list[dict[str, str]]
+    ) -> None:
+        # The rollback target is already recorded in the evidence. Snapshot the
+        # actual pair before releasing the writer lock, not when reporting later.
+        try:
+            expected = state.current or state.previous or state.committed_current
+            if expected and not self.store.pointer_path(CURRENT_POINTER).is_file():
+                raise ReleaseError("pointer_state_unknown")
+            state.current = self.store.read_pointer(CURRENT_POINTER)
+            state.previous = self.store.read_pointer(PREVIOUS_POINTER)
+        except (ReleaseError, OSError):
+            state.current = state.previous = None
+            diagnostics.append({"gate": "rollback_pointers", "code": "pointer_state_unknown"})
 
     def _restore_pointers(self, state: _ApplyState) -> None:
         if not state.pointer_mutation_started:
@@ -1139,10 +1164,9 @@ class ReleaseWorkflow:
         last_code = f"{prefix}_readiness_timeout"
         while True:
             remaining = deadline - self.clock.monotonic()
-            probe_timeout = max(
-                1,
-                min(self.spec.timeouts.command_seconds, math.ceil(max(remaining, 0))),
-            )
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
+            probe_timeout = min(self.spec.timeouts.command_seconds, remaining)
             if candidate_container is not None:
                 result = self.engine.execute(
                     candidate_container,
@@ -1156,6 +1180,9 @@ class ReleaseWorkflow:
                     timeout_seconds=probe_timeout,
                 )
             observed_at = self.clock.now()
+            remaining = deadline - self.clock.monotonic()
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
             if result.ok:
                 payload = _parse_probe_json(result.stdout)
                 if payload is not None and payload.get("ok") is True:
@@ -1179,9 +1206,7 @@ class ReleaseWorkflow:
                     )
                 if payload is not None and isinstance(payload.get("error_code"), str):
                     last_code = f"{prefix}_not_ready"
-            if self.clock.monotonic() >= deadline:
-                raise ReleaseError(last_code, gate=gate)
-            self.clock.sleep(self.spec.timeouts.poll_interval_seconds)
+            self.clock.sleep(min(self.spec.timeouts.poll_interval_seconds, remaining))
 
     def _await_health(
         self,
@@ -1416,12 +1441,94 @@ class ReleaseWorkflow:
         result = self.engine.tag_image(state.current.image_digest, tag)
         if not result.ok or self.engine.image_id(tag) != state.current.image_digest:
             raise ReleaseError("rollback_image_pin_failed", gate="rollback_image_pinned")
-        state.rollback_image_tag = tag
+        # Record even pins made by attempts that later fail rehearsal.
+        # Bookkeeping errors do not invalidate a verified pin: retry before
+        # pruning and report persistent failures as incomplete housekeeping.
+        pin = ManagedImageTag(
+            runtime=self.spec.image.runtime, reference=tag, digest=state.current.image_digest
+        )
+        try:
+            self.store.remember_image_tag(pin)
+        except (ReleaseError, OSError):
+            state.pending_rollback_tag = pin
+
+    def _bundle_contents(
+        self, source: SourceEvidence, digest: str, schema: str
+    ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        artifacts = build_artifacts(self.spec, source=source, image_tag=self._image_tag())
+        manifest = build_manifest(
+            self.spec,
+            source=source,
+            image_digest=digest,
+            packaged_schema_revision=schema,
+            artifacts=artifacts,
+        )
+        return manifest, artifacts
 
     def _resolve_image(self, source: SourceEvidence) -> str:
+        directory = self.store.bundle_dir(self.release_id)
+        if directory.exists() or directory.is_symlink():
+            # A failed attempt can already have published immutable evidence.
+            # Check all of it before building or changing any release tag.
+            self.store.verify_bundle(self.release_id)
+            manifest = self.store.read_manifest(self.release_id)
+            digest = manifest["image"]["digest"]
+            expected, _ = self._bundle_contents(source, digest, self.spec.expected_schema_revision)
+            if manifest != expected:
+                raise ReleaseError("bundle_manifest_conflict", gate="image_resolved")
+            if self.spec.image.mode == "build":
+                return self._resolve_bundled_build(source, digest)
+            if digest != self.spec.image.digest:
+                raise ReleaseError("image_digest_mismatch", gate="image_resolved")
         if self.spec.image.mode == "existing":
             return self._resolve_existing_image(source)
-        tag = self._image_tag()
+        digest = self._build_image_digest(source, self._image_tag())
+        self._require_image_build_revision(digest, source.commit)
+        return digest
+
+    def _resolve_bundled_build(self, source: SourceEvidence, digest: str) -> str:
+        observed = self.engine.image_id(digest, gate="image_resolved")
+        temporary = None
+        try:
+            if observed is None:
+                temporary = f"{self.spec.image.repository}:retry-{uuid4().hex}"
+                # Retain the observed binding even if revision inspection fails.
+                observed = self._build_image_digest(source, temporary)
+                self._require_image_build_revision(observed, source.commit)
+            elif observed == digest:
+                self._require_image_build_revision(digest, source.commit)
+            if observed != digest:
+                raise ReleaseError("image_digest_mismatch", gate="image_resolved")
+
+            tag = self._image_tag()
+            published = self.engine.image_id(tag, gate="image_resolved")
+            if published is None:
+                result = self.engine.tag_image(digest, tag)
+                if not result.ok:
+                    raise ReleaseError("image_tag_failed", gate="image_resolved")
+                published = self.engine.image_id(tag)
+            if published != digest:
+                raise ReleaseError("image_digest_mismatch", gate="image_resolved")
+            return digest
+        finally:
+            if temporary is not None and observed is not None:
+                self._cleanup_retry_tag(temporary, observed)
+
+    def _cleanup_retry_tag(self, reference: str, digest: str) -> None:
+        """Keep failed cleanup retryable without masking the release error."""
+        try:
+            if self.engine.image_id(reference, gate="image_resolved") != digest:
+                return
+            if self.engine.remove_image_reference(reference).ok:
+                return
+        except (ReleaseError, OSError, UnicodeError):
+            pass
+        with suppress(ReleaseError, OSError, ValueError):
+            self.store.remember_image_tag(ManagedImageTag(
+                runtime=self.spec.image.runtime, reference=reference, digest=digest
+            ))
+
+    def _build_image_digest(self, source: SourceEvidence, tag: str) -> str:
         with self._exact_build_context(source) as context:
             result = self.engine.build_image(
                 context=str(context),
@@ -1437,7 +1544,6 @@ class ReleaseWorkflow:
         digest = self.engine.image_id(tag)
         if digest is None or not is_image_digest(digest):
             raise ReleaseError("image_digest_unresolved", gate="image_resolved")
-        self._require_image_build_revision(digest, source.commit)
         return digest
 
     @contextmanager
@@ -1955,7 +2061,7 @@ class _ApplyState:
     cutover_started: bool = False
     pointers_committed: bool = False
     pointer_mutation_started: bool = False
-    rollback_image_tag: str | None = None
+    pending_rollback_tag: ManagedImageTag | None = None
 
     @property
     def image_digest(self) -> str:

@@ -1,4 +1,5 @@
 from pydantic import Field, model_validator
+from pydantic_core import PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import make_url
 from sqlalchemy.exc import ArgumentError
@@ -10,9 +11,10 @@ def postgres_url(url: str) -> str:
         parsed = make_url(url)
         if parsed.drivername in {"postgresql", "postgresql+psycopg2"} and parsed.database:
             return url
-    except ArgumentError:
+    except (ArgumentError, ValueError):
         pass
-    raise ValueError(
+    raise PydanticCustomError(
+        "configure_postgresql",
         "Set BLOCKWART_DATABASE_URL to a named PostgreSQL database; "
         "use blockwart-db migrate-graph for existing catalogs"
     ) from None
@@ -52,7 +54,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_database(self) -> "Settings":
         if self.sqlite_busy_timeout_ms is not None or self.sqlite_wal_enabled is not None:
-            raise ValueError(
+            raise PydanticCustomError(
+                "configure_postgresql",
                 "Remove BLOCKWART_SQLITE_BUSY_TIMEOUT_MS and BLOCKWART_SQLITE_WAL_ENABLED; "
                 "only PostgreSQL is supported"
             )
@@ -333,12 +336,15 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_monitoring_time_bounds(self) -> "Settings":
         if self.monitoring_connect_timeout_ms > self.monitoring_total_timeout_ms:
-            raise ValueError("monitoring connect timeout must not exceed total timeout")
+            raise PydanticCustomError(
+                "monitoring_bounds", "monitoring connect timeout must not exceed total timeout"
+            )
         if (
             self.monitoring_lease_seconds * 1000
             < self.monitoring_total_timeout_ms + MONITORING_LEASE_SAFETY_MARGIN_MS
         ):
-            raise ValueError(
+            raise PydanticCustomError(
+                "monitoring_bounds",
                 "monitoring lease must cover the total probe timeout and acquisition safety margin"
             )
         from blockwart.domain.monitoring_policy import (

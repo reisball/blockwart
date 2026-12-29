@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 
 from blockwart.domain.asset_state import operating_environment, state_from_record
 from blockwart.domain.auth import ObjectVisibility, Permission
-from blockwart.domain.catalog_data import CatalogDataRead
+from blockwart.domain.catalog_data import CatalogDataRead, supported_value
 from blockwart.domain.decisions import (
+    DECISION_STATUS_VALUES,
     decision_matches_filters,
     project_authorized_decision_data,
     validate_applies_to_filter,
@@ -23,6 +24,8 @@ from blockwart.domain.interfaces import (
 )
 from blockwart.domain.placement import PlacementGraph, placement_state
 from blockwart.domain.projects import (
+    PROJECT_CATEGORIES,
+    PROJECT_STATUSES,
     project_authorized_data,
     project_matches_filters,
 )
@@ -32,6 +35,8 @@ from blockwart.domain.provenance import (
     provenance_for_read,
 )
 from blockwart.domain.runbooks import (
+    RUNBOOK_RISKS,
+    RUNBOOK_STATUSES,
     authorized_runbook_data,
     runbook_matches_filters,
     validate_runbook_related_object_filter,
@@ -65,7 +70,7 @@ from blockwart.schemas.catalog import CatalogRecordDiagnostic
 from blockwart.schemas.comments import CommentOut
 from blockwart.schemas.projects import ProjectChronologyEntryOut
 from blockwart.schemas.v1 import ObjectSortField, SortDirection
-from blockwart.services.catalog_page import catalog_neighborhood, id_page
+from blockwart.services.catalog_page import catalog_neighborhood, exact_reference_ids, id_page
 from blockwart.services.command_support import visible_links_tag
 from blockwart.services.commands import revision_etag
 from blockwart.services.comments import (
@@ -368,7 +373,8 @@ def _query_agent_rows_page(
                     next_cursor=keys.next_cursor,
                 ),
             )
-    resolver = _AgentCatalogResolver(session, access)
+    ids = exact_reference_ids(session, access, search) if search.match == "exact_ref" else None
+    resolver = _AgentCatalogResolver(session, access, ids=ids, context=resource == "context")
     matches = resolver.search(search)
     page = paginate_items(
         matches.objects,
@@ -415,15 +421,18 @@ class _AgentCatalogResolver:
         self.object_by_id = {obj.id: obj for obj in self.objects}
         self.object_by_ref = {_object_ref(obj): obj for obj in self.objects}
         self.placements = PlacementGraph(self.objects, self.relationships)
+        # Neighbors contribute placement and link context, never search candidates.
+        self.targets = (
+            self.objects if ids is None else [obj for obj in self.objects if obj.id in ids]
+        )
         # One bounded observation read is restricted to service objects this
         # principal may read in full. Discover-only and concealed services do
         # not contribute rows, counts, or observation-dependent work.
         self.monitoring_settings = current_monitoring_settings(session)
         readable_service_ids = [
             obj.id
-            for obj in self.objects
+            for obj in self.targets
             if obj.kind == "service"
-            and (ids is None or obj.id in ids)
             and self.access.policy.visibility_for(obj.id) == ObjectVisibility.DETAIL
         ]
         self.observations = load_observation_index(
@@ -464,14 +473,13 @@ class _AgentCatalogResolver:
             parsed_related_object.object_id,
         ):
             return _SearchMatches(objects=[], ranks={})
-        candidate_ids = self._candidate_ids(kind=search.kind)
-        for obj in self.objects:
+        for obj in self.targets:
+            if search.kind and obj.kind != search.kind:
+                continue
             visibility = self.access.policy.visibility_for(obj.id)
             if visibility == ObjectVisibility.NONE:
                 continue
             can_read = visibility == ObjectVisibility.DETAIL
-            if obj.id not in candidate_ids:
-                continue
             data = self.authorized_data(obj)
             if can_read:
                 data = self._project_knowledge_data(obj.kind, data)
@@ -490,8 +498,8 @@ class _AgentCatalogResolver:
                 search,
                 ref=_object_ref(obj),
                 object_id=obj.id,
-                label=obj.label,
-                summary=obj.summary if can_read else None,
+                label=redact_secret_values(obj.label),
+                summary=redact_secret_values(obj.summary) if can_read else None,
                 kind=obj.kind,
                 data=data if can_read else None,
             )
@@ -606,12 +614,6 @@ class _AgentCatalogResolver:
     def _can_discover(self, object_id: str) -> bool:
         return self.access.policy.can(Permission.DISCOVER, object_id)
 
-    def _candidate_ids(self, *, kind: str | None) -> set[str]:
-        statement = select(CatalogObject.id)
-        if kind:
-            statement = statement.where(CatalogObject.kind == kind)
-        return set(self.session.scalars(statement).all())
-
     def authorized_data(self, obj: CatalogObject) -> dict[str, Any]:
         return authorized_reference_data(
             obj.kind, obj.id, _safe_object_data(obj), self.access.policy,
@@ -648,13 +650,13 @@ class _AgentCatalogResolver:
             ref=_object_ref(obj),
             id=obj.id,
             kind=obj.kind,
-            label=obj.label,
+            label=redact_secret_values(obj.label),
             status=state.status if state is not None else obj.status,
             revision=obj.revision,
-            summary=obj.summary,
+            summary=redact_secret_values(obj.summary),
             search_snippet=search_snippet(
                 kind=obj.kind,
-                summary=obj.summary,
+                summary=redact_secret_values(obj.summary),
                 data=projected_knowledge_data,
             ),
             parent=parent,
@@ -665,7 +667,10 @@ class _AgentCatalogResolver:
             health=projected_health,
             environment=operating_environment(obj.kind, data),
             decision_status=(
-                projected_knowledge_data.get("decision_status") if obj.kind == "decision" else None
+                supported_value(
+                    projected_knowledge_data.get("decision_status"), DECISION_STATUS_VALUES
+                )
+                if obj.kind == "decision" else None
             ),
             applies_to=(
                 _string_list(projected_knowledge_data.get("applies_to"))
@@ -678,10 +683,12 @@ class _AgentCatalogResolver:
                 else None
             ),
             project_category=(
-                projected_knowledge_data.get("category") if obj.kind == "project" else None
+                supported_value(projected_knowledge_data.get("category"), PROJECT_CATEGORIES)
+                if obj.kind == "project" else None
             ),
             project_status=(
-                projected_knowledge_data.get("project_status") if obj.kind == "project" else None
+                supported_value(projected_knowledge_data.get("project_status"), PROJECT_STATUSES)
+                if obj.kind == "project" else None
             ),
             related_assets=(
                 _string_list(projected_knowledge_data.get("related_assets"))
@@ -689,10 +696,12 @@ class _AgentCatalogResolver:
                 else []
             ),
             runbook_status=(
-                projected_knowledge_data.get("runbook_status") if obj.kind == "runbook" else None
+                supported_value(projected_knowledge_data.get("runbook_status"), RUNBOOK_STATUSES)
+                if obj.kind == "runbook" else None
             ),
             runbook_risk=(
-                projected_knowledge_data.get("risk_level") if obj.kind == "runbook" else None
+                supported_value(projected_knowledge_data.get("risk_level"), RUNBOOK_RISKS)
+                if obj.kind == "runbook" else None
             ),
             runbook_applies_to=(
                 _string_list(projected_knowledge_data.get("applies_to"))
@@ -867,7 +876,7 @@ class _AgentCatalogResolver:
             ref=object_ref,
             id=obj.id,
             kind=obj.kind,
-            label=obj.label,
+            label=redact_secret_values(obj.label),
             parent=self.node(visible_parent) if visible_parent else None,
             parent_path=[
                 node
@@ -888,14 +897,14 @@ class _AgentCatalogResolver:
                 ref=object_ref,
                 id=obj.id,
                 kind=obj.kind,
-                label=obj.label,
+                label=redact_secret_values(obj.label),
             )
         return AgentAssetNode(
             capabilities=capabilities,
             ref=object_ref,
             id=obj.id,
             kind=obj.kind,
-            label=obj.label,
+            label=redact_secret_values(obj.label),
             status=obj.status,
         )
 
@@ -1055,11 +1064,11 @@ def _object_sort_key(
         # published precedence never depends on a value this reader may not
         # see. Equal ranks fall back to the stable label/id tie-breaker.
         rank = ranks.get(obj.id, RANK_UNRANKED)
-        return f"{rank:02d}", f"{obj.label.casefold()}\0{obj.id}"
+        return f"{rank:02d}", f"{redact_secret_values(obj.label).casefold()}\0{obj.id}"
     if sort == "label":
-        return obj.label.casefold(), obj.id
+        return redact_secret_values(obj.label).casefold(), obj.id
     if sort == "kind":
-        return obj.kind.casefold(), f"{obj.label.casefold()}\0{obj.id}"
+        return obj.kind.casefold(), f"{redact_secret_values(obj.label).casefold()}\0{obj.id}"
     if sort == "updated_at":
         updated_at = (
             format_rfc3339_utc(obj.updated_at) or ""

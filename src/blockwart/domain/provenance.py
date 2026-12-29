@@ -75,9 +75,9 @@ def dump_provenance(provenance: CatalogProvenance) -> str:
 def load_provenance(raw_json: str | None) -> tuple[CatalogProvenance, bool]:
     try:
         payload = json.loads(raw_json)
-    except (TypeError, json.JSONDecodeError):
-        return unknown_provenance(), False
-    if not isinstance(payload, dict) or find_secret_violations(payload):
+        if not isinstance(payload, dict) or find_secret_violations(payload):
+            return unknown_provenance(), False
+    except (TypeError, ValueError, RecursionError):
         return unknown_provenance(), False
     try:
         return CatalogProvenance.model_validate(payload), True

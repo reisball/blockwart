@@ -61,7 +61,9 @@ install fail with `ResolutionImpossible`.
 The `--preserve` command seeds each temporary body from its committed lock and passes
 `--no-upgrade`, retaining compatible versions during focused updates. The default update
 command starts from empty temporary lock bodies and passes `--upgrade` to resolve the newest
-compatible runtime and development graphs. Check mode also uses the committed versions and
+compatible runtime and development graphs. Both update modes stage both results before
+copying either lock into the repository. A resolver failure leaves both files untouched.
+Check mode also uses the committed versions and
 fails for missing locks or graph changes caused by stale, removed, or incompatible requirements.
 It does not modify committed lock files: it renders comparison candidates below a temporary
 directory and compares them byte for byte with the committed locks. `pip` and `pip-tools` may
@@ -120,6 +122,10 @@ refuse to run without it. It is not a fallback for the runtime setting
 `BLOCKWART_DATABASE_URL`. On both CI hosts the PostgreSQL 17 service
 listens on port 5432. The tests run native programs, not client containers:
 the release subprocesses use a clean environment and private Unix sockets.
+Release workflow tests use synthetic Owners and run the application's database
+readiness check against the candidate, published and restored catalogs. A matching
+schema revision alone does not establish readiness. Temporary Git fixtures disable
+commit signing locally; no developer signing key or global Git change is needed.
 `scripts/ci/pg-client.sh` checks the installation next to `initdb` on PATH
 and then `/usr/lib/postgresql/17/bin`. Without arguments it never installs
 anything. The full Actions job uses `--provision` on disposable Ubuntu
@@ -165,6 +171,8 @@ For structured catalog edits, run
 `python -m pytest -q -s tests/browser/structured_forms.py` in the same setup.
 It verifies explicit UTC offsets outside the browser timezone, label selection,
 keyboard navigation, a rejected route and its corrected JSON round trip.
+It also submits blank research findings and checks stored command text
+after native Runbook form submissions.
 
 For [research previews](project-research-links.md), run
 `python -m pytest -q -s tests/browser/research_links.py` with the same setup.
@@ -178,7 +186,9 @@ setup for guided catalog creation. It checks keyboard navigation, placement
 and ownership hints, local ID suggestions, duplicate recovery, cancellation
 and both write paths in English and German at 1280 and 320 CSS pixels.
 It also submits Runbook and Decision forms with untouched and incomplete
-sources through both the dialog and the direct root form. Run
+sources through both the dialog and the direct root form. It exercises
+direct Host and System creation without JavaScript, required categories,
+kind switches and a Network creation retry. Run
 `python -m pytest -q tests/test_guided_creation.py` for database checks of
 parent replacement and permission changes during submission.
 
@@ -187,7 +197,9 @@ in the same setup. It follows catalog → attention → object → projects → 
 workspace → activity and back with both languages and both themes. It checks
 keyboard access to content, language and settings, links and browser history,
 filters, selection, permission-dependent actions and header bounds at emulated
-320 and 1280 CSS pixels.
+320 and 1280 CSS pixels. It also checks grant previews before and after a
+conflicting edit in another tab, then searches for a recipient and previews
+a scope before returning to the filtered network topology.
 
 The normal CI suite covers server-rendered pages, permissions and impact queries;
 its Node field-order checks do not run a browser. This local check requires the
@@ -220,7 +232,8 @@ before adding a path or changing how a listed file is used.
   context and graph views.
 - **Focused / graph**: graph navigation script, styles and three display
   templates, optionally together with their two guides and presentation
-  assets. Include path traversal, query limits and client parity checks.
+  assets. Include path traversal, query limits, client parity and the English and
+  German Project record → context → object → original record round trips.
   Authorization handlers, Python services and shared templates are not listed.
 - **Full**: every other change, including the CI itself, mixed profiles,
   auth, shared code, packaging, lock files, migration, configuration, unknown
@@ -408,17 +421,20 @@ with the installed `blockwart-db upgrade`, starts `blockwart-start`, loads packa
 assets, runs the relationship-integrity diagnostic, and verifies the complete
 49-tool catalog. Its read/write, preview, Project-workspace, coverage, attention,
 activity, comment, audit, grant-management, and ownerless-adoption calls use the
-installed `blockwart-mcp` console command. The smoke's `mcp_calls` summary is a
+installed `blockwart-mcp` console command. The stdio client and `--doctor` both use
+the disposable API URL and fixture token, not inherited client settings.
+The smoke's `mcp_calls` summary is a
 fixed label, not an independently measured count of calls or per-tool coverage.
 It also proves identical same-commit
 wrapper/API metadata and a fail-fast incompatible diagnosis for a deliberately
 reduced materialized tool catalog through both installed CLI paths. Before
 seeding it bootstraps the first catalog owner without an anchor, proves that
-`blockwart-seed` refuses to run without `--owner-login`, seeds with that
-explicit first Owner, and runs the read-only `blockwart-db owners` report.
-Before starting, it plants one legacy ownerless object and proves three
-things: `blockwart-db owners` reports it, and `blockwart-start` refuses with
-`startup_error=owner_coverage_incomplete`. Then the installed
+`blockwart-seed` refuses to run without `--owner-login` (exit 2,
+`seed_error=owner_principal_required`), seeds with that explicit first Owner,
+and runs the read-only `blockwart-db owners` report. Before starting, it plants
+one legacy ownerless object. The report must exit 1, name that object and emit
+`database_owners_attention`. Both wheel and container startup must exit 1 with
+`startup_error=owner_coverage_incomplete`; a timeout is not a refusal. Then the installed
 `blockwart-db adopt-owners` previews it for the explicit catalog owner, applies
 it with the preview's plan digest, and a rerun adopts nothing.
 The MCP proof then recovers a second, post-start legacy ownerless object through
@@ -456,6 +472,9 @@ Next it proves that the image refuses to start with `startup_error=owner_coverag
 and repairs it with the packaged `blockwart-db adopt-owners` preview, digest-bound apply, and
 no-op rerun before starting that candidate. It checks the graph declarations,
 unchanged legacy JSON and PostgreSQL heap/index integrity (`pg_amcheck`).
+The smoke reports success only after removing its containers and network.
+A failed removal requires confirmation that the resource is absent. Otherwise
+cleanup reports the failure and preserves any earlier verification exit code.
 The candidate must also pass
 `blockwart-db integrity` plus the read-only `blockwart-db interfaces` and
 `blockwart-db placements` and `blockwart-db monitoring` plans. The monitoring
@@ -515,7 +534,11 @@ pytest -q tests/test_credential_safe.py tests/test_credential_safe_ui.py tests/t
 The PostgreSQL module uses `BLOCKWART_TEST_PG_URL` above and creates/drops its own
 random databases. Skipped tests never prove the PostgreSQL lock behavior. The real optional-backend smoke
 also checks operator recovery-share persistence and the runtime-only credential
-directory, without printing initialization material.
+directory, without printing initialization material. It records each long-running
+container ID before starting it, so even a failed start can be cleaned up before
+image removal. The audit fault check waits for HTTP 503 and verifies recovery.
+For each of nine supervisor rotations, a fresh operation must grow the replacement
+file within the deadline; a changed inode alone is not enough.
 
 ## Read performance regression tests
 
@@ -568,7 +591,9 @@ regression matrix, each with its own PostgreSQL service. Test counts and
 database fixture use estimate load; they do not decide eligibility. Each
 partition independently reconstructs the plan and verifies the same digest
 over all case identities, exporter policy and assignments. Missing, duplicate
-or overlapping assignments fail. Only partition 0 needs the real native
+or overlapping assignments fail. A collection-time skip fails both planning
+and independent inventory reconstruction with the skipped path, even when
+the module contributes no test cases. Only partition 0 needs the real native
 backend. The faster parallel group from `scripts/ci/parallel-tests.txt` and
 the remaining tests each retain one worker per runner. New files go into
 the remaining group, which keeps shared external resources apart from the

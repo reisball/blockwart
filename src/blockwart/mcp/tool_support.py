@@ -3,6 +3,11 @@
 from collections.abc import Callable
 from typing import Any
 
+from blockwart.domain.relationships import (
+    RelationshipIntegrityError,
+    validate_relationship_metadata,
+)
+
 JSON = dict[str, Any]
 Fetcher = Callable[[str, dict[str, Any]], JSON]
 Requester = Callable[[str, str, JSON, dict[str, str]], JSON]
@@ -188,7 +193,7 @@ def _self_contained_create_payload(
     requested_object: JSON,
     relation_type: str,
     parent_is_source: bool,
-    relationship_metadata: object | None = None,
+    relationship_metadata: JSON | None = None,
 ) -> JSON:
     catalog_object = command_payload.get("catalog_object")
     if not isinstance(catalog_object, dict):
@@ -225,9 +230,12 @@ def _self_contained_create_payload(
     ):
         raise _invalid_upstream_response()
 
-    metadata = {} if relationship_metadata is None else relationship_metadata
-    if not isinstance(metadata, dict):
-        raise _invalid_upstream_response()
+    # The command returns the current object, not the original edge. Reuse
+    # the write validator on the same input rather than reading a later edit.
+    try:
+        metadata = validate_relationship_metadata(relation_type, relationship_metadata)
+    except RelationshipIntegrityError:
+        raise _invalid_upstream_response() from None
     object_ref = f"{object_kind}:{object_id}"
     from_ref, to_ref = (parent_ref, object_ref) if parent_is_source else (object_ref, parent_ref)
     return {
@@ -274,7 +282,8 @@ def _self_contained_root_payload(
         or etag != f'"rev-{revision}"'
         or not isinstance(command_payload.get("changed"), bool)
         or not isinstance(command_payload.get("replayed"), bool)
-        or catalog_object.get("parent_path") != []
+        or not isinstance(catalog_object.get("parent_path"), list)
+        or (not command_payload["replayed"] and catalog_object["parent_path"] != [])
     ):
         raise _invalid_upstream_response()
 

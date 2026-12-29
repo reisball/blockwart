@@ -56,8 +56,10 @@ credential-file binding only for a deliberately unauthenticated source.
 ## Selection and time semantics
 
 On each ordinary due check the adapter reads the bound status API and selects
-exactly one entry by `group` plus endpoint `name`. Zero matches are missing;
-multiple matches are ambiguous. Inside that entry it chooses the latest valid
+exactly one entry by `group` plus endpoint `name`. Gatus can omit an empty
+group, so a missing field or `""` matches an ungrouped endpoint. An explicit
+non-string group never matches. Zero matches are missing; multiple matches
+are ambiguous. Inside that entry it chooses the latest valid
 result by its aware RFC 3339 `timestamp`, independent of list order. Results
 that disagree at the same latest timestamp are ambiguous.
 
@@ -110,6 +112,11 @@ remains the HTTP Host and TLS SNI/certificate identity. The client follows no
 redirect, uses no proxy, closes every connection, and bounds DNS, connect,
 total time, response headers, body bytes, endpoint results, and credential
 bytes. Errors are stable redacted codes.
+
+Only the final HTTP response supplies the status payload. If a fixed-length
+body ends before its declared `Content-Length`, the pull records a collection
+error even if the bytes already form valid JSON. The previous measurement and
+its last success time stay unchanged.
 
 See [Service monitoring](service-monitoring.md) for the shared observation and
 scheduling contract.

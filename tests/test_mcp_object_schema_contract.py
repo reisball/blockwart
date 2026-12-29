@@ -7,6 +7,7 @@ from typing import get_args
 import pytest
 from pydantic import ValidationError
 
+from blockwart.config import Settings
 from blockwart.domain.asset_state import (
     ASSET_HEALTH_VALUES,
     ASSET_KINDS,
@@ -35,6 +36,7 @@ from blockwart.domain.security import (
     FORBIDDEN_SECRET_KEYS,
     find_secret_violations,
 )
+from blockwart.main import create_app
 from blockwart.mcp.server import (
     DEVICE_WRITE_SCHEMA,
     OBJECT_WRITE_SCHEMA,
@@ -302,6 +304,7 @@ def test_secret_rules_are_published_without_any_value() -> None:
     assert policy["raw_secret_values_rejected"] is True
     assert policy["forbidden_key_names"] == sorted(FORBIDDEN_SECRET_KEYS)
     assert policy["forbidden_value_key_names"] == sorted(FORBIDDEN_DATA_VALUE_KEYS)
+    assert policy["forbidden_value_key_kinds"] == ["credential_reference", "runbook"]
     assert policy["forbidden_access_control_key_names"] == sorted(FORBIDDEN_ACL_DATA_KEYS)
     assert all(
         kind["data"]["secret_policy"] == "global_enforced" for kind in payload["kinds"]
@@ -315,6 +318,60 @@ def test_secret_rules_are_published_without_any_value() -> None:
         for kind in payload["kinds"]
         for path in (field["path"] for field in kind["data"]["fields"])
     )
+
+
+@pytest.fixture(scope="module")
+def openapi():
+    return create_app(settings=Settings()).openapi()
+
+
+@pytest.mark.parametrize("kind", get_args(ObjectKind))
+@pytest.mark.parametrize("array", [False, True])
+def test_nested_key_policy_matches_validation(openapi, kind, array):
+    policy = openapi["x-blockwart-object-schema"]["secret_policy"]
+    scoped = describe_schema_payload(kind=kind, sections=["object_fields"])
+    assert policy == scoped["secret_policy"]
+    forbidden = set(policy["forbidden_key_names"]) | set(
+        policy["forbidden_access_control_key_names"]
+    )
+    if kind in policy["forbidden_value_key_kinds"]:
+        forbidden.update(policy["forbidden_value_key_names"])
+
+    example = minimal_object_example(kind)
+    for key in forbidden | FORBIDDEN_DATA_VALUE_KEYS | {"provider", "credential_reference"}:
+        entry = {key.upper(): "example"}
+        data = {**example["data"], "extra": [entry] if array else entry}
+        if key in forbidden:
+            with pytest.raises(ValidationError):
+                CatalogObjectIn.model_validate({**example, "data": data})
+        else:
+            assert (
+                CatalogObjectIn.model_validate({**example, "data": data}).data["extra"]
+                == data["extra"]
+            )
+
+
+def test_full_object_storage_limits_in_rest_and_mcp(openapi):
+    rest = openapi["components"]["schemas"]["CatalogObjectIn"]["properties"]
+    for name, argument in (*OBJECT_WRITE_INTENTS, ("blockwart.preview_object_update", "object")):
+        mcp = TOOL_DEFINITIONS[name]["inputSchema"]["properties"][argument]["properties"]
+        for field, limit in (("id", 128), ("label", 255)):
+            assert rest[field]["maxLength"] == mcp[field]["maxLength"] == limit
+
+
+@pytest.mark.parametrize("tool", ["create_root", "preview_object_update", "update_object"])
+def test_mcp_storage_errors_name_fields_before_transport(tool):
+    obj = {"id": "a" * 129, "kind": "host", "label": "界" * 256, "data": {"schema_version": 1}}
+    if tool == "create_root":
+        args = {"object": obj, "idempotency_key": "storage-limit-check"}
+    else:
+        args = {"object": obj, "object_id": "example", "if_match": '"rev-1"'}
+    with pytest.raises(ToolInputError) as exc:
+        call_tool(f"blockwart.{tool}", args, requester=_no_upstream)
+    assert {(d["location"], d["code"]) for d in exc.value.details} == {
+        ("object.id", "value_too_long"),
+        ("object.label", "value_too_long"),
+    }
 
 
 def test_every_schema_rule_publishes_a_contract() -> None:

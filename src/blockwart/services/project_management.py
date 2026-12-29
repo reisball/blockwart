@@ -10,10 +10,12 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
+from blockwart.domain.provenance import parse_rfc3339_utc
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import (
     IdempotencyRecord,
@@ -23,21 +25,23 @@ from blockwart.models import (
     ProjectRecordVersion,
 )
 from blockwart.schemas.project_workspace import (
-    RECORD_ADAPTER,
+    LegacyOriginIn,
     ProjectActionIn,
     ProjectEventOut,
     ProjectEventPageOut,
+    ProjectItemIn,
 )
 from blockwart.services.commands import (
     CommandConflict,
     CommandPreconditionFailed,
     CommandValidationFailed,
 )
-from blockwart.services.pagination import paginate_items
+from blockwart.services.pagination import InvalidCursor, decode_page_cursor, paginate_items
 from blockwart.services.project_research import research_context, validate_research
 from blockwart.services.project_snapshot import ProjectSnapshot, workspace_events
 from blockwart.services.project_workspace import (
     _record,
+    _record_window,
     _visible_ref,
     read_project,
     record_out,
@@ -153,6 +157,7 @@ def validate_record(session, context, project, identity, data, previous, *, lega
             ev["requirement_id"] not in graph or _type(graph[ev["requirement_id"]]) != "requirement"
         ):
             raise CommandValidationFailed("Existing evidence requires a requirement target")
+    pins = set()
     for value in graph.values():
         for edge in value.get("relations", []):
             target = graph[edge["target_id"]]
@@ -162,8 +167,13 @@ def validate_record(session, context, project, identity, data, previous, *, lega
             if version is not None:
                 if edge["relation"] not in {"documents", "informed_by"}:
                     raise CommandValidationFailed("Only narrative references carry target versions")
-                if session.get(ProjectRecordVersion, (edge["target_id"], version)) is None:
-                    raise CommandValidationFailed("Referenced record version does not exist")
+                pins.add((edge["target_id"], version))
+    # Endpoints are authorized above. Check exact pairs, without loading historical payloads.
+    for batch in batched(pins, 500):
+        columns = (ProjectRecordVersion.entry_id, ProjectRecordVersion.version)
+        found = session.execute(select(*columns).where(tuple_(*columns).in_(batch)))
+        if set(found) != set(batch):
+            raise CommandValidationFailed("Referenced record version does not exist")
     validate_research(session, identity, data, old if previous else None, graph, rows)
     # Dependency, ordering and supersession are separate DAGs. Hierarchy is
     # checked independently; reference-only links need not be acyclic.
@@ -229,9 +239,7 @@ def validate_record(session, context, project, identity, data, previous, *, lega
     if origin and not previous:
         if not legacy_import:
             raise CommandValidationFailed("Legacy provenance requires the import action")
-        values = json.loads(project.data_json).get(origin["field"], [])
-        if origin["index"] >= len(values) or values[origin["index"]] != origin["text"]:
-            raise CommandPreconditionFailed("Legacy entry changed")
+        values = _legacy_source(project, **origin)
         existing, ambiguous = _legacy_match(
             rows, _all_events(session, project), origin["field"], values, origin["index"]
         )
@@ -282,15 +290,40 @@ def record_events(
 ):
     project = read_project(session, access, object_id)
     record = _record(session, project, record_id, snapshot)
+    scope = {
+        "resource": f"projects/{object_id}/workspace/events/{record.id}",
+        "sort": "created_at",
+        "direction": "asc",
+        "query": {"access": access.cursor_scope, "instance": project.instance_id, "kind": kind},
+    }
     if snapshot is not None:
-        rows = snapshot.by_record[record.id]
+        rows = [r for r in snapshot.by_record[record.id] if kind is None or r.kind == kind]
+        total = len(rows)
     else:
-        rows = session.scalars(
-            workspace_events().where(
-                ProjectRecordEvent.project_instance_id == project.instance_id,
-                ProjectRecordEvent.record_id == record.id,
-            )
-        ).all()
+        query = workspace_events().where(
+            ProjectRecordEvent.project_instance_id == project.instance_id,
+            ProjectRecordEvent.record_id == record.id,
+        )
+        if kind is not None:
+            query = query.where(ProjectRecordEvent.kind == kind)
+        position = decode_page_cursor(cursor, **scope)
+        keys = (ProjectRecordEvent.created_at, ProjectRecordEvent.id)
+        ordered = query.order_by(*keys)
+        if position is not None:
+            try:
+                created_at = parse_rfc3339_utc(position[0]).replace(tzinfo=None)
+            except ValueError as exc:
+                raise InvalidCursor("Invalid event timestamp") from exc
+            ordered = ordered.where(tuple_(*keys) > (created_at, position[1]))
+        rows, total = _record_window(session, ProjectRecordEvent, query, ordered, limit)
+    page = paginate_items(
+        rows,
+        key=lambda r: (format_rfc3339_utc(r.created_at), r.id),
+        limit=limit,
+        cursor=cursor if snapshot is not None else None,
+        include_total=False,
+        **scope,
+    )
     items = [
         ProjectEventOut(
             id=r.id,
@@ -302,21 +335,9 @@ def record_events(
             origin=r.origin,
             created_at=format_rfc3339_utc(r.created_at),
         )
-        for r in rows
-        if kind is None or r.kind == kind
+        for r in page.items
     ]
-    page = paginate_items(
-        items,
-        key=lambda r: (r.created_at, r.id),
-        limit=limit,
-        resource=f"projects/{object_id}/workspace/events/{record.id}",
-        sort="created_at",
-        direction="asc",
-        query={"access": access.cursor_scope, "instance": project.instance_id, "kind": kind},
-        cursor=cursor,
-        include_total=True,
-    )
-    return ProjectEventPageOut(items=page.items, total=page.total, next_cursor=page.next_cursor)
+    return ProjectEventPageOut(items=items, total=total, next_cursor=page.next_cursor)
 
 
 def _event(session, project, row, context, kind, data):
@@ -372,18 +393,8 @@ def _assessment(session, project, row, action):
         evidence = json.loads(evidence_row.data_json).get("evidence")
         if not evidence or evidence["requirement_id"] != row.id:
             raise CommandValidationFailed("Evidence belongs to another requirement")
-        if evidence["requirement_revision"] != row.requirement_revision:
-            reused = any(
-                e.kind == "reuse_evidence"
-                and e.record_id == row.id
-                and (entry := json.loads(e.data_json)).get("requirement_revision")
-                == row.requirement_revision
-                and {"id": evidence_row.id, "version": evidence_row.version}
-                in entry.get("evidence", [])
-                for e in _all_events(session, project)
-            )
-            if not reused:
-                raise CommandValidationFailed("Historical evidence needs explicit reuse review")
+        if not evidence_applies_to_revision(row, evidence_row, evidence, events):
+            raise CommandValidationFailed("Historical evidence needs explicit reuse review")
         if evidence["outcome"] == "pass":
             covered.update(evidence["criteria"])
         snapshots.append(
@@ -399,7 +410,7 @@ def _assessment(session, project, row, action):
         and effective_record_status(by_id[key], rows, events, now=now) != "done"
         and graph[key].get("item_type") in {"task", "question", "blocker", "decision"}
     )
-    events = _all_events(session, project)
+    review_checks = {}
     unaccepted = sorted(
         r.id
         for r in rows
@@ -409,7 +420,7 @@ def _assessment(session, project, row, action):
         and (
             not (latest := _last_assessment(events, r.id, r.requirement_revision))
             or latest["result"] not in {"accepted", "exception"}
-            or not _review_current(latest, r, rows, events, now=now)
+            or not _review_current(latest, r, rows, events, now=now, checked=review_checks)
         )
     )
     if action.result == "accepted":
@@ -493,11 +504,10 @@ def apply_action(
         session,
         context,
         object_id=object_id,
-        record_id=record_id,
-        payload=RECORD_ADAPTER.validate_json(row.data_json),
+        record_id=row.id,
+        payload=payload,
         expected_revision=None,
         record_expected=expected_record,
-        command_data=payload.model_dump(mode="json"),
         idempotency_key=idempotency_key,
         idempotency_ttl_seconds=idempotency_ttl_seconds,
         check_only=True,
@@ -541,28 +551,17 @@ def _apply_action_locked(
     project = read_project(session, access, object_id)
     source_revision = project.revision
     row = _record(session, project, record_id)
-    data = json.loads(row.data_json)
-    if payload.action == "patch":
-        if {"kind", "legacy_origin"} & payload.changes.keys():
-            raise CommandValidationFailed("Kind and legacy provenance are immutable")
-        data.update(payload.changes)
-    from pydantic import ValidationError
-
-    try:
-        record_payload = RECORD_ADAPTER.validate_python(data)
-    except ValidationError as exc:
-        raise CommandValidationFailed.from_validation("Invalid record changes", exc) from exc
-    # save_record reserves/replays the complete action, locks, reauthorizes and
-    # validates record-version CAS. Never use a stale merge without CAS.
+    if payload.action == "patch" and {"kind", "legacy_origin"} & payload.changes.keys():
+        raise CommandValidationFailed("Kind and legacy provenance are immutable")
+    # Resolve the original action receipt before merging with the locked record.
     result = save_record(
         session,
         context,
         object_id=object_id,
         record_id=row.id,
-        payload=record_payload,
+        payload=payload,
         expected_revision=None,
         record_expected=expected_record,
-        command_data=payload.model_dump(mode="json"),
         idempotency_key=idempotency_key,
         idempotency_ttl_seconds=idempotency_ttl_seconds,
     )
@@ -582,7 +581,7 @@ def _apply_action_locked(
     if payload.action == "assess":
         event_data = _assessment(session, project, row, payload)
     elif payload.action == "reuse_evidence":
-        if data.get("item_type") != "requirement":
+        if result.record.data.get("item_type") != "requirement":
             raise CommandValidationFailed("Evidence reuse belongs to a requirement")
         evidence_refs = []
         for identity in payload.evidence_ids:
@@ -647,7 +646,7 @@ def project_overview(session, access, *, object_id, snapshot=None):
         record = record_out(session, access, row, snapshot)
         fulfillment = record.context["fulfillment"]
         assessment = _last_assessment(snapshot.by_record[row.id], row.id, row.requirement_revision)
-        if assessment and not _review_current(assessment, row, rows, events, now=snapshot.now):
+        if assessment and record.context["assessment"]["stale"]:
             assessment = {**assessment, "stale": True}
         requirements.append(
             {
@@ -734,6 +733,19 @@ def legacy_entries(project_data, snapshot):
     return legacy
 
 
+def _legacy_source(project, *, field, index, text):
+    """Match the overview's list/string eligibility without renumbering historical entries."""
+    values = json.loads(project.data_json).get(field)
+    if (
+        not isinstance(values, list)
+        or not 0 <= index < len(values)
+        or not isinstance(values[index], str)
+        or values[index] != text
+    ):
+        raise CommandPreconditionFailed("Legacy entry changed")
+    return values
+
+
 def _legacy_match(rows, events, field, values, index):
     """Unique text survives reordering; identical occurrences need exact provenance.
 
@@ -770,6 +782,29 @@ def _legacy_match(rows, events, field, values, index):
     return (matches[0], False) if len(matches) == 1 else (None, len(matches) > 1)
 
 
+def _legacy_import_target(
+    session, project, origin: LegacyOriginIn, expected: int
+) -> ProjectRecord | ProjectItemIn:
+    """Resolve the current occurrence only on a receipt miss, under the project lock."""
+    field, index, text = origin.field, origin.index, origin.text
+    current = _legacy_source(project, field=field, index=index, text=text)
+    existing, ambiguous = _legacy_match(
+        _rows(session, project), _all_events(session, project), field, current, index
+    )
+    if ambiguous:
+        raise CommandConflict(
+            "Legacy occurrence is ambiguous; reconcile source provenance before importing"
+        )
+    if existing:
+        return existing
+    if project.revision != expected:
+        raise CommandPreconditionFailed("Project revision changed")
+    kind = {"open_questions": "question", "blockers": "blocker", "next_actions": "task"}[field]
+    return ProjectItemIn(
+        kind="item", title=text[:255], description=text, item_type=kind, legacy_origin=origin
+    )
+
+
 def import_legacy(
     session,
     context,
@@ -782,103 +817,23 @@ def import_legacy(
     idempotency_key,
     idempotency_ttl_seconds,
 ):
-    from dataclasses import replace
-
-    from blockwart.domain.auth import Permission
-    from blockwart.models import CatalogObject
-    from blockwart.schemas.project_workspace import ProjectItemIn, ProjectRecordCommandOut
-    from blockwart.services.access import lock_principal_rows
-    from blockwart.services.commands import (
-        authorize_object_command,
-        parse_if_match,
-        refresh_write_context,
-        reserve_idempotency_record,
-        revision_etag,
-    )
-    from blockwart.services.policy import policy_for_principal
-    from blockwart.services.project_workspace import _projected_data, require_record_origin
+    from blockwart.services.commands import parse_if_match, refresh_write_context
 
     context = refresh_write_context(session, context, object_id=object_id)
-    authorize_object_command(session, context, object_id=object_id, permission=Permission.WRITE)
-    require_record_origin(context, object_id)
-    access = ReadAccess(context.principal, context.policy)
-    project = read_project(session, access, object_id)
-    origin = {"field": field, "index": index, "text": text}
-    command = {"import": origin}
-    expected = parse_if_match(expected_revision)
-    current = json.loads(project.data_json).get(field, [])
-    if index >= len(current) or current[index] != text:
-        raise CommandPreconditionFailed("Legacy entry changed")
-    existing, ambiguous = _legacy_match(
-        _rows(session, project), _all_events(session, project), field, current, index
-    )
-    if ambiguous:
-        raise CommandConflict(
-            "Legacy occurrence is ambiguous; reconcile source provenance before importing"
-        )
-    if existing:
-        idem, replay = reserve_idempotency_record(
-            session,
-            context,
-            key=idempotency_key,
-            operation_context=f"project_record:{project.instance_id}",
-            request_payload={"command": command, "record_id": None, "revision": expected},
-            ttl_seconds=idempotency_ttl_seconds,
-            now=datetime.now(UTC).replace(tzinfo=None),
-        )
-        lock_principal_rows(session, (context.principal.id,))
-        locked = session.scalar(
-            select(CatalogObject)
-            .where(CatalogObject.id == object_id, CatalogObject.instance_id == project.instance_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if locked is None:
-            raise CommandPreconditionFailed("Project instance changed")
-        context = replace(context, policy=policy_for_principal(session, context.principal.id))
-        authorize_object_command(session, context, object_id=object_id, permission=Permission.WRITE)
-        access = ReadAccess(context.principal, context.policy)
-        if replay:
-            result = ProjectRecordCommandOut.model_validate(replay)
-            result.record.data = _projected_data(session, access, json.dumps(result.record.data))
-            result.replayed = True
-            return result
-        current = json.loads(locked.data_json).get(field, [])
-        if index >= len(current) or current[index] != text:
-            raise CommandPreconditionFailed("Legacy entry changed")
-        existing, ambiguous = _legacy_match(
-            _rows(session, locked), _all_events(session, locked), field, current, index
-        )
-        if ambiguous or existing is None:
-            raise CommandConflict("Legacy occurrence changed; review source provenance")
-        result = ProjectRecordCommandOut(
-            record=record_out(session, access, existing),
-            revision=locked.revision,
-            etag=revision_etag(locked.revision),
-            replayed=True,
-        )
-        idem.resource_id = object_id
-        idem.response_json = result.model_dump_json()
-        return result
-    current = json.loads(project.data_json).get(field, [])
-    if index >= len(current) or current[index] != text:
-        raise CommandPreconditionFailed("Legacy entry changed")
-    kind = {"open_questions": "question", "blockers": "blocker", "next_actions": "task"}[field]
+    project = read_project(session, ReadAccess(context.principal, context.policy), object_id)
+    origin = LegacyOriginIn(field=field, index=index, text=text)
     result = save_record(
         session,
         context,
         object_id=object_id,
         record_id=None,
-        payload=ProjectItemIn(
-            kind="item", title=text[:255], description=text, item_type=kind, legacy_origin=origin
-        ),
+        payload=origin,
         expected_revision=expected_revision,
         idempotency_key=idempotency_key,
-        command_data=command,
-        legacy_import=True,
         idempotency_ttl_seconds=idempotency_ttl_seconds,
     )
     if not result.replayed:
+        current = json.loads(project.data_json)[field]
         row = _record(session, project, result.record.id)
         _event(
             session,
@@ -887,8 +842,8 @@ def import_legacy(
             context,
             "import_legacy",
             {
-                "origin": origin,
-                "source_revision": expected,
+                "origin": origin.model_dump(),
+                "source_revision": parse_if_match(expected_revision),
                 "source_fingerprint": hashlib.sha256(json.dumps(current).encode()).hexdigest(),
                 "source_occurrences": current.count(text),
                 "authority": "structured_record",
@@ -959,11 +914,14 @@ def _review_basis(row, rows, events, *, now):
     return basis
 
 
-def _review_current(assessment, row, rows, events, *, now, seen=None):
-    seen = set() if seen is None else seen
-    if row.id in seen or assessment.get("basis") != _review_basis(row, rows, events, now=now):
+def _review_current(assessment, row, rows, events, *, now, checked):
+    # Only the latest assessment per record is checked in one fixed snapshot.
+    # An in-progress entry fails closed on cycles; only completed checks can pass.
+    if row.id in checked:
+        return checked[row.id]
+    checked[row.id] = False
+    if assessment.get("basis") != _review_basis(row, rows, events, now=now):
         return False
-    seen = seen | {row.id}
     by_id = {r.id: r for r in rows}
     if not all(
         item["id"] in by_id and by_id[item["id"]].version == item["version"]
@@ -978,10 +936,9 @@ def _review_current(assessment, row, rows, events, *, now, seen=None):
         ):
             continue
         child = by_id[key]
-        # Exceptions permit the recorded unaccepted child scope. Its assessment,
-        # revision and proof versions remain in the basis, so subsequent changes
-        # still require renewed review.
-        if assessment["result"] == "exception" and key in assessment.get(
+        # A non-acceptance can record an unaccepted child. Its revision,
+        # assessment and proof versions still have to match the review basis.
+        if assessment["result"] in {"exception", "rejected", "reopened"} and key in assessment.get(
             "unaccepted_requirements", []
         ):
             continue
@@ -989,9 +946,10 @@ def _review_current(assessment, row, rows, events, *, now, seen=None):
         if (
             not latest
             or latest["result"] not in {"accepted", "exception"}
-            or not _review_current(latest, child, rows, events, now=now, seen=seen)
+            or not _review_current(latest, child, rows, events, now=now, checked=checked)
         ):
             return False
+    checked[row.id] = True
     return True
 
 
@@ -1029,7 +987,9 @@ def record_context(session, row, snapshot=None):
     if assessment:
         assessment = {
             **assessment,
-            "stale": not _review_current(assessment, row, rows, events, now=snapshot.now),
+            "stale": not _review_current(
+                assessment, row, rows, events, now=snapshot.now, checked=snapshot.review_checks
+            ),
         }
     blockers = []
     stale_links = []

@@ -100,6 +100,8 @@ event = {
 }
 with Path(os.environ["FAKE_RESOLVER_LOG"]).open("a") as log:
     log.write(json.dumps(event, sort_keys=True) + "\\n")
+if scenario == "fail-" + event["extra"]:
+    raise SystemExit(17)
 """
     )
     path.chmod(0o755)
@@ -265,6 +267,23 @@ def test_check_fails_when_committed_pin_becomes_incompatible(tmp_path: Path) -> 
     completed = _run(project, fake_python, resolver_log, "incompatible", "--check")
 
     assert completed.returncode != 0
+    assert _snapshot(project) == before
+
+
+@pytest.mark.parametrize("failed", ["runtime", "dev"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_failed_update_publishes_neither_lock(tmp_path: Path, failed: str, existing: bool) -> None:
+    lock = _lock() if existing else None
+    project, fake_python, resolver_log = _miniature_project(
+        tmp_path, runtime_lock=lock, dev_lock=lock
+    )
+    before = _snapshot(project)
+    completed = _run(project, fake_python, resolver_log, f"fail-{failed}")
+    assert completed.returncode == 17
+    assert "dependency_locks=updated" not in completed.stdout
+    assert [event["extra"] for event in _events(resolver_log)] == (
+        ["runtime"] if failed == "runtime" else ["runtime", "dev"]
+    )
     assert _snapshot(project) == before
 
 
