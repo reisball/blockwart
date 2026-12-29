@@ -1,13 +1,12 @@
 """Exercise the offline coordinator on disposable, independent databases."""
 
 import sqlite3
-from uuid import uuid4
 
 import pytest
+from pg_template import database
 from sqlalchemy import create_engine, inspect, text
 from test_postgresql_compat_regressions import (
     PG_SKIP,
-    _drop_pg_database,
     _pg_url,
     migrated_pg_engine,  # noqa: F401
     pg_database_name,  # noqa: F401
@@ -123,25 +122,60 @@ def test_refuse_nonempty_target_and_unknown_revision(sqlite_inputs):
         migration.migrate_graph(*sqlite_inputs)
 
 
-def test_upgrade_only_a_restored_pg_copy(migrated_pg_engine, pg_database_name):  # noqa: F811
+@pytest.fixture
+def restored_pg_inputs(migrated_pg_engine, pg_database_name):  # noqa: F811
+    with migrated_pg_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO audit_events(action,actor,summary) VALUES ('update','u','Synthetic')"
+        )
     seed(migrated_pg_engine)
-    admin = create_engine(_pg_url("postgres"), isolation_level="AUTOCOMMIT")
-    names = []
+    with database(pg_database_name) as backup, database(pg_database_name) as target:
+        yield _pg_url(pg_database_name), backup, target
+
+
+@pytest.mark.parametrize("ahead", [False, True])
+def test_upgrade_only_a_restored_pg_copy(
+    restored_pg_inputs, migrated_pg_engine, ahead,  # noqa: F811
+):
+    db = create_engine(restored_pg_inputs[2])
     try:
-        with admin.connect() as conn:
-            for _ in range(2):
-                new = "test_graph_" + uuid4().hex
-                conn.exec_driver_sql(f'CREATE DATABASE "{new}" TEMPLATE "{pg_database_name}"')
-                names.append(new)
-        urls = [_pg_url(name) for name in (pg_database_name, *names)]
-        assert migration.migrate_graph(*urls)["status"] == "ready"
-        assert migration.migrate_graph(*urls, apply=True)["status"] == "migrated"
-        assert migration.migrate_graph(*urls, apply=True)["status"] == "already_migrated"
+        if ahead:
+            with db.begin() as conn:
+                conn.exec_driver_sql("ALTER SEQUENCE audit_events_id_seq RESTART WITH 23")
+        for apply, status in ((False, "ready"), (True, "migrated"), (True, "already_migrated")):
+            assert migration.migrate_graph(*restored_pg_inputs, apply=apply)["status"] == status
+            with db.connect() as conn:
+                assert conn.exec_driver_sql(
+                    "SELECT last_value, is_called FROM audit_events_id_seq"
+                ).one() == ((23, False) if ahead else (1, True))
         assert "graph_types" not in inspect(migrated_pg_engine).get_table_names()
     finally:
-        admin.dispose()
-        for name in names:
-            _drop_pg_database(name)
+        db.dispose()
+
+
+@pytest.mark.parametrize("installed", [False, True])
+@pytest.mark.parametrize("apply", [False, True])
+def test_reject_occupied_next_id_before_ddl(restored_pg_inputs, installed, apply, monkeypatch):
+    if installed:
+        assert migration.migrate_graph(*restored_pg_inputs, apply=True)["status"] == "migrated"
+    db = create_engine(restored_pg_inputs[2])
+    try:
+        with db.begin() as conn:
+            assert conn.exec_driver_sql("SELECT id FROM audit_events").scalar_one() == 1
+            conn.exec_driver_sql("ALTER SEQUENCE audit_events_id_seq RESTART WITH 1")
+        monkeypatch.setattr(
+            migration, "install_graph_storage", lambda conn: pytest.fail("unexpected installation")
+        )
+        with pytest.raises(migration.MigrationError, match="^target_mismatch$") as exc:
+            migration.migrate_graph(*restored_pg_inputs, apply=apply)
+        assert exc.value.tables == ("audit_events",)
+        with db.connect() as conn:
+            assert inspect(conn).has_table("graph_types") is installed
+            assert conn.exec_driver_sql(
+                "SELECT last_value, is_called FROM audit_events_id_seq"
+            ).one() == (1, False)
+    finally:
+        db.dispose()
 
 
 def test_real_cli_dry_run_and_apply(sqlite_inputs, monkeypatch, capsys):
@@ -199,7 +233,8 @@ def test_raw_boolean_checked_on_both_sqlite_inputs(sqlite_inputs, invalid):
         db.dispose()
 
 
-def test_unbound_audit_reconciled_without_public_id_inference(sqlite_inputs):
+@pytest.fixture
+def mixed_audit_inputs(sqlite_inputs):
     import json
 
     for url in sqlite_inputs[:2]:
@@ -221,8 +256,9 @@ def test_unbound_audit_reconciled_without_public_id_inference(sqlite_inputs):
             ):
                 conn.execute(
                     text("""
-                    INSERT INTO audit_events(object_id, action, actor, summary, details_json)
-                    VALUES (:owner,:action,'u','synthetic',:data)
+                    INSERT INTO audit_events(object_id, action, actor, summary, details_json,
+                                             created_at)
+                    VALUES (:owner,:action,'u','synthetic',:data,'2026-01-01 00:00:00')
                 """),
                     {
                         "owner": owner,
@@ -231,10 +267,46 @@ def test_unbound_audit_reconciled_without_public_id_inference(sqlite_inputs):
                     },
                 )
         db.dispose()
-    for apply in (False, True, True):
-        report = migration.migrate_graph(*sqlite_inputs, apply=apply)
+    return sqlite_inputs
+
+
+def test_unbound_audit_reconciled_without_public_id_inference(mixed_audit_inputs):
+    for apply, status in (
+        (False, "ready"),
+        (True, "migrated"),
+        (False, "already_migrated"),
+        (True, "already_migrated"),
+    ):
+        report = migration.migrate_graph(*mixed_audit_inputs, apply=apply)
+        assert report["status"] == status
         assert report["counts"]["audit_events"] == 3
         assert report["counts"]["unbound_legacy_audit"] == 2
+
+
+@pytest.mark.parametrize("damage", [
+    "object_instance_id = NULL WHERE id = 3",
+    "peer_instance_ids = ARRAY['s1'] WHERE id = 3",
+    "peer_instance_ids = '{}' WHERE id = 1",  # genuinely unbound: both columns must stay NULL
+])
+def test_retry_checks_stored_audit_bindings_without_repair(mixed_audit_inputs, damage):
+    assert migration.migrate_graph(*mixed_audit_inputs, apply=True)["status"] == "migrated"
+    db = create_engine(mixed_audit_inputs[2])
+    query = "SELECT object_instance_id, peer_instance_ids FROM audit_events ORDER BY id"
+    try:
+        with db.begin() as conn:
+            assert conn.exec_driver_sql(query).all() == [
+                (None, None), (None, None), ("s1", ["h1"])
+            ]
+            assert conn.exec_driver_sql(f"UPDATE audit_events SET {damage}").rowcount == 1
+            damaged = conn.exec_driver_sql(query).all()
+        for apply in (False, True):
+            with pytest.raises(migration.MigrationError, match="^target_mismatch$") as exc:
+                migration.migrate_graph(*mixed_audit_inputs, apply=apply)
+            assert exc.value.tables == ("audit_events",)
+            with db.connect() as conn:
+                assert conn.exec_driver_sql(query).all() == damaged
+    finally:
+        db.dispose()
 
 
 def test_comment_binding_agrees_across_dry_run_apply_and_retry(sqlite_inputs):

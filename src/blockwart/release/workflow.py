@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import shutil
 import sys
@@ -26,6 +25,7 @@ from blockwart.release.backup import (
 from blockwart.release.canonical import (
     domain_digest,
     fsync_directory,
+    is_digest,
     is_image_digest,
     require_disjoint,
     require_protected_directory,
@@ -365,7 +365,7 @@ class ReleaseWorkflow:
             raise ReleaseError("source_evidence_missing", gate="source_verified")
         with gates.gate("current_pointer_verified"):
             state.database_url = self._database_url()
-            state.current = self._verify_current_pointer(expect_current)
+            state.current = self._verify_current_pointer(expect_current, state)
             state.previous = self._read_pointer_if_present(PREVIOUS_POINTER)
             state.previous_image_digest = (
                 state.current.image_digest if state.current is not None else None
@@ -511,7 +511,7 @@ class ReleaseWorkflow:
             with (state.socket.parent / "candidate.env").open("x", encoding="utf-8") as file:
                 file.writelines(f"{key}={value}\n" for key, value in env.items())
         candidate_name = state.candidate_container(self.spec)
-        if self.engine.container_exists(candidate_name):
+        if self.engine.container_id(candidate_name, gate="candidate_restore") is not None:
             removed = self.engine.remove_container(
                 candidate_name, stop_seconds=self.spec.timeouts.stop_seconds
             )
@@ -604,45 +604,29 @@ class ReleaseWorkflow:
         """Replace the running service and prove the new release, fail-closed."""
         name = self.spec.service.container_name
         with gates.gate("cutover_service_stopped"):
-            if self.engine.container_exists(name):
-                stopped = self.engine.stop_container(
-                    name, stop_seconds=self.spec.timeouts.stop_seconds
-                )
-                # The running service is the point of no return: once it is
-                # stopped, every later failure must roll back.
-                state.cutover_started = True
-                if stopped.timed_out:
-                    raise ReleaseError("cutover_timeout", gate="cutover_service_stopped")
-                if not stopped.ok:
-                    raise ReleaseError("cutover_stop_failed", gate="cutover_service_stopped")
-                removed = self.engine.remove_container(
-                    name, stop_seconds=self.spec.timeouts.stop_seconds
-                )
-                if not removed.ok:
-                    raise ReleaseError("cutover_remove_failed", gate="cutover_service_stopped")
+            self._stop_service(state, phase="cutover")
         with gates.gate("cutover_database_snapshot"):
             self._refresh_backup_after_stop(state)
         with gates.gate("cutover_service_started"):
             if state.database_url != self._database_url():
                 raise ReleaseError("environment_drift", gate="cutover_service_started")
             state.cutover_started = True
-            result = self.engine.run_detached(
+            self._start_service(
+                state,
                 self._service_run_argv(
                     state.image_digest,
                     build_revision=self.spec.source.commit,
                 ),
+                phase="cutover",
                 timeout_seconds=self.spec.timeouts.cutover_seconds,
             )
-            if result.timed_out:
-                raise ReleaseError("cutover_timeout", gate="cutover_service_started")
-            if not result.ok:
-                raise ReleaseError("cutover_start_failed", gate="cutover_service_started")
         with gates.gate("cutover_runtime_layout"):
             self._verify_service_runtime_layout(
                 name,
                 image_digest=state.image_digest,
                 build_revision=self.spec.source.commit,
                 gate="cutover_runtime_layout",
+                expected_id=state.service_id,
             )
         with gates.gate("cutover_readiness"):
             state.service_readiness = self._await_readiness(
@@ -717,6 +701,7 @@ class ReleaseWorkflow:
                 image_digest=state.image_digest,
                 build_revision=self.spec.source.commit,
                 gate="pointers_committed",
+                expected_id=state.service_id,
             )
             generation = self.store.next_generation()
             pointer = Pointer(
@@ -835,28 +820,9 @@ class ReleaseWorkflow:
             "pointers_restored": False,
             "service_contained": False,
         }
-        name = self.spec.service.container_name
         try:
             with gates.gate("rollback_service_stopped"):
-                if self.engine.container_exists(name):
-                    stopped = self.engine.stop_container(
-                        name, stop_seconds=self.spec.timeouts.stop_seconds
-                    )
-                    if stopped.timed_out:
-                        raise ReleaseError(
-                            "rollback_timeout", gate="rollback_service_stopped"
-                        )
-                    if not stopped.ok:
-                        raise ReleaseError(
-                            "rollback_stop_failed", gate="rollback_service_stopped"
-                        )
-                    removed = self.engine.remove_container(
-                        name, stop_seconds=self.spec.timeouts.stop_seconds
-                    )
-                    if not removed.ok:
-                        raise ReleaseError(
-                            "rollback_remove_failed", gate="rollback_service_stopped"
-                        )
+                self._stop_service(state, phase="rollback")
             with gates.gate("rollback_database_restored"):
                 if state.backup is None:
                     raise ReleaseError("rollback_backup_missing", gate="rollback_database_restored")
@@ -868,10 +834,11 @@ class ReleaseWorkflow:
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
                 )
-                restored_digest, failed_database_preserved = restore_live_database(
+                restored_digest, _ = restore_live_database(
                     backup_path=state.backup_path(self.paths),
                     database_url=state.database_url,
                     evidence_path=state.failed_database_path(self.paths),
+                    on_preserved=lambda: evidence.update(failed_database_preserved=True),
                     expected_sha256=state.backup.backup_sha256,
                     gate="rollback_database_restored",
                     timeout_seconds=self.spec.timeouts.command_seconds,
@@ -882,18 +849,18 @@ class ReleaseWorkflow:
                         gate="rollback_database_restored",
                     )
                 evidence["database_restored"] = True
-                evidence["failed_database_preserved"] = failed_database_preserved
             self._restore_previous_service(gates=gates, state=state, evidence=evidence)
             with gates.gate("rollback_pointers_restored"):
                 self._restore_pointers(state)
                 evidence["pointers_restored"] = True
         except ReleaseError as exc:
-            contained, containment_error = self._contain_failed_service(name)
+            evidence["rollback_error"] = {"gate": exc.gate, "code": exc.code}
+            state.rollback_evidence = evidence
+            contained, containment_error = self._contain_failed_service(state)
             evidence["service_contained"] = contained
             if containment_error is not None:
                 evidence["containment_error"] = containment_error
-            evidence["rollback_error"] = {"gate": exc.gate, "code": exc.code}
-            state.rollback_evidence = evidence
+            self._capture_failure_pointers(state, diagnostics)
             raise ReleaseRollbackError(
                 exc.code, gate=exc.gate, original_code=failure.code
             ) from exc
@@ -982,7 +949,8 @@ class ReleaseWorkflow:
         with gates.gate("rollback_service_started"):
             if state.database_url != self._database_url():
                 raise ReleaseError("environment_drift", gate="rollback_service_started")
-            result = self.engine.run_detached(
+            self._start_service(
+                state,
                 self._service_run_argv(
                     state.previous_image_digest,
                     build_revision=(
@@ -991,12 +959,9 @@ class ReleaseWorkflow:
                         else self.spec.source.commit
                     ),
                 ),
+                phase="rollback",
                 timeout_seconds=self.spec.timeouts.rollback_seconds,
             )
-            if result.timed_out:
-                raise ReleaseError("rollback_timeout", gate="rollback_service_started")
-            if not result.ok:
-                raise ReleaseError("rollback_start_failed", gate="rollback_service_started")
         with gates.gate("rollback_runtime_layout"):
             self._verify_service_runtime_layout(
                 name,
@@ -1007,6 +972,7 @@ class ReleaseWorkflow:
                     else self.spec.source.commit
                 ),
                 gate="rollback_runtime_layout",
+                expected_id=state.service_id,
             )
         with gates.gate("rollback_readiness"):
             readiness = self._await_readiness(
@@ -1047,24 +1013,113 @@ class ReleaseWorkflow:
                 raise ReleaseError("rollback_integrity_failed", gate="rollback_integrity")
         evidence["service_restored"] = True
 
-    def _contain_failed_service(
-        self, name: str
-    ) -> tuple[bool, dict[str, str] | None]:
-        """Ensure an unverified restored service cannot remain published."""
-        if not self.engine.container_exists(name):
-            return True, None
-        stopped = self.engine.stop_container(
-            name, stop_seconds=self.spec.timeouts.stop_seconds
-        )
+    def _start_service(
+        self, state: _ApplyState, argv: Sequence[str], *, phase: str, timeout_seconds: int
+    ) -> None:
+        # A failed or timed-out start can leave a created or running container.
+        # Record our own ID before start, never adopt an occupant by name.
+        gate = f"{phase}_service_started"
+        deadline = self.clock.monotonic() + timeout_seconds
+        created = self.engine.create_container(argv, timeout_seconds=timeout_seconds)
+        if created.timed_out:
+            raise ReleaseError(f"{phase}_timeout", gate=gate)
+        if not created.ok:
+            raise ReleaseError(f"{phase}_start_failed", gate=gate)
+        container_id = created.stdout.strip()
+        if not is_digest(container_id):
+            raise ReleaseError("service_identity_unverified", gate=gate)
+        state.service_id = state.created_service_id = container_id
+        remaining = deadline - self.clock.monotonic()
+        if remaining <= 0:
+            raise ReleaseError(f"{phase}_timeout", gate=gate)
+        started = self.engine.start_container(container_id, timeout_seconds=remaining)
+        if started.timed_out or self.clock.monotonic() >= deadline:
+            raise ReleaseError(f"{phase}_timeout", gate=gate)
+        if not started.ok:
+            raise ReleaseError(f"{phase}_start_failed", gate=gate)
+
+    def _stop_service(self, state: _ApplyState, *, phase: str) -> None:
+        """Stop only a verified instance and prove absence before database work."""
+        gate = f"{phase}_service_stopped"
+        name = self.spec.service.container_name
+        actual = self.engine.container_id(name, gate=gate)
+        expected = state.service_id
+        if actual is None and phase == "rollback" and expected is not None:
+            # The original may have been renamed rather than removed.
+            if self.engine.container_id(expected, gate=gate) is None:
+                state.service_id = state.created_service_id = None
+                return
+        if actual != expected:
+            raise ReleaseError("service_identity_changed", gate=gate)
+        if expected is None:
+            return
+
+        state.cutover_started = True
+        stopped = self.engine.stop_container(expected, stop_seconds=self.spec.timeouts.stop_seconds)
+        if stopped.timed_out:
+            raise ReleaseError(f"{phase}_timeout", gate=gate)
+        if not stopped.ok:
+            raise ReleaseError(f"{phase}_stop_failed", gate=gate)
         removed = self.engine.remove_container(
-            name, stop_seconds=self.spec.timeouts.stop_seconds
+            expected, stop_seconds=self.spec.timeouts.stop_seconds
         )
-        if removed.ok and not removed.timed_out and not self.engine.container_exists(name):
-            return True, None
-        code = "rollback_containment_timeout" if (
-            stopped.timed_out or removed.timed_out
-        ) else "rollback_containment_failed"
-        return False, {"gate": "rollback_containment", "code": code}
+        if not removed.ok:
+            raise ReleaseError(f"{phase}_remove_failed", gate=gate)
+        state.service_id = state.created_service_id = None
+        if self.engine.container_id(name, gate=gate) is not None:
+            raise ReleaseError("service_identity_changed", gate=gate)
+
+    def _contain_failed_service(
+        self, state: _ApplyState
+    ) -> tuple[bool, dict[str, str] | None]:
+        """Do not claim containment without a conclusive final inspection."""
+        gate = "rollback_containment"
+        name = self.spec.service.container_name
+        try:
+            actual = self.engine.container_id(name, gate=gate)
+            target = state.service_id
+            if actual != target:
+                # A rename blocks database restoration. Only an instance created
+                # by this operation may still be contained under a different name.
+                observed = self.engine.container_id(target, gate=gate) if target else None
+                if actual is None and observed is None:
+                    return True, None
+                if target is None or observed != target or target != state.created_service_id:
+                    raise ReleaseError("service_identity_changed", gate=gate)
+            if target is None:
+                return True, None
+            stopped = self.engine.stop_container(
+                target, stop_seconds=self.spec.timeouts.stop_seconds
+            )
+            removed = self.engine.remove_container(
+                target, stop_seconds=self.spec.timeouts.stop_seconds
+            )
+            if removed.ok and self.engine.container_id(name, gate=gate) is None:
+                return True, None
+            code = "rollback_containment_timeout" if (
+                stopped.timed_out or removed.timed_out
+            ) else "rollback_containment_failed"
+        except ReleaseError as exc:
+            code = exc.code
+        except Exception:
+            # Even an unexpected runtime error must not mask the rollback failure.
+            code = "rollback_containment_failed"
+        return False, {"gate": gate, "code": code}
+
+    def _capture_failure_pointers(
+        self, state: _ApplyState, diagnostics: list[dict[str, str]]
+    ) -> None:
+        # The rollback target is already recorded in the evidence. Snapshot the
+        # actual pair before releasing the writer lock, not when reporting later.
+        try:
+            expected = state.current or state.previous or state.committed_current
+            if expected and not self.store.pointer_path(CURRENT_POINTER).is_file():
+                raise ReleaseError("pointer_state_unknown")
+            state.current = self.store.read_pointer(CURRENT_POINTER)
+            state.previous = self.store.read_pointer(PREVIOUS_POINTER)
+        except (ReleaseError, OSError):
+            state.current = state.previous = None
+            diagnostics.append({"gate": "rollback_pointers", "code": "pointer_state_unknown"})
 
     def _restore_pointers(self, state: _ApplyState) -> None:
         if not state.pointer_mutation_started:
@@ -1102,10 +1157,9 @@ class ReleaseWorkflow:
         last_code = f"{prefix}_readiness_timeout"
         while True:
             remaining = deadline - self.clock.monotonic()
-            probe_timeout = max(
-                1,
-                min(self.spec.timeouts.command_seconds, math.ceil(max(remaining, 0))),
-            )
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
+            probe_timeout = min(self.spec.timeouts.command_seconds, remaining)
             if candidate_container is not None:
                 result = self.engine.execute(
                     candidate_container,
@@ -1119,6 +1173,9 @@ class ReleaseWorkflow:
                     timeout_seconds=probe_timeout,
                 )
             observed_at = self.clock.now()
+            remaining = deadline - self.clock.monotonic()
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
             if result.ok:
                 payload = _parse_probe_json(result.stdout)
                 if payload is not None and payload.get("ok") is True:
@@ -1142,9 +1199,7 @@ class ReleaseWorkflow:
                     )
                 if payload is not None and isinstance(payload.get("error_code"), str):
                     last_code = f"{prefix}_not_ready"
-            if self.clock.monotonic() >= deadline:
-                raise ReleaseError(last_code, gate=gate)
-            self.clock.sleep(self.spec.timeouts.poll_interval_seconds)
+            self.clock.sleep(min(self.spec.timeouts.poll_interval_seconds, remaining))
 
     def _await_health(
         self,
@@ -1166,14 +1221,18 @@ class ReleaseWorkflow:
         last_code = f"{prefix}_health_timeout"
         while True:
             remaining = deadline - self.clock.monotonic()
-            probe_timeout = max(
-                1,
-                min(self.spec.timeouts.command_seconds, math.ceil(max(remaining, 0))),
-            )
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
+            probe_timeout = min(self.spec.timeouts.command_seconds, remaining)
             observation = self.engine.health(name, timeout_seconds=probe_timeout)
+            remaining = deadline - self.clock.monotonic()
+            if remaining <= 0:
+                raise ReleaseError(last_code, gate=gate)
             if observation.status == "healthy":
                 if observation.last_probe_end is None:
                     last_code = f"{prefix}_health_unobserved"
+                elif observation.last_exit_code != 0:
+                    last_code = f"{prefix}_health_probe_failed"
                 elif observation.last_probe_end <= not_before:
                     last_code = f"{prefix}_health_stale"
                 else:
@@ -1182,11 +1241,11 @@ class ReleaseWorkflow:
                 last_code = f"{prefix}_health_unhealthy"
             elif observation.status in {"none", "unknown"}:
                 last_code = f"{prefix}_health_unavailable"
-            if self.clock.monotonic() >= deadline:
-                raise ReleaseError(last_code, gate=gate)
-            self.clock.sleep(self.spec.timeouts.poll_interval_seconds)
+            self.clock.sleep(min(self.spec.timeouts.poll_interval_seconds, remaining))
 
-    def _verify_current_pointer(self, expect_current: str | None) -> Pointer | None:
+    def _verify_current_pointer(
+        self, expect_current: str | None, state: _ApplyState
+    ) -> Pointer | None:
         current = self._read_pointer_if_present(CURRENT_POINTER)
         expected = None if expect_current in {None, "none"} else expect_current
         if expected is not None and (current is None or current.release_id != expected):
@@ -1194,7 +1253,7 @@ class ReleaseWorkflow:
         if expect_current == "none" and current is not None:
             raise ReleaseError("stale_current_pointer", gate="current_pointer_verified")
         name = self.spec.service.container_name
-        running_image = self.engine.container_image_id(name)
+        state.service_id = self.engine.container_id(name, gate="current_pointer_verified")
         if current is not None:
             if current.runtime_layout_digest != runtime_layout_digest(
                 self.spec, build_revision=current.source_commit
@@ -1229,7 +1288,7 @@ class ReleaseWorkflow:
                 current.source_commit,
                 gate="current_pointer_verified",
             )
-        if running_image is None:
+        if state.service_id is None:
             if current is not None:
                 raise ReleaseError(
                     "current_service_missing", gate="current_pointer_verified"
@@ -1237,15 +1296,12 @@ class ReleaseWorkflow:
             return None
         if current is None:
             raise ReleaseError("unmanaged_service_state", gate="current_pointer_verified")
-        if running_image != current.image_digest:
-            raise ReleaseError("current_pointer_image_drift", gate="current_pointer_verified")
-        if self.engine.container_state(name) != "running":
-            raise ReleaseError("current_service_not_running", gate="current_pointer_verified")
         self._verify_service_runtime_layout(
             name,
             image_digest=current.image_digest,
             build_revision=current.source_commit,
             gate="current_pointer_verified",
+            expected_id=state.service_id,
         )
         return current
 
@@ -1256,16 +1312,29 @@ class ReleaseWorkflow:
         image_digest: str,
         build_revision: str,
         gate: str,
-    ) -> None:
+        expected_id: str | None,
+    ) -> str:
         configuration = self.engine.container_configuration(name)
+        if configuration is None or configuration.container_id != expected_id or (
+            configuration.name != name
+        ):
+            raise ReleaseError("service_identity_unverified", gate=gate)
+        if configuration.image != image_digest:
+            code = (
+                "current_pointer_image_drift" if gate == "current_pointer_verified"
+                else f"{gate}_image_drift"
+            )
+            raise ReleaseError(code, gate=gate)
+        if configuration.status != "running":
+            code = (
+                "current_service_not_running" if gate == "current_pointer_verified"
+                else f"{gate}_not_running"
+            )
+            raise ReleaseError(code, gate=gate)
         image_environment = _environment_mapping(
             self.engine.image_environment(image_digest, gate=gate)
         )
-        actual_environment = (
-            _environment_mapping(configuration.environment)
-            if configuration is not None
-            else None
-        )
+        actual_environment = _environment_mapping(configuration.environment)
         expected_environment = dict(image_environment or {})
         expected_environment.update(
             runtime_environment(self.spec, build_revision=build_revision)
@@ -1281,8 +1350,7 @@ class ReleaseWorkflow:
         )
         expected_ports = ((f"{container_port}/tcp", host_ip, host_port),)
         if (
-            configuration is None
-            or image_environment is None
+            image_environment is None
             or actual_environment is None
             or configuration.mounts != expected_mounts
             or configuration.published_ports != expected_ports
@@ -1538,7 +1606,7 @@ class ReleaseWorkflow:
     def _run_named_once(
         self, *, name: str, argv: Sequence[str], gate: str
     ) -> CommandResult:
-        if self.engine.container_exists(name):
+        if self.engine.container_id(name, gate=gate) is not None:
             stale = self.engine.remove_container(
                 name, stop_seconds=self.spec.timeouts.stop_seconds
             )
@@ -1549,7 +1617,7 @@ class ReleaseWorkflow:
             timeout_seconds=self.spec.timeouts.command_seconds,
         )
         cleanup_failed = False
-        if self.engine.container_exists(name):
+        if self.engine.container_id(name, gate=gate) is not None:
             cleanup = self.engine.remove_container(
                 name, stop_seconds=self.spec.timeouts.stop_seconds
             )
@@ -1644,7 +1712,7 @@ class ReleaseWorkflow:
 
     def _release_candidate(self, state: _ApplyState) -> None:
         name = state.candidate_container(self.spec)
-        if not self.engine.container_exists(name):
+        if self.engine.container_id(name, gate="candidate_cleanup") is None:
             return
         result = self.engine.remove_container(
             name, stop_seconds=self.spec.timeouts.stop_seconds
@@ -1899,6 +1967,9 @@ class _ApplyState:
     hooks: list[dict[str, Any]] = field(default_factory=list)
     retention: dict[str, Any] | None = None
     rollback_evidence: dict[str, Any] | None = None
+    # Preflight predecessor, then the ID returned by this attempt's latest start.
+    service_id: str | None = None
+    created_service_id: str | None = None
     cutover_started: bool = False
     pointers_committed: bool = False
     pointer_mutation_started: bool = False

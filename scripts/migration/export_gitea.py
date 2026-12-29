@@ -773,6 +773,16 @@ def _project_issue(value: Mapping[str, Any]) -> dict[str, Any]:
     return projected
 
 
+def _reconcile_issue(index: Mapping[str, Any], detail: Mapping[str, Any]) -> None:
+    indexed = _project_issue(index)
+    captured = _project_issue(detail)
+    if detail.get("id") != index.get("id"):
+        raise ExportError(f"issue {index['number']} detail ID does not match its index")
+    for field in sorted(indexed.keys() & captured.keys()):
+        if _canonical_json(indexed[field]) != _canonical_json(captured[field]):
+            raise ExportError(f"issue {index['number']} detail {field} does not match its index")
+
+
 def _project_pull(value: Mapping[str, Any]) -> dict[str, Any]:
     projected = _project_known_object(
         value,
@@ -1122,6 +1132,23 @@ def _project_review_comment(value: Mapping[str, Any]) -> dict[str, Any]:
     return projected
 
 
+def _check_review_comments(
+    number: int,
+    review_id: int,
+    comments: list[dict[str, Any]],
+    seen: set[int],
+) -> None:
+    ids = _unique(comments, "id", f"pull request {number} review comment")
+    if seen & ids:
+        raise ExportError(f"pull request {number} contains a duplicate review comment ID")
+    seen.update(ids)
+    for comment in comments:
+        if "pull_request_review_id" in comment:
+            parent = _as_int(comment["pull_request_review_id"], label="review comment parent")
+            if parent != review_id:
+                raise ExportError(f"review comment parent does not match review {review_id}")
+
+
 def _project_commit_status(value: Mapping[str, Any]) -> dict[str, Any]:
     projected = _project_known_object(
         value,
@@ -1144,6 +1171,16 @@ def _project_commit_status(value: Mapping[str, Any]) -> dict[str, Any]:
             projected["creator"], _project_user, label="commit status creator"
         )
     return projected
+
+
+def _check_status_total(payload: Any) -> None:
+    # Validate the redundant count without changing existing projection v1 digests.
+    if isinstance(payload, dict) and "total_count" in payload:
+        total = _as_int(payload["total_count"], label="combined status total_count")
+        statuses = payload.get("statuses")
+        count = 0 if statuses is None else len(_require_object_list(statuses, label="statuses"))
+        if total != count:
+            raise ExportError("combined status total_count does not match captured statuses")
 
 
 def _project_status(value: Any) -> Any:
@@ -1268,11 +1305,41 @@ def _asset_candidates(value: Any) -> Iterable[dict[str, Any]]:
     if isinstance(value, dict):
         if "uuid" in value and "browser_download_url" in value:
             yield value
-        for nested in value.values():
-            yield from _asset_candidates(nested)
+        for field, nested in value.items():
+            if field == "assets" and nested is not None:
+                yield from _require_object_list(nested, label="embedded assets")
+            else:
+                yield from _asset_candidates(nested)
     elif isinstance(value, list):
         for nested in value:
             yield from _asset_candidates(nested)
+
+
+def _resolved_assets(values: Iterable[Any]) -> Iterable[dict[str, Any]]:
+    """Resolve embedded references only against downloads from the same item."""
+    downloads: list[dict[str, Any]] = []
+    references: list[dict[str, Any]] = []
+    for value in values:
+        for asset in _asset_candidates(value):
+            if asset.get("browser_download_url") in (None, ""):
+                references.append(asset)
+            else:
+                downloads.append(asset)
+                yield asset
+
+    for reference in references:
+        keys = reference.keys() & {"id", "uuid"}
+        for download in downloads:
+            if keys and all(reference[key] == download.get(key) for key in keys):
+                # Preserve all declarations for duplicate identity and size checks.
+                yield {
+                    **download,
+                    **reference,
+                    "browser_download_url": download["browser_download_url"],
+                }
+                break
+        else:
+            raise ExportError("asset download URL is missing for embedded attachment")
 
 
 def _asset_uuid(asset: Mapping[str, Any]) -> str:
@@ -1340,7 +1407,13 @@ def _asset_identity(
         "name": raw_name,
         "source_url": _canonical_same_origin_url(_asset_url(asset), source_origin),
         "path": f"assets/{asset_uuid}/{filename}",
+        **({"size": _as_int(asset["size"], label="asset size")} if "size" in asset else {}),
     }
+
+
+def _check_asset_size(identity: Mapping[str, Any], size: int) -> None:
+    if "size" in identity and identity["size"] != size:
+        raise ExportError("asset size does not match declared byte length")
 
 
 def _merge_asset_identity(
@@ -1350,6 +1423,10 @@ def _merge_asset_identity(
     asset_uuid = identity["uuid"]
     existing = assets.get(asset_uuid)
     if existing is not None:
+        if "size" in identity:
+            # A later occurrence may be the first to declare a size.
+            _check_asset_size(existing, identity["size"])
+            existing.setdefault("size", identity["size"])
         canonical_existing = {key: existing[key] for key in identity}
         if canonical_existing != identity:
             raise ExportError(f"conflicting duplicate asset UUID: {asset_uuid}")
@@ -1370,26 +1447,26 @@ def _record_assets(
     assets: dict[str, dict[str, Any]],
 ) -> list[str]:
     referenced: set[str] = set()
-    for value in values:
-        for asset in _asset_candidates(value):
-            identity = _asset_identity(asset, client.origin)
-            asset_uuid = identity["uuid"]
-            if _merge_asset_identity(assets, identity):
-                response = client.request_bytes(
-                    identity["source_url"], accept="application/octet-stream"
-                )
-                if response is None:  # pragma: no cover - non-optional request
-                    raise ExportError("asset download unexpectedly unavailable")
-                payload, _headers = response
-                _write_bytes(snapshot / identity["path"], payload)
-                assets[asset_uuid].update(
-                    {
+    for asset in _resolved_assets(values):
+        identity = _asset_identity(asset, client.origin)
+        asset_uuid = identity["uuid"]
+        if _merge_asset_identity(assets, identity):
+            response = client.request_bytes(
+                identity["source_url"], accept="application/octet-stream"
+            )
+            if response is None:  # pragma: no cover - non-optional request
+                raise ExportError("asset download unexpectedly unavailable")
+            payload, _headers = response
+            _check_asset_size(identity, len(payload))
+            _write_bytes(snapshot / identity["path"], payload)
+            assets[asset_uuid].update(
+                {
                     "github_url": None,
                     "size": len(payload),
                     "sha256": hashlib.sha256(payload).hexdigest(),
-                    }
-                )
-            referenced.add(asset_uuid)
+                }
+            )
+        referenced.add(asset_uuid)
     return sorted(referenced)
 
 
@@ -1480,6 +1557,8 @@ def _capture_items(
         )
         if _as_int(issue_detail.get("number"), label="issue detail number") != number:
             raise ExportError("issue detail number changed during export")
+        if item_type == "issue":
+            _reconcile_issue(index_item, issue_detail)
         comments = client.paginate(
             f"{root}/issues/{number}/comments",
             params=None,
@@ -1513,7 +1592,7 @@ def _capture_items(
         asset_ids = _record_assets(
             client,
             snapshot,
-            (issue_detail, comments, item_assets),
+            (index_item if item_type == "issue" else None, issue_detail, comments, item_assets),
             assets,
         )
 
@@ -1564,6 +1643,7 @@ def _capture_items(
         )
         if reviews:
             _unique(reviews, "id", f"pull {number} review")
+        seen_review_comment_ids: set[int] = set()
         review_comments: dict[str, list[dict[str, Any]]] = {}
         for review in reviews:
             review_id = _as_int(review.get("id"), label="review id")
@@ -1574,6 +1654,9 @@ def _capture_items(
                 require_total=False,
                 optional=True,
             )
+            _check_review_comments(
+                number, review_id, review_comments[str(review_id)], seen_review_comment_ids
+            )
         metadata = _pull_metadata(pull_detail)
         head_sha = metadata.get("head_sha")
         _require_git_sha(head_sha, label=f"pull request {number} head SHA")
@@ -1582,6 +1665,7 @@ def _capture_items(
             f"{root}/commits/{head_sha}/status",
             key=f"{prefix}.pull.{number}.status",
         )
+        _check_status_total(status_payload)
         diff = _optional_bytes(
             client,
             f"{root}/pulls/{number}.diff",
@@ -2320,8 +2404,8 @@ def _validate_data(snapshot: Path, manifest: Mapping[str, Any]) -> set[str]:
 
         asset_sources: list[Any] = [detail, item_comments, item_assets]
         if number in issue_index:
-            if detail.get("id") != issue_index[number].get("id"):
-                raise ExportError(f"issue {number} detail ID does not match its index")
+            asset_sources.append(issue_index[number])
+            _reconcile_issue(issue_index[number], detail)
             if detail.get("state") not in {"open", "closed"}:
                 raise ExportError(f"issue {number} has an invalid state")
             expected_entry: dict[str, Any] = {
@@ -2410,16 +2494,9 @@ def _validate_data(snapshot: Path, manifest: Mapping[str, Any]) -> set[str]:
                     review_comments[str(review_id)],
                     label=f"pull request {number} review {review_id} comments",
                 )
-                comment_identity = _unique(
-                    review_comment_list,
-                    "id",
-                    f"pull request {number} review comment",
+                _check_review_comments(
+                    number, review_id, review_comment_list, seen_review_comment_ids
                 )
-                if seen_review_comment_ids & comment_identity:
-                    raise ExportError(
-                        f"pull request {number} contains a duplicate review comment ID"
-                    )
-                seen_review_comment_ids.update(comment_identity)
 
             head_sha = metadata["head_sha"]
             if status_payload == UNAVAILABLE_MARKER:
@@ -2431,6 +2508,7 @@ def _validate_data(snapshot: Path, manifest: Mapping[str, Any]) -> set[str]:
                     or status_payload.get("sha") != head_sha
                 ):
                     raise ExportError(f"pull request {number} status payload is invalid")
+                _check_status_total(status_payload)
                 status_bytes = _canonical_json(status_payload)
             diff = _optional_representation(
                 item_dir,
@@ -2514,11 +2592,10 @@ def _validate_data(snapshot: Path, manifest: Mapping[str, Any]) -> set[str]:
             )
 
         item_asset_ids: set[str] = set()
-        for asset_source in asset_sources:
-            for asset in _asset_candidates(asset_source):
-                identity = _asset_identity(asset, source_origin)
-                _merge_asset_identity(canonical_assets, identity)
-                item_asset_ids.add(identity["uuid"])
+        for asset in _resolved_assets(asset_sources):
+            identity = _asset_identity(asset, source_origin)
+            _merge_asset_identity(canonical_assets, identity)
+            item_asset_ids.add(identity["uuid"])
         expected_entry["asset_uuids"] = sorted(item_asset_ids)
         if plan_by_number[number] != expected_entry:
             raise ExportError(f"item {number} number plan does not match captured data")
@@ -2530,11 +2607,13 @@ def _validate_data(snapshot: Path, manifest: Mapping[str, Any]) -> set[str]:
         asset_path = snapshot / identity["path"]
         if not asset_path.is_file() or asset_path.is_symlink():
             raise ExportError("canonical asset file is missing")
+        size = asset_path.stat().st_size
+        _check_asset_size(identity, size)
         expected_mappings.append(
             {
                 **identity,
                 "github_url": None,
-                "size": asset_path.stat().st_size,
+                "size": size,
                 "sha256": _sha256(asset_path),
             }
         )

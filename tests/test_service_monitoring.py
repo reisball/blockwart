@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from ipaddress import ip_address
 from queue import Queue
 
@@ -688,9 +689,103 @@ def test_http_status_semantics_are_normalized(status, state, error_code) -> None
     assert monitoring_probe._classify(status) == (state, error_code)
 
 
-def test_probe_total_deadline_cannot_be_extended_by_trickle_io() -> None:
-    with pytest.raises(TimeoutError):
-        monitoring_probe._remaining(0.0)
+class _ResponseSocket:
+    def __init__(self, response: bytes, delay: float = 0) -> None:
+        self.response = BytesIO(response)
+        self.delay = delay
+        self.elapsed = 0.0
+        self.read_timeouts: list[float] = []
+
+    def settimeout(self, timeout: float) -> None:
+        self.timeout = timeout
+
+    def send(self, payload) -> int:
+        return len(payload)
+
+    def recv(self, size: int) -> bytes:
+        self.read_timeouts.append(self.timeout)
+        self.elapsed += self.delay
+        return self.response.read(size)
+
+    def close(self) -> None:
+        pass
+
+
+def _probe_response(monkeypatch, sock: _ResponseSocket) -> MonitoringObservation:
+    monkeypatch.setattr(monitoring_probe, "monotonic", lambda: sock.elapsed)
+    monkeypatch.setattr(monitoring_probe.socket, "create_connection", lambda *a, **kw: sock)
+    target = resolve_monitoring_target(
+        {"endpoints": [_endpoint(health_url="http://203.0.113.9/health")]}
+    ).target
+    assert target is not None
+    return monitoring_probe.probe_http_target(
+        ProviderCheckRequest(
+            object_id="wire",
+            target=target,
+            diagnostic=None,
+            limits=ProbeLimits(
+                policy=parse_target_policy(allowed_networks="203.0.113.0/24", allowed_ports="80"),
+                connect_timeout_ms=500,
+                total_timeout_ms=1000,
+            ),
+        )
+    )
+
+
+@pytest.mark.parametrize("delay", [1 / 16, 1 / 64])
+def test_probe_total_deadline_cannot_be_extended_by_trickle_io(monkeypatch, delay) -> None:
+    headers = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n"
+    sock = _ResponseSocket(headers + b"body", delay)
+    result = _probe_response(monkeypatch, sock)
+    if delay * len(headers) > 1:
+        reads = int(1 / delay)
+        assert (result.state, result.error_code, result.http_status) == ("down", "timeout", None)
+        assert sock.elapsed == 1
+    else:
+        reads = len(headers)
+        assert (result.state, result.error_code, result.http_status) == ("healthy", None, 200)
+    assert sock.response.read() == headers[reads:] + b"body"
+    # Each successful one-byte read consumes part of the same one-second budget.
+    assert sock.read_timeouts == [1 - i * delay for i in range(reads)]
+
+
+_HINTS = b"HTTP/1.1 103 Early Hints\r\nLink: </style.css>\r\n\r\n"
+
+
+@pytest.mark.parametrize(("status", "state"), [(200, "healthy"), (503, "down")])
+def test_probe_uses_final_status_after_early_hints(monkeypatch, status, state) -> None:
+    final = f"HTTP/1.1 {status} Final\r\nContent-Length: 4\r\n\r\n".encode()
+    sock = _ResponseSocket(_HINTS + final + b"body")
+    result = _probe_response(monkeypatch, sock)
+    assert (result.state, result.http_status) == (state, status)
+    assert sock.response.read() == b"body"
+
+
+@pytest.mark.parametrize(
+    ("response", "delay", "error"),
+    [
+        (_HINTS, 0, "probe_failed"),
+        (_HINTS * 2, 1 / 64, "timeout"),
+        (_HINTS * 65, 0, "response_too_large"),
+        (_HINTS * 64 + b"HTTP/1.1 200 OK\r\nX: final\r\n\r\n", 0, "response_too_large"),
+        (b"HTTP/1.1 101 Switching Protocols\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", 0, "probe_failed"),
+    ],
+    ids=["eof", "deadline", "header-count", "final-header-count", "unsupported-upgrade"],
+)
+def test_informational_responses_need_a_final_status_within_budget(
+    monkeypatch, response, delay, error
+) -> None:
+    result = _probe_response(monkeypatch, _ResponseSocket(response, delay))
+    assert result.error_code == error
+    assert result.http_status is None
+
+
+def test_header_byte_limit_includes_early_hints(monkeypatch) -> None:
+    monkeypatch.setattr(monitoring_probe, "_MAX_HEADER_BYTES", len(_HINTS) + 1)
+    sock = _ResponseSocket(_HINTS + b"HTTP/1.1 200 OK\r\n\r\n")
+    result = _probe_response(monkeypatch, sock)
+    assert result.error_code == "response_too_large"
+    assert sock.response.tell() == len(_HINTS) + 1
 
 
 def test_http_exchange_uses_only_original_host_and_safe_headers(monkeypatch) -> None:

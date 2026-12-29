@@ -317,7 +317,7 @@ def _request_status(
         ).encode("ascii")
         try:
             _send_all(sock, request, deadline)
-            header_block = _read_response_headers(sock, deadline)
+            status, headers = _read_response_headers(sock, deadline)
         except TimeoutError as exc:
             raise _ProbeFailure("down", "timeout") from exc
         except ssl.SSLError as exc:
@@ -325,9 +325,6 @@ def _request_status(
         except OSError as exc:
             raise _ProbeFailure("down", "connect_failed") from exc
 
-        status, headers = _parse_response_headers(header_block)
-        if len(headers) > _MAX_HEADERS:
-            raise _ProbeFailure("check_error", "response_too_large")
         declared = next(
             (value for name, value in headers if name.casefold() == "content-length"),
             None,
@@ -401,7 +398,7 @@ def _request_status_and_body(
         ).encode("ascii")
         try:
             _send_all(sock, request, request_deadline)
-            header_block = _read_response_headers(sock, request_deadline)
+            status, headers = _read_response_headers(sock, request_deadline)
         except TimeoutError as exc:
             raise _ProbeFailure("down", "timeout") from exc
         except ssl.SSLError as exc:
@@ -409,35 +406,10 @@ def _request_status_and_body(
         except OSError as exc:
             raise _ProbeFailure("down", "connect_failed") from exc
 
-        status, headers = _parse_response_headers(header_block)
-        if len(headers) > _MAX_HEADERS:
-            raise _ProbeFailure("check_error", "response_too_large")
-        declared = next(
-            (value for name, value in headers if name.casefold() == "content-length"),
-            None,
-        )
-        if declared is not None and declared.isdigit() and int(declared) > max_response_bytes:
-            raise _ProbeFailure("check_error", "response_too_large")
-        encoding = next(
-            (value for name, value in headers if name.casefold() == "content-encoding"),
-            None,
-        )
-        if encoding is not None and encoding.strip().casefold() not in {"", "identity"}:
-            # No Accept-Encoding is offered, so a compressed body is a server
-            # this client cannot read. Fail closed instead of handing an
-            # undecodable payload to a parser.
-            raise _ProbeFailure("check_error", "probe_failed")
-        chunked = any(
-            name.casefold() == "transfer-encoding"
-            and "chunked" in value.casefold()
-            for name, value in headers
-        )
         try:
-            body = _read_bounded_body(sock, max_response_bytes, request_deadline)
-            if chunked:
-                body = _decode_chunked_body(body)
-        except _ProbeFailure:
-            raise
+            body = _read_bounded_body(
+                sock, max_response_bytes, request_deadline, status=status, headers=headers
+            )
         except TimeoutError as exc:
             raise _ProbeFailure("down", "timeout") from exc
         except OSError as exc:
@@ -448,30 +420,68 @@ def _request_status_and_body(
             sock.close()
 
 
+def _declared_body_length(headers: list[tuple[str, str]], max_bytes: int) -> int | None:
+    # Repeated Content-Length values only define a length when they agree.
+    values = {
+        item.strip()
+        for name, value in headers
+        if name.casefold() == "content-length"
+        for item in value.split(",")
+    }
+    if not values:
+        return None
+    value = values.pop()
+    if values or not value.isascii() or not value.isdecimal():
+        raise _ProbeFailure("check_error", "probe_failed")
+    # Reject oversized declarations before converting an unbounded decimal.
+    digits = value.lstrip("0") or "0"
+    if len(digits) > len(str(max_bytes)) or int(digits) > max_bytes:
+        raise _ProbeFailure("check_error", "response_too_large")
+    return int(digits)
+
+
 def _read_bounded_body(
     sock: socket.socket,
     max_bytes: int,
     deadline: float,
+    *,
+    status: int,
+    headers: list[tuple[str, str]],
 ) -> bytes:
-    """Read the raw response body up to ``max_bytes``.
+    """Read one complete provider body within the raw byte and time limits."""
 
-    The request sends ``Connection: close``, so reading until EOF returns the
-    complete body for both ``Content-Length`` and chunked framing. The total
-    deadline and the byte ceiling bound the work; nothing is logged or kept
-    beyond the returned bytes.
-    """
+    length = _declared_body_length(headers, max_bytes)
+    if any(
+        name.casefold() == "content-encoding" and value.casefold() not in {"", "identity"}
+        for name, value in headers
+    ):
+        raise _ProbeFailure("check_error", "probe_failed")
+    if status in {204, 304}:
+        # A 304 can describe the size of the cached representation, not a body.
+        return b""
+    chunked = any(
+        name.casefold() == "transfer-encoding" and "chunked" in value.casefold()
+        for name, value in headers
+    )
+    if chunked:
+        length = None
+
     chunks: list[bytes] = []
     total = 0
-    while True:
+    while length is None or total < length:
         sock.settimeout(_remaining(deadline))
-        chunk = sock.recv(4096)
+        chunk = sock.recv(4096 if length is None else min(4096, length - total))
         if not chunk:
+            if length is not None:
+                # A JSON document can parse even if its final bytes were lost.
+                raise _ProbeFailure("check_error", "probe_failed")
             break
         total += len(chunk)
         if total > max_bytes:
             raise _ProbeFailure("check_error", "response_too_large")
         chunks.append(chunk)
-    return b"".join(chunks)
+    raw = b"".join(chunks)
+    return _decode_chunked_body(raw) if chunked else raw
 
 
 def _decode_chunked_body(raw: bytes) -> bytes:
@@ -561,11 +571,14 @@ def _send_all(sock: socket.socket, payload: bytes, deadline: float) -> None:
         view = view[sent:]
 
 
-def _read_response_headers(sock: socket.socket, deadline: float) -> bytes:
+def _read_response_headers(
+    sock: socket.socket, deadline: float
+) -> tuple[int, list[tuple[str, str]]]:
+    """Read through the final response, sharing all limits across 1xx blocks."""
+
     received = bytearray()
-    while not received.endswith(b"\r\n\r\n"):
-        if len(received) >= _MAX_HEADER_BYTES:
-            raise _ProbeFailure("check_error", "response_too_large")
+    headers_left = _MAX_HEADERS
+    for _ in range(_MAX_HEADER_BYTES):
         sock.settimeout(_remaining(deadline))
         # Read only through the header terminator. A larger recv can consume
         # response-body bytes coalesced into the same TCP/TLS record, even if
@@ -576,7 +589,19 @@ def _read_response_headers(sock: socket.socket, deadline: float) -> bytes:
         if not chunk:
             raise _ProbeFailure("check_error", "probe_failed")
         received.extend(chunk)
-    return bytes(received)
+        if not received.endswith(b"\r\n\r\n"):
+            continue
+        status, headers = _parse_response_headers(bytes(received))
+        headers_left -= len(headers)
+        if headers_left < 0:
+            raise _ProbeFailure("check_error", "response_too_large")
+        if status >= 200:
+            return status, headers
+        if status == 101:
+            # We never request a protocol switch. Do not parse upgraded data as HTTP.
+            raise _ProbeFailure("check_error", "probe_failed")
+        received.clear()
+    raise _ProbeFailure("check_error", "response_too_large")
 
 
 def _parse_response_headers(block: bytes) -> tuple[int, list[tuple[str, str]]]:
