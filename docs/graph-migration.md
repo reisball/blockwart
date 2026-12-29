@@ -34,7 +34,11 @@ It verifies the registry and base revision and adds the empty
 `project_research_links` table, indexes and triggers in one transaction.
 It does not rewrite records, history or graph declarations. A failure rolls
 back the extension. Resolve the cause before retrying. Repeating the command
-checks the existing table layout and preserves any links.
+preserves any links. Both the upgrade and the release target probe check the
+existing table layout, both history foreign keys, the partial unique index
+for task creation and the active instance and immutability triggers. An
+incomplete installation fails verification; it is not an absent extension
+and is not repaired automatically.
 
 The Alembic revision stays at `20261223_0034`. Neither `blockwart-db check`
 nor graph readiness distinguishes these installations. Check for the table
@@ -100,6 +104,12 @@ writes, recover forward instead.
   dump, with the original constraints, triggers, sequences and data.
   Never upgrade the original in place.
 
+On a restored or already migrated target, the inspection role needs read
+access to the generated-ID sequences. Both preview and apply check that each
+ascending sequence can issue an ID above the largest stored ID. A sequence
+may be ahead; its next value need not be consecutive. Inspection reads
+sequence state without consuming or resetting values.
+
 ## Verify and apply
 
 Run `blockwart-db migrate-graph` first. The default is read-only. Check the
@@ -113,7 +123,10 @@ record revision, so edits count just like the initial save.
 A public ID alone is insufficient, even
 if it currently exists. Compare this number before and after the migration.
 The command checks the subset against the backup and the populated target,
-as well as comparing every original event in full. It never rewrites history.
+as well as comparing every original event in full. After installation and
+on retries it also checks each stored anchor and peer list against the frozen
+source evidence. Both fields must remain null for unbound events. It never
+rewrites history.
 
 SQLite source and backup values must both pass the same lossless transfer
 checks before the target is changed. In legacy knowledge lists free-form
@@ -160,6 +173,10 @@ database_migrate_graph_error=invalid_source stage=catalog_identity_and_reference
 - `target_not_empty`: the SQLite import requires an empty staging target.
   Check the destination and prepare a new, dedicated one. Do not clear or
   overwrite the existing database.
+- `target_mismatch`: check the listed tables in the offline target, including
+  generated-ID sequence positions and, on retries, stored audit bindings.
+  Verify the restore procedure and prepare a fresh target rather than
+  advancing sequences or rewriting history during inspection.
 - `migration_failed`: the coordinator could not safely report more detail
   (for example a connection or installation failure). `failed` is the
   outer CLI fallback for unexpected command failures. Check reachability,

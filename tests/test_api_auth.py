@@ -14,6 +14,8 @@ from blockwart.mcp.server import local_contract_metadata
 from blockwart.models import SecurityEvent, ServiceToken, ServiceTokenFailureBucket
 from blockwart.services.identity import create_service_account, issue_service_token, utc_now
 
+API_BUILD_REVISION = "test-build-17"
+
 
 @pytest.fixture
 def api_auth_state(alembic_session_factory):
@@ -35,7 +37,7 @@ def api_auth_state(alembic_session_factory):
 @pytest.fixture
 def api_auth_client(api_auth_state) -> Generator[TestClient, None, None]:
     session_factory, _, _ = api_auth_state
-    app = create_app(settings=Settings())
+    app = create_app(settings=Settings(build_revision=API_BUILD_REVISION))
 
     def override_get_session() -> Generator[Session, None, None]:
         with session_factory() as session:
@@ -144,7 +146,7 @@ def test_mcp_contract_metadata_is_authorized_and_matches_the_local_wrapper(
 
     assert denied.status_code == 401
     assert response.status_code == 200
-    assert response.json() == local_contract_metadata(build_revision="unknown")
+    assert response.json() == local_contract_metadata(build_revision=API_BUILD_REVISION)
 
 
 @pytest.mark.parametrize("state", ["revoked", "expired"])

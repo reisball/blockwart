@@ -409,9 +409,28 @@ def test_an_explicit_empty_field_mask_is_core_only_and_preserves_read_decisions(
     limit: int,
 ) -> None:
     """`fields=` is distinct from omitting fields on every MCP-backed GET read."""
-    client, _, scopes = mixed_client
-    full = client.get(f"{endpoint}?limit={limit}&sort=id").json()
-    core_only = client.get(f"{endpoint}?limit={limit}&sort=id&fields=").json()
+    client, catalog, scopes = mixed_client
+    expected = sorted(set(catalog.service_ids) - scopes["concealed"])
+    url = f"{endpoint}?kind=service&limit={limit}&sort=id&include_total=true"
+    full = client.get(url).json()
+    core_only = client.get(f"{url}&fields=").json()
+
+    for page in (full, core_only):
+        assert {item["visibility"] for item in page["items"]} == {"detail", "stub"}
+        assert {item["id"] for item in page["items"] if item["visibility"] == "stub"} == (
+            scopes["stub"]
+        )
+        assert [item["id"] for item in page["items"]] == expected[:limit]
+        assert page["total"] == len(expected)
+        assert page["next_cursor"]
+
+    next_url = f"{url}&cursor={full['next_cursor']}"
+    following = client.get(next_url).json()
+    following_core = client.get(f"{next_url}&fields=").json()
+    for page in (following, following_core):
+        assert [item["id"] for item in page["items"]] == expected[limit : 2 * limit]
+        assert page["total"] == len(expected)
+    assert following["next_cursor"] == following_core["next_cursor"]
 
     assert "projection" not in full
     assert core_only["projection"] == {

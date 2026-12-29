@@ -10,7 +10,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import Receive, Scope, Send
 
-from blockwart.api.security import require_api_read_access
+from blockwart.api.security import require_api_read_only_access
 from blockwart.mcp import server
 from blockwart.mcp.tool_support import JSON, UpstreamError
 from blockwart.services.read_access import ReadAccess
@@ -132,9 +132,11 @@ def install_mcp_http(app: FastAPI, host: str) -> None:
                 raise HTTPException(403, "Invalid origin")
             yield
 
+    # Admission must not mark a token used before the SDK has even identified
+    # the tool. The dispatched v1 endpoint owns normal usage accounting.
     @app.post("/mcp", include_in_schema=False, dependencies=[Depends(admission)])
     async def streamable_http(
-        request: Request, access: Annotated[ReadAccess, Depends(require_api_read_access)]
+        request: Request, access: Annotated[ReadAccess, Depends(require_api_read_only_access)]
     ) -> Response:
         if access.principal.service_token_audience != "mcp":
             raise HTTPException(403, "MCP token required")

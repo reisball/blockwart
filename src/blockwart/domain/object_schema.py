@@ -83,8 +83,8 @@ SchemaRule = Callable[[Mapping[str, Any]], None]
 
 SECRET_POLICY: SecretPolicy = "global_enforced"
 _UNSET = object()
-# Published as part of the machine-readable schema contract: these key names may
-# never appear anywhere below `data`, at any depth, for any object kind.
+# Reserved for schema declarations and rejected recursively in documents
+# whose kind registers _reject_credential_value_keys.
 FORBIDDEN_DATA_VALUE_KEYS = frozenset(
     FORBIDDEN_SECRET_KEYS
     | {
@@ -144,7 +144,7 @@ SCHEMA_VIOLATION_CONTRACTS: Mapping[str, str] = MappingProxyType(
             "The reference at this path names an object kind this field does not accept."
         ),
         VIOLATION_FORBIDDEN_KEY: (
-            "A key or value at this path is globally forbidden as secret-shaped."
+            "A key or value at this path is forbidden as secret-shaped."
         ),
         VIOLATION_RULE_VIOLATION: (
             "A published schema rule for this object kind rejects this combination of fields."
@@ -2822,4 +2822,12 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             ),
         ),
     }
+)
+
+
+# Derive the published scope from the same registry validate_object_data executes.
+FORBIDDEN_DATA_VALUE_KEY_KINDS = tuple(
+    kind
+    for kind, schema in BUILTIN_SCHEMAS.items()
+    if _reject_credential_value_keys in schema.rules
 )

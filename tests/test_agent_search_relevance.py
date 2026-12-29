@@ -6,7 +6,9 @@ reserved documentation domains, and documentation address ranges only.
 
 from __future__ import annotations
 
+import base64
 import json
+import zlib
 
 import pytest
 from api_client_support import client as client
@@ -31,6 +33,7 @@ from blockwart.domain.validation_errors import SEARCH_LIMIT_DETAIL_FIELDS
 from blockwart.mcp.server import ToolInputError, call_tool
 from blockwart.models import CatalogObject
 from blockwart.schemas.agent import AgentCatalogObjectSummary
+from blockwart.schemas.errors import ApiErrorResponse
 from blockwart.services.agent import query_agent_objects_page, search_agent_objects
 from blockwart.services.policy import PolicySnapshot
 from blockwart.services.read_access import ReadAccess
@@ -586,7 +589,7 @@ def test_search_snippet_field_publishes_the_documented_maximum() -> None:
         )
 
 
-def test_search_snippet_is_absent_without_a_summary_or_knowledge_field(
+def test_exact_ref_snippet_uses_summary_even_with_other_data(
     session_factory,
 ) -> None:
     with session_factory() as session:
@@ -602,6 +605,27 @@ def test_search_snippet_is_absent_without_a_summary_or_knowledge_field(
             search=SearchQuery(query="depot-host", match="exact_ref"),
         )[0]
         assert depot.search_snippet == "Spare capacity."
+
+
+@pytest.mark.parametrize("summary", [None, " \t\n "])
+def test_search_snippet_is_absent_without_a_summary_or_knowledge_field(
+    session_factory, summary: str | None,
+) -> None:
+    with session_factory() as session:
+        asset = _object(
+            "no-snippet", "host", "Label is not a snippet", summary=summary,
+            data={"network": {"location": "Unrelated location"}},
+        )
+        session.add(asset)
+        session.flush()
+        (detail,) = search_agent_objects(
+            session,
+            _reader({asset.id: frozenset(Permission)}),
+            search=SearchQuery(query=asset.id, match="exact_ref"),
+        )
+        assert detail.visibility == "detail"
+        assert detail.label == asset.label
+        assert detail.search_snippet is None
 
 
 # --------------------------------------------------------------------------
@@ -666,6 +690,66 @@ def _relevance_page(client: TestClient, **params) -> dict:
     return response.json()
 
 
+@pytest.mark.parametrize("char", ["界", "😀", "ΐ"])
+def test_unicode_label_cursors_preserve_complete_keys(
+    session_factory, client: TestClient, char: str,
+) -> None:
+    # The last character separates two labels; equal labels need the ID too.
+    # Greek dialytika with tonos expands to three code points when case-folded.
+    prefix = char * 254
+    expected = ["unicode-".ljust(127, "x") + suffix for suffix in "bca"]
+    with session_factory.begin() as session:
+        for key in reversed(expected):
+            session.add(_object(
+                key, "project", prefix + ("z" if key.endswith("a") else "a"),
+                data={"category": "research", "project_status": "planned"},
+            ))
+
+    for route, sort in (
+        ("objects", "label"), ("objects", "kind"), ("objects", "relevance"),
+        ("context", "label"), ("projects", "label"),
+    ):
+        url = f"/api/v1/{route}"
+        params = {"sort": sort, "limit": 1, "direction": "asc"}
+        if route != "projects":
+            params["q"] = "unicode"
+        else:
+            params["project_category"] = "research"
+        for index, key in enumerate(expected):
+            response = client.get(url, params=params)
+            assert response.status_code == 200
+            page = response.json()
+            assert [item["id"] for item in page["items"]] == [key]
+            cursor = page["next_cursor"]
+            if index == len(expected) - 1:
+                assert cursor is None
+                break
+            assert cursor and len(cursor) <= 2048
+            params["cursor"] = cursor
+            if index == 0:
+                changed = client.get(url, params={**params, "sort": "id"})
+                assert changed.status_code == 400
+                assert changed.json()["error"]["code"] == "invalid_request"
+
+
+def test_compressed_cursor_requires_one_complete_bounded_payload(client: TestClient) -> None:
+    cursor = _relevance_page(client)["next_cursor"]
+    raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+    for data in (
+        b"invalid",
+        zlib.compress(raw)[:-1],
+        zlib.compress(raw) + b"extra",
+        zlib.compress(raw + b" " * 2048),
+    ):
+        malformed = base64.urlsafe_b64encode(b"z" + data).decode().rstrip("=")
+        response = client.get(
+            "/api/v1/objects",
+            params={"q": "gateway", "sort": "relevance", "limit": 3, "cursor": malformed},
+        )
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_request"
+
+
 def test_relevance_pagination_enumerates_the_ranked_set_once(client: TestClient) -> None:
     collected: list[str] = []
     cursor: str | None = None
@@ -709,11 +793,28 @@ def test_cursor_binds_every_search_parameter(client: TestClient, changed: dict) 
 def test_cursor_of_a_normal_query_is_rejected_after_a_mode_switch(
     client: TestClient,
 ) -> None:
+    cursor = _relevance_page(client)["next_cursor"]
+    assert cursor
+    second = _relevance_page(client, cursor=cursor)
+    assert [item["id"] for item in second["items"]] == RANKED_GATEWAY_ORDER[3:6]
+    changed = client.get(
+        "/api/v1/objects",
+        params={
+            "q": "gateway", "sort": "relevance", "limit": 3, "cursor": cursor,
+            "match": "exact_ref",
+        },
+    )
+    assert changed.status_code == 400
+    assert changed.json()["error"]["code"] == "invalid_request"
+
+
+def test_single_exact_reference_has_no_continuation(client: TestClient) -> None:
     first = client.get(
         "/api/v1/objects",
         params={"q": "gateway-01", "match": "exact_ref", "sort": "relevance", "limit": 1},
     )
     assert first.status_code == 200
+    assert [item["id"] for item in first.json()["items"]] == ["gateway-01"]
     assert first.json()["next_cursor"] is None
 
 
@@ -874,6 +975,7 @@ def test_rejected_search_limit_publishes_the_field_and_range(
 ) -> None:
     response = client.get(path, params={"limit": maximum + 1})
     assert response.status_code == 422
+    assert ApiErrorResponse.model_validate_json(response.content).model_dump() == response.json()
     error = response.json()["error"]
     assert error["code"] == "validation_error"
     assert set(error["details"][0]) == set(SEARCH_LIMIT_DETAIL_FIELDS)
@@ -901,6 +1003,7 @@ def test_rejected_search_limit_does_not_echo_an_unbounded_or_odd_value(
 
     text = client.get("/api/v1/objects", params={"limit": "not-a-number"})
     assert text.status_code == 422
+    assert ApiErrorResponse.model_validate_json(text.content).model_dump() == text.json()
     detail = text.json()["error"]["details"][0]
     assert detail["code"] == "type_mismatch"
     assert detail["received"] is None
@@ -913,6 +1016,7 @@ def test_other_rejected_search_input_is_never_echoed(client: TestClient) -> None
         params={"q": "s" * 500, "kind": "not-a-kind", "limit": 500},
     )
     assert response.status_code == 422
+    assert ApiErrorResponse.model_validate_json(response.content).model_dump() == response.json()
     details = response.json()["error"]["details"]
     limit_details = [detail for detail in details if detail.get("field") == "limit"]
     assert len(limit_details) == 1
