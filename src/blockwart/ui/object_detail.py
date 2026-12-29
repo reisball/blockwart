@@ -439,6 +439,14 @@ def _detail_template_context(
     installed_software = _installed_software_summary(object_data)
     service_components = service_components_view(object_data)
     monitoring = read_model.monitoring
+    # A standalone reader may not know that this app has paused its poller.
+    # Preserve the recorded evidence without advertising a live comparison.
+    if (
+        monitoring is not None
+        and monitoring["collection"] == "active"
+        and not request.app.state.settings.monitoring_poller_enabled
+    ):
+        monitoring = {**monitoring, "collection": "paused", "health_disagreement": False}
     release_monitoring = read_model.release_monitoring
     monitoring_document = object_data.get("monitoring")
     monitoring_form = {
