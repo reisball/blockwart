@@ -88,6 +88,78 @@ In the example, .42 matches, while .43, LAN B and an unrelated client produce
 `no_match`. This means **no visible documented route**, not “unreachable”.
 No further transit is assumed.
 
+## Post-upgrade coverage checklist
+
+This is a **read-only** review of catalog evidence, not a connectivity test.
+Do not probe destinations, change the network or backfill routes.
+
+1. Start with a small, operator-approved list of source/IP pairs from
+   independent evidence, such as a reviewed routing plan. Do not enumerate
+   the catalog or scan address ranges. Keep real inventories and findings
+   outside this repository. Record the reader and review date, then use one
+   row per pair (synthetic example):
+
+   | Source | Destination | Expected visible gateway and prefix, if known | Evidence | Observed result | Remaining uncertainty |
+   | --- | --- | --- | --- | --- | --- |
+   | `demo-client` | `192.0.2.42` | `network:demo-gateway`, `192.0.2.42/32` | Demo route plan, row 1 | `no_match` | No visible documentation; forwarding unknown |
+
+2. With the same reader and source, compare `blockwart.get_network_topology`
+   and `blockwart.get_network_path`, both with `{"object_id":"demo-client"}`.
+   Even a complete attachment/uplink chain need not have any logical routes.
+   In the path `inventory`, note each membership's `network_ref`, interface and
+   `source_ref`. Direct memberships have `inherited: false`; otherwise the
+   nearest readable placement ancestor with visible memberships supplies
+   them (`inherited: true`). Routes belong only to the exact source.
+3. Call `blockwart.get_network_path` with
+   `{"object_id":"demo-client","destination":"192.0.2.42"}`, substituting
+   each approved pair. Record the status and every returned `via_ref` and
+   destination prefix. Only readable peers participate; do not infer hidden
+   entries from the response.
+4. Compare with the expectation, not just the status:
+   - **Confirmed:** `matched` agrees with the expected gateway and prefix.
+   - **Ambiguous:** `ambiguous` returns tied longest prefixes. Record all
+     candidates rather than choosing one.
+   - **Missing visible documentation:** `no_match` means **no visible
+     documented route**, never “unreachable”. A different gateway or broader
+     prefix is a discrepancy; record the actual match, not a confirmation.
+   - **Unknown expectation:** if independent evidence is missing or incomplete,
+     retain the observation and open question without claiming a pass or failure.
+     Record an unreadable source or failed lookup separately, not as `no_match`.
+
+An empty inventory alone is not a health issue. Report coverage only for the
+reviewed pairs and reader.
+
+### Separately approved correction
+
+Only after approval, verify the membership and route independently. Never
+infer a gateway, interface or SNAT from physical links. Leave unknown optional
+fields unset. For each change, read the full source with
+`blockwart.get_object_context`, check source write and target read permissions,
+and use the current strong source ETag as `if_match`. On the source,
+`blockwart.create_relationship` replaces the entire list for a
+`(from_ref, relation_type, to_ref)` triplet. Preserve **all** existing
+`memberships` or `routes` entries when adding one. Re-read before the next
+write or after a conflict and reconcile rather than replaying stale data.
+Repeat the inventory and approved destination lookups as the original reader,
+checking that previous entries remain and the expected prefix and gateway win.
+
+### Reproduce with synthetic data
+
+With the [test dependencies](ci.md#install-from-the-committed-locks) and
+[disposable PostgreSQL](ci.md#disposable-postgresql-prerequisite) configured,
+run from the repository root, never against a real catalog:
+
+```bash
+python -m pytest -q tests/test_network_path_coverage.py tests/test_network_path_api.py
+```
+
+The fixture starts with a complete physical path but no visible route.
+Its synthetic plan then specifies a segment membership and a host route
+via `network:demo-gateway`. Only .42 matches; .43 and the placed child
+do not. The child inherits membership, not routes. Adding a /24 covers .43
+without displacing the /32 for .42. A second visible /32 makes .42 ambiguous;
+a reader without access to that peer sees no change.
+
 ## Compatibility
 
 Migration `20261223_0034` extends the relationship type constraint. It does

@@ -44,6 +44,14 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 
 ### New
 
+- Page [audit summaries and redacted event parts](docs/audit-event-parts.md),
+  set a [client byte budget for MCP batches](docs/mcp.md#fit-a-batch-into-a-client-result-budget)
+  and request admin principal metadata without expanding assignments (#746–748).
+  Update the API before refreshing MCP clients: an older API can ignore the
+  audit and principal projections and return the full response instead.
+- [Read, preview and record a running version](docs/service-version-update.md)
+  without transferring the full Service (#750). Refresh the MCP client and
+  rediscover tools after updating the API; full replacements are still supported.
 - Explore [authorized paths](docs/graph-explorer.md) in diagrams or text,
   check service prerequisites and distinguish possible maintenance impact
   from references. Check [link coverage](docs/graph-queries.md#link-coverage-on-a-service-or-project)
@@ -103,6 +111,10 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 
 ### Maintenance and documentation
 
+- Added [deployment history guidance](docs/deployment-history.md),
+  [measured read workflows](docs/mcp-workflow-comparison.md) and a
+  [read-only post-upgrade network checklist](docs/network-paths.md#post-upgrade-coverage-checklist)
+  (#749, #751, #752).
 - Follow the [local catalog tour](docs/quickstart.md) or the
   [agent quickstart](docs/agent-quickstart.md) with a reusable
   [skill template](docs/agent-skill.md). Updated examples cover conditional

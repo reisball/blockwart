@@ -19,6 +19,11 @@ from blockwart.api.write_commands import (
 )
 from blockwart.config import Settings
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle
+from blockwart.domain.audit_projection import (
+    MAX_AUDIT_EVENT_ID,
+    AuditProjection,
+    valid_audit_selectors,
+)
 from blockwart.domain.auth import GrantScope, Role
 from blockwart.domain.decisions import (
     APPLIES_TO_MAX_LENGTH,
@@ -84,6 +89,8 @@ from blockwart.schemas.v1 import (
     V1AttachedDeviceCreateIn,
     V1AttentionPageOut,
     V1AuditPageOut,
+    V1AuditPartOut,
+    V1AuditSummaryPageOut,
     V1ContextPageOut,
     V1DeleteCommandOut,
     V1DeviceGraphOut,
@@ -116,6 +123,9 @@ from blockwart.schemas.v1 import (
     V1ReleaseOverviewPageOut,
     V1ServiceCredentialReferenceCreateIn,
     V1ServiceCredentialReferenceOut,
+    V1ServiceVersionIn,
+    V1ServiceVersionOut,
+    V1ServiceVersionUpdateOut,
     V1SourceCoveragePageOut,
     V1TopologyOut,
 )
@@ -134,6 +144,7 @@ from blockwart.services.attention import (
     query_attention_page,
 )
 from blockwart.services.commands import (
+    ObjectUpdatePreviewResult,
     create_attached_device,
     create_catalog_root,
     create_child_object,
@@ -143,9 +154,12 @@ from blockwart.services.commands import (
     delete_object_relationship,
     preview_catalog_object_update,
     preview_object_rename,
+    preview_service_version,
+    read_service_version,
     rename_catalog_object,
     revision_etag,
     update_catalog_object,
+    update_service_version,
 )
 from blockwart.services.comments import add_object_comment, query_comment_page
 from blockwart.services.grant_management import (
@@ -1318,6 +1332,10 @@ def preview_v1_object_update(
         ),
     )
     response.headers["ETag"] = result.base_etag
+    return _update_preview_out(result)
+
+
+def _update_preview_out(result: ObjectUpdatePreviewResult) -> V1ObjectUpdatePreviewOut:
     return V1ObjectUpdatePreviewOut(
         preview_contract_version=result.contract_version,
         object_id=result.object_id,
@@ -1335,6 +1353,82 @@ def preview_v1_object_update(
         diff_truncated=result.diff_truncated,
         preview_digest=result.preview_digest,
     )
+
+
+@router.get(
+    "/objects/{object_id}/service-version",
+    response_model=V1ServiceVersionOut,
+    summary="Read only the reported running version and strong service ETag",
+)
+def get_v1_service_version(
+    object_id: str,
+    request: Request,
+    response: Response,
+    session: Annotated[Session, Depends(get_session)],
+    access: Annotated[ReadAccess, Depends(require_api_read_only_access)],
+) -> V1ServiceVersionOut:
+    context = api_write_context(request, access)
+    result = execute_api_read_only_command(
+        session, context, lambda: read_service_version(session, context, object_id=object_id),
+    )
+    response.headers["ETag"] = result.etag
+    return V1ServiceVersionOut.model_validate(result, from_attributes=True)
+
+
+@router.post(
+    "/objects/{object_id}/service-version-preview",
+    response_model=V1ObjectUpdatePreviewOut,
+    summary="Preview a service version change and its provenance effects without writing",
+)
+def preview_v1_service_version(
+    object_id: str,
+    payload: V1ServiceVersionIn,
+    request: Request,
+    response: Response,
+    session: Annotated[Session, Depends(get_session)],
+    access: Annotated[ReadAccess, Depends(require_api_read_only_access)],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+) -> V1ObjectUpdatePreviewOut:
+    """Requires write and the current service If-Match. Does not reserve the revision."""
+    context = api_write_context(request, access)
+    result = execute_api_read_only_command(
+        session,
+        context,
+        lambda: preview_service_version(
+            session, context, object_id=object_id, running_version=payload.running_version,
+            expected_revision=if_match,
+        ),
+    )
+    response.headers["ETag"] = result.base_etag
+    return _update_preview_out(result)
+
+
+@router.post(
+    "/objects/{object_id}/service-version",
+    response_model=V1ServiceVersionUpdateOut,
+    summary="Set or clear only data.service_information.running_version",
+)
+def update_v1_service_version(
+    object_id: str,
+    payload: V1ServiceVersionIn,
+    request: Request,
+    response: Response,
+    session: Annotated[Session, Depends(get_session)],
+    access: Annotated[ReadAccess, Depends(require_api_read_access)],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+) -> V1ServiceVersionUpdateOut:
+    """Requires write and the current service If-Match. Never deploys or starts a check."""
+    context = api_write_context(request, access)
+    result = execute_api_command(
+        session,
+        context,
+        lambda: update_service_version(
+            session, context, object_id=object_id, running_version=payload.running_version,
+            expected_revision=if_match,
+        ),
+    )
+    response.headers["ETag"] = result.etag
+    return V1ServiceVersionUpdateOut.model_validate(result, from_attributes=True)
 
 
 @router.post(
@@ -1801,10 +1895,11 @@ def get_v1_relationships(
 
 @router.get(
     "/objects/{object_id}/audit-events",
-    response_model=V1AuditPageOut,
+    response_model=V1AuditPageOut | V1AuditSummaryPageOut | V1AuditPartOut,
 )
 def get_v1_audit_events(
     object_id: str,
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
     limit: PageLimit = 50,
@@ -1814,7 +1909,15 @@ def get_v1_audit_events(
         bool,
         Query(description="Compute the total audit-event count"),
     ] = False,
-) -> V1AuditPageOut:
+    projection: AuditProjection = "full",
+    event_id: Annotated[int | None, Query(ge=1, le=MAX_AUDIT_EVENT_ID)] = None,
+) -> V1AuditPageOut | V1AuditSummaryPageOut | V1AuditPartOut:
+    """Use summary for bounded pages, part with event_id and optional cursor for details."""
+    params = request.query_params
+    if not valid_audit_selectors(params) or (
+        "projection" in params and len(params.multi_items()) != len(params)
+    ):
+        raise HTTPException(status_code=400, detail="Invalid audit projection parameters")
     try:
         page = query_audit_page(
             session,
@@ -1824,11 +1927,15 @@ def get_v1_audit_events(
             cursor=cursor,
             direction=direction,
             include_total=include_total,
+            projection=projection,
+            event_id=event_id,
         )
     except InvalidCursor as exc:
         raise _invalid_cursor() from exc
     if page is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
+    if isinstance(page, V1AuditSummaryPageOut | V1AuditPartOut):
+        return page
     return V1AuditPageOut(
         items=page.items,
         next_cursor=page.next_cursor,

@@ -64,7 +64,11 @@ from blockwart.services.identity import (
     utc_now,
 )
 from blockwart.services.pagination import paginate_items
-from blockwart.services.policy import policy_for_principal
+from blockwart.services.policy import (
+    GlobalAuthority,
+    global_authorities_for_principal,
+    policy_for_principal,
+)
 from blockwart.services.read_access import ReadAccess
 
 
@@ -206,6 +210,12 @@ class EffectivePrincipalGrantView:
     permissions: tuple[Permission, ...]
     sources: tuple[PrincipalGrantSourceView, ...]
     global_authorities: tuple[GlobalAuthorityView, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PrincipalAdminMetadata:
+    principal: PrincipalAdminSummary
+    global_authorities: tuple[GlobalAuthorityView, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,17 +395,51 @@ def query_principal_page(
     )
 
 
+def _admin_target(session: Session, access: ReadAccess, principal_id: str) -> Principal:
+    require_platform_admin(access)
+    principal = session.get(Principal, principal_id)
+    if principal is None:
+        raise ManagedPrincipalNotFound("principal not found")
+    return principal
+
+
+def _authority_views(
+    authorities: tuple[GlobalAuthority, ...],
+) -> tuple[GlobalAuthorityView, ...]:
+    return tuple(
+        GlobalAuthorityView(
+            source=authority.source.value,
+            permissions=tuple(
+                sorted(
+                    (permission for permission in Permission
+                     if permission in authority.permissions),
+                    key=lambda permission: permission.value,
+                )
+            ),
+            root_kinds=tuple(sorted(authority.root_kinds)),
+        )
+        for authority in authorities
+    )
+
+
+def query_principal_metadata(
+    session: Session, access: ReadAccess, *, principal_id: str,
+) -> PrincipalAdminMetadata:
+    """Same admin gate and summary, without expanding the target's grants or tokens."""
+    principal = _admin_target(session, access, principal_id)
+    return PrincipalAdminMetadata(
+        principal=_summary_with_usage(session, principal),
+        global_authorities=_authority_views(global_authorities_for_principal(principal)),
+    )
+
+
 def query_principal_detail(
     session: Session,
     access: ReadAccess,
     *,
     principal_id: str,
 ) -> PrincipalAdminDetail:
-    require_platform_admin(access)
-    principal = session.get(Principal, principal_id)
-    if principal is None:
-        raise ManagedPrincipalNotFound("principal not found")
-
+    principal = _admin_target(session, access, principal_id)
     manageable_ids = access.policy.authorized_ids(Permission.MANAGE_ACCESS)
     visible_ids = access.policy.authorized_ids(Permission.DISCOVER)
     objects = {
@@ -491,25 +535,11 @@ def query_principal_detail(
         .where(ServiceToken.principal_id == principal.id)
         .order_by(func.lower(ServiceToken.name), ServiceToken.id)
     ).all()
-    global_authorities = tuple(
-        GlobalAuthorityView(
-            source=authority.source.value,
-            permissions=tuple(
-                sorted(
-                    (permission for permission in Permission
-                     if permission in authority.permissions),
-                    key=lambda permission: permission.value,
-                )
-            ),
-            root_kinds=tuple(sorted(authority.root_kinds)),
-        )
-        for authority in target_policy.global_authorities
-    )
     return PrincipalAdminDetail(
         principal=_summary_with_usage(session, principal),
         direct_grants=direct_grants,
         effective_access=tuple(effective_access),
-        global_authorities=global_authorities,
+        global_authorities=_authority_views(target_policy.global_authorities),
         service_tokens=tuple(_token_view(row) for row in tokens),
     )
 

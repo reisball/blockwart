@@ -52,6 +52,7 @@ from blockwart.domain.object_schema import (
 )
 from blockwart.domain.projects import project_contract_projection
 from blockwart.domain.release_monitoring import (
+    MAX_RELEASE_VERSION_LENGTH,
     service_release_monitoring_contract_projection,
 )
 from blockwart.domain.runbooks import runbook_contract_projection
@@ -252,6 +253,27 @@ def kind_schema_projection(kind: str) -> dict[str, Any]:
         projection["service_components"] = service_component_contract_projection()
         projection["service_monitoring"] = service_monitoring_contract_projection()
         projection["service_release_monitoring"] = service_release_monitoring_contract_projection()
+        projection["service_version_update"] = {
+            "tool": "blockwart.service_version",
+            "path": "data.service_information.running_version",
+            "read": {
+                "requires": "read",
+                "returns": ["running_version", "etag", "revision", "can_write", "object_id"],
+            },
+            "preview": {"requires": "write", "writes": False},
+            "apply": {"requires": "write", "no_op_advances_revision": False},
+            "preview_and_apply": {
+                "required": ["object_id", "action", "if_match", "running_version"],
+                "if_match": "current strong object ETag from read",
+                "running_version": {
+                    "max_length": MAX_RELEASE_VERSION_LENGTH,
+                    "set": "nonblank string, stored as supplied; no typed references",
+                    "clear": "explicit null removes only this key",
+                },
+                "provenance": "ordinary object edit; clears verification, sets manual override",
+                "deploys_or_starts_checks": False,
+            },
+        }
     return projection
 
 

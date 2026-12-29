@@ -824,6 +824,16 @@ Access inspection
 publishes the effective capabilities; role-aware grant previews accept `role`
 and publish the proposed permissions.
 
+### Service version only
+
+[Read, preview, apply and verify a Service version](service-version-update.md)
+without transferring unrelated data. Use `GET` on
+`/api/v1/objects/{object_id}/service-version`, then `POST` to
+`/api/v1/objects/{object_id}/service-version-preview` and
+`/api/v1/objects/{object_id}/service-version` with the same strong `If-Match`
+and only `{"running_version":"1.0.0"}` (or explicit null to clear).
+Full replacement below is unchanged.
+
 ### `POST /api/v1/objects/{object_id}/update-preview`
 
 Previews exactly the safe full-object `PUT` above without applying it. The path
@@ -1019,6 +1029,16 @@ objects on which the caller currently has `manage_access`.
 The principal list accepts `q`, `principal_type`, `active`, `limit` (1..200),
 and the opaque, filter-bound `cursor` returned as `next_cursor`. It deliberately
 does not return a total count.
+
+Use that list for discovery and role flags. For an exact ID,
+`GET /api/v1/admin/principals/{principal_id}?projection=metadata` returns the
+same `principal` summary, strong ETag and `global_authorities` under the same
+admin checks. It does not expand the target's assignments or token inventory.
+`assignments: "not_requested"` does not mean empty. Omit `projection` or pass
+`full` for the original response. For an inventory, follow **both** assignment
+types independently until their cursors are null. Global authority is not a
+direct grant. Compare direct Owners with `GET /api/v1/auth/me/direct-grants`
+only for the caller itself and matching visibility.
 
 The assignment endpoint accepts `assignment_type=direct|effective`, `limit`
 (1..50), and an opaque `cursor`, returning `next_cursor` without a total
@@ -1227,6 +1247,9 @@ receive equivalent bounded policy-shaped work before producing the exact same
 concealed placeholder, so the two cases do not take observably different
 shortcuts.
 
+The [optional client result budget](mcp.md#fit-a-batch-into-a-client-result-budget)
+is an MCP-only check on a different serialization, not a REST field.
+
 ## Object resources
 
 ### `GET /api/v1/objects/{object_id}/relationships`
@@ -1237,6 +1260,11 @@ endpoints. The stable order is `relation_type`, then `from_ref`, then
 `to_ref`; direction defaults to `asc`.
 
 ### `GET /api/v1/objects/{object_id}/audit-events`
+
+For bounded output, [page summaries and retrieve one event in parts](audit-event-parts.md).
+Pass `projection=summary`, then `projection=part&event_id=42` with that event's
+ID and optional part cursor only. Omitted projection or `full` keeps the
+original timeline behavior.
 
 Returns audit events only when the object is readable, with their stable
 numeric ID and RFC3339 UTC timestamp. Discover-only and undiscoverable objects

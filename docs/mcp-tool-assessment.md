@@ -154,7 +154,7 @@ count error text unchanged on both sides. One synthetic run:
 The scoped service contract alone accounted for 21,403 of the 38,902 bytes
 saved. This workload is not a forecast for other clients or catalogues.
 
-All 51 names, annotations and validation rules remain in the full catalogue.
+In that comparison, all 51 names, annotations and validation rules were retained.
 Only description strings changed relative to `41e97d9`. The SDK tools envelope
 went from 82,208 to 75,369 bytes: dump each tool with
 `model_dump(mode="json", by_alias=True, exclude_none=True)`, then encode
@@ -198,7 +198,9 @@ cannot bring back.
    ETag and replay only an identical request with the same idempotency key.
    A denied call is not a request for another tool group or identity.
 
-The index assigns every current operation once. Zero calls in these examples
+The index assigns every current operation once. The later
+[`service_version`](service-version-update.md) command belongs to `edit`, not
+the nine initial reads. It also exposes a conditional write. Zero calls in these examples
 do not establish that a tool is unnecessary. In particular:
 
 - `search` returns candidates (up to 50), `get_context` details for up to 20
@@ -219,6 +221,12 @@ The SDK stdio handshake and authenticated HTTP test endpoint returned the same
 definitions. The full catalog passed contract comparison, a stale cached
 description did not, and fresh discovery restored agreement. That transport
 check is separate from task execution over the in-memory MCP test client.
+
+With bounded audit and batch reads, principal metadata and the service
+version command (#746–748, #750), the same discovery check measures 52
+definitions (78,719 bytes) in full, nine (14,068 bytes) for read, and 17
+(37,204 bytes) for read + edit. The group index adds 1,690 bytes.
+This measures client selection, not the context cost of a specific model.
 
 At `b31e647`, measuring compact UTF-8 tools envelopes as above:
 

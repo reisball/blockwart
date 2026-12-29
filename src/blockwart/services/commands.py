@@ -41,6 +41,7 @@ from blockwart.services.object_commands import (
     ObjectRenameResult,
     ObjectUpdatePlan,
     ObjectUpdatePreviewResult,
+    ServiceVersionResult,
     create_attached_device,
     create_catalog_root,
     create_child_object,
@@ -49,8 +50,11 @@ from blockwart.services.object_commands import (
     plan_object_update,
     preview_catalog_object_update,
     preview_object_rename,
+    preview_service_version,
+    read_service_version,
     rename_catalog_object,
     update_catalog_object,
+    update_service_version,
     verify_documentation,
 )
 from blockwart.services.placement_commands import move_placement, preview_placement_move
@@ -83,6 +87,7 @@ __all__ = [
     "ObjectRenameResult",
     "ObjectUpdatePlan",
     "ObjectUpdatePreviewResult",
+    "ServiceVersionResult",
     "RelationshipCommandResult",
     "SERVICE_CREDENTIAL_REFERENCE_ACTION",
     "SERVICE_RECORD_INVALID",
@@ -105,6 +110,8 @@ __all__ = [
     "plan_object_update",
     "preview_catalog_object_update",
     "preview_object_rename",
+    "preview_service_version",
+    "read_service_version",
     "preview_placement_move",
     "record_command_denial",
     "refresh_write_context",
@@ -112,5 +119,6 @@ __all__ = [
     "reserve_idempotency_record",
     "revision_etag",
     "update_catalog_object",
+    "update_service_version",
     "verify_documentation",
 ]

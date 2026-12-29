@@ -39,6 +39,7 @@ from blockwart.domain.relationships import (
     validate_relationship_metadata,
     validate_relationship_request,
 )
+from blockwart.domain.release_monitoring import MAX_RELEASE_VERSION_LENGTH
 from blockwart.domain.source_coverage import (
     COVERAGE_STATES,
     DECISION_REASONS,
@@ -563,6 +564,32 @@ class V1ObjectUpdatePreviewOut(BaseModel):
     preview_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
 
+class V1ServiceVersionIn(BaseModel):
+    """Supply only the installed version, or explicit null to remove the field."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    running_version: Annotated[
+        str, Field(min_length=1, max_length=MAX_RELEASE_VERSION_LENGTH, pattern=r"\S"),
+    ] | None
+
+
+class V1ServiceVersionOut(BaseModel):
+    """Bounded, redacted projection of one service and its strong object ETag."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    object_id: str = Field(max_length=MAX_OBJECT_ID_LENGTH, pattern=OBJECT_ID_PATTERN)
+    revision: int = Field(ge=1)
+    etag: str = Field(pattern=r'^"rev-[1-9][0-9]*"$')
+    can_write: bool
+    running_version: V1ObjectUpdatePreviewValueOut
+
+
+class V1ServiceVersionUpdateOut(V1ServiceVersionOut):
+    changed: bool
+
+
 class V1ObjectRenameIn(BaseModel):
     """The complete request body of one narrow object rename.
 
@@ -920,6 +947,35 @@ class V1AuditPageOut(BaseModel):
     total: int | None = None
     sort: Literal["created_at"] = "created_at"
     direction: SortDirection
+
+
+class V1AuditSummaryOut(BaseModel):
+    id: int
+    action: str
+    actor: str
+    created_at: str
+    summary: str
+    summary_truncated: bool
+    changed_fields: list[str] | None = Field(description="Null when no structured diff is recorded")
+    changed_fields_truncated: bool
+    has_details: Literal[True] = True
+
+
+class V1AuditSummaryPageOut(BaseModel):
+    projection: Literal["summary"] = "summary"
+    items: list[V1AuditSummaryOut]
+    next_cursor: str | None
+    total: int | None
+    sort: Literal["created_at"] = "created_at"
+    direction: SortDirection
+
+
+class V1AuditPartOut(BaseModel):
+    projection: Literal["part"] = "part"
+    event_id: int
+    offset: int
+    fragment: str = Field(description="Concatenate in cursor order, then parse the event JSON once")
+    next_cursor: str | None
 
 
 class V1TopologyPortOut(BaseModel):

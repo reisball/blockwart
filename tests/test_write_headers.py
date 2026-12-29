@@ -78,6 +78,8 @@ def _operations(target="target"):
         ),
         ("delete", OBJ, MATCH, None),
         ("put", OBJ, MATCH, HOST),
+        ("post", OBJ + "/service-version", MATCH, {"running_version": "2.0"}),
+        ("post", OBJ + "/service-version-preview", MATCH, {"running_version": "2.0"}),
         ("post", OBJ + "/update-preview", MATCH, HOST),
         ("post", OBJ + "/rename", MATCH, RENAME),
         ("post", OBJ + "/rename-preview", MATCH, RENAME),

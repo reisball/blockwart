@@ -14,6 +14,7 @@
     "blockwart.describe_schema",
     "blockwart.preview_object_update",
     "blockwart.update_object",
+    "blockwart.service_version",
     "blockwart.save_project_record",
     "blockwart.act_on_project_record",
     "blockwart.preview_object_rename",

@@ -35,6 +35,7 @@ from blockwart.domain.attention import (
     ATTENTION_REASON_VALUES,
     ATTENTION_SEVERITY_VALUES,
 )
+from blockwart.domain.audit_projection import MAX_AUDIT_EVENT_ID, AuditProjection
 from blockwart.domain.auth import (
     CATALOG_ROLE_PERMISSIONS,
     CATALOG_ROLE_ROOT_KINDS,
@@ -131,6 +132,7 @@ from blockwart.schemas.project_workspace import (
 )
 from blockwart.schemas.projects import ProjectChronologyKind
 from blockwart.schemas.research_links import LinkDirection, ResearchLinkIn
+from blockwart.schemas.v1 import V1ServiceVersionIn
 
 # Research links are commands, not a new workspace collection or replacement kind.
 SAVE_RECORD_ADAPTER = TypeAdapter(
@@ -337,6 +339,7 @@ FIELD_ACCURATE_TOOLS: tuple[str, ...] = (
     *WRITE_INTENT_TOOLS,
     *PREVIEW_TOOLS,
     *RENAME_TOOLS,
+    "blockwart.service_version",
     *RELATIONSHIP_TOOLS,
     "blockwart.save_project_record",
 )
@@ -684,6 +687,13 @@ TOOLS: list[JSON] = [
             "properties": {
                 **READ_PROJECTION_PROPERTIES,
                 "include_recent_comments": RECENT_COMMENTS_PROPERTY,
+                "max_result_bytes": {
+                    "type": "integer", "minimum": 512, "maximum": 262144,
+                    "description": (
+                        "Optional UTF-8 byte limit on the complete MCP result; "
+                        "split oversized batches or request a narrower read."
+                    ),
+                },
                 "object_ids": {
                     "type": "array",
                     "minItems": 1,
@@ -774,12 +784,16 @@ TOOLS: list[JSON] = [
         "name": "blockwart.list_audit_events",
         "description": (
             "List the immutable system audit timeline for one readable object in "
-            "deterministic newest-first order. Operational comment content stays separate."
+            "deterministic newest-first order. Operational comment content stays separate. "
+            "Use projection=summary for bounded pages or part with event_id and optional "
+            "cursor only; concatenate fragments in order before parsing the event JSON."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "projection": {"type": "string", "enum": list(get_args(AuditProjection))},
+                "event_id": {"type": "integer", "minimum": 1, "maximum": MAX_AUDIT_EVENT_ID},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
                 "cursor": {"type": "string", "maxLength": 2048},
                 "include_total": {"type": "boolean", "default": False},
@@ -1120,6 +1134,27 @@ TOOLS: list[JSON] = [
         "annotations": PREVIEW_WRITE_ANNOTATIONS,
     },
     {
+        "name": "blockwart.service_version",
+        "description": (
+            "Only data.service_information.running_version. Read first; preview and apply "
+            "require write, the same strong object if_match and running_version (nonblank "
+            "string or null to clear). Preview includes provenance; no reservation. "
+            "On conflict re-read. No deployment or checks."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "object_id": {"type": "string", "minLength": 1, "maxLength": MAX_OBJECT_ID_LENGTH},
+                "action": {"type": "string", "enum": ["read", "preview", "apply"]},
+                "if_match": {**ETAG_SCHEMA, "description": "Strong ETag from read"},
+                **V1ServiceVersionIn.model_json_schema()["properties"],
+            },
+            "required": ["object_id", "action"],
+            "additionalProperties": False,
+        },
+        "annotations": WRITE_ANNOTATIONS,
+    },
+    {
         "name": "blockwart.preview_object_rename",
         "description": (
             "Preview rename_object with identical inputs. Requires rename, not write. Returns "
@@ -1382,6 +1417,13 @@ TOOLS: list[JSON] = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "projection": {
+                    "type": "string", "enum": ["full", "metadata"], "default": "full",
+                    "description": (
+                        "metadata: identity and global authority only. For grants use "
+                        "list_admin_principal_assignments."
+                    ),
+                },
                 "principal_id": {"type": "string", "minLength": 1, "maxLength": 36},
             },
             "required": ["principal_id"],
@@ -2371,10 +2413,21 @@ def _compile_input_validator(schema: JSON) -> Validator:
     return validator_class(schema)
 
 
+# As for relationships, publish flat arguments but validate the action
+# constraints locally before dispatching to the API.
+SERVICE_VERSION_VALIDATION_SCHEMA: JSON = {
+    **TOOL_DEFINITIONS["blockwart.service_version"]["inputSchema"],
+    "if": {"properties": {"action": {"const": "read"}}},
+    "then": {"properties": {"if_match": False, "running_version": False}},
+    "else": {"required": ["if_match", "running_version"]},
+}
+
+
 TOOL_INPUT_VALIDATORS: dict[str, Validator] = {
     name: _compile_input_validator(
         RELATIONSHIP_DELETE_VALIDATION_SCHEMA if name == "blockwart.delete_relationship"
         else RELATIONSHIP_VALIDATION_SCHEMA if name == "blockwart.create_relationship"
+        else SERVICE_VERSION_VALIDATION_SCHEMA if name == "blockwart.service_version"
         else tool["inputSchema"]
     )
     for name, tool in TOOL_DEFINITIONS.items()
@@ -2438,6 +2491,8 @@ def call_tool(
     # POST also serves reads. Keep the tool's intent across follow-up GETs
     # (e.g. retrieving the parent after creating a child).
     write_operation = not TOOL_DEFINITIONS[name]["annotations"]["readOnlyHint"]
+    if name == "blockwart.service_version":
+        write_operation = args["action"] == "apply"
     if name == "blockwart.credential_safe" and args["action"] in {"read", "history"}:
         write_operation = False
     if name == "blockwart.save_project_record" and args["record"]["kind"] == "research_link":
@@ -2474,7 +2529,7 @@ def call_tool(
 
     payload = TOOL_HANDLERS[name](name, args, fetch, request)
 
-    return {
+    result = {
         "content": [
             {
                 "type": "text",
@@ -2483,6 +2538,19 @@ def call_tool(
         ],
         "isError": False,
     }
+    if name == "blockwart.get_object_contexts" and "max_result_bytes" in args:
+        # Count the actual envelope, including escaping of the inner JSON text.
+        wire = types.CallToolResult.model_validate(result).model_dump_json(
+            by_alias=True, exclude_none=True,
+        )
+        if len(wire.encode("utf-8")) > args["max_result_bytes"]:
+            single = len(set(args["object_ids"])) == 1
+            return _tool_error_result(
+                "object_result_too_large" if single else "batch_result_too_large",
+                "One object exceeds the budget. Narrow the projection or use a larger client."
+                if single else "Split unique IDs into smaller batches or narrow the projection.",
+            ).model_dump(by_alias=True, exclude_none=True)
+    return result
 
 
 def _api_root(base_url: str | None) -> str:

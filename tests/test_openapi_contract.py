@@ -43,6 +43,8 @@ EXPECTED_OPERATIONS = {
     "/api/v1/objects/{parent_id}/children": {"post"},
     "/api/v1/objects/{object_id}": {"get", "put", "delete"},
     "/api/v1/objects/{service_id}/credential-references": {"post"},
+    "/api/v1/objects/{object_id}/service-version": {"get", "post"},
+    "/api/v1/objects/{object_id}/service-version-preview": {"post"},
     "/api/v1/objects/{object_id}/update-preview": {"post"},
     "/api/v1/objects/{object_id}/rename": {"post"},
     "/api/v1/objects/{object_id}/rename-preview": {"post"},

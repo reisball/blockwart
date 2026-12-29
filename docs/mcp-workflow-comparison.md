@@ -40,7 +40,7 @@ view is not a blind test of name discovery.
 Initial and cumulative definition sizes include the directory where used but
 not the separate notes. Count each compact tools envelope once, not repeated
 prompt transmission. Both selected runs loaded edit and projects; only the
-unguided one also loaded operations. Every client first discovered all 51
+unguided one also loaded operations. In that run each client first discovered all 51
 tools. Counts exclude discovery, group loads, the reader switch, completion
 and independent verification. Responses are UTF-8 bytes of the first text
 block as delivered, excluding protocol framing. Repeats are potentially
@@ -60,6 +60,52 @@ answer and identified the manual and log but did not link their revisions.
 Correct here means the requested answer or state, not equal traceability.
 One sample per cell, reused context within each run and synthetic data do not
 establish a success rate, ranking or expected savings on other workloads.
+
+## When to stop: reproducible read comparisons (#751)
+
+Unlike the model runs above, these are scripted checks of the
+[portable skill's choices](../examples/agent-skill/blockwart/SKILL.md#when-to-stop-reading).
+Run `python -m pytest -q -s tests/test_mcp_read_economy.py` with the
+[PostgreSQL test setup](ci.md). The [tests](../tests/test_mcp_read_economy.py)
+use ordinary MCP SDK calls, the authenticated in-process API and synthetic
+fixtures only. Count each read and sum the delivered JSON text in UTF-8 bytes,
+excluding discovery, protocol framing, fixture setup and independent checks.
+No probes, model, timing thresholds or token estimates. These are sample sizes
+for this fixture and response schema, not performance guarantees.
+
+| Same question | Read strategy | Calls | Response bytes |
+| --- | --- | ---: | ---: |
+| Which descendants of demo are visible? | Compact parent search, limit 50 | 3 | 36,079 |
+| Same | Outgoing hosts graph, depth 2 | 1 | 38,935 |
+| What are the five services' monitoring values? | Full single reads | 5 | 12,736 |
+| Same | One context batch, monitoring only | 1 | 5,172 |
+| What are the task's status, assignment, relations and record ETag? | Task list + detail | 2 | 2,263 |
+| Same | Complete, unchanged list item | 1 | 1,152 |
+| Same | Incomplete client copy + detail | 2 | 2,263 |
+| Same after a concurrent fixture edit | Stale list item + fresh detail | 2 | 2,264 |
+
+- **Placement:** Both reads yield exactly 66 system and 61 service refs,
+  excluding a concealed child. The graph saves calls but **not bytes** here:
+  it carries path proofs. Compare sets, not record contents. Depth, node or
+  path truncation invalidates the shortcut. In a separate tree, even an empty
+  untruncated graph misses two discover-only stubs and a readable child behind
+  one of them. Page compact parent search for that broader discovery question;
+  neither view proves the absence of concealed objects.
+- **Monitoring:** Compare enabled flag, availability state, freshness and error
+  code, plus release status and error code by ID. One service is healthy despite
+  a release error; yesterday's success is now unknown. Check the
+  [returned sections](agent-read-projections.md): a compact mask cannot add
+  monitoring. Stubs and concealed/missing IDs supply no status. A 21-ID request
+  fails validation; a lowered test response cap forces a whole-batch size error.
+  Splitting the five IDs into two and three recovers every projected item.
+  The result is not replacement data.
+- **Task:** The filtered list item matches the detail including its existing
+  requirement relation and `record_etag`. To model incomplete clients, discard
+  the assignment, relations or record ETag separately **after** charging the
+  whole list. Each needs detail again. A fixture edit changes QA to Ops and
+  advances the version; the new record token is not the Project token. No
+  measured MCP call writes. Reuse never replaces authority, preconditions,
+  link/history reads when needed or post-write verification.
 
 ## Repeat the scenarios
 

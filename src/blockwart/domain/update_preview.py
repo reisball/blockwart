@@ -245,7 +245,7 @@ def _operation(before: object, after: object) -> PreviewOperation:
 
 
 def preview_value(
-    value: object,
+    value: object = _ABSENT,
     *,
     semantic_value: object = _USE_RENDERED_VALUE,
 ) -> PreviewValue:

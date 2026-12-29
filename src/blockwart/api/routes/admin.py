@@ -21,6 +21,7 @@ from blockwart.schemas.admin import (
     PasswordResetIn,
     PrincipalAdminDetailOut,
     PrincipalAdminListOut,
+    PrincipalAdminMetadataOut,
     PrincipalAssignmentPageOut,
     PrincipalCreateIn,
     PrincipalCredentialOut,
@@ -48,6 +49,7 @@ from blockwart.services.principal_management import (
     issue_managed_service_token,
     query_principal_assignments,
     query_principal_detail,
+    query_principal_metadata,
     query_principal_page,
     record_catalog_owner_denial,
     record_failed_platform_admin_reauthentication,
@@ -131,13 +133,22 @@ def create_admin_principal(
     return PrincipalMutationOut.model_validate(result)
 
 
-@router.get("/{principal_id}", response_model=PrincipalAdminDetailOut)
+@router.get("/{principal_id}")
 def get_admin_principal(
     principal_id: str,
     response: Response,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
-) -> PrincipalAdminDetailOut:
+    projection: Literal["full", "metadata"] = "full",
+) -> PrincipalAdminDetailOut | PrincipalAdminMetadataOut:
+    if projection == "metadata":
+        metadata = _execute_admin(
+            session,
+            lambda: query_principal_metadata(session, access, principal_id=principal_id),
+            write=False,
+        )
+        response.headers["ETag"] = metadata.principal.etag
+        return PrincipalAdminMetadataOut.model_validate(metadata)
     detail = _execute_admin(
         session,
         lambda: query_principal_detail(

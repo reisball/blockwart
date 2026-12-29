@@ -4375,6 +4375,32 @@
         "title": "PrincipalAdminListOut",
         "type": "object"
       },
+      "PrincipalAdminMetadataOut": {
+        "properties": {
+          "assignments": {
+            "const": "not_requested",
+            "default": "not_requested",
+            "title": "Assignments",
+            "type": "string"
+          },
+          "global_authorities": {
+            "items": {
+              "$ref": "#/components/schemas/GlobalAuthorityOut"
+            },
+            "title": "Global Authorities",
+            "type": "array"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/PrincipalAdminSummaryOut"
+          }
+        },
+        "required": [
+          "principal",
+          "global_authorities"
+        ],
+        "title": "PrincipalAdminMetadataOut",
+        "type": "object"
+      },
       "PrincipalAdminSummaryOut": {
         "properties": {
           "active": {
@@ -8443,6 +8469,174 @@
         "title": "V1AuditPageOut",
         "type": "object"
       },
+      "V1AuditPartOut": {
+        "properties": {
+          "event_id": {
+            "title": "Event Id",
+            "type": "integer"
+          },
+          "fragment": {
+            "description": "Concatenate in cursor order, then parse the event JSON once",
+            "title": "Fragment",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "projection": {
+            "const": "part",
+            "default": "part",
+            "title": "Projection",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "offset",
+          "fragment",
+          "next_cursor"
+        ],
+        "title": "V1AuditPartOut",
+        "type": "object"
+      },
+      "V1AuditSummaryOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "changed_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no structured diff is recorded",
+            "title": "Changed Fields"
+          },
+          "changed_fields_truncated": {
+            "title": "Changed Fields Truncated",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "has_details": {
+            "const": true,
+            "default": true,
+            "title": "Has Details",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "summary_truncated": {
+            "title": "Summary Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "actor",
+          "created_at",
+          "summary",
+          "summary_truncated",
+          "changed_fields",
+          "changed_fields_truncated"
+        ],
+        "title": "V1AuditSummaryOut",
+        "type": "object"
+      },
+      "V1AuditSummaryPageOut": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/V1AuditSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "projection": {
+            "const": "summary",
+            "default": "summary",
+            "title": "Projection",
+            "type": "string"
+          },
+          "sort": {
+            "const": "created_at",
+            "default": "created_at",
+            "title": "Sort",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "direction"
+        ],
+        "title": "V1AuditSummaryPageOut",
+        "type": "object"
+      },
       "V1ContextPageOut": {
         "additionalProperties": false,
         "properties": {
@@ -12291,6 +12485,111 @@
         "title": "V1ServiceCredentialReferenceOut",
         "type": "object"
       },
+      "V1ServiceVersionIn": {
+        "additionalProperties": false,
+        "description": "Supply only the installed version, or explicit null to remove the field.",
+        "properties": {
+          "running_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Version"
+          }
+        },
+        "required": [
+          "running_version"
+        ],
+        "title": "V1ServiceVersionIn",
+        "type": "object"
+      },
+      "V1ServiceVersionOut": {
+        "additionalProperties": false,
+        "description": "Bounded, redacted projection of one service and its strong object ETag.",
+        "properties": {
+          "can_write": {
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "etag": {
+            "pattern": "^\"rev-[1-9][0-9]*\"$",
+            "title": "Etag",
+            "type": "string"
+          },
+          "object_id": {
+            "maxLength": 128,
+            "pattern": "^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$",
+            "title": "Object Id",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "running_version": {
+            "$ref": "#/components/schemas/V1ObjectUpdatePreviewValueOut"
+          }
+        },
+        "required": [
+          "object_id",
+          "revision",
+          "etag",
+          "can_write",
+          "running_version"
+        ],
+        "title": "V1ServiceVersionOut",
+        "type": "object"
+      },
+      "V1ServiceVersionUpdateOut": {
+        "additionalProperties": false,
+        "properties": {
+          "can_write": {
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "etag": {
+            "pattern": "^\"rev-[1-9][0-9]*\"$",
+            "title": "Etag",
+            "type": "string"
+          },
+          "object_id": {
+            "maxLength": 128,
+            "pattern": "^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$",
+            "title": "Object Id",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "running_version": {
+            "$ref": "#/components/schemas/V1ObjectUpdatePreviewValueOut"
+          }
+        },
+        "required": [
+          "object_id",
+          "revision",
+          "etag",
+          "can_write",
+          "running_version",
+          "changed"
+        ],
+        "title": "V1ServiceVersionUpdateOut",
+        "type": "object"
+      },
       "V1SourceCoverageDetailOut": {
         "properties": {
           "classification": {
@@ -15801,6 +16100,20 @@
               "title": "Principal Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "projection",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "metadata"
+              ],
+              "title": "Projection",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15808,7 +16121,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PrincipalAdminDetailOut"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PrincipalAdminDetailOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PrincipalAdminMetadataOut"
+                    }
+                  ],
+                  "title": "Response Get Admin Principal Api V1 Admin Principals  Principal Id  Get"
                 }
               }
             },
@@ -21888,6 +22209,7 @@
     },
     "/api/v1/objects/{object_id}/audit-events": {
       "get": {
+        "description": "Use summary for bounded pages, part with event_id and optional cursor for details.",
         "operationId": "get_v1_audit_events_api_v1_objects__object_id__audit_events_get",
         "parameters": [
           {
@@ -21955,6 +22277,39 @@
               "title": "Include Total",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "projection",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "summary",
+                "part"
+              ],
+              "title": "Projection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Id"
+            }
           }
         ],
         "responses": {
@@ -21962,7 +22317,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/V1AuditPageOut"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/V1AuditPageOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/V1AuditSummaryPageOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/V1AuditPartOut"
+                    }
+                  ],
+                  "title": "Response Get V1 Audit Events Api V1 Objects  Object Id  Audit Events Get"
                 }
               }
             },
@@ -23951,6 +24317,455 @@
           }
         ],
         "summary": "Safe Action"
+      }
+    },
+    "/api/v1/objects/{object_id}/service-version": {
+      "get": {
+        "operationId": "get_v1_service_version_api_v1_objects__object_id__service_version_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "object_id",
+            "required": true,
+            "schema": {
+              "title": "Object Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1ServiceVersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read only the reported running version and strong service ETag",
+        "tags": [
+          "api-v1-readonly"
+        ]
+      },
+      "post": {
+        "description": "Requires write and the current service If-Match. Never deploys or starts a check.",
+        "operationId": "update_v1_service_version_api_v1_objects__object_id__service_version_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "object_id",
+            "required": true,
+            "schema": {
+              "title": "Object Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V1ServiceVersionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1ServiceVersionUpdateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set or clear only data.service_information.running_version",
+        "tags": [
+          "api-v1-readonly"
+        ]
+      }
+    },
+    "/api/v1/objects/{object_id}/service-version-preview": {
+      "post": {
+        "description": "Requires write and the current service If-Match. Does not reserve the revision.",
+        "operationId": "preview_v1_service_version_api_v1_objects__object_id__service_version_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "object_id",
+            "required": true,
+            "schema": {
+              "title": "Object Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V1ServiceVersionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1ObjectUpdatePreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview a service version change and its provenance effects without writing",
+        "tags": [
+          "api-v1-readonly"
+        ]
       }
     },
     "/api/v1/objects/{object_id}/topology": {
@@ -33335,6 +34150,44 @@
             "scheme_configurable": false
           },
           "writes_running_version": false
+        },
+        "service_version_update": {
+          "apply": {
+            "no_op_advances_revision": false,
+            "requires": "write"
+          },
+          "path": "data.service_information.running_version",
+          "preview": {
+            "requires": "write",
+            "writes": false
+          },
+          "preview_and_apply": {
+            "deploys_or_starts_checks": false,
+            "if_match": "current strong object ETag from read",
+            "provenance": "ordinary object edit; clears verification, sets manual override",
+            "required": [
+              "object_id",
+              "action",
+              "if_match",
+              "running_version"
+            ],
+            "running_version": {
+              "clear": "explicit null removes only this key",
+              "max_length": 64,
+              "set": "nonblank string, stored as supplied; no typed references"
+            }
+          },
+          "read": {
+            "requires": "read",
+            "returns": [
+              "running_version",
+              "etag",
+              "revision",
+              "can_write",
+              "object_id"
+            ]
+          },
+          "tool": "blockwart.service_version"
         },
         "status": {
           "default": "active",

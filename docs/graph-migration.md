@@ -337,8 +337,10 @@ after changing source data, make a new backup and prepare a fresh target.
 Never merge two installations by rerunning this command.
 
 Before reopening writes, independently reconcile counts, test reads, permissions,
-relationships and audit history with the target build, check backup and
-restore of the new target, and verify any external dependencies. Only then
-switch the application to that target. Retain the protected backup according
-to the installation's policy. After new writes, recover forward from PostgreSQL
-backups and logs. There is no reverse conversion to SQLite.
+relationships and audit history with the target build. Use the
+[read-only network path coverage checklist](network-paths.md#post-upgrade-coverage-checklist)
+for approved source/destination pairs: physical links do not become routes.
+Check backup and restore of the new target and verify any external dependencies.
+Only then switch the application to that target. Retain the protected backup
+according to the installation's policy. After new writes, recover forward from
+PostgreSQL backups and logs. There is no reverse conversion to SQLite.

@@ -48,7 +48,7 @@ def get_admin_principal(name: str, args: JSON, fetch: Fetcher, request: Requeste
     principal_id = _required_string(args, "principal_id")
     return fetch(
         f"/api/v1/admin/principals/{quote(principal_id, safe='')}",
-        {},
+        {"projection": args["projection"]} if "projection" in args else {},
     )
 
 

@@ -254,6 +254,7 @@ its v1 API route or local implementation:
 - blockwart.credential_safe -> POST /api/v1/objects/{object_id}/safe
 - blockwart.create_child -> POST /api/v1/objects/{parent_id}/children
 - blockwart.create_root -> POST /api/v1/roots
+- blockwart.service_version -> GET or POST /api/v1/objects/{object_id}/service-version, POST /api/v1/objects/{object_id}/service-version-preview
 - blockwart.update_object -> PUT /api/v1/objects/{object_id}
 - blockwart.preview_object_update -> POST /api/v1/objects/{object_id}/update-preview
 - blockwart.rename_object -> POST /api/v1/objects/{object_id}/rename
@@ -311,6 +312,34 @@ single-object full read.
 [Agent read projections](agent-read-projections.md) for the precise profiles,
 field-mask vocabulary, synthetic budget evidence, and recommended adoption
 ladder.
+
+### Fit a batch into a client result budget
+
+For example, call `blockwart.get_object_contexts` with
+`{"object_ids":["orbit","relay"],"max_result_bytes":48000}`. Omitting the
+option adds no client limit. The inclusive range is 512–262144 bytes; 512
+leaves room for either budget error. The wrapper counts the complete compact
+UTF-8 JSON serialization of the MCP `CallToolResult`, including `isError`,
+the content array, text block, nulls in the payload and escaping the inner
+JSON as a string. Quotes, backslashes and Unicode escapes can make this much
+larger than the REST response. Leave headroom for JSON-RPC, transport and
+client formatting **outside** this count. A 64,000-character display limit
+is not 64 KiB. This option is not sent to REST or used to paginate a query.
+
+1. Deduplicate IDs by first occurrence *before* grouping. On `isError` with
+   `error.code=batch_result_too_large`, halve the group and retry both halves
+   with the same profile, field mask and comments option. Preserve order;
+   resolve each page's capability references against its own table.
+2. On `object_result_too_large` there is only one unique ID. Stop splitting.
+   For a status question try `"projection":"context","fields":["monitoring"]`;
+   for a replacement write use a client that can receive the entire authorized
+   full read with its current strong ETag. Never submit a clipped or projected
+   document, stub or concealed placeholder as a replacement.
+3. The independent [HTTP response ceiling](api-v1.md#post-apiv1object-contexts)
+   can reject a request first with `413 payload_too_large`. Reduce groups as
+   above; for one ID try a full single-object read with adequate client space.
+   No automatic downgrade or partial success. Separate calls are not a
+   snapshot; re-read changed revisions before acting.
 
 ## Agent intent guide
 
@@ -439,6 +468,13 @@ and `update_object`. This [link condition](security.md) is required to remove
 or replace visible links. A missing or stale condition can cause `412` even
 with an unchanged object ETag: re-read, reconcile the links and preview again.
 
+For *only* a Service's reported running version, use
+[`blockwart.service_version`](service-version-update.md): read the current value,
+preview and apply with the same object ETag, then read back. The tool is
+write-capable even though read and preview do not mutate the object.
+This does not deploy software. Keep [deployment history](deployment-history.md)
+separate where appropriate.
+
 `blockwart.preview_object_update` takes the same arguments as
 `blockwart.update_object`: `object_id`, `if_match`, the complete `object` and,
 when applicable, `if_links_match`. It requires the same effective metadata or
@@ -540,6 +576,7 @@ An `intent tool` bundles lower-level API concerns behind one agent call.
 | `get_source_coverage` | Inspect source inventory coverage and drift | `directly sufficient` | Projects the authorized REST snapshot with identical filters, state vocabulary, digest-bound cursor, and no workspace access. |
 | `create_child` | Create a placed child | `intent tool`, `response improved` | Resolves the parent internally and proves placement, ownership, revision, and idempotency. |
 | `create_root` | Create a disconnected catalog root | `intent tool`, `response improved` | Requires an already active principal whose catalog role covers the kind: `catalog_owner` for every kind, `project_creator` for `project` only. Proves ownership, revision, idempotency, and the absence of a placement parent at creation. Never mutates any catalog role. |
+| `service_version` | Record a running version | `directly sufficient` | Read, preview and conditionally set or clear only the version; no deployment. |
 | `update_object` | Update one known object | `directly sufficient` | Uses the current object ETag plus `if_links_match` for visible link removals or replacements. |
 | `preview_object_update` | Review one proposed full-object update | `directly sufficient` | Uses the exact update arguments and shared plan, but returns only the bounded redacted diff and digest without mutating catalog or authentication state. |
 | `rename_object` | Change only one object's display name | `directly sufficient` | Carries the resource, the proposed label, and the precondition only, so a display-name change needs neither a reconstructed object document nor general write authority. |
@@ -708,7 +745,11 @@ with `changed: false`; delete matches the triplet only, independent of metadata.
 Endpoint predicates, duplicates, primary conflicts, and cycles depend on
 stored state and remain upstream conflicts.
 
-`blockwart.list_audit_events` carries `object_id`, `limit`, the opaque
+For a limited client, use [audit summaries and event parts](audit-event-parts.md):
+`projection=summary` pages the timeline. Use `projection=part` with the selected
+`event_id` and only its continuation cursor to read the complete redacted event.
+
+By default, `blockwart.list_audit_events` carries `object_id`, `limit`, the opaque
 `cursor`, and optional `include_total`. It directly projects
 `GET /api/v1/objects/{object_id}/audit-events`, preserving the REST default
 limit of 50, the 1..100 bounds, fixed `created_at desc` order, redacted event
@@ -797,6 +838,15 @@ service account to have the explicit `admin` platform role, and assignment
 rows remain filtered by that same principal's object `manage_access` policy.
 `blockwart.list_admin_principals` forwards `query`, `principal_type`, `active`,
 `limit`, and the opaque `cursor`, returning `next_cursor` without a total count.
+Use that list for discovery and role flags. For an exact ID, call
+`blockwart.get_admin_principal` with
+`{"principal_id":"…","projection":"metadata"}` to get the same principal
+summary (including active state, revision and ETag) and `global_authorities`
+without expanding target assignments or a service-token inventory.
+`assignments:"not_requested"` does **not** mean no grants. Omit the projection
+or specify `full` for the original detail. Neither a platform role nor global
+catalog authority is a direct object grant.
+
 For a complete assignment audit, call `blockwart.list_admin_principal_assignments`
 with `assignment_type=direct` and then `assignment_type=effective`, following
 each `next_cursor` until null. Pages default to 20 items and are capped at 50,
@@ -811,6 +861,9 @@ embedded lists can exceed a tool output limit.
 
 `blockwart.list_own_direct_grants` is not admin-only: it forwards `role`, `limit`, and
 `cursor` to the self-scoped REST route and returns the caller's own direct grants only.
+Only cross-check the direct Owner subset against this list for the *same*
+principal and same visibility scope, after exhausting both cursors. Compare
+target and scope, not effective or inherited rows.
 MCP provides no operation to reveal Blockwart login passwords, browser-session
 secrets or its authentication service-token values. The separate opt-in
 `blockwart.credential_safe` operation can transport credential-safe values under
