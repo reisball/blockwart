@@ -20,7 +20,7 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
     assert contract_metadata(TOOLS, build_revision="issue-746") == {
         "build_revision": "issue-746",
         "contract_version": "1",
-        "manifest_digest": "018b67cfe0d8313b35393c39b5ca733b906603113a6c9970e8a10bfe4b54ba77",
+        "manifest_digest": "abbbd48c4d56b5995826705379aede94c6ec50704b9e2c5e3bdd3e980d7eabb4",
         "tool_count": 52,
     }
 

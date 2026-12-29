@@ -1150,9 +1150,6 @@ TOOLS: list[JSON] = [
                 **V1ServiceVersionIn.model_json_schema()["properties"],
             },
             "required": ["object_id", "action"],
-            "if": {"properties": {"action": {"const": "read"}}},
-            "then": {"properties": {"if_match": False, "running_version": False}},
-            "else": {"required": ["if_match", "running_version"]},
             "additionalProperties": False,
         },
         "annotations": WRITE_ANNOTATIONS,
@@ -2416,10 +2413,21 @@ def _compile_input_validator(schema: JSON) -> Validator:
     return validator_class(schema)
 
 
+# As for relationships, publish flat arguments but validate the action
+# constraints locally before dispatching to the API.
+SERVICE_VERSION_VALIDATION_SCHEMA: JSON = {
+    **TOOL_DEFINITIONS["blockwart.service_version"]["inputSchema"],
+    "if": {"properties": {"action": {"const": "read"}}},
+    "then": {"properties": {"if_match": False, "running_version": False}},
+    "else": {"required": ["if_match", "running_version"]},
+}
+
+
 TOOL_INPUT_VALIDATORS: dict[str, Validator] = {
     name: _compile_input_validator(
         RELATIONSHIP_DELETE_VALIDATION_SCHEMA if name == "blockwart.delete_relationship"
         else RELATIONSHIP_VALIDATION_SCHEMA if name == "blockwart.create_relationship"
+        else SERVICE_VERSION_VALIDATION_SCHEMA if name == "blockwart.service_version"
         else tool["inputSchema"]
     )
     for name, tool in TOOL_DEFINITIONS.items()

@@ -47,6 +47,8 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 - Page [audit summaries and redacted event parts](docs/audit-event-parts.md),
   set a [client byte budget for MCP batches](docs/mcp.md#fit-a-batch-into-a-client-result-budget)
   and request admin principal metadata without expanding assignments (#746–748).
+  Update the API before refreshing MCP clients: an older API can ignore the
+  audit and principal projections and return the full response instead.
 - [Read, preview and record a running version](docs/service-version-update.md)
   without transferring the full Service (#750). Refresh the MCP client and
   rediscover tools after updating the API; full replacements are still supported.

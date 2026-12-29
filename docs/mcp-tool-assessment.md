@@ -224,8 +224,8 @@ check is separate from task execution over the in-memory MCP test client.
 
 With bounded audit and batch reads, principal metadata and the service
 version command (#746–748, #750), the same discovery check measures 52
-definitions (78,883 bytes) in full, nine (14,068 bytes) for read, and 17
-(37,368 bytes) for read + edit. The group index adds 1,690 bytes.
+definitions (78,719 bytes) in full, nine (14,068 bytes) for read, and 17
+(37,204 bytes) for read + edit. The group index adds 1,690 bytes.
 This measures client selection, not the context cost of a specific model.
 
 At `b31e647`, measuring compact UTF-8 tools envelopes as above:

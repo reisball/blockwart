@@ -10,7 +10,9 @@ can reflect the new value against an existing observation.
 
 The single MCP tool is `blockwart.service_version`. Its contract also appears
 in `blockwart.describe_schema` with `kind="service"`, `sections=["object_fields"]`
-under `kinds[].service_version_update`. Use a bare object ID. For example:
+under `kinds[].service_version_update`. MCP publishes a flat argument list
+and validates the action before contacting the API. For `read`, pass only the
+action and a bare object ID. For example:
 
 ```json
 {"action":"read","object_id":"billing"}
@@ -74,7 +76,9 @@ and extra fields return 422.
   health (not observed health), other data, references and links. Apply
   revalidates the object and ETag, advances the revision once and records
   the ordinary update audit. Setting the same value or clearing an absent
-  key is a no-op (`changed=false`, no revision or update audit).
+  key is a no-op (`changed=false`, no revision or update audit). This also
+  leaves older, sparse provenance headers untouched. A real change can add
+  the missing optional fields with their default values in the preview and write.
 - An invalid information container, a structured or reference-valued
   legacy version, or an edit that would normalize unrelated fields needs
   explicit review via the full workflow. Older clients can continue using

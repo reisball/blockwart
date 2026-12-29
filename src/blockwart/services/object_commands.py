@@ -655,8 +655,10 @@ def _plan_service_version(
     if any(iter_typed_reference_strings(running_version)):
         raise CommandValidationFailed("a running version cannot be a catalog reference")
     if running_version is None:
+        version_changed = "running_version" in information
         information.pop("running_version", None)
     else:
+        version_changed = previous != running_version
         information["running_version"] = running_version
         data["service_information"] = information
 
@@ -672,10 +674,18 @@ def _plan_service_version(
     # A legacy document may normalize unrelated fields (e.g. endpoint
     # aliases). Such a migration needs an explicit full replacement.
     proposed = _proposed_snapshot(plan.upsert)
+    # Migration 0006 omitted optional provenance fields. Fill only missing
+    # defaults; keep every stored field so unrelated changes still conflict.
+    candidate["provenance"] = {**payload.provenance.model_dump(), **candidate["provenance"]}
     for field in ("manual_override", "verified_at"):
         candidate["provenance"][field] = proposed["provenance"][field]
     if not same_json_value(candidate, proposed):
         raise CommandConflict("normalization requires a full object replacement")
+    if not version_changed and plan.changed:
+        # The full planner compares serialized headers. Don't expand a sparse
+        # header on a no-op, even in the preview. Apply still checks the ETag.
+        upsert = replace(plan.upsert, provenance_json=row.provenance_json, unchanged=True)
+        return replace(plan, upsert=upsert)
     return plan
 
 

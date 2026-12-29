@@ -14,7 +14,12 @@ from blockwart.domain.auth import GrantScope, Role
 from blockwart.domain.monitoring import MonitoringObservation
 from blockwart.domain.update_preview import PREVIEW_DIFF_VALUE_MAX_LENGTH
 from blockwart.main import create_app
-from blockwart.mcp.server import ToolInputError, call_tool, describe_schema_payload
+from blockwart.mcp.server import (
+    TOOL_DEFINITIONS,
+    ToolInputError,
+    call_tool,
+    describe_schema_payload,
+)
 from blockwart.models import (
     AuditEvent,
     CatalogObject,
@@ -221,6 +226,78 @@ def test_preview_matches_full_and_traffic_is_independent_of_history(
     assert max(sizes["large"][2:]) < 2048
     for i in (0, 1):
         assert sizes["large"][i] - sizes["small"][i] == len(HISTORY)
+
+
+@pytest.mark.parametrize(
+    ("object_id", "header", "same_value"),
+    [
+        ("empty", {"source_type": "unknown", "manual_override": False}, None),
+        ("large", {"source_type": "import", "source_ref": "fixture", "manual_override": False},
+         "v1.0.0"),
+    ],
+)
+def test_migration_provenance_preserves_noop_and_allows_version_change(
+    client, alembic_session_factory, object_id, header, same_value,
+):
+    # Migration 0006 did not persist the optional null provenance fields.
+    with alembic_session_factory.begin() as session:
+        row = session.get(CatalogObject, object_id)
+        row.provenance_json = json.dumps(header, sort_keys=True, separators=(",", ":"))
+        original = json.loads(row.data_json)
+
+    path = BASE + object_id + "/service-version"
+    before = _snapshot(alembic_session_factory)
+    current = client.get(path).json()
+    headers = {"If-Match": current["etag"]}
+    noop = {"running_version": same_value}
+    preview = client.post(path + "-preview", headers=headers, json=noop)
+    assert preview.status_code == 200, preview.text
+    assert not preview.json()["changed"] and preview.json()["diff"] == []
+    assert preview.json()["expected_result_etag"] == current["etag"]
+    assert client.post(path, headers=headers, json=noop).json() == {**current, "changed": False}
+    assert _snapshot(alembic_session_factory) == before
+
+    preview = client.post(path + "-preview", headers=headers, json=VERSION)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["changed"]
+    assert {PATH, "/provenance/manual_override"} <= {d["path"] for d in preview.json()["diff"]}
+    assert _snapshot(alembic_session_factory) == before
+    result = client.post(path, headers=headers, json=VERSION).json()
+    assert result.pop("changed")
+    assert result["revision"] == current["revision"] + 1
+    assert result["etag"] == preview.json()["expected_result_etag"]
+    assert client.get(path).json() == result
+    with alembic_session_factory() as session:
+        row = session.get(CatalogObject, object_id)
+        original.setdefault("service_information", {}).update(VERSION)
+        assert json.loads(row.data_json) == original
+        provenance = json.loads(row.provenance_json)
+        assert {k: v for k, v in provenance.items() if v is not None} == {
+            **header, "manual_override": True,
+        }
+        session.scalars(select(AuditEvent).where(
+            AuditEvent.object_id == object_id, AuditEvent.action == "update",
+        )).one()
+
+
+def test_version_update_does_not_discard_unrecognized_provenance(client, alembic_session_factory):
+    with alembic_session_factory.begin() as session:
+        row = session.get(CatalogObject, "empty")
+        row.provenance_json = json.dumps({"source_type": "unknown", "extra": "keep"})
+    before = _snapshot(alembic_session_factory)
+    path = BASE + "empty/service-version"
+    headers = {"If-Match": client.get(path).headers["etag"]}
+    for suffix in ("-preview", ""):
+        assert client.post(path + suffix, headers=headers, json=VERSION).status_code == 409
+    assert _snapshot(alembic_session_factory) == before
+
+
+def test_version_tool_publishes_flat_arguments():
+    schema = TOOL_DEFINITIONS[TOOL]["inputSchema"]
+    assert set(schema) == {"type", "properties", "required", "additionalProperties"}
+    assert set(schema["properties"]) == {"object_id", "action", "if_match", "running_version"}
+    assert set(schema["required"]) == {"object_id", "action"}
+    assert schema["additionalProperties"] is False
 
 
 def test_access_concealment_and_kind(client, alembic_session_factory):
