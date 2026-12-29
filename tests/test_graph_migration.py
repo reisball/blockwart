@@ -170,6 +170,64 @@ def test_unresolved_access_binding_fails_closed(sqlite_inputs, methods):
     db.dispose()
 
 
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize("apply", [False, True])
+def test_duplicate_url_cannot_hide_a_reserved_endpoint_id(sqlite_inputs, explicit, apply):
+    shadowed = {"type": "REST API", "url": _WEB["url"]}
+    if explicit:
+        shadowed["id"] = _API["endpoint_id"]
+    _set_legacy_access(sqlite_inputs, {
+        "endpoints": [_WEB, shadowed],
+        "access_methods": [_API],
+    })
+    with pytest.raises(migration.MigrationError, match="^invalid_source$"):
+        migration.migrate_graph(*sqlite_inputs, apply=apply)
+    db = create_engine(sqlite_inputs[2])
+    try:
+        with db.connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM catalog_objects")) == 0
+    finally:
+        db.dispose()
+
+
+def test_restore_api_beside_stale_implicit_web_binding(sqlite_inputs):
+    data = {
+        "endpoints": [_WEB],
+        "access_methods": [
+            {
+                "type": "admin_web",
+                "endpoint": "https://example.org/old",
+                "endpoint_id": "web-443-example-org",
+            },
+            _API,
+        ],
+    }
+    _set_legacy_access(sqlite_inputs, data)
+    report = migration.migrate_graph(*sqlite_inputs, apply=True)
+    assert report["counts"]["restored_access_endpoints"] == 1
+    db = create_engine(sqlite_inputs[2])
+    try:
+        with db.connect() as conn:
+            row = conn.execute(
+                text("SELECT data_json, graph_type FROM catalog_objects WHERE id='s'")
+            ).one()
+            payload = json.loads(row.data_json)
+            assert row.graph_type == "legacy.v02.service"
+            assert payload["access_methods"] == data["access_methods"]
+            web, api = payload["endpoints"]
+            assert web == _WEB
+            assert api["id"] == _API["endpoint_id"] and api["url"] == _API["endpoint"]
+    finally:
+        db.dispose()
+
+
+def test_postgresql_does_not_restore_missing_access_endpoints(restored_pg_inputs):
+    _set_legacy_access(restored_pg_inputs, {"access_methods": [_API]})
+    for apply in (False, True):
+        with pytest.raises(migration.MigrationError, match="^invalid_source$"):
+            migration.migrate_graph(*restored_pg_inputs, apply=apply)
+
+
 def test_dry_run_atomic_failure_retry_and_no_overwrite(sqlite_inputs, monkeypatch):
     src, saved, target = sqlite_inputs
     db = create_engine(target)

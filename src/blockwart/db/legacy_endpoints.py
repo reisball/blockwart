@@ -5,25 +5,45 @@ import json
 from sqlalchemy import Connection
 
 from blockwart.db.base import Base
-from blockwart.domain.interfaces import normalize_interface_data
+from blockwart.domain.interfaces import (
+    endpoint_url_fingerprint,
+    normalize_endpoint,
+    normalize_interface_data,
+)
 
 
 def _missing_endpoints(kind: str, data: dict) -> list[dict]:
     methods = data.get("access_methods")
-    if not methods:
+    original = data.get("endpoints", [])
+    if not methods or not isinstance(methods, list) or not isinstance(original, list):
         return []
 
-    # Declarations without IDs also reserve their deterministic IDs. Do not
-    # replace or duplicate them, even if a method has a stale compatibility URL.
-    original = data.get("endpoints", [])
-    declared = normalize_interface_data({"endpoints": original}, kind=kind).data["endpoints"]
-    existing = {ep["id"] for ep in declared}
+    # Only the first declaration of a URL consumes an ID in the old reader.
+    # A shadowed row still reserves its explicit or derived ID: appending a
+    # listener under that ID could silently rebind an existing access method.
+    used_ids: set[str] = set()
+    reserved: set[str] = set()
+    seen_urls: set[str] = set()
+    for raw in original:
+        if not isinstance(raw, dict):
+            return []
+        endpoint = normalize_endpoint(raw, used_ids=used_ids)
+        reserved.add(endpoint["id"])
+        url = endpoint_url_fingerprint(endpoint)
+        if url and url in seen_urls:
+            continue
+        used_ids.add(endpoint["id"])
+        if url:
+            seen_urls.add(url)
+
     trial = []
     missing = {}
     for index, method in enumerate(methods):
+        if not isinstance(method, dict):
+            return []
         candidate = dict(method)
         binding = candidate.get("endpoint_id")
-        if binding is not None and binding not in existing:
+        if binding is not None and binding not in reserved:
             # An unrelated promoted method must not supply a dangling binding.
             if not candidate.get("endpoint"):
                 return []

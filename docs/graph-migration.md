@@ -174,8 +174,9 @@ Some earlier readers derived a listener from an access method's inline
 `endpoint_id` is missing from the declarations, the importer replays listener
 generation in source order. Each affected method must supply a URL and resolve
 to its original ID. A listener shared by multiple methods is added only once.
-Unresolved or conflicting bindings still fail validation. Do not remove IDs
-or run a catalog-wide normalization to force the import.
+A duplicate URL does not free a declaration's explicit or derived ID for
+another listener. Unresolved or conflicting bindings still fail validation.
+Do not remove IDs or run a catalog-wide normalization to force the import.
 
 When present, `counts.restored_access_endpoints` counts added declarations,
 not objects. Check this count in the dry run and again after applying. Neither
