@@ -222,8 +222,13 @@ definitions. The full catalog passed contract comparison, a stale cached
 description did not, and fresh discovery restored agreement. That transport
 check is separate from task execution over the in-memory MCP test client.
 
+With compact project triage and relationship batches (#759–760) the
+same check measures 53 definitions (81,987 bytes) in full, nine (14,407
+bytes) for read, and 17 (37,543 bytes) for read + edit. The group index
+adds 1,721 bytes.
+
 With bounded audit and batch reads, principal metadata and the service
-version command (#746–748, #750), the same discovery check measures 52
+version command (#746–748, #750), the same discovery check measured 52
 definitions (78,719 bytes) in full, nine (14,068 bytes) for read, and 17
 (37,204 bytes) for read + edit. The group index adds 1,690 bytes.
 This measures client selection, not the context cost of a specific model.

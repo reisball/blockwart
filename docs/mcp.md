@@ -439,6 +439,10 @@ Choose the smallest tool that directly answers the intent:
   timeline. The five newest comments are already included by
   `get_object_context`; audit events are not.
 - Use `blockwart.list_projects` for the focused, authorized Project overview.
+  For [triage](projects.md#compact-project-triage) try `projection=compact`,
+  `project_status=active`, `max_result_bytes=48000` and follow every cursor.
+  Actions are never shortened. On `payload_too_large` increase the budget
+  and retry the same cursor rather than skipping a project.
   Use `blockwart.list_project_chronology` and
   `blockwart.append_project_chronology` for the seven-kind professional history;
   this never promotes text into reviewed canonical Project fields. Project
@@ -541,6 +545,10 @@ MCP tool is added. `blockwart.describe_schema` publishes its closed document,
 provider, interval bounds, target semantics, observation vocabulary, and
 maintenance precedence. Readable service summaries/contexts return the same
 provider-neutral monitoring projection and effective health as REST v1.
+Compare `monitoring.manual_health` with the current check state and freshness;
+`health_disagreement` flags a fresh healthy/down conflict. The same evidence
+appears in `service_status` on [relevant attention rows](attention.md).
+It does not create another incident or change operational filtering.
 Discover-only stubs receive no configuration, target, observation, freshness,
 timestamp, or count. Acquisition, force-check, allowlist mutation, and Gatus
 runtime-source registration are not MCP operations. See

@@ -504,6 +504,12 @@ normal optional total. Authorization precedes filtering, chronology lookup,
 counting, ordering, and cursor creation, so stubs and concealed Projects leak
 none of those derived values.
 
+Use [compact triage](projects.md#compact-project-triage) for the next action
+and activity timestamp instead of summary, instructions and chronology body.
+Optional `max_result_bytes` (512–262144) bounds complete pages in either
+projection. Follow every cursor; on 413 retry the same cursor with a larger
+budget or `projection=compact`.
+
 `GET|POST /api/v1/projects/{object_id}/chronology` reads or appends the curated
 Project chronology. The kind is exactly `intent`, `implementation`, `result`,
 `decision`, `milestone`, `blocker`, or `note`. Append uses the same trusted
