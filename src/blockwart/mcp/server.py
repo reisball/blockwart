@@ -684,6 +684,13 @@ TOOLS: list[JSON] = [
             "properties": {
                 **READ_PROJECTION_PROPERTIES,
                 "include_recent_comments": RECENT_COMMENTS_PROPERTY,
+                "max_result_bytes": {
+                    "type": "integer", "minimum": 512, "maximum": 262144,
+                    "description": (
+                        "Optional UTF-8 byte limit on the complete MCP result; "
+                        "split oversized batches or request a narrower read."
+                    ),
+                },
                 "object_ids": {
                     "type": "array",
                     "minItems": 1,
@@ -1382,6 +1389,13 @@ TOOLS: list[JSON] = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "projection": {
+                    "type": "string", "enum": ["full", "metadata"], "default": "full",
+                    "description": (
+                        "metadata: identity and global authority only. For grants use "
+                        "list_admin_principal_assignments."
+                    ),
+                },
                 "principal_id": {"type": "string", "minLength": 1, "maxLength": 36},
             },
             "required": ["principal_id"],
@@ -2474,7 +2488,7 @@ def call_tool(
 
     payload = TOOL_HANDLERS[name](name, args, fetch, request)
 
-    return {
+    result = {
         "content": [
             {
                 "type": "text",
@@ -2483,6 +2497,19 @@ def call_tool(
         ],
         "isError": False,
     }
+    if name == "blockwart.get_object_contexts" and "max_result_bytes" in args:
+        # Count the actual envelope, including escaping of the inner JSON text.
+        wire = types.CallToolResult.model_validate(result).model_dump_json(
+            by_alias=True, exclude_none=True,
+        )
+        if len(wire.encode("utf-8")) > args["max_result_bytes"]:
+            single = len(set(args["object_ids"])) == 1
+            return _tool_error_result(
+                "object_result_too_large" if single else "batch_result_too_large",
+                "One object exceeds the budget. Narrow the projection or use a larger client."
+                if single else "Split unique IDs into smaller batches or narrow the projection.",
+            ).model_dump(by_alias=True, exclude_none=True)
+    return result
 
 
 def _api_root(base_url: str | None) -> str:

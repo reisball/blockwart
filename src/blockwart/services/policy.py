@@ -235,7 +235,7 @@ def policy_for_principal(
         )
     ).first()
     return _policies(
-        session, {principal_id: _global_authorities(row)}, object_ids=object_ids,
+        session, {principal_id: global_authorities_for_principal(row)}, object_ids=object_ids,
         materialize_global_permissions=materialize_global_permissions,
     )[principal_id]
 
@@ -245,7 +245,8 @@ def policies_for_object(
 ) -> dict[str, PolicySnapshot]:
     """Evaluate one known object for already loaded principals in one reach query."""
     return _policies(
-        session, {principal.id: _global_authorities(principal) for principal in principals},
+        session,
+        {principal.id: global_authorities_for_principal(principal) for principal in principals},
         object_ids={object_id}, materialize_global_permissions=True,
     )
 
@@ -338,7 +339,7 @@ def _policies(
     return snapshots
 
 
-def _global_authorities(row) -> tuple[GlobalAuthority, ...]:
+def global_authorities_for_principal(row) -> tuple[GlobalAuthority, ...]:
     if row is None or not row.active:
         return ()
     authorities = []

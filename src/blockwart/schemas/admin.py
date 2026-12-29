@@ -105,6 +105,14 @@ class GlobalAuthorityOut(BaseModel):
     root_kinds: list[ObjectKind] = Field(default_factory=list)
 
 
+class PrincipalAdminMetadataOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    principal: PrincipalAdminSummaryOut
+    global_authorities: list[GlobalAuthorityOut]
+    assignments: Literal["not_requested"] = "not_requested"
+
+
 class PrincipalAdminDetailOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
