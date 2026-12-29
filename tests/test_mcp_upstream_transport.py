@@ -77,6 +77,86 @@ def test_tool_reports_lost_response_without_replaying(
     assert ("before retrying" in error["message"]) is write
 
 
+_RESEARCH_LINK = {
+    "kind": "research_link",
+    "relation": "promote",
+    "source_project_id": "source",
+    "source_record_id": "01234567-89ab-cdef-0123-456789abcdef",
+    "source_version": 1,
+    "new_task_title": "Check result",
+}
+
+
+@pytest.mark.parametrize(
+    ("record", "write"),
+    [
+        (_RESEARCH_LINK, False),
+        ({**_RESEARCH_LINK, "preview": True}, False),
+        ({**_RESEARCH_LINK, "preview": False}, True),
+        ({"kind": "page", "title": "Notes"}, True),
+    ],
+)
+def test_project_save_failure_uses_effective_write_intent(attempts, record, write):
+    result = asyncio.run(
+        server.execute_tool(
+            "blockwart.save_project_record",
+            {
+                "object_id": "home",
+                "record": record,
+                "if_match": '"rev-2"',
+                "idempotency_key": "test-project-save-0001",
+            },
+            correlation_id="transport-test",
+        )
+    )
+    assert attempts == ["POST"]
+    assert result.isError
+    error = json.loads(result.content[0].text)["error"]
+    assert error["code"] == "upstream_unavailable"
+    assert ("Write outcome is unknown" in error["message"]) is write
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ([], "unknown"),
+        (23, "unknown"),
+        ("not an object", "unknown"),
+        (False, "unknown"),
+        (None, "unknown"),
+        ({"tool_count": 1}, "unknown"),
+        (server.local_contract_metadata(), "compatible"),
+        ({**server.local_contract_metadata(), "contract_version": "different"}, "incompatible"),
+    ],
+)
+def test_doctor_checks_json_shape(monkeypatch, capsys, tmp_path, metadata, expected):
+    calls = []
+
+    class Response(BytesIO):
+        headers = {}
+
+    class Opener:
+        def open(self, req, timeout):
+            calls.append((req.get_method(), req.selector))
+            return Response(json.dumps(metadata).encode())
+
+    monkeypatch.setattr(server, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(server, "_api_token", lambda: None)
+    monkeypatch.setenv("BLOCKWART_API_BASE_URL", "https://example.invalid")
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps(server.TOOLS))
+    argv = ["blockwart-mcp", "--doctor", "--runtime-catalog", str(catalog)]
+    monkeypatch.setattr(sys, "argv", argv)
+    server.main()
+    stdout, stderr = capsys.readouterr()
+    assert calls == [("GET", "/api/v1/mcp-contract")]
+    assert not stderr
+    report = json.loads(stdout)
+    assert report["api_status"] == expected
+    assert report["local"] == server.local_contract_metadata()
+    assert report["runtime_catalog_status"] == "compatible"
+
+
 def test_doctor_reports_unknown_without_traceback(attempts, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["blockwart-mcp", "--doctor"])
     server.main()

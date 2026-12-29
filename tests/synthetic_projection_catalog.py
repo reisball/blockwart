@@ -93,7 +93,9 @@ class SyntheticCatalog:
         return mixed
 
 
-def build_synthetic_catalog(session: Session) -> SyntheticCatalog:
+def build_synthetic_catalog(
+    session: Session, *, comments_per_object: int = COMMENTS_PER_OBJECT,
+) -> SyntheticCatalog:
     """Create the deterministic synthetic catalog and return its ids."""
     host_ids = _create_hosts(session)
     system_ids = _create_systems(session, host_ids)
@@ -110,15 +112,15 @@ def build_synthetic_catalog(session: Session) -> SyntheticCatalog:
         project_ids=project_ids,
     )
     assert len(catalog.all_ids) >= SEARCH_HIT_COUNT
-    _create_comments(session, catalog)
+    _create_comments(session, catalog, comments_per_object)
     return catalog
 
 
-def _create_comments(session: Session, catalog: SyntheticCatalog) -> None:
+def _create_comments(session: Session, catalog: SyntheticCatalog, count: int) -> None:
     """Append a deterministic operational comment timeline to every object."""
     context = _comment_context(session, catalog)
     for object_id in catalog.all_ids:
-        for index in range(1, COMMENTS_PER_OBJECT + 1):
+        for index in range(1, count + 1):
             add_object_comment(
                 session,
                 context,

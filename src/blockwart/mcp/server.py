@@ -120,7 +120,7 @@ from blockwart.mcp.tool_support import (
     UnknownToolError,
     UpstreamError,
 )
-from blockwart.schemas.catalog import OBJECT_LABEL_MAX_LENGTH, ObjectKind
+from blockwart.schemas.catalog import MAX_OBJECT_ID_LENGTH, OBJECT_LABEL_MAX_LENGTH, ObjectKind
 from blockwart.schemas.project_workspace import (
     ItemStatus,
     ItemType,
@@ -220,13 +220,14 @@ OBJECT_WRITE_SCHEMA: JSON = {
     "properties": {
         "id": {
             "type": "string",
+            "maxLength": MAX_OBJECT_ID_LENGTH,
             "pattern": "^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$",
         },
         "kind": {
             "type": "string",
             "enum": list(ALL_OBJECT_KINDS),
         },
-        "label": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1, "maxLength": OBJECT_LABEL_MAX_LENGTH},
         "status": {
             "type": "string",
             "enum": ["active", "inactive", "deleted"],
@@ -2439,6 +2440,8 @@ def call_tool(
     write_operation = not TOOL_DEFINITIONS[name]["annotations"]["readOnlyHint"]
     if name == "blockwart.credential_safe" and args["action"] in {"read", "history"}:
         write_operation = False
+    if name == "blockwart.save_project_record" and args["record"]["kind"] == "research_link":
+        write_operation = not args["record"].get("preview", True)
     fetch = fetcher or (
         lambda path, params: fetch_json(
             path,

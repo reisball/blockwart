@@ -84,7 +84,7 @@ def runtime_catalog_evidence(tools: Iterable[Mapping[str, Any]]) -> JSON:
 def diagnose_contract(
     local: Mapping[str, Any],
     *,
-    api: Mapping[str, Any] | None = None,
+    api: object = None,
     runtime_catalog: Mapping[str, Any] | None = None,
 ) -> JSON:
     """Diagnose wrapper/API/catalog agreement without emitting sensitive inputs.
@@ -145,8 +145,8 @@ def _metadata_status(local: JSON, candidate: JSON) -> Compatibility:
     )
 
 
-def _validated_metadata(value: Mapping[str, Any] | None) -> JSON | None:
-    if value is None:
+def _validated_metadata(value: object) -> JSON | None:
+    if not isinstance(value, Mapping):
         return None
     build_revision = value.get("build_revision")
     contract_version = value.get("contract_version")
