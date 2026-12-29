@@ -148,6 +148,7 @@ def build_tools_import_plan(
     observed_at: str | None = None,
     previous_snapshot: SourceSnapshot | None = None,
     mapped_object_ids: frozenset[str] = frozenset(),
+    imported_objects: Mapping[str, CatalogObject] | None = None,
 ) -> MarkdownImportPlan:
     path = Path(tools_path)
     references_base = Path(references_root) if references_root else path.parent
@@ -353,9 +354,14 @@ def build_tools_import_plan(
         managed_by="Blockwart Markdown Import",
         manual_override=False,
     ).model_dump()
+    verified_ids: set[str] = set()
     for obj in objects:
         obj["provenance"] = provenance
         validated = CatalogObjectIn.model_validate(obj)
+        if imported_objects is not None:
+            stored = imported_objects.get(validated.id)
+            if stored is not None and _matches_imported_object(stored, validated):
+                verified_ids.add(validated.id)
         # Catalog validation and reference collectors traverse nested notes too.
         if any(
             ref.startswith("credential_reference:")
@@ -374,7 +380,9 @@ def build_tools_import_plan(
         source_uri=source_uri,
         observed_at=observed_at,
         previous_snapshot=previous_snapshot,
-        mapped_object_ids=mapped_object_ids,
+        mapped_object_ids=(
+            frozenset(verified_ids) if imported_objects is not None else mapped_object_ids
+        ),
     )
     return MarkdownImportPlan(
         payload=payload,
@@ -488,11 +496,8 @@ def _build_coverage_snapshot(
         if previous is not None and previous.mappings:
             mappings = previous.mappings
         else:
-            existing_candidates = tuple(
-                object_id
-                for object_id in candidates
-                if object_id in mapped_object_ids
-            )
+            # Never freeze a partial runtime/service pair as the import baseline.
+            existing_candidates = candidates if mapped_object_ids.issuperset(candidates) else ()
             mappings = tuple(
                 SourceMapping(
                     object_id=object_id,
@@ -900,13 +905,30 @@ def _remove_stale_workspace_host_relationships(
     session.flush()
 
 
-def workspace_import_object_ids(session: Session, tools_path: Path) -> frozenset[str]:
+def workspace_import_objects(session: Session, tools_path: Path) -> dict[str, CatalogObject]:
     """Return eligible imports of this input without reading any source file."""
     source_ref = str(tools_path)
-    return frozenset(
-        row.id
-        for row in session.scalars(select(CatalogObject).order_by(CatalogObject.id))
+    return {
+        row.id: row
+        for row in session.scalars(select(CatalogObject))
         if _same_import_source(row, source_ref, for_update=True)
+    }
+
+
+def _matches_imported_object(stored: CatalogObject, planned: CatalogObjectIn) -> bool:
+    """A matching path and ID alone do not prove this row was applied."""
+    data = load_catalog_data(stored.id, stored.data_json)
+    # Placement can be independently assigned after import.
+    return (
+        data.record_state == "valid"
+        and stored.kind == planned.kind
+        and stored.label == planned.label
+        and stored.summary == planned.summary
+        and stored.status == planned.status
+        and stored.lifecycle == planned.lifecycle
+        and stored.health == planned.health
+        and {k: v for k, v in data.data.items() if k != "placement"}
+        == {k: v for k, v in planned.data.items() if k != "placement"}
     )
 
 

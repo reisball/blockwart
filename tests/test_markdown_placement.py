@@ -290,6 +290,42 @@ def test_record_after_apply_maps_only_previously_unmapped_entries(inventory, ale
         assert len(session.scalars(select(SourceSnapshot)).all()) == 3
 
 
+@pytest.mark.parametrize(
+    ("kind", "column"),
+    [("Service", "Usage"), ("CT 120", "Usage"), ("CT 120", "Note")],
+)
+def test_unmapped_row_requires_current_import_before_recording(
+    kind, column, inventory, alembic_database,
+):
+    path, args, apply, _ = inventory
+    # A Note changes the service fingerprint but not the runtime projection.
+    header = f"|Name|Type|{column}|\n|---|---|---|\n"
+
+    def record():
+        assert cli.main([*args, "--record-coverage"]) == 0
+        with alembic_database.sessions() as session:
+            (detail,) = resolve_snapshot_coverage(session, load_current_snapshot(session))
+            return detail
+
+    path.write_text(header + f"|Demo|{kind}|initial|\n", encoding="utf-8")
+    assert record().state == "unmapped_operational"
+    assert cli.main([*args, *apply]) == 0
+    before = _catalog(alembic_database)
+
+    path.write_text(header + f"|Demo|{kind}|changed|\n", encoding="utf-8")
+    gap = record()
+    assert gap.state == "unmapped_operational"
+    assert not gap.mappings
+    assert _catalog(alembic_database) == before
+
+    assert cli.main([*args, *apply]) == 0
+    current = record()
+    assert current.state == "mapped_current"
+    assert [m.object_id for m in current.mappings] == (
+        ["demo"] if kind == "Service" else ["ct-120", "ct-120_demo"]
+    )
+
+
 def test_ref_destination_changes_recorded_coverage(inventory, alembic_database, capsys):
     path, args, apply, _ = inventory
     header = "|Name|Type|Ref|\n|---|---|---|\n"
