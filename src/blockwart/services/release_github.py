@@ -23,8 +23,6 @@ from blockwart.domain.release_monitoring import (
     valid_release_tag,
 )
 from blockwart.services.monitoring_probe import (
-    _decode_chunked_body,
-    _parse_response_headers,
     _ProbeFailure,
     _read_bounded_body,
     _read_response_headers,
@@ -36,7 +34,6 @@ from blockwart.services.monitoring_probe import (
 _USER_AGENT = "Blockwart-ReleaseMonitor/1"
 _ACCEPT = "application/vnd.github+json"
 _API_VERSION = "2026-03-10"
-_MAX_HEADERS = 64
 _MAX_RETRY_AFTER_SECONDS = 4_838_400
 _PUBLIC_HTTPS_POLICY = parse_target_policy(
     allowed_networks="0.0.0.0/0,::/0",
@@ -198,8 +195,7 @@ def _request(
         ).encode("ascii")
         try:
             _send_all(sock, wire, deadline)
-            header_block = _read_response_headers(sock, deadline)
-            status, headers = _parse_response_headers(header_block)
+            status, headers = _read_response_headers(sock, deadline)
         except TimeoutError as exc:
             raise _GithubFailure("timeout") from exc
         except ssl.SSLError as exc:
@@ -212,23 +208,10 @@ def _request(
                 if exc.error_code == "response_too_large"
                 else "provider_failed"
             ) from exc
-        if len(headers) > _MAX_HEADERS:
-            raise _GithubFailure("response_too_large")
-        declared = _header(headers, "content-length")
-        if declared is not None:
-            if not declared.isdigit():
-                raise _GithubFailure("provider_failed")
-            if int(declared) > max_response_bytes:
-                raise _GithubFailure("response_too_large")
-        encoding = _header(headers, "content-encoding")
-        if encoding is not None and encoding.casefold() not in {"", "identity"}:
-            raise _GithubFailure("provider_failed")
-        if status == 304:
-            return status, headers, b""
         try:
-            body = _read_bounded_body(sock, max_response_bytes, deadline)
-            if "chunked" in (_header(headers, "transfer-encoding") or "").casefold():
-                body = _decode_chunked_body(body)
+            body = _read_bounded_body(
+                sock, max_response_bytes, deadline, status=status, headers=headers
+            )
         except TimeoutError as exc:
             raise _GithubFailure("timeout") from exc
         except (OSError, ssl.SSLError) as exc:
