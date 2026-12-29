@@ -7,8 +7,9 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 
-from sqlalchemy import and_, literal, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, case, cast, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Session, aliased
 
 from blockwart.domain.auth import (
     REFERENCE_CONTENT_ROLES,
@@ -264,9 +265,30 @@ def _policies(
     if object_ids is not None:
         # Restrict the result, never the traversal. A responsibility grant
         # can expose metadata through a *different* reached asset.
-        reference = select(1).where(
-            CatalogObject.id.in_(object_ids), CatalogObject.kind == "credential_reference"
-        ).exists()
+        source = aliased(CatalogObject)
+        # Filter candidate documents in PostgreSQL. The canonical metadata
+        # check below still decides the grant, including for legacy text that
+        # Python can read but PostgreSQL cannot represent as jsonb.
+        linked = func.jsonb_path_exists(
+            cast(source.data_json, JSONB),
+            "$ ? (exists (@.credential_references[*] ? (@ == $ref))"
+            " || exists (@.auth.credential_references[*] ? (@ == $ref))"
+            " || exists (@.access_methods[*].credential_references[*] ? (@ == $ref)))",
+            func.jsonb_build_object("ref", literal("credential_reference:") + CatalogObject.id),
+        )
+        reference = (
+            select(1)
+            .select_from(source)
+            .join(CatalogObject, case(
+                (func.pg_input_is_valid(source.data_json, "jsonb"), linked), else_=True,
+            ))
+            .where(
+                source.id == reach.c.object_id,
+                CatalogObject.id.in_(object_ids),
+                CatalogObject.kind == "credential_reference",
+            )
+            .exists()
+        )
         statement = statement.where(or_(
             reach.c.object_id.in_(object_ids),
             and_(reach.c.scope == GrantScope.RESPONSIBILITY, reference),

@@ -370,3 +370,38 @@ def test_browse_scales_by_one_validated_override_snapshot(tmp_path, monkeypatch,
         assert (b"Second disk" in body) == (label == "Second disk")
         assert counts["_read_schema_overrides_document"] == int(bool(label)), counts
         assert counts["_parse_schema_overrides_document"] == int(bool(label)), counts
+
+
+def test_rendered_detail_uses_one_fresh_override_snapshot(
+    root_client,  # noqa: F811
+    root_state,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    from unittest.mock import patch
+
+    _login(root_client, root_state["owner_session"])
+    path = tmp_path / "overrides.json"
+    monkeypatch.setenv("BLOCKWART_SCHEMA_OVERRIDES_PATH", str(path))
+    order, fields = _editable_settings("host")
+    for label in ("First disk", "Second disk", None):
+        if label:
+            fields["hardware_storage"]["labels"]["en"] = label
+            save_editable_schema_settings("host", field_order=order, fields=fields)
+        else:
+            path.unlink()
+
+        with (
+            patch.object(
+                ui_schema, "_read_schema_overrides_document",
+                wraps=ui_schema._read_schema_overrides_document,
+            ) as read,
+            patch.object(
+                ui_schema, "_parse_schema_overrides_document",
+                wraps=ui_schema._parse_schema_overrides_document,
+            ) as parse,
+        ):
+            response = root_client.get("/objects/existing-object?lang=en")
+        assert response.status_code == 200
+        assert f"<th>{label or 'Storage'}</th>" in response.text
+        assert (read.call_count, parse.call_count) == ((1, 1) if label else (0, 0))

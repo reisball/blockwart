@@ -1427,6 +1427,7 @@ def _render_object_detail(
         _detail_template_context(
             request,
             detail_read_model,
+            ui_schemas=context["ui_schemas"],
             error=error,
             notice=notice or _relationship_notice(request),
             edit_section=edit_section,

@@ -234,6 +234,7 @@ def history_has_reference(
     """Check off-page evidence only for legacy/ambiguous snapshots on this page."""
     from blockwart.services.reference_content import (
         REFERENCE_KIND,
+        reference_audit_details,
         reference_audit_requires_projection,
     )
 
@@ -241,10 +242,19 @@ def history_has_reference(
         reference_audit_requires_projection(kind, event["details"]) for event in items
     ):
         return True
-    if not any(
-        reference_audit_requires_projection(kind, event["details"], was_reference=True)
-        for event in items
-    ):
+
+    # A normal command update also has before/after snapshots. Only consult
+    # older events if their classification could change this page's output.
+    def depends_on_history(event):
+        details = event["details"]
+        if not reference_audit_requires_projection(kind, details, was_reference=True):
+            return False
+        projected = reference_audit_details(details)
+        return projected != details or event["summary"] != render_audit_summary_english(
+            event["action"], projected, legacy_summary="Credential reference changed",
+        )
+
+    if not any(depends_on_history(event) for event in items):
         return False
     details = _history_document()
     # Mirror the structural reference markers, not arbitrary mentions in text.

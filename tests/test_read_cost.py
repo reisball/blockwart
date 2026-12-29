@@ -25,8 +25,9 @@ from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.schemas.project_workspace import ProjectItemIn
 from blockwart.services.agent import query_agent_object_contexts, query_agent_objects_page
 from blockwart.services.audit import load_audit_details
-from blockwart.services.commands import WriteContext, create_catalog_root
+from blockwart.services.commands import WriteContext, create_catalog_root, update_catalog_object
 from blockwart.services.identity import create_service_account
+from blockwart.services.policy import policy_for_principal
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.project_workspace import list_records, read_project
 from blockwart.services.queries import get_catalog_object, query_catalog_detail
@@ -158,6 +159,82 @@ def test_fixed_catalog_neighborhood_and_permissions(alembic_session_factory):  #
                 cost.check(selects=4, CatalogObject=1, Relationship=0)
                 cursor = page.next_cursor
                 assert cursor
+
+
+def test_audit_page_does_not_probe_history_for_ordinary_updates(alembic_database):
+    engine = alembic_database.engine
+    actors = _seed(engine, 300)
+    key = "s0000-0"
+    with Session(engine) as session:
+        access = read_access_for_principal(session, actors["restricted"])
+        row = session.get(CatalogObject, key)
+        update_catalog_object(
+            session,
+            WriteContext.from_read_access(access, channel="api"),
+            object_id=key,
+            expected_revision=row.revision,
+            payload=CatalogObjectIn(
+                id=key, kind=row.kind, label="Renamed", status=row.status,
+                lifecycle=row.lifecycle, health=row.health, data=json.loads(row.data_json),
+            ),
+        )
+        expected = query_catalog_detail(session, key, access).audit_events[0]
+        assert expected["details"]["before"]["label"] == key
+        assert expected["details"]["after"]["label"] == "Renamed"
+        with measure_reads(session) as cost:
+            page = query_audit_page(
+                session, key, access, limit=1, cursor=None, direction="desc", include_total=False,
+            )
+        assert page.items == [expected] and page.next_cursor
+        # The graph storage check is cached for this transaction: kind and page only.
+        cost.check(selects=2, AuditEvent=2)
+
+
+@pytest.mark.parametrize("size", [10, 300])
+def test_reference_creation_skips_unrelated_responsibility_documents(alembic_database, size):
+    engine = alembic_database.engine
+    owner = _seed(engine, size)["broad"]
+    with Session(engine) as session:
+        session.execute(insert(ObjectGrant), [
+            dict(principal_id=owner.id, object_id=f"h{i:04}", scope=GrantScope.RESPONSIBILITY,
+                 role=Role.OWNER)
+            for i in range(size // 10)
+        ])
+        access = read_access_for_principal(session, replace(owner, service_token_audience="api"))
+        with measure_reads(session) as cost:
+            result = create_catalog_root(
+                session,
+                WriteContext.from_read_access(access, channel="api"),
+                payload=CatalogObjectIn(
+                    id="standalone", kind="credential_reference", label="Standalone",
+                    data={"schema_version": 1, "provider": "safe", "reference": {},
+                          "secret_value_stored": False},
+                ),
+                idempotency_key="fixed-reference-creation",
+                idempotency_ttl_seconds=300,
+            )
+        assert result.changed and result.catalog_object.id == "standalone"
+        assert cost.rows <= 25, cost
+
+
+@pytest.mark.parametrize("link", [
+    {"credential_references": ["credential_reference:ref"]},
+    {"auth": {"credential_references": ["credential_reference:ref"]}},
+    {"access_methods": [{}, {"credential_references": ["credential_reference:ref"]}]},
+])
+def test_scoped_policy_keeps_linked_responsibility_metadata(alembic_database, link):
+    engine = alembic_database.engine
+    actor = _seed(engine, 10)["restricted"]
+    with Session(engine) as session:
+        session.add(CatalogObject(id="ref", kind="credential_reference", label="Linked"))
+        session.add(ObjectGrant(principal_id=actor.id, object_id="h0000",
+                                scope=GrantScope.RESPONSIBILITY, role=Role.OWNER))
+        session.get(CatalogObject, "s0000-2").data_json = json.dumps(link)
+        session.flush()
+        broad = policy_for_principal(session, actor.id)
+        scoped = policy_for_principal(session, actor.id, object_ids={"ref"})
+        assert scoped.grants_for("ref") == broad.grants_for("ref")
+        assert [grant.role for grant in scoped.grants_for("ref")] == [Role.VIEWER]
 
 
 def test_counters_detach_even_when_read_raises(alembic_session_factory):  # noqa: F811

@@ -100,18 +100,22 @@ measurements below remain the baseline. Each pair is **before → after**.
 - The v1 audit page loads one kind, the graph-installation flag and 51 events
   including lookahead. SQL checks the current instance, peer readability and
   network path bindings before the keyset limit. A requested total or ambiguous
-  historical reference can require an additional scalar query. Relationship
-  pages select only visible incident edges and never decode audit history.
+  historical reference can require an additional scalar query. Ordinary
+  command updates skip the historical lookup when redaction would change
+  neither details nor summary. Relationship pages select only visible incident
+  edges and never decode audit history.
 - The [read-cost tests](../tests/test_read_cost.py) also cover disconnected
   root creation with unrelated grants and placements. The server still locks
-  the same rows; fewer rows cross the connection. Whole-graph validation on
+  the same rows; fewer rows cross the connection. For a credential reference,
+  the database narrows responsibility candidates to potential links; the
+  application still verifies the actual grants. Whole-graph validation on
   relationship writes (including placement of new children) is not removed.
   These bounds do not apply to a full HTML detail view with a catalog sidebar
   or to an explicit unpaged history read.
 
 The remaining regression checks count work rather than elapsed time: one
 visibility-scoped network index per explorer, one override document per
-rendered catalog, one shared grant traversal for an object's access list,
+rendered catalog or object detail request, one shared grant traversal for an object's access list,
 and one ordered event bucket per project task. None is a cross-request cache.
 
 ## Deutsch
