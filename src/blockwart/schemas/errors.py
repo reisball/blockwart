@@ -1,4 +1,8 @@
-from pydantic import BaseModel
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from blockwart.domain.validation_errors import MAX_ECHOED_SCALAR
 
 
 class ApiErrorDetail(BaseModel):
@@ -21,11 +25,21 @@ class ApiErrorDetail(BaseModel):
     rule: str | None = None
 
 
+class SearchLimitErrorDetail(ApiErrorDetail):
+    """Only rejected search page sizes publish these bounded diagnostics."""
+
+    location: Literal["query.limit"]
+    field: Literal["limit"]
+    minimum: int
+    maximum: int
+    received: Annotated[int, Field(ge=-MAX_ECHOED_SCALAR, le=MAX_ECHOED_SCALAR)] | None
+
+
 class ApiError(BaseModel):
     code: str
     message: str
     correlation_id: str
-    details: list[ApiErrorDetail] | None = None
+    details: list[SearchLimitErrorDetail | ApiErrorDetail] | None = None
 
 
 class ApiErrorResponse(BaseModel):

@@ -575,8 +575,14 @@ def synchronize_check_schedule(
     }
     for key, row in existing.items():
         if key not in wanted:
-            if row.lease_expires_at is None or row.lease_expires_at <= _naive(moment):
-                session.delete(row)
+            # The service may already have been re-enabled and claimed.
+            session.execute(
+                delete(ServiceCheckLease).where(
+                    ServiceCheckLease.id == row.id,
+                    (ServiceCheckLease.lease_expires_at.is_(None))
+                    | (ServiceCheckLease.lease_expires_at <= _naive(moment)),
+                )
+            )
             continue
         selected_provider, interval_seconds, selected_target = wanted[key]
         if row.provider != selected_provider or row.target_fingerprint != selected_target:
@@ -1260,7 +1266,7 @@ def build_monitoring_plan(
     moment = _aware(now or datetime.now(UTC))
     observations = load_observation_index(session)
     leases = {
-        (row.object_id, row.provider): row
+        (row.object_id, row.object_instance_id, row.provider): row
         for row in session.scalars(select(ServiceCheckLease)).all()
     }
     entries: list[MonitoringPlanEntry] = []
@@ -1290,10 +1296,15 @@ def build_monitoring_plan(
         target = view["target"]
         provider = view["provider"]
         lease = (
-            leases.get((catalog_object.id, provider))
+            leases.get((catalog_object.id, catalog_object.instance_id, provider))
             if isinstance(provider, str)
             else None
         )
+        # A read-only plan can run before the scheduler rebinds a changed target.
+        if lease is not None and lease.target_fingerprint != monitoring_target_fingerprint(
+            data, object_id=catalog_object.id, provider=lease.provider, settings=settings
+        ):
+            lease = None
         entries.append(
             MonitoringPlanEntry(
                 object_id=catalog_object.id,

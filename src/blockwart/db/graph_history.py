@@ -223,6 +223,24 @@ def count_unbound_audit(conn: Connection) -> int:
     return total - sum(len(batch) for batch in _legacy_binding_batches(conn))
 
 
+def audit_bindings_match(source: Connection, target: Connection) -> bool:
+    """Check installed private keys against the frozen evidence, in installer-sized batches."""
+    audit = GRAPH_AUDIT.c
+    matched = 0
+    for batch in _legacy_binding_batches(source):
+        expected = {b["id"]: (b["anchor"], b["peers"]) for b in batch}
+        query = select(audit.id, audit.object_instance_id, audit.peer_instance_ids).where(
+            audit.id.in_(expected)
+        )
+        if {key: (anchor, peers) for key, anchor, peers in target.execute(query)} != expected:
+            return False
+        matched += len(expected)
+    # Every expected event matched by ID. All other events must be NULL in both
+    # columns; even an empty array would imply a known peer list.
+    assigned = audit.object_instance_id.is_not(None) | audit.peer_instance_ids.is_not(None)
+    return target.scalar(select(func.count()).select_from(GRAPH_AUDIT).where(assigned)) == matched
+
+
 def install_graph_history(conn: Connection) -> None:
     conn.exec_driver_sql(
         "ALTER TABLE audit_events ADD COLUMN object_instance_id varchar(32), "

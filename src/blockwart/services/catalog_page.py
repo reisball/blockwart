@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE
-from blockwart.domain.search import EMPTY_SEARCH
+from blockwart.domain.search import EMPTY_SEARCH, SearchQuery, normalize_search_text
 from blockwart.models import CatalogObject, Relationship
 from blockwart.services.pagination import (
     CursorPage,
@@ -68,6 +68,29 @@ def id_page(
     if len(window) > limit and items:
         next_cursor = encode_page_cursor(**options, primary=items[-1], tie_breaker=items[-1])
     return CursorPage(items=items, next_cursor=next_cursor, total=total)
+
+
+def exact_reference_ids(session: Session, access: ReadAccess, search: SearchQuery) -> list[str]:
+    """Resolve visible identities before fetching any documents, edges or observations."""
+    term = search.term
+    if term is None:
+        return []
+    # Compare against the existing policy snapshot, not another catalog scan.
+    # Normalizing both sides also preserves matches on noncanonical legacy IDs.
+    visible = access.policy.authorized_ids(Permission.DISCOVER) | access.policy.authorized_ids(
+        Permission.READ
+    )
+    keys = {term, term.partition(":")[2].strip()}
+    candidates = [key for key in visible if normalize_search_text(key) in keys]
+    if not candidates:
+        return []
+    statement = select(CatalogObject.id, CatalogObject.kind).where(CatalogObject.id.in_(candidates))
+    if search.kind:
+        statement = statement.where(CatalogObject.kind == search.kind)
+    return [
+        key for key, kind in session.execute(statement)
+        if term in (normalize_search_text(key), normalize_search_text(f"{kind}:{key}"))
+    ]
 
 
 def catalog_neighborhood(

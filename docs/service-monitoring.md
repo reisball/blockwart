@@ -181,6 +181,12 @@ enforce bounded connect and total deadlines plus response-header limits, and
 store no header, body, resolver text, socket text, TLS text, exception text, or
 upstream error string. Public and operator results use only controlled codes.
 
+The HTTP readers wait for a final status after informational responses such as
+`103 Early Hints`. All response header blocks share the same 32 KiB and 64-field
+limits. Each read uses the time left on the original deadline, even when the
+peer keeps sending bytes. A protocol switch (`101`) or EOF before the final
+headers fails the check. The built-in probe stops at the final header terminator.
+
 ## Scheduling and operations
 
 When `BLOCKWART_MONITORING_POLLER_ENABLED=true`, each web process runs a small
@@ -209,6 +215,11 @@ Inspect without writes or network traffic:
 ```bash
 blockwart-db monitoring
 ```
+
+The plan shows `due_at` only when the stored lease matches the current service
+instance, provider and effective target. After a target change or recreation
+under the same service ID, `due_at` is `null` until the scheduler reconciles
+the lease. The dry run does not reschedule checks.
 
 Run one bounded due pass under the same opt-in configuration:
 
@@ -269,4 +280,7 @@ recovers normally without changing the catalog revision or audit trail.
 Lease rebinding is a conditional database update, guarded by the previously read
 provider/target and an expiry check evaluated at write time. A stale reconciler
 cannot clear a live claim committed by another worker after candidate selection.
-See `test_monitoring_target_races.py` for the PostgreSQL concurrency cases.
+Both health and release schedulers also check expiry in the cleanup
+`DELETE`: if a service is re-enabled and claimed during reconciliation,
+cleanup preserves the new owner's lease. See `test_monitoring_target_races.py`
+and `test_monitoring_leases.py` for the PostgreSQL concurrency cases.

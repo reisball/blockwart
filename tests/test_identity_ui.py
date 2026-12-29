@@ -3,6 +3,7 @@ import logging
 import re
 import secrets
 from collections.abc import Generator
+from html import unescape
 from urllib.parse import quote_plus
 
 import pytest
@@ -155,6 +156,40 @@ def test_login_session_and_csrf_protected_logout(
         )
         assert stored is not None
         assert stored.revoked_at is not None
+
+
+@pytest.mark.parametrize("rejected", [False, True], ids=["initial", "failed-login"])
+@pytest.mark.parametrize(
+    ("initial", "target", "submit"), [("en", "de", "Anmelden"), ("de", "en", "Sign in")]
+)
+def test_sign_in_language_links_open_a_fresh_form(
+    identity_client: TestClient, initial: str, target: str, submit: str, rejected: bool
+) -> None:
+    page = identity_client.get("/auth", params={"lang": initial})
+    assert page.status_code == 200
+    if rejected:
+        page = identity_client.post(
+            "/auth/login",
+            data={
+                "login": "missing.user",
+                "password": PASSWORD,
+                "login_challenge": _hidden(page, "login_challenge"),
+            },
+            follow_redirects=False,
+        )
+        assert page.status_code == 401
+
+    assert f'<html lang="{initial}">' in page.text
+    link = re.search(rf'<a\s+href="([^"]+)"[^>]*hreflang="{target}"', page.text)
+    assert link is not None
+    switched = identity_client.get(unescape(link.group(1)), follow_redirects=False)
+    assert switched.status_code == 200
+    assert switched.url.path == "/auth"
+    assert f'<html lang="{target}">' in switched.text
+    assert f'<button type="submit">{submit}</button>' in switched.text
+    challenge = _hidden(switched, "login_challenge")
+    assert challenge != _hidden(page, "login_challenge")
+    assert challenge == identity_client.cookies[LOGIN_CHALLENGE_COOKIE_NAME]
 
 
 def test_invalid_login_is_generic_and_security_event_persists(
