@@ -1122,14 +1122,14 @@ def test_schedule_is_bounded_leased_and_recovers_expiry(
         assert len(calls) == 1
 
 
+@pytest.mark.parametrize(
+    "lease_order", [("scheduled-a", "scheduled-b"), ("scheduled-b", "scheduled-a")]
+)
 def test_serial_pass_uses_a_fresh_lease_deadline_for_each_claim(
     alembic_session_factory,
     monkeypatch,
+    lease_order,
 ) -> None:
-    first = _service("scheduled-a")
-    first.data["release_monitoring"]["github"]["repo"] = "scheduled-a"
-    second = _service("scheduled-b")
-    second.data["release_monitoring"]["github"]["repo"] = "scheduled-b"
     settings = ReleaseMonitoringSettings(
         enabled=True,
         poller_enabled=True,
@@ -1138,9 +1138,20 @@ def test_serial_pass_uses_a_fresh_lease_deadline_for_each_claim(
         jitter_seconds=0,
     )
     with alembic_session_factory() as session:
-        upsert_object(session, first)
-        upsert_object(session, second)
+        # Schedule one new service at a time to control the tie-breaker, not
+        # the unordered catalog scan used by reconciliation.
+        for object_id in lease_order:
+            service = _service(object_id)
+            service.data["release_monitoring"]["github"]["repo"] = object_id
+            upsert_object(session, service)
+            assert synchronize_release_schedule(session, now=NOW, settings=settings) == 1
         session.commit()
+        leases = session.scalars(
+            select(ServiceReleaseCheckLease).order_by(ServiceReleaseCheckLease.id)
+        ).all()
+        assert [(row.object_id, row.due_at) for row in leases] == [
+            (object_id, NOW.replace(tzinfo=None)) for object_id in lease_order
+        ]
 
     claim_times = iter((NOW, NOW + timedelta(seconds=55)))
     monkeypatch.setattr(release_service, "_utcnow", lambda: next(claim_times))
@@ -1174,7 +1185,7 @@ def test_serial_pass_uses_a_fresh_lease_deadline_for_each_claim(
         )
 
     assert result.completed == 2
-    assert calls == ["example-org/scheduled-a", "example-org/scheduled-b"]
+    assert sorted(calls) == ["example-org/scheduled-a", "example-org/scheduled-b"]
     assert len(competing_results) == 1
     assert competing_results[0].outcome == "skipped"
     assert competing_results[0].skipped_reason == "already_claimed_or_not_due"

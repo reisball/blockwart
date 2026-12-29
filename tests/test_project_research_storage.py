@@ -10,6 +10,7 @@ from blockwart.db.graph_migration import MigrationError, migrate_graph
 from blockwart.db.graph_research import research_links_installed
 from blockwart.db.graph_storage import SOURCE_REVISION
 from blockwart.db.migrations import DatabaseMigrationError, prepare_import_target, upgrade_database
+from blockwart.release.target import check_target
 from blockwart.services import knowledge_recovery as recovery
 
 _HOME = "00000000-0000-0000-0000-000000000001"
@@ -128,6 +129,33 @@ def test_upgrade_refuses_an_unrelated_table_without_repairing_it(alembic_databas
     assert [c["name"] for c in columns] == ["unrelated"]
 
 
+@pytest.mark.parametrize("damage", [
+    "DROP INDEX project_research_one_task",
+    "ALTER TABLE project_research_links DROP CONSTRAINT "
+    "project_research_links_home_id_home_version_fkey",
+    "ALTER TABLE project_research_links DROP CONSTRAINT "
+    "project_research_links_source_id_source_version_fkey",
+    "DROP TRIGGER project_research_instances ON project_research_links",
+    "DROP TRIGGER project_research_immutable ON project_research_links",
+    "ALTER TABLE project_research_links DISABLE TRIGGER project_research_instances",
+    "DROP INDEX project_research_one_task; CREATE UNIQUE INDEX project_research_one_task "
+    "ON project_research_links(home_instance, source_instance, source_id) WHERE NOT created_task",
+])
+def test_incomplete_research_extension_is_not_compatible(alembic_database, damage):
+    db = alembic_database
+    with db.engine.begin() as conn:
+        _seed(conn)
+        _insert(conn)
+        before = _snapshot(conn, ["project_research_links"])
+        conn.exec_driver_sql(damage)
+    with pytest.raises(DatabaseMigrationError):
+        upgrade_database(db.database_url)
+    with pytest.raises(ValueError, match="unexpected research link layout"):
+        check_target(db.database_url, SOURCE_REVISION)
+    with db.engine.connect() as conn:
+        assert _snapshot(conn, ["project_research_links"]) == before
+
+
 def test_graph_upgrade_rolls_back_and_retries_without_rewriting(alembic_database, tmp_path):
     db = alembic_database
     with db.engine.begin() as conn:
@@ -140,6 +168,7 @@ def test_graph_upgrade_rolls_back_and_retries_without_rewriting(alembic_database
         # A real DDL failure after CREATE TABLE, before the transaction can commit.
         conn.exec_driver_sql("CREATE INDEX project_research_reverse ON project_records(id)")
     archive = tmp_path / "previous.zip"
+    assert check_target(db.database_url, SOURCE_REVISION) == "research_links_missing"
     with db.sessions() as session, session.begin():
         assert not research_links_installed(session)
         recovery.lock_catalog(session)
@@ -153,6 +182,7 @@ def test_graph_upgrade_rolls_back_and_retries_without_rewriting(alembic_database
         assert _snapshot(conn, tables) == original
         conn.exec_driver_sql("DROP INDEX project_research_reverse")
     assert upgrade_database(db.database_url) == SOURCE_REVISION
+    assert check_target(db.database_url, SOURCE_REVISION) == "compatible"
     with db.engine.begin() as conn:
         assert _snapshot(conn, tables) == original
         assert set(inspect(conn).get_table_names()) == {*tables, "project_research_links"}
@@ -163,6 +193,7 @@ def test_graph_upgrade_rolls_back_and_retries_without_rewriting(alembic_database
             recovery.stage_archive(session, archive)
         digest = recovery.database_digest(session)
     assert upgrade_database(db.database_url) == SOURCE_REVISION
+    assert check_target(db.database_url, SOURCE_REVISION) == "compatible"
     with db.sessions() as session:
         assert recovery.database_digest(session) == digest
 

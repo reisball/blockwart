@@ -5,6 +5,11 @@ from typing import Any, Literal
 CatalogRecordState = Literal["valid", "corrupt"]
 
 
+def supported_value[T: str](value: object, choices: tuple[T, ...]) -> T | None:
+    """Project a stored value into a closed vocabulary without rewriting legacy data."""
+    return next((choice for choice in choices if value == choice), None)
+
+
 @dataclass(frozen=True)
 class CatalogDataDiagnostic:
     code: Literal["corrupt_record"]

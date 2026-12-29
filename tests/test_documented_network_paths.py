@@ -193,13 +193,29 @@ def test_filter_before_selecting_longest_prefix_or_reporting_ties(session, inven
         [{"destination": "192.0.2.0/24", "snat": 1}],
         [{"destination": "::/0", "other": True}],
         [{"destination": "::/0", "egress_interface": " "}],
-        [{"destination": "::/0"}, {"destination": "0::/0"}],
-        [{"destination": "::/0"}] * 129,
     ],
 )
 def test_bad_routes_are_rejected(value):
     with pytest.raises(RelationshipIntegrityError):
         validate_relationship_metadata("routes_via", {"routes": value})
+
+
+def test_route_count_boundary_with_distinct_destinations():
+    routes = [{"destination": f"192.0.2.{i}/32"} for i in range(129)]
+    accepted = validate_relationship_metadata("routes_via", {"routes": routes[:128]})
+    assert [item["destination"] for item in accepted["routes"]] == [
+        item["destination"] for item in routes[:128]
+    ]
+    with pytest.raises(
+        RelationshipIntegrityError, match=r"metadata\.routes requires 1 to 128 entries"
+    ):
+        validate_relationship_metadata("routes_via", {"routes": routes})
+
+
+def test_equivalent_route_destinations_are_duplicates():
+    routes = [{"destination": "::/0"}, {"destination": "0::/0"}]
+    with pytest.raises(RelationshipIntegrityError, match=r"Duplicate entry in metadata\.routes"):
+        validate_relationship_metadata("routes_via", {"routes": routes})
 
 
 def test_endpoint_categories_and_references_are_validated(inventory):

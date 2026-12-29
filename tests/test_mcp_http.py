@@ -6,11 +6,12 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import inspect, text
 
 from blockwart.config import Settings
 from blockwart.domain.auth import CatalogRole
 from blockwart.main import create_app
-from blockwart.mcp.server import TOOLS
+from blockwart.mcp.server import TOOLS, call_tool
 from blockwart.models import CatalogObject, Principal, ServiceToken
 from blockwart.services.identity import create_service_account, issue_service_token, utc_now
 
@@ -258,6 +259,59 @@ def test_streamable_client(loopback):
                         assert not result.isError and expect in result.content[0].text
 
     asyncio.run(asyncio.wait_for(smoke(), timeout=30))
+
+
+def _snapshot(sessions):
+    # Tuple versions detect even a timestamp update restored to its former value.
+    with sessions() as session:
+        return {
+            table: session.execute(text(f'SELECT ctid, xmin FROM "{table}" ORDER BY ctid')).all()
+            for table in inspect(session.get_bind()).get_table_names()
+        }
+
+
+@pytest.mark.parametrize("operation", ["update", "rename"])
+def test_http_object_preview_is_read_only_like_stdio(remote, operation):
+    client, sessions, _, (viewer, _, _) = remote
+    with sessions.begin() as s:
+        owner = create_service_account(
+            s, login="remote.writer", display_name="Owner", catalog_role=CatalogRole.CATALOG_OWNER
+        )
+        writer = issue_service_token(s, principal_id=owner.id, name="writer", audience="mcp")
+    current = tool(client, viewer.value, "get_object_context", object_id="demo")
+    etag = json.loads(current["content"][0]["text"])["objects"][0]["etag"]
+    args = {"object_id": "demo", "if_match": etag}
+    if operation == "update":
+        args["object"] = {
+            "id": "demo", "kind": "host", "label": "New host", "data": {"schema_version": 1}
+        }
+    else:
+        args["new_label"] = "New host"
+    name = f"preview_object_{operation}"
+
+    def request(method, path, body, headers):
+        response = client.request(
+            method, path, json=body, headers={**headers, "Authorization": f"Bearer {writer.value}"}
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    before = _snapshot(sessions)
+    stdio = call_tool(f"blockwart.{name}", args, requester=request)
+    assert not stdio["isError"]
+    assert _snapshot(sessions) == before
+    preview = tool(client, writer.value, name, **args)
+    assert not preview["isError"]
+    projected = json.loads(preview["content"][0]["text"])
+    assert projected == json.loads(stdio["content"][0]["text"])
+    assert projected["changed"]
+    assert _snapshot(sessions) == before
+
+    mutation = tool(client, writer.value, f"{operation}_object", **args)
+    assert not mutation["isError"]
+    with sessions() as s:
+        assert s.get(ServiceToken, writer.token_id).last_used_at is not None
+        assert s.get(CatalogObject, "demo").label == "New host"
 
 
 def test_http_environment_update_respects_object_permissions(remote):

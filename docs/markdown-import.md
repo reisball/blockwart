@@ -15,7 +15,19 @@ The default `general` mode uses label slugs without pilot aliases. It imports
 operational infrastructure rows as hosts, systems, services or networks.
 A compound container or VM row describes both a runtime and its service;
 the importer creates both and the `system → service` hosts edge within that row.
-It never chooses a parent **across rows** by host name, address or platform.
+Runtime markers must be whole words in the type cell (case-insensitive):
+`CT 120`, `VM 121`, `LXC 122` or `Container`, for example. `Object Storage Service`
+is just a service. The text status `healthy` must stand on its own. Neither
+`unhealthy` nor `not healthy` specifies a severity; both yield `unknown`.
+The importer never chooses a parent **across rows** by host name, address or platform.
+
+In `IP:Port`, write each IPv4 address with its own ports. For example,
+`192.0.2.10:22 · 192.0.2.20:8080` puts SSH on the first address and the Web
+service on the second, regardless of order. With just one address,
+`192.0.2.10:22 · :8080` uses that address for both. With several addresses,
+a bare port cannot identify a target. For SSH, explicitly mark the target
+address with `:22`; the importer will not guess which host to use.
+A documented Web URL still takes precedence over an inferred Web access URL.
 
 Review the host IDs, `parent=… child=…` edges and `unassigned=…` entries in the
 preview. Supply a reviewed parent and child from that plan with, for example,
@@ -45,7 +57,24 @@ row's fingerprint in each hosted service's `import_notes`. When the runtime
 and service slug both collide, changing or swapping an existing row fails
 with `invalid_placement`. For older imports without a fingerprint, the stored
 service label, summary, state and data must match before the first binding.
-Keep colliding rows unchanged and append new rows at the end.
+The runtime data must also match, apart from independently managed placement.
+When a group shrinks, even from three rows to two, apply stops if an
+omitted pair could also match a surviving legacy row. Different hostname
+and port strings may not have been preserved, and a manual edit to either
+member of an omitted legacy pair can hide the original differences.
+For unedited pairs, replay the complete original inventory in its original
+order before omitting rows. This establishes fingerprints only for writable
+services. Manually verified services remain protected, and older manual
+edits may have replaced the provenance while retaining the import notes.
+A replay cannot repair a changed projection or fingerprint a protected row.
+In those cases, reconcile the original rows with the catalog IDs, grants
+and placements before retrying. Do not remove protection or use replacement
+to force a match.
+Ordinary apply checks existing pairs from the same source even if the new
+plan contains just one row for that runtime and slug. For example, removing
+`App (East)` before `App (West)` would move West into East's IDs, so apply
+fails without changing the catalog. Omitting the last row leaves its pair
+in place. Keep colliding rows unchanged and append new rows at the end.
 
 The `unresolved_placements` count after apply covers systems and services
 in the plan that still have no parent; it excludes preserved placements.
@@ -91,7 +120,10 @@ markdown_import_dry_run apply=false
 ~~~
 
 Use outer pipes on table rows and write `\|` for a literal pipe in a cell.
-Empty edge cells count as columns. Follow a `System` or `Name` header
+Empty edge cells count as columns. Inventory headings must be unique after
+trimming spaces. A duplicate stops planning at the header line with
+`markdown_import_error=malformed_table_row line=… duplicate_heading`.
+Follow a `System` or `Name` header
 immediately with a separator such as `|---|---|`, one cell per column.
 Even without a blank line, a header followed by a separator starts a new
 table. Unfamiliar headings do not inherit inventory columns.
@@ -110,8 +142,10 @@ Repeated headers and bare heading pairs such as `Typ | System` still require
 a separator. Under `Name | Type | Usage`, `Type | System | Font management`
 is data unless followed by a separator. Separate tables with a blank line
 for clarity.
+An inventory header followed by a separator needs both outer pipes, even
+after a blank line. Ordinary prose between tables can still contain pipes.
 An invalid or missing separator, a column count mismatch or a missing
-outer pipe on a data row stops the import with
+outer pipe on a header or data row stops the import with
 `markdown_import_error=malformed_table_row` and a one-based line number,
 without echoing the row or replacing the last recorded snapshot.
 
@@ -147,6 +181,19 @@ same normalized inventory produces the same digest even at a later collection
 time. A later snapshot carries deleted or renamed prior entries as
 `missing_source`; changed fingerprints and deleted targets remain visible as
 drift until the collector records a newer reviewed state.
+
+The row fingerprint includes link destinations in `Ref` and the selected
+network cell (`IP:Port` or `Ort`), in order within each cell, not
+just their display text. Changing `[Details](a.md)` to `[Details](b.md)`
+therefore reports `source_changed_since_import` for a mapped entry with
+a stable ID. A snapshot collected before destinations were included may
+also show drift on the first new collection. For colliding hosted services,
+replay with an older label-only fingerprint requires matching stored source
+references and network details on the service and its runtime before the
+importer can refresh that fingerprint. An unchanged row can also match the
+older first-address rendering of a multi-address service. Reimport repairs
+that rendering on writable objects. Manual overrides remain protected; their
+edited fields do not invalidate an otherwise unchanged fingerprint.
 
 ## Apply
 
@@ -184,8 +231,14 @@ objects or conflicting with an existing parent fail rather than reparenting.
 If a protected object prevents a generated placement (including a pilot
 placement), apply rolls back with `markdown_import_error=invalid_placement`
 unless that exact edge already exists.
-When splitting an old workspace service row, the importer can retire its
-previous unsplit service and stale workspace links.
+To split a service, change its type (for example, from `Service` to `CT 120`)
+in the same file and apply with the same owner. No replacement is needed.
+The importer retires the old service and its sole direct `Owner/self` grant
+only for a newly created hosted service and only if both replacement objects
+retain that owner. An existing sibling with the same label is not a conversion.
+A different owner,
+additional grants or unrelated references to the old service stop the
+conversion and roll back the import. Reconcile those conflicts first.
 
 The parsed plan and every object schema are validated before database work
 begins. Each apply uses the exact plan printed by that invocation, without
@@ -234,6 +287,10 @@ Fingerabdruck der normalisierten Quellzeile. Vertauschte oder geänderte
 Zeilen führen bei dieser Kollision zu `invalid_placement`, auch wenn die
 erzeugten Paare gleich bleiben. Fehlt bei Altbeständen der Fingerabdruck,
 müssen Name, Zusammenfassung, Zustand und Daten des Dienstes übereinstimmen.
+Auch wenn im neuen Plan nur eine Zeile übrig ist, prüft der reguläre Import
+die vorhandenen Paare derselben Quelle. Würde etwa `App (West)` nach dem
+Entfernen von `App (East)` dessen IDs übernehmen, bleibt der Katalog unverändert.
+Fehlt nur die letzte Zeile, bleibt ihr Paar bestehen.
 Mehrdeutige IDs mit manueller Zuordnung dürfen nicht neu vergeben werden.
 
 Nur `--pilot` verwendet die alten Namenszuordnungen und ordnet erzeugte
@@ -252,6 +309,8 @@ die Planung mit `invalid_payload`, auch in Notizen und Links.
 löscht vor dem Import alle bisherigen Katalogobjekte, Beziehungen,
 Objektberechtigungen und Audit-Ereignisse. Zuerst eine Sicherung prüfen.
 Auf eine Kopfzeile mit `System` oder `Name` muss direkt die Trennzeile folgen.
+Auch nach einer Leerzeile braucht die Kopfzeile beide äußeren Trennstriche
+(`|`). Fließtext zwischen Tabellen darf weiterhin solche Zeichen enthalten.
 Eine Kopfzeile mit Trennzeile beginnt auch ohne Leerzeile eine neue Tabelle,
 selbst bei vollständig unbekannten Spalten. Ein ausgefüllter Name oder Typ
 darf nicht nur aus Bindestrichen und Doppelpunkten bestehen. So stoppen auch

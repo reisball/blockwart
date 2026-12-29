@@ -63,6 +63,7 @@ from blockwart.schemas.agent import (
     ReadProjectionOut,
 )
 from blockwart.schemas.catalog import (
+    MAX_OBJECT_ID_LENGTH,
     OBJECT_LABEL_MAX_LENGTH,
     CatalogObjectIn,
     CatalogObjectOut,
@@ -348,10 +349,6 @@ class V1ActivityPageOut(BaseModel):
 OBJECT_ID_PATTERN = r"^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$"
 _OBJECT_ID_RE = re.compile(OBJECT_ID_PATTERN)
 MAX_BATCH_OBJECT_IDS = 20
-# The canonical catalog object-id maximum length, applied to every requested
-# id so a single 1,000,000-character id is rejected at the shared REST/Pydantic
-# contract and MCP JSON input schema before any authorization lookup.
-MAX_OBJECT_ID_LENGTH = 128
 # A bounded whole-response size guard. When the serialized batch exceeds this
 # many bytes the route returns one stable 413 payload_too_large error instead
 # of truncating an item, because every returned detail item must remain
@@ -455,8 +452,10 @@ class V1RelationshipMetadata(BaseModel):
     )
     routes: list[Route] | None = Field(default=None, min_length=1, max_length=MAX_LINK_ENTRIES)
 
+    # No return annotation: Pydantic must keep the typed model schema for
+    # serialization. This wrapper only removes absent fields.
     @model_serializer(mode="wrap")
-    def _serialize_without_nulls(self, handler) -> dict[str, Any]:
+    def _serialize_without_nulls(self, handler):
         metadata = {key: value for key, value in handler(self).items() if value is not None}
         if "routes" in metadata:
             metadata["routes"] = [

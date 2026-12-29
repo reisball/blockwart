@@ -10,6 +10,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
@@ -132,26 +133,56 @@ def test_pg_conditional_dispatch_has_one_winner(safe_client, monkeypatch,
 
     from blockwart.models import SafeOperation
     client, actors, versions = safe_client
+    command = dict(action="write", cas=0, fields={"token": VALUE})
+
+    # Admit once through the real route, stopping before either dispatch or I/O.
+    def unavailable(self, settings):
+        raise HTTPException(503, "unavailable")
+
+    with monkeypatch.context() as setup:
+        setup.setattr(Bao, "__init__", unavailable)
+        assert invoke(client, actors, "writer", **command).status_code == 503
+    with alembic_session_factory() as session:
+        intent = session.query(SafeOperation).one()
+        assert intent.state == "intent"
+        operation_id = intent.id
+    assert not versions
+
     barrier = threading.Barrier(2)
+    attempts = []
     original = Bao.request
+
     def simultaneous(self, method, path, body=None):
         if method == "POST":
+            # The synthetic backend calls before_mutation only after this barrier.
+            attempts.append(self.operation_id)
             barrier.wait(timeout=10)
         return original(self, method, path, body)
+
     monkeypatch.setattr(Bao, "request", simultaneous)
-    command = dict(action="write", cas=0, fields={"token": VALUE})
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: invoke(client, actors, "writer", **command), range(2)))
+    assert not barrier.broken
+    assert attempts == [operation_id, operation_id]
     assert sorted(r.status_code for r in results) == [200, 409]
     assert len(versions) == 1
     with alembic_session_factory() as session:
         row = session.query(SafeOperation).one()
-        assert (row.state, row.result_version) == ("succeeded", 1)
+        assert (row.id, row.state, row.result_version) == (operation_id, "succeeded", 1)
 
 
 def test_pg_first_admission_race_is_not_outage(safe_client, monkeypatch,
                                                alembic_session_factory):  # noqa: F811
     from test_safe_retry_binding import test_concurrent_admission_is_pending_not_database_outage
+
+    original = Bao.request
+
+    def no_dispatch(self, method, path, body=None):
+        if method == "POST":
+            pytest.fail("the first-admission loser must not attempt a POST")
+        return original(self, method, path, body)
+
+    monkeypatch.setattr(Bao, "request", no_dispatch)
     test_concurrent_admission_is_pending_not_database_outage(
         "first", safe_client, monkeypatch, alembic_session_factory)
 

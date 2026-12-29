@@ -8,7 +8,14 @@ from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from blockwart.domain.auth import ObjectVisibility
-from blockwart.domain.projects import ProjectCategory, ProjectStatus, project_authorized_data
+from blockwart.domain.catalog_data import supported_value
+from blockwart.domain.projects import (
+    PROJECT_CATEGORIES,
+    PROJECT_STATUSES,
+    ProjectCategory,
+    ProjectStatus,
+    project_authorized_data,
+)
 from blockwart.domain.provenance import parse_rfc3339_utc
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import CatalogObject, ObjectComment
@@ -262,8 +269,8 @@ def query_project_overview_page(
             id=project.id,
             label=project.label,
             revision=project.revision,
-            category=_optional_string(data.get("category")),
-            project_status=_optional_string(data.get("project_status")),
+            category=supported_value(data.get("category"), PROJECT_CATEGORIES),
+            project_status=supported_value(data.get("project_status"), PROJECT_STATUSES),
             agent_instructions=_optional_string(data.get("agent_instructions")),
             current_summary=_optional_string(data.get("current_summary")),
             next_action=_first_string(data.get("next_actions")),

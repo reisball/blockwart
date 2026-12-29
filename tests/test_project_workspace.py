@@ -18,6 +18,9 @@ from blockwart.domain.auth import GrantScope, Role
 from blockwart.main import create_app
 from blockwart.mcp.server import call_tool
 from blockwart.models import AuditEvent, CatalogObject, ObjectComment
+from blockwart.schemas.comments import CommentCommandOut
+from blockwart.schemas.project_workspace import ProjectRecordCommandOut
+from blockwart.schemas.projects import ProjectChronologyCommandOut
 from blockwart.services.access import create_object_grant
 from blockwart.services.identity import (
     create_human_principal,
@@ -126,6 +129,42 @@ def _create_project(
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def test_append_and_create_replay_responses(
+    root_client: TestClient,  # noqa: F811
+    root_state,  # noqa: F811
+) -> None:
+    token = root_state["owner_token"]
+    _create_project(root_client, token, "replay-project")
+    operations = (
+        ("/api/v1/objects/existing-object/comments", {"body": "One"}, CommentCommandOut, "comment"),
+        (
+            "/api/v1/projects/replay-project/chronology",
+            {"kind": "note", "body": "Two"},
+            ProjectChronologyCommandOut,
+            "entry",
+        ),
+        (
+            "/api/v1/projects/replay-project/workspace/item",
+            {"kind": "item", "title": "Three"},
+            ProjectRecordCommandOut,
+            "record",
+        ),
+    )
+    for path, body, model, field in operations:
+        headers = _auth(token, key=f"replay-response-{field}")
+        if field == "record":
+            headers["If-Match"] = root_client.get(path, headers=_auth(token)).headers["etag"]
+        created = root_client.post(path, headers=headers, json=body)
+        replay = root_client.post(path, headers=headers, json=body)
+        assert created.status_code == 201, created.text
+        assert replay.status_code == 200, replay.text
+        assert model.model_validate(created.json()).replayed is False
+        assert model.model_validate(replay.json()).replayed is True
+        assert created.json()[field] == replay.json()[field]
+        page = root_client.get(path, headers=_auth(token)).json()
+        assert [item["id"] for item in page["items"]] == [created.json()[field]["id"]]
 
 
 def test_standalone_project_workspace_and_seven_kind_flow(
