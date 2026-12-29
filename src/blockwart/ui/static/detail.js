@@ -284,7 +284,9 @@
       });
     }
     form.querySelector("[data-preview-grant]")?.addEventListener("click", () => {
-      const url = new URL(window.location.href);
+      // A failed save renders the editor at the POST-only mutation URL.
+      const url = new URL(document.querySelector("[data-grant-preview-form]").action);
+      url.search = window.location.search;
       url.searchParams.set("edit", "permissions");
       url.searchParams.set("preview_role", role.value);
       url.searchParams.set("preview_scope", scope.value);

@@ -16,6 +16,7 @@ from blockwart.domain.object_schema import (
 from blockwart.domain.runbooks import RUNBOOK_RISKS, RUNBOOK_STATUSES
 from blockwart.domain.security import redact_secret_values
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.ui.forms import line_field_text, normalize_newlines, unchanged_text_list
 
 RUNBOOK_KIND = "runbook"
 RUNBOOK_TEXT_FIELDS = (
@@ -107,6 +108,7 @@ class RunbookForm:
         prerequisite_id: _OPTIONAL_ROWS = None,
         prerequisite_description: _OPTIONAL_ROWS = None,
         step_id: _OPTIONAL_ROWS = None,
+        step_original_id: _OPTIONAL_ROWS = None,
         step_title: _OPTIONAL_ROWS = None,
         step_description: _OPTIONAL_ROWS = None,
         step_command: _OPTIONAL_ROWS = None,
@@ -115,11 +117,13 @@ class RunbookForm:
         verification_description: _OPTIONAL_ROWS = None,
         verification_success_expectation: _OPTIONAL_ROWS = None,
         rollback_id: _OPTIONAL_ROWS = None,
+        rollback_original_id: _OPTIONAL_ROWS = None,
         rollback_title: _OPTIONAL_ROWS = None,
         rollback_description: _OPTIONAL_ROWS = None,
         rollback_command: _OPTIONAL_ROWS = None,
         rollback_expected_effect: _OPTIONAL_ROWS = None,
         recovery_id: _OPTIONAL_ROWS = None,
+        recovery_original_id: _OPTIONAL_ROWS = None,
         recovery_title: _OPTIONAL_ROWS = None,
         recovery_description: _OPTIONAL_ROWS = None,
         recovery_command: _OPTIONAL_ROWS = None,
@@ -176,10 +180,11 @@ class RunbookForm:
 
 
 def _procedure_rows(prefix: str, local: Mapping[str, Any]) -> list[dict[str, str]]:
-    return _submitted_rows(
-        RUNBOOK_PROCEDURE_COLUMNS,
-        {key: local[f"{prefix}_{key}"] for key in RUNBOOK_PROCEDURE_COLUMNS},
-    )
+    # Keep identity in the draft, never in the canonical procedure columns.
+    columns = RUNBOOK_PROCEDURE_COLUMNS
+    if local[f"{prefix}_original_id"] is not None:
+        columns = (*columns, "original_id")
+    return _submitted_rows(columns, {key: local[f"{prefix}_{key}"] for key in columns})
 
 
 def _submitted_rows(
@@ -196,6 +201,19 @@ def _submitted_rows(
     ]
 
 
+def _stored_commands(rows: object) -> dict[str, str]:
+    """Match commands by the saved local ID within one procedure list."""
+    if not isinstance(rows, list):
+        return {}
+    return {
+        row["id"]: row["command"]
+        for row in rows
+        if isinstance(row, Mapping)
+        and isinstance(row.get("id"), str)
+        and isinstance(row.get("command"), str)
+    }
+
+
 def apply_runbook_form_data(
     data: dict[str, Any],
     form: RunbookForm,
@@ -207,7 +225,12 @@ def apply_runbook_form_data(
     for field_name in RUNBOOK_SCALAR_FIELDS:
         _assign(data, field_name, str(form.values.get(field_name) or "").strip())
     for field_name in RUNBOOK_LINE_FIELDS:
-        items = split_form_lines(form.values.get(field_name))
+        raw = form.values.get(field_name)
+        if field_name in RUNBOOK_TEXT_LIST_FIELDS and unchanged_text_list(
+            raw, data.get(field_name)
+        ):
+            continue
+        items = split_form_lines(raw)
         for reference in (concealed_references or {}).get(field_name, []):
             if reference not in items:
                 items.append(reference)
@@ -218,6 +241,7 @@ def apply_runbook_form_data(
     data["approval_required"] = form.approval_required == "true"
 
     for table, columns in RUNBOOK_TABLES.items():
+        commands = _stored_commands(data.get(table)) if "command" in columns else {}
         entries: list[dict[str, str]] = []
         for row in form.tables[table]:
             entry: dict[str, str] = {}
@@ -226,6 +250,11 @@ def apply_runbook_form_data(
                 value = raw if column == "command" else raw.strip()
                 if value:
                     entry[column] = value
+            # New rows carry an explicit empty ID; only older forms omit it.
+            original = commands.get(row.get("original_id", entry.get("id", "")))
+            command = entry.get("command")
+            if original and command and normalize_newlines(original) == normalize_newlines(command):
+                entry["command"] = original
             if entry:
                 entries.append(entry)
         if entries:
@@ -240,12 +269,7 @@ def runbook_form_values(data: Mapping[str, Any]) -> dict[str, str]:
         for field_name in RUNBOOK_SCALAR_FIELDS
     }
     for field_name in RUNBOOK_LINE_FIELDS:
-        raw = data.get(field_name)
-        values[field_name] = (
-            "\n".join(str(item) for item in raw if isinstance(item, str))
-            if isinstance(raw, list)
-            else ""
-        )
+        values[field_name] = line_field_text(data.get(field_name))
     values["approval_required"] = (
         "true" if data.get("approval_required") is True else "false"
     )

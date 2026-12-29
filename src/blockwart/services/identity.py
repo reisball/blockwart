@@ -13,7 +13,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
 from psycopg2.errors import UniqueViolation
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -120,6 +120,15 @@ def normalize_login(value: str) -> str:
             "login must contain 3-128 lowercase letters, digits, dots, dashes, or underscores"
         )
     return normalized
+
+
+def principal_search_filter(query: str) -> ColumnElement[bool]:
+    # Logins are case-folded on write. For display names let PostgreSQL
+    # compare both operands: Python casefold can expand a character (ß -> ss).
+    return or_(
+        Principal.login.contains(query.casefold(), autoescape=True),
+        Principal.display_name.icontains(query, autoescape=True),
+    )
 
 
 def normalize_display_name(value: str) -> str:

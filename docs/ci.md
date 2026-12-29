@@ -171,6 +171,8 @@ For structured catalog edits, run
 `python -m pytest -q -s tests/browser/structured_forms.py` in the same setup.
 It verifies explicit UTC offsets outside the browser timezone, label selection,
 keyboard navigation, a rejected route and its corrected JSON round trip.
+It also submits blank research findings and checks stored command text
+after native Runbook form submissions.
 
 For [research previews](project-research-links.md), run
 `python -m pytest -q -s tests/browser/research_links.py` with the same setup.
@@ -184,7 +186,9 @@ setup for guided catalog creation. It checks keyboard navigation, placement
 and ownership hints, local ID suggestions, duplicate recovery, cancellation
 and both write paths in English and German at 1280 and 320 CSS pixels.
 It also submits Runbook and Decision forms with untouched and incomplete
-sources through both the dialog and the direct root form. Run
+sources through both the dialog and the direct root form. It exercises
+direct Host and System creation without JavaScript, required categories,
+kind switches and a Network creation retry. Run
 `python -m pytest -q tests/test_guided_creation.py` for database checks of
 parent replacement and permission changes during submission.
 
@@ -193,7 +197,9 @@ in the same setup. It follows catalog → attention → object → projects → 
 workspace → activity and back with both languages and both themes. It checks
 keyboard access to content, language and settings, links and browser history,
 filters, selection, permission-dependent actions and header bounds at emulated
-320 and 1280 CSS pixels.
+320 and 1280 CSS pixels. It also checks grant previews before and after a
+conflicting edit in another tab, then searches for a recipient and previews
+a scope before returning to the filtered network topology.
 
 The normal CI suite covers server-rendered pages, permissions and impact queries;
 its Node field-order checks do not run a browser. This local check requires the

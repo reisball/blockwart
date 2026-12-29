@@ -137,11 +137,77 @@ async function optionalSources(page, kind, guided) {
   console.log("Optional sources", kind, mode, "untouched, incomplete and removed or cleared on retry");
 }
 
+async function directCreation(browser, javaScriptEnabled) {
+  const page = await browser.newPage({ baseURL: process.argv[2], javaScriptEnabled });
+  page.setDefaultTimeout(5000);
+  await page.goto("/auth?lang=en");
+  await page.locator("[name=login]").fill("operator");
+  await page.locator("[name=password]").fill("synthetic-browser-password");
+  await page.keyboard.press("Enter");
+  await page.waitForURL("/");
+  const form = page.locator('form[action="/roots"], form[action="/objects"]');
+  const valid = () => form.evaluate(f => f.checkValidity());
+  const submitted = name => form.evaluate((f, key) => new FormData(f).has(key), name);
+  const save = form.locator("[type=submit]");
+  const kind = form.locator("[name=kind]");
+  if (!javaScriptEnabled) {
+    for (const [type, link] of [["host", "create_root"], ["system", "create"]]) {
+      await page.goto("/?kind=" + type);
+      await page.locator('.explorer-top-actions a[href*="' + link + '=1"]').click();
+      assert.equal(await kind.inputValue(), type);
+      await form.locator("[name=primary_name]").fill("No script " + type);
+      await form.locator("[name=object_id]").fill("direct-" + type);
+      if (type === "system") {
+        await form.locator("[name=relation_target_ref]").selectOption("host:direct-host");
+      }
+      assert.equal(await valid(), true, "Visible fields suffice for " + type);
+      assert.equal(await submitted("device_category"), false);
+      assert.equal(await submitted("new_network_category"), false);
+      await save.click();
+      await page.waitForURL(url => url.pathname === "/objects/direct-" + type);
+    }
+    await page.goto("/?create_root=1&kind=device");
+    await form.locator("[name=primary_name]").fill("Sensor");
+    await form.locator("[name=object_id]").fill("sensor");
+    assert.equal(await valid(), false);
+    await form.locator("[name=device_category]").selectOption("sensor");
+    assert.equal(await valid(), true);
+  } else {
+    await page.goto("/?create_root=1&kind=network");
+    const category = form.locator("[name=new_network_category]");
+    await form.locator("[name=primary_name]").fill("Segment");
+    await form.locator("[name=object_id]").fill("bad id");
+    assert.equal(await valid(), false);
+    await category.selectOption("segment");
+    assert.equal(await valid(), true);
+    await kind.selectOption("device");
+    assert.equal(await submitted("new_network_category"), false);
+    assert.equal(await valid(), false);
+    await form.locator("[name=device_category]").selectOption("sensor");
+    assert.equal(await submitted("device_category"), true);
+    assert.equal(await valid(), true);
+    await kind.selectOption("host");
+    assert.equal(await submitted("device_category"), false);
+    assert.equal(await submitted("new_network_category"), false);
+    assert.equal(await valid(), true);
+    await kind.selectOption("network");
+    const [rejected] = await Promise.all([page.waitForNavigation(), save.click()]);
+    assert.equal(rejected.status(), 422);
+    assert.equal(await category.inputValue(), "segment");
+    await form.locator("[name=object_id]").fill("direct-segment");
+    await save.click();
+    await page.waitForURL(url => url.pathname === "/objects/direct-segment");
+  }
+  await page.close();
+}
+
 async function main() {
   assert.ok(process.env.BLOCKWART_CHROMIUM);
   const browser = await chromium.launch({ executablePath: process.env.BLOCKWART_CHROMIUM });
   try {
     console.log("Chromium", browser.version());
+    await directCreation(browser, false);
+    await directCreation(browser, true);
     await create(browser, "en", 1280);
     await create(browser, "de", 320);
   } finally {

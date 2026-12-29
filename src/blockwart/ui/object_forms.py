@@ -23,7 +23,7 @@ from blockwart.domain.object_schema import (
 from blockwart.domain.security import redact_secret_values
 from blockwart.domain.ui_schema import UiTypeSchema, schema_field_payload
 from blockwart.ui.form_errors import LocalizedFormError
-from blockwart.ui.forms import ParsedForm
+from blockwart.ui.forms import ParsedForm, unchanged_text_list
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
     DECISION_REFERENCE_LIST_FIELDS,
@@ -507,7 +507,12 @@ def _apply_decision_form_data(
     for field_name in (*DECISION_TEXT_LIST_FIELDS, *DECISION_REFERENCE_LIST_FIELDS):
         if field_name not in values:
             continue
-        items = _split_form_lines(values[field_name])
+        raw = values[field_name]
+        if field_name in DECISION_TEXT_LIST_FIELDS and unchanged_text_list(
+            raw, data.get(field_name)
+        ):
+            continue
+        items = _split_form_lines(raw)
         for reference in (concealed_references or {}).get(field_name, []):
             if reference not in items:
                 items.append(reference)
@@ -541,13 +546,13 @@ def _apply_decision_form_data(
 def _apply_hardware_fields(
     data: dict[str, Any],
     *,
-    model: str | None,
-    cpu_vendor: str | None,
-    cpu_name: str | None,
-    cpu_cores: str | None,
-    memory: str | None,
-    gpu: str | None,
-    storage: str | None,
+    model: str | None = None,
+    cpu_vendor: str | None = None,
+    cpu_name: str | None = None,
+    cpu_cores: str | None = None,
+    memory: str | None = None,
+    gpu: str | None = None,
+    storage: str | None = None,
 ) -> None:
     existing_hardware = data.get("hardware")
     hardware = dict(existing_hardware if isinstance(existing_hardware, Mapping) else {})

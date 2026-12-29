@@ -501,8 +501,8 @@ def _detail_template_context(
             {str(key): str(value or "") for key, value in submitted_runbook_forms[0].items()}
         )
     runbook_table_rows = {
-        table: _mapping_rows_override(
-            submitted_rows.get(f"runbook_{table}"),
+        table: submitted_rows.get(
+            f"runbook_{table}",
             canonical_runbook_rows(object_data, table) or blank_runbook_rows(table),
         )
         for table in RUNBOOK_TABLES
@@ -515,8 +515,8 @@ def _detail_template_context(
             {str(key): str(value or "") for key, value in submitted_project_forms[0].items()}
         )
     project_table_rows = {
-        table: _mapping_rows_override(
-            submitted_rows.get(f"project_{table}"),
+        table: submitted_rows.get(
+            f"project_{table}",
             canonical_project_rows(object_data, table) or blank_project_rows(table),
         )
         for table in PROJECT_TABLES

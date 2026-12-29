@@ -7,14 +7,33 @@ from threading import Thread
 
 import uvicorn
 from catalog import seed
+from sqlalchemy import select
 
 from blockwart.config import Settings
+from blockwart.domain.auth import GrantScope, Role
 from blockwart.main import create_app
+from blockwart.models import Principal
+from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.access import create_object_grant
+from blockwart.services.catalog import create_relationship, upsert_object
 
 
 def test_navigation_browser(alembic_database):
     with alembic_database.sessions.begin() as session:
         seed(session)
+        upsert_object(session, CatalogObjectIn(
+            id="switch", kind="network", label="Switch",
+            data={"schema_version": 1, "network": {"category": "switch"}},
+        ))
+        create_relationship(
+            session, from_ref="host:edge-a", relation_type="attached_to",
+            to_ref="network:switch", metadata={"link_kind": "ethernet", "primary": True},
+        )
+        operator = session.scalar(select(Principal.id).where(Principal.login == "operator"))
+        create_object_grant(
+            session, principal_id=operator, object_id="edge-a",
+            role=Role.OWNER, scope=GrantScope.SELF,
+        )
     app = create_app(
         Settings(
             _env_file=None,

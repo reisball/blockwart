@@ -465,6 +465,7 @@
 
   function setFieldEnabled(field, enabled) {
     field.hidden = !enabled;
+    if (field.tagName === "FIELDSET") field.disabled = !enabled;
     for (const input of field.querySelectorAll("input, select, textarea")) {
       input.disabled = !enabled;
     }
@@ -527,6 +528,8 @@
         help.textContent = definition.placeholder || "";
       }
     }
+    const category = document.querySelector("[data-network-category]");
+    if (category) setFieldEnabled(category, createKindSelect.value === "network");
     if (platformField) {
       platformField.hidden = !allowedFields.has("platform");
     }
@@ -607,8 +610,6 @@
       form.querySelector("[data-placement]").hidden = !kind;
       createGuide.hidden = !uiSchemas[kind]?.create_guide;
       form.querySelector("[data-add-details]").hidden = !kind && !addDialog.dataset.draftKind;
-      const category = form.querySelector("[data-network-category]");
-      if (category) setFieldEnabled(category, kind === "network");
       previewPlacement();
     }
 

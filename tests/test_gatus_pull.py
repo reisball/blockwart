@@ -807,6 +807,30 @@ def test_a_group_mismatch_is_a_missing_mapping(monkeypatch) -> None:
     )
 
 
+@pytest.mark.parametrize("group", [42, {"id": 1}, None, "different"])
+def test_only_valid_ungrouped_entries_can_match(monkeypatch, group) -> None:
+    other = {
+        "name": "api-gateway", "group": group,
+        "results": [{"success": True, "timestamp": _rfc3339(OBSERVED)}],
+    }
+    ungrouped = {
+        "name": "api-gateway",
+        "results": [{"success": False, "timestamp": _rfc3339(OBSERVED)}],
+    }
+    valid = {**ungrouped, "group": ""}
+
+    for entries, expected in [
+        ([other], ("check_error", "mapping_missing")),
+        ([valid, other], ("down", None)),
+        ([other, valid], ("down", None)),
+        ([ungrouped], ("down", None)),
+        ([valid, valid], ("check_error", "mapping_ambiguous")),
+    ]:
+        _mock_network(monkeypatch, body=json.dumps(entries).encode())
+        observation = monitoring_gatus.probe_gatus_endpoint(_request(group=""))
+        assert (observation.state, observation.error_code) == expected
+
+
 def test_duplicate_matching_endpoints_are_ambiguous(monkeypatch) -> None:
     duplicate = {
         "name": "api-gateway",

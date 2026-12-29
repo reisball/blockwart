@@ -30,10 +30,9 @@ from blockwart.services.project_workspace import (
     search_workspace,
 )
 from blockwart.services.research_links import research_destination_tag
-from blockwart.ui.forms import ParsedForm
+from blockwart.ui.forms import ParsedForm, normalize_newlines
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.project_context import router as context_router
-from blockwart.ui.project_forms import _normalize_newlines
 from blockwart.ui.project_research import (
     PAGE_BODY_LIMIT,
     answer_draft,
@@ -300,7 +299,7 @@ def project_records_ui(
 
 def _requirement_text(submitted, previous):
     """Browsers submit CRLF even when an unchanged textarea was populated from LF."""
-    if previous is not None and _normalize_newlines(submitted) == _normalize_newlines(previous):
+    if previous is not None and normalize_newlines(submitted) == normalize_newlines(previous):
         return previous
     return submitted
 
