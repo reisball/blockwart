@@ -824,22 +824,38 @@ def query_network_path(
     current = f"{source.kind}:{source.id}"
     memberships = []
     routes = []
+    # READ COMMITTED gives each statement its own snapshot. Load the bounded
+    # service -> system -> host chain and path edges in one statement so a
+    # concurrent batch cannot splice new inherited data onto old direct data.
+    hosts = Relationship.relation_type == "hosts"
+    parents = select(Relationship.from_ref).where(hosts, Relationship.to_ref == current)
+    grandparents = select(Relationship.from_ref).where(hosts, Relationship.to_ref.in_(parents))
+    path_edges = session.scalars(
+        select(Relationship)
+        .where(
+            (hosts & ((Relationship.to_ref == current) | Relationship.to_ref.in_(parents)))
+            | (
+                Relationship.relation_type.in_(PATH_RELATION_TYPES)
+                & (
+                    (Relationship.from_ref == current)
+                    | Relationship.from_ref.in_(parents)
+                    | Relationship.from_ref.in_(grandparents)
+                )
+            )
+        )
+        .order_by(Relationship.to_ref)
+        .execution_options(populate_existing=True)
+    )
+    by_ref: dict[str, list[Relationship]] = {}
+    for edge in path_edges:
+        key = edge.to_ref if edge.relation_type == "hosts" else edge.from_ref
+        by_ref.setdefault(key, []).append(edge)
     ref = current
     seen = set()
     while ref not in seen:
         seen.add(ref)
-        # One bounded placement chain, not an all-catalog topology scan.
-        rows = session.scalars(
-            select(Relationship)
-            .where(
-                (Relationship.from_ref == ref)
-                & (Relationship.relation_type.in_(PATH_RELATION_TYPES))
-                | (Relationship.to_ref == ref) & (Relationship.relation_type == "hosts")
-            )
-            .order_by(Relationship.to_ref)
-        )
         parent = None
-        for row in rows:
+        for row in by_ref.get(ref, []):
             if row.relation_type == "hosts":
                 parent = row.from_ref
                 continue

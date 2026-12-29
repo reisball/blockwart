@@ -342,3 +342,79 @@ def test_placement_matches_single_assignment(catalog):
     for key, rev in plan["revisions"].items():
         assert client.get("/api/v1/objects/" + key).headers["etag"] == rev["after"]
     assert post(client, ops)["outcomes"][0]["outcome"] == "noop"
+
+
+def test_path_reader_does_not_mix_levels_across_commit(catalog, device_command_state, monkeypatch):  # noqa: F811
+    from blockwart.models import Principal
+    from blockwart.services.identity import principal_context
+    from blockwart.services.policy import policy_for_principal
+    from blockwart.services.queries import query_network_path
+    from blockwart.services.read_access import ReadAccess
+
+    client, factory = catalog
+    _, principal_id, _ = device_command_state
+    source = "service-device-parent"
+    placement = [
+        {
+            "object_id": "many-0",
+            "from_ref": "host:many-0",
+            "relation_type": "hosts",
+            "to_ref": "service:" + source,
+        }
+    ]
+    post(client, placement, post(client, placement)["preview_digest"])
+    direct, inherited, route = operations()[:3]
+    for op in (direct, route):
+        op.update(object_id=source, from_ref="service:" + source)
+    route["to_ref"] = "service:gateway"
+    from blockwart.schemas.catalog import CatalogObjectIn
+
+    with factory() as s, transaction(s):
+        upsert_object(
+            s,
+            CatalogObjectIn(
+                id="gateway",
+                kind="service",
+                label="Gateway",
+                health="healthy",
+                lifecycle="active",
+                data={"schema_version": 1},
+            ),
+        )
+        create_object_grant(
+            s,
+            principal_id=principal_id,
+            object_id="gateway",
+            role=Role.VIEWER,
+            scope=GrantScope.SELF,
+        )
+    ops = [direct, inherited, route]
+    digest = post(client, ops)["preview_digest"]
+    with factory() as reader:
+        access = ReadAccess(
+            principal=principal_context(reader.get(Principal, principal_id)),
+            policy=policy_for_principal(reader, principal_id),
+        )
+
+        def read():
+            return query_network_path(reader, source, access, destination="192.0.2.51")
+
+        before = read()
+        assert before["memberships"] == [] and before["status"] == "no_match"
+        original = reader.scalars
+        committed = False
+
+        def interleave(stmt, *args, **kwargs):
+            nonlocal committed
+            result = original(stmt, *args, **kwargs)
+            if not committed and stmt.column_descriptions[0]["entity"] is Relationship:
+                post(client, ops, digest)
+                committed = True
+            return result
+
+        monkeypatch.setattr(reader, "scalars", interleave)
+        during = read()
+        assert committed
+        after = read()
+        assert after["status"] == "matched" and not after["memberships"][0]["inherited"]
+        assert during == before

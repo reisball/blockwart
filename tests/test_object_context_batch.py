@@ -728,16 +728,17 @@ def test_openapi_publishes_max_length_128_and_endpoint_local_413(
     component = op["components"]["schemas"][component_name]
     items = component["properties"]["object_ids"]["items"]
     assert items["maxLength"] == 128
-    # 413 must be endpoint-local
-    assert "413" in batch_spec["responses"]
-    for path, methods in op["paths"].items():
-        if path == "/api/v1/object-contexts":
-            continue
-        for method_spec in methods.values():
-            if isinstance(method_spec, dict):
-                assert "413" not in method_spec.get("responses", {}), (
-                    f"413 leaked to {path}"
-                )
+    # Only the three explicitly byte-bounded operations advertise HTTP 413.
+    assert {
+        (path, method)
+        for path, methods in op["paths"].items()
+        for method, spec in methods.items()
+        if isinstance(spec, dict) and "413" in spec.get("responses", {})
+    } == {
+        ("/api/v1/object-contexts", "post"),
+        ("/api/v1/projects", "get"),
+        ("/api/v1/relationship-batch", "post"),
+    }
 
 
 # ---------------------------------------------------------------------------

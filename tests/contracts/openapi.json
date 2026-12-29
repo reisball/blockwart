@@ -29691,6 +29691,16 @@
             },
             "description": "Precondition failed"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Relationship batch too large"
+          },
           "422": {
             "content": {
               "application/json": {

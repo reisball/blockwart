@@ -1603,7 +1603,11 @@ def delete_v1_object(
     )
 
 
-@router.post("/relationship-batch", response_model=RelationshipBatchOut)
+@router.post(
+    "/relationship-batch",
+    response_model=RelationshipBatchOut,
+    responses={413: {"model": ApiErrorResponse, "description": "Relationship batch too large"}},
+)
 def upsert_v1_relationships(
     payload: RelationshipBatchIn,
     request: Request,
