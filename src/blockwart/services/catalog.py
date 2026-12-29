@@ -46,6 +46,7 @@ from blockwart.domain.relationships import (
     validate_relationship_collection,
 )
 from blockwart.domain.runbooks import validate_runbook_integrity
+from blockwart.domain.security import redact_secret_values
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import AuditEvent, CatalogObject, ProjectRecord, Relationship
 from blockwart.schemas.catalog import (
@@ -94,11 +95,11 @@ def _to_schema(
     return CatalogObjectOut(
         id=row.id,
         kind=row.kind,  # type: ignore[arg-type]
-        label=row.label,
+        label=redact_secret_values(row.label),
         status=asset_state.status if asset_state is not None else _normalize_status(row.status),
         lifecycle=asset_state.lifecycle if asset_state is not None else None,
         health=asset_state.health if asset_state is not None else None,
-        summary=row.summary,
+        summary=redact_secret_values(row.summary),
         data=data,
         environment=operating_environment(row.kind, data),
         provenance=provenance_for_read(provenance),
@@ -133,7 +134,7 @@ def _placement_node(
         ref=object_ref,
         id=row.id,
         kind=row.kind,  # type: ignore[arg-type]
-        label=row.label,
+        label=redact_secret_values(row.label),
         status=row.status,
     )
 

@@ -21,6 +21,7 @@ from blockwart.domain.auth import (
     permissions_for_role,
 )
 from blockwart.domain.catalog_data import load_catalog_data
+from blockwart.domain.placement import is_explicitly_unassigned
 from blockwart.domain.provenance import dump_provenance, is_stale, load_provenance
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
@@ -1009,6 +1010,12 @@ def create_child_object(
 
     _require_knowledge_reference_access(session, context, payload)
 
+    # The parent is part of this creation. Store the assigned child on INSERT,
+    # not as an unassigned object followed by a trigger-visible second revision.
+    if is_explicitly_unassigned(payload.data):
+        data = dict(payload.data)
+        del data["placement"]
+        payload = payload.model_copy(update={"data": data})
     created = upsert_object(session, payload, write_audit=False)
     child_ref = f"{created.kind}:{created.id}"
     parent_ref = f"{parent.kind}:{parent.id}"

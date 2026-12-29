@@ -5,16 +5,19 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
 from blockwart.db.graph_history import GRAPH_AUDIT
+from blockwart.domain.asset_state import is_asset_kind
 from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.main import create_app
 from blockwart.models import CatalogObject
-from blockwart.services.catalog import list_audit_events_for_object
+from blockwart.schemas.catalog import OBJECT_KINDS, CatalogObjectIn
+from blockwart.services.catalog import list_audit_events_for_object, upsert_object
 
 
 @pytest.fixture
@@ -316,3 +319,85 @@ def test_invalid_correlation_id_is_replaced(
     correlation_id = response.headers["X-Correlation-ID"]
     assert correlation_id != "contains spaces and is invalid"
     assert response.json()["error"]["correlation_id"] == correlation_id
+
+
+def test_damaged_rows_are_isolated_for_every_kind(
+    legacy_database, install_unrestricted_read_access
+):
+    sessions = legacy_database.sessions
+    with sessions() as session:
+        for kind in OBJECT_KINDS:
+            session.add(
+                CatalogObject(
+                    id=f"bad-{kind}",
+                    kind=kind,
+                    label=kind,
+                    status="active",
+                    lifecycle="active" if is_asset_kind(kind) else None,
+                    health="unknown" if is_asset_kind(kind) else None,
+                    data_json='{"private-marker"',
+                )
+            )
+        session.add(
+            CatalogObject(
+                id="bad-provenance",
+                kind="device",
+                label="Sensor",
+                status="active",
+                lifecycle="active",
+                health="unknown",
+                data_json='{"device":{"category":"other"}}',
+                provenance_json='{"private-marker"',
+            )
+        )
+        session.commit()
+        healthy = upsert_object(session, CatalogObjectIn(id="good", kind="host", label="Host"))
+        assert healthy.record_state == "valid"
+        session.commit()
+    with _client(sessions, install_unrestricted_read_access) as client:
+        response = client.get("/api/objects")
+        assert response.status_code == 200 and "private-marker" not in response.text
+        rows = {item["id"]: item for item in response.json()}
+        assert rows.pop("good")["record_state"] == "valid"
+        assert set(rows) == {f"bad-{kind}" for kind in OBJECT_KINDS} | {"bad-provenance"}
+        for key, row in rows.items():
+            assert row["record_state"] == "corrupt" and row["data"] == {}
+            (diagnostic,) = row["diagnostics"]
+            assert diagnostic["object_id"] == key and diagnostic["code"] == "corrupt_record"
+        assert "provenance_json" in rows["bad-provenance"]["diagnostics"][0]["message"]
+    with pytest.raises(ValidationError):
+        CatalogObjectIn(id="device", kind="device", label="Missing category", data={})
+
+
+def test_damaged_rows_never_echo_invalid_display_fields(
+    alembic_session_factory,
+    install_unrestricted_read_access,
+):
+    marker = "postgresql://private-marker.example.invalid"
+    with alembic_session_factory() as session:
+        session.add(
+            CatalogObject(
+                id="display",
+                kind="host",
+                label=marker,
+                summary=marker,
+                status="active",
+                lifecycle="active",
+                health="healthy",
+                data_json="{}",
+            )
+        )
+        session.commit()
+    with _client(alembic_session_factory, install_unrestricted_read_access) as client:
+        for path in ("/api/objects", "/api/agent/objects/display"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert "private-marker" not in response.text
+            assert "corrupt_record" in response.text
+
+
+def test_damaged_rows_with_undecodable_provenance_use_the_unknown_header():
+    from blockwart.domain.provenance import load_provenance, unknown_provenance
+
+    nested = '{"extra":' + "[" * 2000 + "]" * 2000 + "}"
+    assert load_provenance(nested) == (unknown_provenance(), False)

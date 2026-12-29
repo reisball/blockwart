@@ -108,7 +108,15 @@ blockwart-schema-overrides
 blockwart-schema-overrides --apply
 ```
 
-Apply creates `<configured-path>.v1.bak` with mode `0600` before atomically
+Older layouts load without rewriting the file. The loader appends missing
+`environment` (where supported) and project `agent_instructions` fields with
+their defaults, preserving existing labels and order. The field must be
+absent from both the settings and the order; inconsistent or duplicated
+order entries, duplicate JSON keys and unknown fields still fail validation.
+
+An explicit migration persists these additions even in a version 2 file.
+A second run reports no changes. Apply creates `<configured-path>.v1.bak`
+(or `.v2.bak` for a version 2 source) with mode `0600` before atomically
 writing version 2. An existing backup is never overwritten. The active file is
 unchanged when validation or backup creation fails.
 
