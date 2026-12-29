@@ -40,6 +40,8 @@ from blockwart.domain.provenance import SourceType
 from blockwart.domain.read_projection import (
     ACTIVITY_SECTION,
     FIELDS_DESCRIPTION,
+    MAX_RESULT_BYTES,
+    MIN_RESULT_BYTES,
     PROJECTION_DESCRIPTION,
     RECENT_COMMENTS_DESCRIPTION,
     ProjectionProfile,
@@ -69,7 +71,7 @@ from blockwart.schemas.projects import (
     ProjectChronologyCommandOut,
     ProjectChronologyCreateIn,
     ProjectChronologyPageOut,
-    ProjectOverviewPageOut,
+    ProjectOverviewProjection,
     ProjectOverviewSort,
 )
 from blockwart.schemas.relationship_batch import RelationshipBatchIn, RelationshipBatchOut
@@ -174,6 +176,8 @@ from blockwart.services.grant_management import (
 )
 from blockwart.services.pagination import InvalidCursor
 from blockwart.services.project_chronology import (
+    ProjectOverviewPage,
+    ProjectPageTooLarge,
     add_project_chronology_entry,
     query_project_chronology_page,
     query_project_overview_page,
@@ -649,10 +653,12 @@ def list_v1_objects(
 
 @router.get(
     "/projects",
-    response_model=ProjectOverviewPageOut,
+    response_model=ProjectOverviewPage,
+    responses={413: {"model": ApiErrorResponse, "description": "Project row exceeds budget"}},
     summary="Read the authorized focused Project overview",
 )
 def list_v1_projects(
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
     project_category: ProjectCategory | None = None,
@@ -665,7 +671,32 @@ def list_v1_projects(
         bool,
         Query(description="Compute the authorized filtered Project count"),
     ] = False,
-) -> ProjectOverviewPageOut:
+    projection: Annotated[
+        ProjectOverviewProjection,
+        Query(description="Compact omits instructions, summaries and chronology bodies."),
+    ] = "full",
+    max_result_bytes: Annotated[
+        int | None,
+        Query(
+            ge=MIN_RESULT_BYTES,
+            le=MAX_RESULT_BYTES,
+            description="UTF-8 byte budget for the complete result, including the page cursor.",
+        ),
+    ] = None,
+) -> ProjectOverviewPage | Response:
+    def fits(candidate: ProjectOverviewPage) -> bool:
+        if max_result_bytes is None:
+            return True
+        # Both MCP transports set this channel. Budget the actual SDK envelope,
+        # not just the smaller JSON document sent between API and wrapper.
+        if request.headers.get("X-Blockwart-Channel", "").casefold() == "mcp":
+            from blockwart.mcp.results import result_size, success_result
+
+            size = result_size(success_result(candidate.model_dump(mode="json", by_alias=True)))
+        else:
+            size = len(candidate.model_dump_json(by_alias=True).encode("utf-8"))
+        return size <= max_result_bytes
+
     try:
         page = query_project_overview_page(
             session,
@@ -677,16 +708,22 @@ def list_v1_projects(
             sort=sort,
             direction=direction,
             include_total=include_total,
+            projection=projection,
+            page_fits=fits,
         )
     except InvalidCursor as exc:
         raise _invalid_cursor() from exc
-    return ProjectOverviewPageOut(
-        items=page.items,
-        next_cursor=page.next_cursor,
-        total=page.total,
-        sort=sort,
-        direction=direction,
-    )
+    except ProjectPageTooLarge as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                "No complete project page fits. Retry the same cursor with projection=compact "
+                "or a larger max_result_bytes."
+            ),
+        ) from exc
+    if max_result_bytes is None:
+        return page
+    return Response(content=page.model_dump_json(by_alias=True), media_type="application/json")
 
 
 @router.get("/context", response_model=V1ContextPageOut | V1ProjectedPageOut)

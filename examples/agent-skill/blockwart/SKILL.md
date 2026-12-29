@@ -98,6 +98,12 @@ after a short page.
   stale, paused or pending checks cannot confirm health. Do not date manual
   assessments from edits or verification. Read release status and errors
   separately. Stop there; no full reads or live probes.
+- **Triage active projects?** If supported, use
+  `list_projects({"project_status":"active","projection":"compact","max_result_bytes":48000})`.
+  Follow `next_cursor` even on short pages. On `payload_too_large`, increase
+  the budget only if the client allows it and retry the same cursor. A null
+  `next_action` is not a task lookup. Read the selected project's full
+  `get_object_context` for current instructions before resuming work.
 - **Resume a task?** For example,
   `list_project_records({"object_id":"work","kind":"item","item_type":"task"})`.
   Reuse the exact unchanged item only if all needed fields, relations and

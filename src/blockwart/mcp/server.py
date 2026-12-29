@@ -67,6 +67,8 @@ from blockwart.domain.projects import (
 )
 from blockwart.domain.read_projection import (
     FIELDS_DESCRIPTION,
+    MAX_RESULT_BYTES,
+    MIN_RESULT_BYTES,
     PROJECTION_DESCRIPTION,
     PROJECTION_PROFILES,
     PROJECTION_SECTIONS,
@@ -112,6 +114,7 @@ from blockwart.mcp.manifest import (
     diagnose_contract,
     runtime_catalog_evidence,
 )
+from blockwart.mcp.results import result_size, success_result
 from blockwart.mcp.tool_support import (
     JSON,
     Fetcher,
@@ -130,7 +133,7 @@ from blockwart.schemas.project_workspace import (
     RecordKind,
     RelationIn,
 )
-from blockwart.schemas.projects import ProjectChronologyKind
+from blockwart.schemas.projects import ProjectChronologyKind, ProjectOverviewProjection
 from blockwart.schemas.research_links import LinkDirection, ResearchLinkIn
 from blockwart.schemas.v1 import V1ServiceVersionIn
 
@@ -693,7 +696,7 @@ TOOLS: list[JSON] = [
                 **READ_PROJECTION_PROPERTIES,
                 "include_recent_comments": RECENT_COMMENTS_PROPERTY,
                 "max_result_bytes": {
-                    "type": "integer", "minimum": 512, "maximum": 262144,
+                    "type": "integer", "minimum": MIN_RESULT_BYTES, "maximum": MAX_RESULT_BYTES,
                     "description": (
                         "Optional UTF-8 byte limit on the complete MCP result; "
                         "split oversized batches or request a narrower read."
@@ -741,11 +744,23 @@ TOOLS: list[JSON] = [
             "Browse authorized projects by category/status with summary, next action and latest "
             "chronology activity. To resume one, read get_object_context for current "
             "instructions and list_project_records for work; chronology alone is not current "
-            "state."
+            "state. Use projection=compact for triage and max_result_bytes for bounded pages."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "projection": {
+                    "type": "string",
+                    "enum": list(get_args(ProjectOverviewProjection)),
+                    "default": "full",
+                },
+                "max_result_bytes": {
+                    "type": "integer", "minimum": MIN_RESULT_BYTES, "maximum": MAX_RESULT_BYTES,
+                    "description": (
+                        "UTF-8 byte limit on the complete MCP result including the cursor. "
+                        "Follow next_cursor even on short pages."
+                    ),
+                },
                 "project_category": QUERY_FILTER_PROPERTIES["project_category"],
                 "project_status": QUERY_FILTER_PROPERTIES["project_status"],
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
@@ -2572,27 +2587,24 @@ def call_tool(
 
     payload = TOOL_HANDLERS[name](name, args, fetch, request)
 
-    result = {
-        "content": [
-            {
-                "type": "text",
-                "text": json.dumps(payload, sort_keys=True, separators=(",", ":")),
-            }
-        ],
-        "isError": False,
-    }
-    if name == "blockwart.get_object_contexts" and "max_result_bytes" in args:
-        # Count the actual envelope, including escaping of the inner JSON text.
-        wire = types.CallToolResult.model_validate(result).model_dump_json(
-            by_alias=True, exclude_none=True,
-        )
-        if len(wire.encode("utf-8")) > args["max_result_bytes"]:
-            single = len(set(args["object_ids"])) == 1
+    result = success_result(payload)
+    if (
+        name in {"blockwart.list_projects", "blockwart.get_object_contexts"}
+        and "max_result_bytes" in args
+        and result_size(result) > args["max_result_bytes"]
+    ):
+        if name == "blockwart.list_projects":
+            # A mismatched upstream may not implement the requested budget.
             return _tool_error_result(
-                "object_result_too_large" if single else "batch_result_too_large",
-                "One object exceeds the budget. Narrow the projection or use a larger client."
-                if single else "Split unique IDs into smaller batches or narrow the projection.",
+                "payload_too_large",
+                "Project page exceeds budget. Reduce limit or increase max_result_bytes.",
             ).model_dump(by_alias=True, exclude_none=True)
+        single = len(set(args["object_ids"])) == 1
+        return _tool_error_result(
+            "object_result_too_large" if single else "batch_result_too_large",
+            "One object exceeds the budget. Narrow the projection or use a larger client."
+            if single else "Split unique IDs into smaller batches or narrow the projection.",
+        ).model_dump(by_alias=True, exclude_none=True)
     return result
 
 

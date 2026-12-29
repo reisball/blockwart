@@ -23,6 +23,7 @@ def list_projects(name: str, args: JSON, fetch: Fetcher, request: Requester) -> 
             "sort": args.get("sort", "last_activity"),
             "direction": args.get("direction", "desc"),
             "include_total": args.get("include_total", False),
+            **{key: args[key] for key in ("projection", "max_result_bytes") if key in args},
         },
     )
 

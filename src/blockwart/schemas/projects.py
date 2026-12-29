@@ -17,6 +17,7 @@ ProjectChronologyKind = Literal[
     "note",
 ]
 ProjectOverviewSort = Literal["last_activity", "label", "id"]
+ProjectOverviewProjection = Literal["full", "compact"]
 
 
 class ProjectChronologyCreateIn(BaseModel):
@@ -70,6 +71,26 @@ class ProjectOverviewItemOut(BaseModel):
 
 class ProjectOverviewPageOut(BaseModel):
     items: list[ProjectOverviewItemOut]
+    next_cursor: str | None = None
+    total: int | None = None
+    sort: ProjectOverviewSort
+    direction: Literal["asc", "desc"]
+
+
+class CompactProjectOverviewItemOut(BaseModel):
+    ref: str
+    id: str
+    label: str
+    revision: int = Field(ge=1)
+    category: ProjectCategory | None
+    project_status: ProjectStatus | None
+    next_action: str | None
+    last_activity_at: str | None
+
+
+class CompactProjectOverviewPageOut(BaseModel):
+    projection: Literal["compact"] = "compact"
+    items: list[CompactProjectOverviewItemOut]
     next_cursor: str | None = None
     total: int | None = None
     sort: ProjectOverviewSort
