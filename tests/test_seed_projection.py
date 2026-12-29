@@ -1,10 +1,14 @@
 """Seed preflight and replay use the graph that will actually persist."""
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from queue import Queue
 
 import pytest
 from ownership_support import ensure_seed_owner
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from blockwart.domain.decisions import DecisionIntegrityError
@@ -12,6 +16,7 @@ from blockwart.domain.relationships import RelationshipIntegrityError
 from blockwart.domain.runbooks import RunbookIntegrityError
 from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services import decision_migration, project_migration, runbook_migration
 from blockwart.services.catalog import upsert_object
 from blockwart.services.seeds import SeedImportResult, import_seed_payload
 
@@ -47,6 +52,95 @@ def _object(kind, name, **data):
         data.setdefault("runbook_status", "draft")
         data.setdefault("approval_required", False)
     return {"id": name, "kind": kind, "label": name, "data": {"schema_version": 1, **data}}
+
+
+def test_seed_waiting_for_normalization_rechecks_new_project_reference(
+    session, alembic_session_factory
+):
+    _seed(session, [_object("system", "demo")])
+    before = {"schema_version": 1}
+    session.add(CatalogObject(
+        id="work", kind="project", label="work", status="active", data_json=json.dumps(before),
+    ))
+    session.commit()
+    mapping = {"work": {
+        "expected_data_sha256": project_migration.project_data_sha256(before),
+        "data_patch": {
+            "category": "implementation", "project_status": "planned",
+            "related_assets": ["system:demo"],
+        },
+    }}
+    backend = Queue()
+
+    def convert():
+        with alembic_session_factory.begin() as writer:
+            backend.put(writer.scalar(text("SELECT pg_backend_pid()")))
+            _seed(writer, [_object("host", "demo")])
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with session.begin():
+            plan = project_migration.build_project_migration_plan(session, mapping)
+            assert project_migration.apply_project_migration_plan(session, plan) == 1
+            expected = _snapshot(session)
+            pending = pool.submit(convert)
+            pid = backend.get(timeout=10)
+            blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+            deadline = time.monotonic() + 10
+            # Release the asset only once PostgreSQL confirms the seed is waiting.
+            while not session.scalar(blocked, {"pid": pid}):
+                assert not pending.done()
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        with pytest.raises(RelationshipIntegrityError) as error:
+            pending.result(timeout=10)
+        assert error.value.code == "kind_change_referenced"
+    assert _snapshot(session) == expected
+
+
+@pytest.mark.parametrize(
+    "kind,change",
+    [
+        ("decision", "cycle"), ("runbook", "cycle"), ("runbook", "notes"),
+        ("decision", "unchanged"), ("runbook", "unchanged"),
+    ],
+)
+def test_normalization_rechecks_and_locks_indirect_supersession_peer(
+    session, alembic_session_factory, kind, change
+):
+    migration = decision_migration if kind == "decision" else runbook_migration
+    before = {"schema_version": 1}
+    session.add(CatalogObject(
+        id="a", kind=kind, label="a", status="active", data_json=json.dumps(before),
+        provenance_json='{"source_type": "manual", "manual_override": true}',
+    ))
+    _seed(session, [_object(kind, "b", supersedes=[f"{kind}:c"]), _object(kind, "c")])
+    session.commit()
+    mapping = {"a": {
+        "expected_data_sha256": getattr(migration, f"{kind}_data_sha256")(before),
+        "data_patch": _object(kind, "a", supersedes=[f"{kind}:b"])["data"],
+    }}
+    cached = session.get(CatalogObject, "c")
+    plan = getattr(migration, f"build_{kind}_migration_plan")(session, mapping)
+    apply = getattr(migration, f"apply_{kind}_migration_plan")
+    assert not plan.diagnostics and len(plan.changes) == 1
+    if change != "unchanged":
+        # A is preserved. C superseding A is valid until A also supersedes B.
+        # An unrelated notes edit must invalidate the Runbook state digest too.
+        patch = {"supersedes": [f"{kind}:a"]} if change == "cycle" else {"notes": "Changed"}
+        with alembic_session_factory.begin() as writer:
+            assert _seed(
+                writer, [_object(kind, "a"), _object(kind, "c", **patch)]
+            ) == SeedImportResult(1, 0)
+        assert cached.revision == 1
+        expected = _snapshot(session)
+        with pytest.raises(RuntimeError, match="changed after planning"):
+            apply(session, plan)
+        assert _snapshot(session) == expected
+    else:
+        assert apply(session, plan) == 1
+        with alembic_session_factory() as writer, pytest.raises(OperationalError) as error:
+            writer.execute(text("SELECT id FROM catalog_objects WHERE id = 'c' FOR UPDATE NOWAIT"))
+        assert error.value.orig.pgcode == "55P03"
 
 
 @pytest.mark.parametrize("project_first", [False, True])

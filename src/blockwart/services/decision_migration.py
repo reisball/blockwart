@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from blockwart.domain.decisions import DecisionIntegrityError
 from blockwart.domain.provenance import load_provenance
 from blockwart.domain.relationships import RelationshipIntegrityError, validate_data_references
-from blockwart.domain.supersession import SupersessionGraph
+from blockwart.domain.supersession import SupersessionGraph, validate_projected_supersession
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
@@ -199,11 +199,15 @@ def apply_decision_migration_plan(
 ) -> int:
     if plan.diagnostics:
         raise DecisionMigrationError("decision migration plan has blockers")
+    if not plan.changes:
+        return 0
+    proposed = {change.object_id: change.after for change in plan.changes}
     try:
-        locked = lock_normalization_batch(
-            session, {change.object_id: change.after for change in plan.changes}
+        locked = lock_normalization_batch(session, proposed, peer_kind="decision")
+        validate_projected_supersession(
+            locked.values(), kind="decision", projected=proposed, error=DecisionIntegrityError,
         )
-    except RelationshipIntegrityError as exc:
+    except (RelationshipIntegrityError, DecisionIntegrityError) as exc:
         raise DecisionMigrationError("decision references changed after planning") from exc
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:

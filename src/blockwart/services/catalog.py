@@ -18,7 +18,7 @@ from blockwart.domain.asset_state import (
     state_from_record,
 )
 from blockwart.domain.catalog_data import load_catalog_data
-from blockwart.domain.decisions import validate_decision_integrity
+from blockwart.domain.decisions import DecisionIntegrityError, validate_decision_integrity
 from blockwart.domain.placement import (
     CANONICAL_PLACEMENT_RELATION_TYPE,
     PlacementGraph,
@@ -45,7 +45,9 @@ from blockwart.domain.relationships import (
     validate_relationship,
     validate_relationship_collection,
 )
-from blockwart.domain.runbooks import validate_runbook_integrity
+from blockwart.domain.runbooks import RunbookIntegrityError, validate_runbook_integrity
+from blockwart.domain.supersession import Kind as SupersessionKind
+from blockwart.domain.supersession import validate_projected_supersession
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import AuditEvent, CatalogObject, ProjectRecord, Relationship
 from blockwart.schemas.catalog import (
@@ -739,18 +741,40 @@ def has_legacy_pin(session: Session, row: CatalogObject) -> bool:
     return pin == f"legacy.v02.{row.kind}"
 
 
+def validate_batch_supersession(
+    session: Session, candidates: Mapping[str, CatalogObjectIn],
+) -> None:
+    """Check all reviewed Decision and Runbook nodes in the effective batch graph."""
+    for kind, error in (("decision", DecisionIntegrityError), ("runbook", RunbookIntegrityError)):
+        projected = {key: obj.data for key, obj in candidates.items() if obj.kind == kind}
+        if not projected:
+            continue
+        # Include preserved and unlisted peers, not old versions of any
+        # replaced rows (including objects changing away from this kind).
+        peers = session.execute(
+            select(CatalogObject.id, CatalogObject.kind, CatalogObject.data_json)
+            .where(CatalogObject.kind == kind, CatalogObject.id.not_in(candidates))
+        )
+        validate_projected_supersession(peers, kind=kind, projected=projected, error=error)
+
+
 def lock_normalization_batch(
-    session: Session, proposed: Mapping[str, Mapping[str, object]]
+    session: Session,
+    proposed: Mapping[str, Mapping[str, object]],
+    *,
+    peer_kind: SupersessionKind | None = None,
 ) -> dict[str, CatalogObject]:
-    """Resolve all proposed data references under transaction-scoped row locks."""
-    # Lock sources and referenced identities together in stable order, including
-    # references between rows of this batch. Refresh any planning-time ORM state.
+    """Refresh sources, typed references and supersession peers in one lock order."""
     ids = set(proposed) | _typed_reference_object_ids(iter_typed_reference_strings(proposed))
+    targets = CatalogObject.id.in_(ids)
+    if peer_kind is not None:
+        # Either end can declare an edge, including peers not named by this batch.
+        targets |= CatalogObject.kind == peer_kind
     rows = {
         row.id: row
         for row in session.scalars(
             select(CatalogObject)
-            .where(CatalogObject.id.in_(ids))
+            .where(targets)
             .order_by(CatalogObject.id)
             .with_for_update()
             .execution_options(populate_existing=True)

@@ -175,9 +175,10 @@ blockwart-db --mapping decisions.yaml --apply decisions
 ```
 
 Both modes reject duplicate YAML keys at any depth. Before writing, apply locks
-the batch rows and their typed data references in ID order and checks each
-reference against the current catalog. A missing or wrong-kind target aborts the
-whole batch; the locks last until the transaction ends.
+all Decisions and the batch's typed data references together in ID order.
+It rechecks the combined supersession graph against the refreshed rows.
+A missing or wrong-kind target or a cycle involving a proposed change aborts
+the batch. The locks last until the transaction ends.
 
 Apply fails if any blocker remains or any row changed after planning. Successful changes increment
 the existing revision and add a `decision_normalize` audit event. The implementation changes no

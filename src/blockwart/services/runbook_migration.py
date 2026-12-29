@@ -267,30 +267,35 @@ def classify_legacy_runbook(data: Mapping[str, Any]) -> tuple[str, ...]:
 def apply_runbook_migration_plan(session: Session, plan: RunbookMigrationPlan) -> int:
     if plan.diagnostics:
         raise RunbookMigrationError("runbook migration plan has blockers")
-    current_rows = list(
-        session.scalars(
-            select(CatalogObject)
-            .where(CatalogObject.kind == "runbook")
-            .order_by(CatalogObject.id)
-        ).all()
-    )
+    proposed = {change.object_id: change.after for change in plan.changes}
+    try:
+        locked = lock_normalization_batch(session, proposed, peer_kind="runbook")
+    except RelationshipIntegrityError as exc:
+        raise RunbookMigrationError("runbook references changed after planning") from exc
+
     current_state: list[tuple[str, str]] = []
-    for row in current_rows:
+    documents = {}
+    for row in locked.values():
+        if row.kind != "runbook":
+            continue
         try:
             data = json.loads(row.data_json)
         except (TypeError, json.JSONDecodeError) as exc:
             raise RunbookMigrationError("runbook set changed after planning") from exc
+        documents[row.id] = data
         current_state.append((row.id, _sha256_json(data)))
     if tuple(current_state) != plan.state_hashes:
         raise RunbookMigrationError("runbook set changed after planning")
 
+    if not plan.changes:
+        return 0
+    graph = SupersessionGraph("runbook", documents | proposed)
     try:
-        locked = lock_normalization_batch(
-            session, {change.object_id: change.after for change in plan.changes}
-        )
-    except RelationshipIntegrityError as exc:
+        for object_id in proposed:
+            graph.validate(object_id, RunbookIntegrityError)
+    except RunbookIntegrityError as exc:
         raise RunbookMigrationError("runbook references changed after planning") from exc
-    plan_digest = plan.plan_digest if plan.changes else None
+    plan_digest = plan.plan_digest
     changed_at = datetime.now(UTC).replace(tzinfo=None)
     for change in plan.changes:
         row = locked.get(change.object_id)
@@ -301,7 +306,7 @@ def apply_runbook_migration_plan(session: Session, plan: RunbookMigrationPlan) -
             or row.revision != change.revision
         ):
             raise RunbookMigrationError("runbook changed after planning")
-        current = json.loads(row.data_json)
+        current = documents[change.object_id]
         if current != change.before or _sha256_json(current) != change.expected_data_sha256:
             raise RunbookMigrationError("runbook changed after planning")
         candidate = _candidate_payload(row, change.after)

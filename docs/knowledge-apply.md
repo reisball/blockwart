@@ -47,6 +47,9 @@ update an existing asset's explicitly mapped `data.*` fields while preserving
 its provenance. Secret values, ACL fields, authors, source timestamps, and
 comments are never imported. Every candidate still passes the ordinary
 canonical object, provenance, typed-reference, and relationship validators.
+Preflight checks the combined supersession graph against stored peers for
+all reviewed Decisions and Runbooks, including unchanged targets. A self-link
+or cycle through a reviewed target blocks apply before backup.
 
 Before mutation, apply locks all Blockwart tables in one PostgreSQL
 transaction (`EXCLUSIVE NOWAIT`; a competing writer gives `catalog_busy`)

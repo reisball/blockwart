@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from blockwart.domain.asset_state import resolve_asset_state, state_from_record
-from blockwart.domain.decisions import DecisionIntegrityError
 from blockwart.domain.provenance import (
     CatalogProvenance,
     dump_provenance,
@@ -28,8 +27,6 @@ from blockwart.domain.relationships import (
     validate_relationship,
     validate_relationship_collection,
 )
-from blockwart.domain.runbooks import RunbookIntegrityError
-from blockwart.domain.supersession import validate_projected_supersession
 from blockwart.models import CatalogObject, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.audit import add_audit_event
@@ -38,6 +35,7 @@ from blockwart.services.catalog import (
     create_relationship,
     ensure_kind_change_allowed,
     ensure_projected_relationship_endpoints_valid,
+    validate_batch_supersession,
 )
 from blockwart.services.ownership import (
     assign_initial_owner,
@@ -130,11 +128,15 @@ def _apply_seed(
     owner_id: str,
 ) -> SeedImportResult:
     requested = {obj.id: obj for obj in objects}
+    # Wait for normalizations in the same ID order before checking preservation
+    # or reference holders: a new incoming reference need not bump this row's revision.
     existing = {
         row.id: row
         for row in session.scalars(
             select(CatalogObject)
             .where(CatalogObject.id.in_(requested))
+            .order_by(CatalogObject.id)
+            .with_for_update()
             .execution_options(populate_existing=True)
         )
     }
@@ -144,7 +146,7 @@ def _apply_seed(
     kinds = object_kind_map(effective.values())
     for obj in writes.values():
         validate_data_references(obj.data, kinds, object_id=obj.id)
-    _validate_supersession(session, writes)
+    validate_batch_supersession(session, writes)
     if raw_relationships:
         # Preserved legacy objects outside these edges need not meet today's
         # write schema. Validate the effective rows for both ends of each edge.
@@ -407,20 +409,6 @@ def _validate_relationship(
 def _preserve_row(row: CatalogObject) -> bool:
     provenance, valid = load_provenance(row.provenance_json)
     return not valid or provenance.manual_override or provenance.source_type != "import"
-
-
-def _validate_supersession(session: Session, writes: dict[str, CatalogObjectIn]) -> None:
-    for kind, error in (("decision", DecisionIntegrityError), ("runbook", RunbookIntegrityError)):
-        projected = {key: obj.data for key, obj in writes.items() if obj.kind == kind}
-        if not projected:
-            continue
-        # Include preserved and unlisted peers, not old versions of any
-        # replaced rows (including objects changing away from this kind).
-        peers = session.execute(
-            select(CatalogObject.id, CatalogObject.kind, CatalogObject.data_json)
-            .where(CatalogObject.kind == kind, CatalogObject.id.not_in(writes))
-        )
-        validate_projected_supersession(peers, kind=kind, projected=projected, error=error)
 
 
 def _normalize_legacy_dependencies(

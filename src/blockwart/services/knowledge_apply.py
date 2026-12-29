@@ -20,17 +20,24 @@ from sqlalchemy.orm import Session
 from blockwart.db.migrations import check_database_revision
 from blockwart.db.session import build_engine, build_read_only_engine
 from blockwart.domain.auth import CatalogRole, Permission
+from blockwart.domain.decisions import DecisionIntegrityError
 from blockwart.domain.provenance import load_provenance
 from blockwart.domain.relationships import (
     canonical_relationship_metadata_json,
     iter_typed_reference_strings,
 )
+from blockwart.domain.runbooks import RunbookIntegrityError
 from blockwart.domain.security import find_acl_data_violations, find_secret_violations
 from blockwart.models import AuditEvent, CatalogObject, ObjectComment, Principal, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import owner_grant_covered_object_ids
 from blockwart.services.audit import add_audit_event, load_audit_details
-from blockwart.services.catalog import create_relationship, relationship_diagnostics, upsert_object
+from blockwart.services.catalog import (
+    create_relationship,
+    relationship_diagnostics,
+    upsert_object,
+    validate_batch_supersession,
+)
 from blockwart.services.knowledge_planning import (
     ASSET_KINDS,
     KnowledgeManifest,
@@ -632,13 +639,18 @@ def _transaction_preflight(
             or not set(target_ids).issubset(owner_grant_covered_object_ids(session, lock=False))
         ):
             raise KnowledgeApplyError("idempotent_replay_drift")
-        if relationship_diagnostics(session):
-            raise KnowledgeApplyError("relationship_integrity_failure")
-        return prior
-    _validate_target_state(session, target_snapshot)
+    else:
+        _validate_target_state(session, target_snapshot)
     if relationship_diagnostics(session):
         raise KnowledgeApplyError("relationship_integrity_failure")
-    return None
+    # Include unchanged candidates: they intentionally bypass the upsert validator.
+    try:
+        validate_batch_supersession(
+            session, {target.object_id: target.candidate for target in contract.targets}
+        )
+    except (DecisionIntegrityError, RunbookIntegrityError) as exc:
+        raise KnowledgeApplyError("integrity_failure") from exc
+    return prior
 
 
 def _require_authorization(

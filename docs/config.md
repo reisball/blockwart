@@ -167,7 +167,10 @@ on that database, then import the pilot **instead of** the single host:
 blockwart-seed --seed seeds/pilot_objects.yaml --owner-login example-owner
 ```
 
-On replay, a seed preserves manually maintained objects. References must match
+On replay, a seed preserves manually maintained objects. It locks existing
+batch objects in ID order before checking preservation and kind changes.
+A waiting seed therefore sees references committed by a concurrent
+normalization. References must match
 the kinds that will actually remain in the catalog. Decisions and Runbooks
 may refer forward within the seed, but self-links and supersession cycles
 through imported records reject the batch, including cycles via existing peers.

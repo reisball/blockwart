@@ -294,6 +294,76 @@ def _compact_target_batch(db, tmp_path: Path, *, mixed=False, new_edge=False):
     return _batch_args(db.database_url, protected / "before.zip", manifest_path, target_path)
 
 
+@pytest.mark.parametrize("kind", ["decision", "runbook"])
+@pytest.mark.parametrize("case", ["self", "cycle", "chain"])
+def test_apply_checks_supersession_even_for_unchanged_targets(
+    alembic_database, tmp_path, kind, case
+):
+    db = alembic_database
+    _database(db)
+    fields = (
+        {"decision_status": "proposed"}
+        if kind == "decision" else {"runbook_status": "draft", "approval_required": False}
+    )
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    asset, entry = manifest["entries"]
+    asset.update(
+        disposition="ignored", target=None, field_mappings=[], provenance_state="not_applicable"
+    )
+    entry.update(
+        disposition=kind, target={"object_id": "a", "kind": kind}, relations=[],
+        provenance_state="preserve_existing",
+        field_mappings=[
+            {
+                "source_locator": "title", "target_path": "label",
+                "evidence": "explicit", "value": "a",
+            }
+        ],
+    )
+    snapshot = json.loads(TARGET_PATH.read_text())
+    snapshot.update(objects=[], relationships=[])
+    # Simulate rows imported before supersession checks were enforced. Only A is reviewed.
+    links = {"a": [f"{kind}:a"]} if case == "self" else {
+        "a": [f"{kind}:b"], "b": [f"{kind}:a"] if case == "cycle" else [],
+    }
+    with db.sessions.begin() as session:
+        for name, supersedes in links.items():
+            row = CatalogObject(
+                id=name, label=name, kind=kind, status="active",
+                data_json=json.dumps(
+                    {"schema_version": 1, **fields, "supersedes": supersedes}, separators=(",", ":")
+                ),
+                provenance_json=dump_provenance(manual_provenance()),
+            )
+            session.add(row)
+            session.flush()
+            session.add(ObjectGrant(
+                principal_id=OWNER_ID, object_id=name, role="owner", scope="self",
+                created_by_principal_id=OWNER_ID,
+            ))
+            snapshot["objects"].append({
+                "ref": f"{kind}:{name}", "state": "present", "revision": row.revision,
+                "object": knowledge_apply_service._catalog_payload(row),
+            })
+    snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)
+    manifest_path, target_path = tmp_path / "manifest.json", tmp_path / "target.json"
+    _write_json(manifest_path, manifest)
+    _write_json(target_path, snapshot)
+    protected = tmp_path / "protected"
+    protected.mkdir(mode=0o700)
+    args = _batch_args(db.database_url, protected / "before.zip", manifest_path, target_path)
+    assert args["expected_plan_digest"] != "f" * 64
+    before = _snapshot(db)
+    if case == "chain":
+        assert apply_knowledge(**args)["summary"]["objects_changed"] == 0
+        assert _snapshot(db)["catalog_objects"] == before["catalog_objects"]
+    else:
+        with pytest.raises(KnowledgeApplyError, match="integrity_failure"):
+            apply_knowledge(**args)
+        assert not list(protected.iterdir())
+        assert _snapshot(db) == before
+
+
 def test_compact_target_apply_preserves_stored_row(alembic_database, tmp_path: Path) -> None:
     args = _compact_target_batch(alembic_database, tmp_path)
     before = _snapshot(alembic_database)["catalog_objects"]
