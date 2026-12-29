@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     CheckConstraint,
@@ -13,6 +13,10 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from blockwart.db.base import Base
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class ObjectGrant(Base):
@@ -71,9 +75,13 @@ class ObjectGrant(Base):
         ForeignKey("principals.id", ondelete="SET NULL"),
         nullable=True,
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # The columns store naive UTC, not the PostgreSQL session's wall clock.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utc_now, server_default=func.now(),
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
+        default=lambda context: context.get_current_parameters()["created_at"],
         server_default=func.now(),
-        onupdate=func.now(),
+        onupdate=_utc_now,
     )

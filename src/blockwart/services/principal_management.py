@@ -1447,7 +1447,9 @@ def _require_principal_revision(
     principal_type: PrincipalType,
 ) -> tuple[Principal, int]:
     expected = _expected_revision(expected_revision)
-    row = session.get(Principal, principal_id)
+    # Check the locked, current revision before reading credentials. Revocation
+    # can be a no-op, in which case there is no later conditional UPDATE.
+    row = session.get(Principal, principal_id, populate_existing=True, with_for_update=True)
     if row is None or row.principal_type != principal_type:
         raise ManagedPrincipalNotFound("principal not found")
     if not row.active:

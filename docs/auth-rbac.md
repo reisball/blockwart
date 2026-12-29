@@ -215,6 +215,10 @@ Principal search uses opaque, filter-bound keyset cursors and exposes no total
 count. The browser keeps the active filters while following the exhaustive
 next-page link; REST and the read-only MCP wrapper forward the same cursor.
 
+Human and service-account logins share a normalized, case-insensitive namespace.
+If two create requests race for the same login, only one succeeds; the other
+receives the same HTTP 409 conflict as a later duplicate.
+
 Principal changes use their own positive revision and strong ETag. A service
 guard and PostgreSQL triggers prevent demotion, deactivation, or deletion of the
 last active platform admin, including concurrent writers. Credential-creating
@@ -225,7 +229,12 @@ no password or token-value operation.
 
 Protected CLI password, token, and lifecycle mutations advance the same
 principal revision as UI and REST mutations, so previously issued principal
-ETags become stale across channels.
+ETags become stale across channels. Concurrent CLI changes to one principal
+each advance its revision once; failed transactions and no-ops do not.
+Revoking a service token through REST requires the current principal ETag
+even if another request has already revoked it. A stale ETag returns 412;
+repeating with the current ETag returns `changed: false` without another
+revision or revocation event.
 
 Password work is bounded before Argon2 verification by configurable global,
 per-source, and per-account-fingerprint limits plus a per-process concurrency
@@ -813,6 +822,11 @@ service-scoped call. It never assigns `catalog_owner` or `write` on the service.
 
 ## Grant management
 
+Direct grant timestamps use RFC3339 UTC, regardless of the database session's
+timezone. A new assignment has matching `created_at` and `updated_at` values.
+Changing its role or scope updates only `updated_at`. Existing timestamps
+continue to be interpreted as UTC.
+
 An actor needs effective `manage_access` on the anchor object to list, create,
 update, or revoke its direct grants. Owner grants have an additional invariant:
 an actor needs a current local/inherited Owner source **or** global
@@ -1007,14 +1021,24 @@ blockwart-auth bootstrap-owner \
 The command prompts on a TTY. Automation may use `--password-stdin`; never put
 a password in command-line arguments. Bootstrap is idempotent only when the
 complete requested principal, password credential, catalog-role choice, and
-Owner grant already exist. Any partial or conflicting identity state fails
-closed.
+Owner grant already exist. A repeat does not prompt for a password or change
+the stored credential. Parallel first runs prompt outside the transaction,
+then lock the PostgreSQL principals table in `EXCLUSIVE` mode and recheck
+the catalog before writing. Ordinary reads can continue, but changes that
+lock individual accounts wait until the setup transaction ends. If another
+job created the same setup, the repeat reports
+`mode=unchanged`; a competing first identity returns
+`auth_bootstrap_owner_error=conflict`. Any partial or conflicting identity
+state fails closed.
 
 `--catalog-owner` is an explicit choice, never an implicit migration
 promotion. Omitting it produces a valid catalog whose readiness and startup
 checks fail with `catalog_owner_missing` until a catalog owner is selected.
 
-Repeat `--object-id` for each disconnected canonical component. Creation of the
+Repeat `--object-id` for each disconnected canonical component, including on
+retries. On a populated catalog, an empty anchor list or a repeat that omits
+a required component returns `auth_bootstrap_owner_error=owner_anchors_required`.
+Other grants cannot substitute for missing anchors. Creation of the
 principal, password credential, and all requested Owner grants is one transaction;
 the command rolls everything back unless the complete catalog satisfies the same
 Owner-coverage invariant used by startup and readiness.
@@ -1050,7 +1074,10 @@ it succeeds only while there is no active catalog owner, is idempotent for the
 principal that already holds the role, takes no secret in arguments, prints and
 logs no secret, advances the principal revision on change, writes a redacted
 `catalog_owner_selected` security event with a protected-CLI actor, and leaves
-every existing object grant untouched.
+every existing object grant untouched. Concurrent selections share a
+transaction-scoped advisory lock even when there is no owner row to lock.
+Once the first selection commits, a competing selection for a different
+login fails without promoting that account or recording another event.
 
 Neither bootstrap path can remove the last active catalog owner afterwards:
 demotion, deactivation, and deletion fail with the repository's normal safe
