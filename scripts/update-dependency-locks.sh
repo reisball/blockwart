@@ -73,9 +73,10 @@ compile_lock() {
   } >"$output"
 }
 
+# Only preserve/check seed the resolver; publish neither lock until both resolve.
+compile_lock "" "$TEMP_DIR/runtime.txt" "$PROJECT_ROOT/requirements/runtime.txt"
+compile_lock dev "$TEMP_DIR/dev.txt" "$PROJECT_ROOT/requirements/dev.txt"
 if [[ "$MODE" == --check ]]; then
-  compile_lock "" "$TEMP_DIR/runtime.txt" "$PROJECT_ROOT/requirements/runtime.txt"
-  compile_lock dev "$TEMP_DIR/dev.txt" "$PROJECT_ROOT/requirements/dev.txt"
   cmp "$TEMP_DIR/runtime.txt" "$PROJECT_ROOT/requirements/runtime.txt"
   cmp "$TEMP_DIR/dev.txt" "$PROJECT_ROOT/requirements/dev.txt"
   echo "dependency_locks=up_to_date"
@@ -83,13 +84,6 @@ if [[ "$MODE" == --check ]]; then
 fi
 
 mkdir -p "$PROJECT_ROOT/requirements"
-if [[ "$MODE" == --preserve ]]; then
-  compile_lock "" "$TEMP_DIR/runtime.txt" "$PROJECT_ROOT/requirements/runtime.txt"
-  compile_lock dev "$TEMP_DIR/dev.txt" "$PROJECT_ROOT/requirements/dev.txt"
-  cp "$TEMP_DIR/runtime.txt" "$PROJECT_ROOT/requirements/runtime.txt"
-  cp "$TEMP_DIR/dev.txt" "$PROJECT_ROOT/requirements/dev.txt"
-else
-  compile_lock "" "$PROJECT_ROOT/requirements/runtime.txt"
-  compile_lock dev "$PROJECT_ROOT/requirements/dev.txt"
-fi
+cp "$TEMP_DIR/runtime.txt" "$PROJECT_ROOT/requirements/runtime.txt"
+cp "$TEMP_DIR/dev.txt" "$PROJECT_ROOT/requirements/dev.txt"
 echo "dependency_locks=updated"

@@ -37,6 +37,19 @@ REQUIRED = {
 class Inventory:
     def __init__(self) -> None:
         self.cases: set[Case] = set()
+        self.skipped: list[str] = []
+
+    def collect(self, args: list[str]) -> None:
+        code = pytest.main(["--collect-only", "-qq", "-o", "addopts=", *args], plugins=[self])
+        if self.skipped:
+            raise SystemExit("Skipped collection: " + ", ".join(self.skipped))
+        if code:
+            raise SystemExit("Incomplete test collection")
+
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        # Skipped collectors contribute no items, so JUnit cannot catch them later.
+        if report.skipped:
+            self.skipped.append(report.nodeid)
 
     def pytest_collection_finish(self, session: pytest.Session) -> None:
         for item in session.items:
@@ -84,8 +97,7 @@ def main(reports: list[str]) -> None:
     # Do not inherit a subset selection from the test process.
     os.environ.pop("PYTEST_ADDOPTS", None)
     inventory = Inventory()
-    if pytest.main(["--collect-only", "-qq", "-o", "addopts=", "tests"], plugins=[inventory]):
-        raise SystemExit("Incomplete test collection")
+    inventory.collect(["tests"])
     check(reports, inventory.cases, run_export=os.environ.get("RUN_EXPORT") != "false")
 
 

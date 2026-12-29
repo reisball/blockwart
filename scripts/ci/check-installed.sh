@@ -26,8 +26,11 @@ printf '%s\n' 'package-smoke-owner-password' | \
     --display-name "Package Owner" \
     --password-stdin \
     --catalog-owner
-if "$TEMP_DIR/venv/bin/blockwart-seed" --seed "$SOURCE_DIR/seeds/pilot_objects.yaml"; then
-  echo "package_smoke_error=seed_accepted_without_owner" >&2
+seed_status=0
+seed_log=$("$TEMP_DIR/venv/bin/blockwart-seed" --seed "$SOURCE_DIR/seeds/pilot_objects.yaml" 2>&1) \
+  || seed_status=$?
+if [[ "$seed_status" != 2 ]] || ! grep -Fxq 'seed_error=owner_principal_required' <<<"$seed_log"; then
+  echo "package_smoke_error=unexpected_seed_refusal status=$seed_status" >&2
   exit 1
 fi
 "$TEMP_DIR/venv/bin/blockwart-seed" \
@@ -61,15 +64,18 @@ try:
 finally:
     engine.dispose()
 PY
-if "$TEMP_DIR/venv/bin/blockwart-db" owners >/dev/null; then
-  echo "package_smoke_error=legacy_ownerless_not_reported" >&2
+owners_status=0
+owners_log=$("$TEMP_DIR/venv/bin/blockwart-db" owners 2>&1) || owners_status=$?
+if [[ "$owners_status" != 1 ]] || ! grep -q '^database_owners_attention ' <<<"$owners_log" || \
+   ! grep -q '^ownerless_object .*"object_id":"package-smoke-legacy-offline"' <<<"$owners_log"; then
+  echo "package_smoke_error=unexpected_owners_report status=$owners_status" >&2
   exit 1
 fi
-if timeout 60 "$TEMP_DIR/venv/bin/blockwart-start" >"$TEMP_DIR/legacy-start.log" 2>&1; then
-  echo "package_smoke_error=legacy_ownerless_started" >&2
-  exit 1
-fi
-if ! grep -q 'startup_error=owner_coverage_incomplete' "$TEMP_DIR/legacy-start.log"; then
+start_status=0
+timeout 60 "$TEMP_DIR/venv/bin/blockwart-start" >"$TEMP_DIR/legacy-start.log" 2>&1 || start_status=$?
+if [[ "$start_status" != 1 ]] || \
+   ! grep -Fxq 'startup_error=owner_coverage_incomplete' "$TEMP_DIR/legacy-start.log"; then
+  echo "package_smoke_error=unexpected_startup_refusal status=$start_status" >&2
   sed -n '1,50p' "$TEMP_DIR/legacy-start.log" >&2
   exit 1
 fi
