@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 from dataclasses import dataclass
+from ipaddress import IPv6Address
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -198,6 +199,9 @@ def normalize_interface_data(
     for index, raw_access_method in enumerate(raw_access_methods):
         location = f"catalog_objects[{object_id}].data.access_methods[{index}]"
         access_method = _require_mapping(raw_access_method, location)
+        access_type = _normalize_access_type(
+            access_method.get("type"), location, path=f"data.access_methods[{index}].type"
+        )
         endpoint_url = access_method.get("endpoint")
         endpoint_id = access_method.get("endpoint_id")
         remove_empty_endpoint = (
@@ -224,7 +228,16 @@ def normalize_interface_data(
             if endpoint_url is not None:
                 alias = _require_nonempty_string(endpoint_url, f"{location}.endpoint")
                 if _url_fingerprint(alias) != _url_fingerprint(endpoint_alias(bound)):
-                    if not (allow_legacy or allow_stale_access_aliases):
+                    # Older normalizers interpolated the bare IPv6 host. Compare
+                    # the exact former output, never parse an ambiguous authority.
+                    if not (
+                        allow_legacy
+                        or allow_stale_access_aliases
+                        or (
+                            bound.get("url") is None
+                            and alias == _generated_alias(bound, bracket_ipv6=False)
+                        )
+                    ):
                         raise InterfaceContractError(
                             f"{location}.endpoint_id does not match data.endpoints"
                         )
@@ -246,7 +259,7 @@ def normalize_interface_data(
             if endpoint is None:
                 endpoint = normalize_endpoint(
                     {
-                        "type": _endpoint_type_for_access(access_method.get("type")),
+                        "type": _endpoint_type_for_access(access_type),
                         "url": endpoint_url,
                         "exposure": access_method.get("exposure", "unknown"),
                         "label": access_method.get("purpose"),
@@ -275,9 +288,6 @@ def normalize_interface_data(
             endpoint_id = endpoint["id"]
             endpoint_url = endpoint_alias(endpoint)
 
-        access_type = _normalize_access_type(
-            access_method.get("type"), location, path=f"data.access_methods[{index}].type"
-        )
         access_id = access_method.get("id")
         if access_id is None:
             access_id = _unique_identifier(
@@ -563,9 +573,7 @@ def _normalize_access_type(value: Any, location: str, *, path: str | None = None
     return text
 
 
-def _endpoint_type_for_access(value: Any) -> str:
-    raw_type = str(value or DEFAULT_ACCESS_TYPE)
-    access_type = _ACCESS_TYPE_ALIASES.get(raw_type.lower(), raw_type)
+def _endpoint_type_for_access(access_type: str) -> str:
     return {
         "ssh": "SSH",
         "admin_web": "Web",
@@ -707,7 +715,18 @@ def endpoint_alias(endpoint: dict[str, Any]) -> str:
     url = endpoint.get("url")
     if isinstance(url, str):
         return url
+    return _generated_alias(endpoint, bracket_ipv6=True)
+
+
+def _generated_alias(endpoint: dict[str, Any], *, bracket_ipv6: bool) -> str:
     protocol = endpoint["protocol"]
     host = endpoint.get("host", "")
     port = endpoint.get("port")
+    if bracket_ipv6 and ":" in host and not host.startswith("["):
+        try:
+            IPv6Address(host)
+        except ValueError:
+            pass  # Leave non-literal legacy host strings unchanged.
+        else:
+            host = f"[{host}]"
     return f"{protocol}://{host}{f':{port}' if port is not None else ''}"

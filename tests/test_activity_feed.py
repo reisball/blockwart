@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -411,6 +412,46 @@ def test_classification_covers_the_closed_vocabulary() -> None:
     assert classify_activity_event_type("placement_state_normalize") == "audit"
 
 
+def _collect_activity_ids(session, access, *, expected, first=None):
+    """Walk two events per page, counting a preloaded first page in the bound."""
+    collected = []
+    seen = set()
+    cursor = None
+    limit = 2
+    max_pages = (expected + limit - 1) // limit
+    for number in range(1, max_pages + 1):
+        if number == 1 and first is not None:
+            page = first
+        else:
+            page = _page(session, access, limit=limit, direction="asc", cursor=cursor)
+        collected.extend(item.event_id for item in page.items)
+        cursor = page.next_cursor
+        if cursor is None:
+            return collected
+        assert cursor not in seen, f"page {number}: repeated activity cursor"
+        seen.add(cursor)
+    pytest.fail(f"page {max_pages}: activity cursor exceeded fixture size")
+
+
+@pytest.mark.parametrize("repeat", [True, False])
+def test_activity_walk_rejects_nonterminating_cursors(monkeypatch, repeat):
+    calls = 0
+
+    def endless(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        assert calls <= 4, "activity walk did not stop at the fixture bound"
+        return SimpleNamespace(items=[], next_cursor="same" if repeat else str(calls))
+
+    monkeypatch.setattr(activity_service, "query_activity_page", endless)
+    if repeat:
+        with pytest.raises(AssertionError, match="page 2: repeated activity cursor"):
+            _collect_activity_ids(None, None, expected=7)
+    else:
+        with pytest.raises(pytest.fail.Exception, match="page 4: activity cursor exceeded"):
+            _collect_activity_ids(None, None, expected=7)
+
+
 def test_more_events_than_scan_budget_stay_reachable_without_gaps_or_duplicates(
     alembic_session_factory,
     monkeypatch,
@@ -424,15 +465,8 @@ def test_more_events_than_scan_budget_stay_reachable_without_gaps_or_duplicates(
             _seed(session, object_id, created_at=base - timedelta(seconds=index))
 
     access = _access(readable=set(ids), principal_id="scanner")
-    collected: list[str] = []
     with alembic_session_factory() as session:
-        cursor = None
-        while True:
-            page = _page(session, access, limit=2, direction="asc", cursor=cursor)
-            collected.extend(item.event_id for item in page.items)
-            if page.next_cursor is None:
-                break
-            cursor = page.next_cursor
+        collected = _collect_activity_ids(session, access, expected=len(ids))
 
     assert len(collected) == 7
     assert len(set(collected)) == 7
@@ -724,15 +758,8 @@ def test_new_event_between_pages_does_not_duplicate_or_gap(
             created_at=base - timedelta(seconds=2, microseconds=500000),
         )
 
-    collected = [item.event_id for item in first.items]
     with alembic_session_factory() as session:
-        cursor = first.next_cursor
-        while True:
-            page = _page(session, access, limit=2, direction="asc", cursor=cursor)
-            collected.extend(item.event_id for item in page.items)
-            if page.next_cursor is None:
-                break
-            cursor = page.next_cursor
+        collected = _collect_activity_ids(session, access, expected=len(ids) + 1, first=first)
 
     assert len(collected) == len(set(collected))
     assert len(collected) == 6
@@ -808,6 +835,41 @@ def test_parent_subtree_ignores_unrelated_placement_relationships(
         "root-host",
         "child-system",
     }
+
+
+@pytest.mark.parametrize(
+    ("since", "utc", "expected_count"),
+    [
+        ("0001-01-01T00:00:00+01:00", None, None),
+        ("9999-12-31T23:59:59-01:00", None, None),
+        ("0001-01-01T01:00:00+01:00", "0001-01-01T00:00:00Z", 1),
+        ("9999-12-31T22:59:59-01:00", "9999-12-31T23:59:59Z", 0),
+    ],
+)
+def test_since_utc_range(
+    alembic_session_factory, install_unrestricted_read_access, since, utc, expected_count
+) -> None:
+    with alembic_session_factory() as session, session.begin():
+        _seed(session, "range-test", created_at=NOW)
+
+    app = create_app()
+    install_unrestricted_read_access(app)
+
+    def session_dependency():
+        with alembic_session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = session_dependency
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/v1/activity", params={"since": since})
+        if utc is None:
+            assert response.status_code == 400
+        else:
+            reference = client.get("/api/v1/activity", params={"since": utc})
+            assert response.status_code == reference.status_code == 200
+            assert response.json()["items"] == reference.json()["items"]
+            assert activity_service._parse_since(since) == activity_service._parse_since(utc)
+            assert len(response.json()["items"]) == expected_count
 
 
 def test_rest_ui_and_mcp_share_the_application_query(

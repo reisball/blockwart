@@ -17,7 +17,7 @@ from blockwart.domain.asset_state import (
     resolve_asset_state,
     state_from_record,
 )
-from blockwart.domain.catalog_data import load_catalog_data
+from blockwart.domain.catalog_data import load_catalog_data, same_json_value
 from blockwart.domain.decisions import validate_decision_integrity
 from blockwart.domain.placement import (
     CANONICAL_PLACEMENT_RELATION_TYPE,
@@ -1075,8 +1075,7 @@ def _update_audit_details(
     if (row.summary or "") != (payload.summary or ""):
         changes.append(_field_change("summary", row.summary or "", payload.summary or ""))
 
-    if old_data != payload.data:
-        changes.extend(_data_changes(old_data, payload.data))
+    changes.extend(_data_changes(old_data, payload.data))
     if not changes and row.data_json != data_json:
         changes.append({"field": "data", "value_change": False})
     if row.provenance_json != provenance_json:
@@ -1100,7 +1099,7 @@ def _nested_data_changes(
     new_value: object,
     path: str = "",
 ) -> list[dict[str, object]]:
-    if old_value == new_value:
+    if same_json_value(old_value, new_value):
         return []
     if isinstance(old_value, dict) and new_value is None:
         return _nested_data_changes(old_value, {}, path)

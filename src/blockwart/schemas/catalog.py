@@ -129,15 +129,17 @@ class CatalogObjectIn(BaseModel):
             object_id=self.id,
             allow_stale_access_aliases=self.allow_stale_access_aliases,
         )
-        if self.allow_stale_access_aliases and any(
-            item.code == "stale_access_endpoint" for item in interfaces.diagnostics
-        ):
-            # Stored reads must not expand sparse rows or promote unbound URLs.
+        if any(item.code == "stale_access_endpoint" for item in interfaces.diagnostics):
+            # Strict writes can reach this only for the former generated IPv6 alias.
+            # Do not expand sparse rows or promote unbound URLs.
             # The normalizer preserves the access-method order and cardinality.
             for method, canonical in zip(
                 self.data["access_methods"], interfaces.data["access_methods"], strict=True
             ):
-                if method.get("endpoint_id") and method.get("endpoint"):
+                alias = method.get("endpoint")
+                if method.get("endpoint_id") and alias and (
+                    self.allow_stale_access_aliases or alias.strip() != canonical["endpoint"]
+                ):
                     method["endpoint"] = canonical["endpoint"]
         validate_placement_metadata(self.data, kind=self.kind)
         return self

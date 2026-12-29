@@ -781,7 +781,9 @@ exact normalized text and other values use canonical JSON, capped at 120
 characters. `text` is null for absent and redacted values. Canonical values are
 compared before this lossy rendering, so an unchanged concealed value remains a
 no-op while a material change still emits a redacted diff entry, except for
-explicit blind reference replacements described above. Stored
+explicit blind reference replacements described above. Comparisons distinguish
+`1`, `1.0`, and `true` even inside nested objects and arrays. Preview and audit
+report the changed field; arrays are compared as a whole. Stored
 secret-shaped values and typed identities the caller cannot read collapse
 before digest calculation. A distinct caller-supplied proposed concealed value
 binds the semantic diff digest without appearing in the response, so proposals

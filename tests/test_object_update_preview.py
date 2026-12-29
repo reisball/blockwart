@@ -48,7 +48,7 @@ from blockwart.models import (
 )
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import create_object_grant
-from blockwart.services.catalog import upsert_object
+from blockwart.services.catalog import list_audit_events_for_object, upsert_object
 from blockwart.services.commands import (
     CommandNotFound,
     WriteContext,
@@ -394,6 +394,76 @@ def test_preview_normalization_and_immediate_real_update_agree(
     assert settled.status_code == 200
     assert settled.json()["changed"] is False
     assert settled.json()["diff"] == []
+
+
+@pytest.mark.parametrize(("updated", "type_name"), [(True, "boolean"), (1.0, "number")])
+def test_nested_json_type_changes_reach_preview_storage_and_audit(
+    preview_client, preview_state, updated, type_name
+):
+    object_id = _kind_object_id("host")
+    path = f"/api/v1/objects/{object_id}"
+    headers = _auth(preview_state)
+
+    def document(number):
+        return _raw(
+            object_id,
+            kind="host",
+            data={"schema_version": 1, "extra": {"count": number, "items": [{"n": number}]}},
+        )
+
+    initial = preview_client.put(
+        path, headers={**headers, "If-Match": _etag(preview_client, preview_state, object_id)},
+        json=document(1),
+    )
+    assert initial.status_code == 200, initial.text
+    etag = initial.headers["etag"]
+    proposal = document(updated)
+    preview = _preview(preview_client, preview_state, object_id, proposal, if_match=etag)
+    assert preview.status_code == 200, preview.text
+    applied = preview_client.put(path, headers={**headers, "If-Match": etag}, json=proposal)
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["changed"] is preview.json()["changed"] is True
+    assert applied.headers["etag"] == preview.json()["expected_result_etag"] != etag
+    with preview_state["session_factory"]() as session:
+        stored = json.loads(session.get(CatalogObject, object_id).data_json)["extra"]
+    assert type(stored["count"]) is type(updated)
+    assert type(stored["items"][0]["n"]) is type(updated)
+    audit = preview_client.get(f"{path}/audit-events", headers=headers)
+    assert audit.status_code == 200, audit.text
+    changes = audit.json()["items"][0]["details"]["changes"]
+    entries = {entry["path"]: entry for entry in preview.json()["diff"]}
+    assert (sorted(entries), [change["field"] for change in changes]) == (
+        ["/data/extra/count", "/data/extra/items"], ["extra.count", "extra.items"]
+    )
+    assert entries["/data/extra/count"]["before"]["type"] == "integer"
+    assert entries["/data/extra/count"]["after"]["type"] == type_name
+    assert type(changes[0]["before"]) is int
+    assert type(changes[0]["after"]) is type(updated)
+
+    current = applied.headers["etag"]
+    settled = _preview(preview_client, preview_state, object_id, proposal, if_match=current)
+    assert settled.json()["changed"] is False
+    assert settled.json()["diff"] == []
+    replay = preview_client.put(path, headers={**headers, "If-Match": current}, json=proposal)
+    assert replay.json()["changed"] is False
+    assert replay.headers["etag"] == current
+    assert preview_client.get(f"{path}/audit-events", headers=headers).json() == audit.json()
+
+
+def test_nested_json_type_changes_in_catalog_upsert_audit(alembic_session_factory):
+    def payload(count):
+        return _object(
+            "typed-host", kind="host", data={"schema_version": 1, "extra": {"count": count}}
+        )
+
+    with alembic_session_factory() as session, transaction(session):
+        upsert_object(session, payload(1))
+        upsert_object(session, payload(True))
+        event = list_audit_events_for_object(session, "typed-host")[0]
+        assert event["action"] == "update"
+        assert event["details"]["changes"] == [
+            {"field": "extra.count", "old": "1", "new": "True", "value_change": True}
+        ]
 
 
 def test_preview_reports_a_provenance_only_change_instead_of_an_empty_diff(
