@@ -168,16 +168,38 @@ def test_ui_assets_resolve_from_package_outside_repo_root(
     assert "text/css" in static_response.headers["content-type"]
 
 
-def test_index_uses_english_as_the_fallback_locale(client: TestClient) -> None:
-    response = client.get(
-        "/",
-        headers={"Accept-Language": "fr-FR,fr;q=0.9"},
-    )
+@pytest.mark.parametrize(
+    "accept_language",
+    [
+        "fr-FR,fr;q=0.9",
+        "fr, de;q=0",
+        "fr, de;q=invalid",
+        "fr, de;Q=0",
+        "fr, de;q=1.1",
+        "fr, de;q=0.0001",
+    ],
+)
+def test_index_uses_english_as_the_fallback_locale(
+    client: TestClient, accept_language: str
+) -> None:
+    response = client.get("/", headers={"Accept-Language": accept_language})
 
     assert response.status_code == 200
     assert '<html lang="en" data-view="catalog" data-page="catalog">' in response.text
     assert "Asset catalog" in response.text
     assert "Asset-Katalog" not in response.text
+
+
+@pytest.mark.parametrize("accept_language", ["de;q=0.8, en;q=0.4", "en;q=0.4, de-DE;q=0.8"])
+def test_index_prefers_explicit_language_over_browser_weights(
+    client: TestClient, accept_language: str
+) -> None:
+    client.headers["Accept-Language"] = accept_language
+    assert '<html lang="de"' in client.get("/").text
+    selected = client.get("/?lang=en")
+    assert '<html lang="en"' in selected.text
+    assert selected.cookies["blockwart-language"] == "en"
+    assert '<html lang="en"' in client.get("/").text
 
 
 def test_explicit_german_locale_translates_the_explorer(client: TestClient) -> None:

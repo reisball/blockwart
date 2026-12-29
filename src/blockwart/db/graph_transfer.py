@@ -46,6 +46,39 @@ def _counts(conn: Connection) -> list:
     ).all()
 
 
+def _sequence(target: Connection, column: sa.Column) -> str | None:
+    # PostgreSQL returns a schema-qualified, quoted identifier for both
+    # SERIAL and IDENTITY, even after a table rename (relationships).
+    return target.scalar(
+        sa.select(sa.func.pg_get_serial_sequence(column.table.name, column.name))
+    )
+
+
+def unsafe_sequences(target: Connection) -> list[str]:
+    """Inspect restored ascending IDs without calling nextval or changing the target."""
+    unsafe = []
+    for table in Base.metadata.sorted_tables:
+        column = table.autoincrement_column
+        if column is None:
+            continue
+        sequence = _sequence(target, column)
+        if not sequence:
+            unsafe.append(table.name)
+            continue
+        last, called, increment, upper = target.execute(
+            sa.text(
+                f"SELECT last_value, is_called, seqincrement, seqmax FROM {sequence} "
+                "CROSS JOIN pg_sequence WHERE seqrelid = CAST(:sequence AS regclass)"
+            ),
+            {"sequence": sequence},
+        ).one()
+        next_id = last + increment if called else last
+        maximum = target.scalar(sa.select(sa.func.max(column)))
+        if increment < 1 or next_id > upper or (maximum is not None and next_id <= maximum):
+            unsafe.append(table.name)
+    return unsafe
+
+
 def _preflight(target: Connection) -> dict[sa.Table, str]:
     if target.dialect.name != "postgresql":
         raise ValueError("transfer requires a PostgreSQL target")
@@ -58,11 +91,7 @@ def _preflight(target: Connection) -> dict[sa.Table, str]:
             raise ValueError(f"target table {table.name} is not empty")
         column = table.autoincrement_column
         if column is not None:
-            # PostgreSQL returns a schema-qualified, quoted identifier for both
-            # SERIAL and IDENTITY, even after a table rename (relationships).
-            sequence = target.scalar(
-                sa.select(sa.func.pg_get_serial_sequence(table.name, column.name))
-            )
+            sequence = _sequence(target, column)
             if not sequence or target.exec_driver_sql(
                 f"SELECT last_value, is_called FROM {sequence}"
             ).one() != (1, False):

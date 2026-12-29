@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -567,3 +568,125 @@ def test_markdown_import_uses_documented_urls_and_omits_unresolved_access(
         for method in objects["hosted-api"]["data"]["access_methods"]
     } == {"https://example.invalid/api"}
     assert objects["local-plugin"]["data"]["access_methods"] == []
+
+
+def test_runtime_designation_requires_a_token(tmp_path, alembic_session_factory):
+    path = tmp_path / "TOOLS.md"
+    path.write_text(
+        "|Name|Type|\n|---|---|\n|Demo|Object Storage Service|\n", encoding="utf-8",
+    )
+    plan = build_tools_import_plan(path)
+    assert [(o["id"], o["kind"]) for o in plan.payload["objects"]] == [("demo", "service")]
+    assert not plan.payload["relationships"]
+    with _session(alembic_session_factory) as session:
+        import_tools_markdown(session, plan, owner_principal_id=ensure_seed_owner(session))
+        assert session.execute(select(CatalogObject.id, CatalogObject.kind)).all() == [
+            ("demo", "service")
+        ]
+        assert not session.scalars(select(Relationship)).all()
+
+
+@pytest.mark.parametrize(
+    ("typ", "runtime"),
+    [
+        ("App on cT 120 (Linux)", "ct-120"),
+        ("vM 121 service", "vm-121"),
+        ("Hosted LxC 122", "ct-122"),
+        ("Linux CoNtAiNeR service", "demo-runtime"),
+    ],
+)
+def test_explicit_runtime_designations(tmp_path, typ, runtime):
+    path = tmp_path / "TOOLS.md"
+    path.write_text(f"|Name|Type|\n|---|---|\n|Demo|{typ}|\n", encoding="utf-8")
+    plan = build_tools_import_plan(path)
+    assert plan.payload["relationships"] == [{
+        "from_ref": f"system:{runtime}",
+        "relation_type": "hosts",
+        "to_ref": f"service:{runtime}_demo",
+    }]
+
+
+def test_health_observations_in_preview_and_apply(tmp_path, alembic_session_factory):
+    path = tmp_path / "TOOLS.md"
+    path.write_text(
+        "|Name|Type|Status|\n|---|---|---|\n"
+        "|Demo|Service|unhealthy|\n|App|CT 120|UnHeAlThY|\n"
+        "|Other|Service|not healthy|\n|Ready|Service|healthy|\n"
+        "|Slow|Service|degraded|\n|Stopped|Service|offline|\n|Work|Service|maintenance|\n",
+        encoding="utf-8",
+    )
+    expected = {
+        "demo": ("active", "unknown", "active"),
+        "ct-120": ("active", "unknown", "active"),
+        "ct-120_app": ("active", "unknown", "active"),
+        "other": ("active", "unknown", "active"),
+        "ready": ("active", "healthy", "active"),
+        "slow": ("active", "degraded", "active"),
+        "stopped": ("active", "down", "inactive"),
+        "work": ("active", "maintenance", "inactive"),
+    }
+    plan = build_tools_import_plan(path)
+    assert {
+        o["id"]: (o["lifecycle"], o["health"], o["status"]) for o in plan.payload["objects"]
+    } == expected
+    with _session(alembic_session_factory) as session:
+        import_tools_markdown(session, plan, owner_principal_id=ensure_seed_owner(session))
+        assert {
+            o.id: (o.lifecycle, o.health, o.status) for o in session.scalars(select(CatalogObject))
+        } == expected
+
+
+@pytest.mark.parametrize(
+    ("cell", "web_ip", "documented"),
+    [
+        ("192.0.2.10:22 · 192.0.2.20:8080", "192.0.2.20", ""),
+        ("192.0.2.20:8080 · 192.0.2.10:22", "192.0.2.20", ""),
+        ("192.0.2.10:22 · :8080", "192.0.2.10", ""),
+        ("192.0.2.10:22 · 192.0.2.20:8080", "192.0.2.20", "https://example.org/app"),
+    ],
+)
+def test_hosted_address_port_pairs(tmp_path, cell, web_ip, documented):
+    path = tmp_path / "TOOLS.md"
+    path.write_text(
+        "|Name|Type|IP:Port|Access|\n|---|---|---|---|\n"
+        f"|Demo|CT 120|{cell} {documented}|SSH · Web|\n", encoding="utf-8",
+    )
+    system, service = build_tools_import_plan(path).payload["objects"]
+    assert [p["port"] for p in system["data"]["ports"]] == [22]
+    if web_ip != "192.0.2.10":
+        assert system["data"]["ports"][0]["ip"] == "192.0.2.10"
+    assert system["data"]["access_methods"][0]["endpoint"] == "ssh://192.0.2.10:22"
+    url = f"http://{web_ip}:8080"
+    assert [e["url"] for e in service["data"]["endpoints"]] == [url]
+    assert service["data"]["access_methods"][0]["endpoint"] == (documented or url)
+
+
+def test_address_port_roles_survive_apply(tmp_path, alembic_session_factory):
+    path = tmp_path / "TOOLS.md"
+    path.write_text(
+        "|Name|Type|IP:Port|Access|\n|---|---|---|---|\n"
+        "|Demo|CT 120|192.0.2.20:8080 · 192.0.2.10:22 · 192.0.2.30:445|SSH · Web · API · SMB|\n",
+        encoding="utf-8",
+    )
+    with _session(alembic_session_factory) as session:
+        import_tools_markdown(session, path, owner_principal_id=ensure_seed_owner(session))
+        system = json.loads(session.get(CatalogObject, "ct-120").data_json)
+        service = json.loads(session.get(CatalogObject, "ct-120_demo").data_json)
+    assert {m["endpoint"] for m in system["access_methods"]} == {
+        "ssh://192.0.2.10:22", "//192.0.2.30",
+    }
+    assert {m["endpoint"] for m in service["access_methods"]} == {"http://192.0.2.20:8080"}
+    assert [e["url"] for e in service["endpoints"]] == ["http://192.0.2.20:8080"]
+
+
+def test_same_service_port_on_two_addresses(tmp_path):
+    path = tmp_path / "TOOLS.md"
+    path.write_text(
+        "|Name|Type|IP:Port|\n|---|---|---|\n"
+        "|Demo|CT 120|192.0.2.10:8080 · 192.0.2.20:8080 · 192.0.2.10:8080|\n",
+        encoding="utf-8",
+    )
+    _, service = build_tools_import_plan(path).payload["objects"]
+    assert [e["url"] for e in service["data"]["endpoints"]] == [
+        "http://192.0.2.10:8080", "http://192.0.2.20:8080",
+    ]

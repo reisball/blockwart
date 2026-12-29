@@ -2,10 +2,11 @@ import re
 from pathlib import Path
 from typing import Annotated
 
+import pytest
 from alembic import command
 from fastapi import Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import event, select, text
+from sqlalchemy import event, make_url, select, text
 from sqlalchemy.orm import Session
 
 from blockwart import __version__
@@ -17,6 +18,7 @@ from blockwart.db.migrations import (
     check_database_revision,
     upgrade_database,
 )
+from blockwart.db.readiness import READINESS_LOCK_TIMEOUT_SECONDS
 from blockwart.db.session import build_engine, transaction
 from blockwart.domain.auth import CatalogRole, GrantScope, Role
 from blockwart.main import create_app
@@ -28,8 +30,6 @@ from blockwart.services.identity import create_human_principal
 
 
 def _options(url, options):
-    from sqlalchemy import make_url
-
     return (
         make_url(url).update_query_dict({"options": options}).render_as_string(hide_password=False)
     )
@@ -191,8 +191,6 @@ def test_readiness_uses_same_postgres_database_as_inspection(alembic_database):
 
 
 def test_readiness_rejects_missing_database_without_creating_it(pg_url_factory):
-    from sqlalchemy import make_url
-
     url = make_url(pg_url_factory()).set(database="missing_" + __import__("uuid").uuid4().hex)
     response = _readiness(url.render_as_string(hide_password=False))
     assert response.status_code == 503
@@ -385,7 +383,14 @@ def test_readiness_rejects_a_catalog_owner_without_any_object_grant(
     assert response.json()["checks"]["authorization"] == "error"
 
 
-def test_readiness_rejects_wrong_alembic_revision(tmp_path: Path, pg_url_factory) -> None:
+def _assert_database_redacted(response, database_url: str) -> None:
+    # Each disposable database has a unique name, also visible in a partial DSN.
+    name = make_url(database_url).database
+    assert name and name not in response.text
+    assert database_url not in response.text
+
+
+def test_readiness_rejects_wrong_alembic_revision(pg_url_factory) -> None:
     database_url = pg_url_factory()
     command.upgrade(build_alembic_config(database_url), BASELINE_REVISION)
     client = TestClient(create_app(settings=Settings(database_url=database_url)))
@@ -397,10 +402,10 @@ def test_readiness_rejects_wrong_alembic_revision(tmp_path: Path, pg_url_factory
     assert response.json()["revision"] == BASELINE_REVISION
     assert response.json()["checks"]["database"] == "ok"
     assert response.json()["checks"]["schema"] == "error"
-    assert str(tmp_path) not in response.text
+    _assert_database_redacted(response, database_url)
 
 
-def test_readiness_rejects_locked_database_with_safe_error(tmp_path: Path, pg_url_factory) -> None:
+def test_readiness_rejects_locked_database_with_safe_error(pg_url_factory) -> None:
     database_url = pg_url_factory()
     upgrade_database(database_url)
     _add_complete_owner_coverage(database_url)
@@ -415,17 +420,23 @@ def test_readiness_rejects_locked_database_with_safe_error(tmp_path: Path, pg_ur
     assert response.status_code == 503
     assert response.json()["error_code"] == "database_not_writable"
     assert response.json()["checks"]["writable"] == "error"
-    assert str(tmp_path) not in response.text
+    _assert_database_redacted(response, database_url)
 
 
 def test_readiness_rejects_read_only_transactions(alembic_database):
     url = alembic_database.database_url
     _add_complete_owner_coverage(url)
-    response = _readiness(_options(url, "-c default_transaction_read_only=on"))
+    database_url = _options(url, "-c default_transaction_read_only=on")
+    response = _readiness(database_url)
     assert response.status_code == 503
     assert response.json()["error_code"] == "database_not_writable"
     assert response.json()["checks"]["writable"] == "error"
-    assert url not in response.text
+    _assert_database_redacted(response, database_url)
+
+
+def _assert_deadlines(wait: int, http: int, container: int) -> None:
+    # A zero PostgreSQL timeout disables the bound entirely.
+    assert 0 < wait < http < container
 
 
 def test_container_healthcheck_deadlines_exceed_postgres_lock_wait() -> None:
@@ -435,11 +446,13 @@ def test_container_healthcheck_deadlines_exceed_postgres_lock_wait() -> None:
     assert docker_timeout_match is not None
     assert http_timeout_match is not None
 
-    postgres_wait_seconds = 2
-    http_timeout_seconds = int(http_timeout_match.group(1))
-    docker_timeout_seconds = int(docker_timeout_match.group(1))
-
-    assert postgres_wait_seconds < http_timeout_seconds < docker_timeout_seconds
+    http = int(http_timeout_match.group(1))
+    container = int(docker_timeout_match.group(1))
+    _assert_deadlines(READINESS_LOCK_TIMEOUT_SECONDS, http, container)
+    with pytest.raises(AssertionError):
+        _assert_deadlines(http, http, container)
+    with pytest.raises(AssertionError):
+        _assert_deadlines(READINESS_LOCK_TIMEOUT_SECONDS, http, http)
 
 
 def test_index_page(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from release_support import connect, restored_archive
@@ -14,7 +15,7 @@ from blockwart.release.backup import (
 )
 from blockwart.release.canonical import require_secret_free
 from blockwart.release.errors import ReleaseError
-from blockwart.release.runtime import SubprocessCommandRunner
+from blockwart.release.runtime import CommandResult, ContainerEngine, SubprocessCommandRunner
 from blockwart.release.source import verify_source
 
 
@@ -171,3 +172,28 @@ def test_backup_retention_removes_only_old_managed_attempts(tmp_path: Path, pg_u
     assert attempts[1].is_dir()
     assert attempts[2].is_dir()
     assert unrelated.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("runtime", "rc", "message", "absent"),
+    [
+        ("docker", 1, "Error: No such container: demo", True),
+        ("docker", 1, "Error response from daemon: No such container: demo", True),
+        ("docker", 1, "Error: No such container: other", False),
+        ("docker", 1, "daemon unavailable", False),
+        ("docker", 0, "", False),
+        ("podman", 1, "", True),
+        ("podman", 125, "storage error", False),
+    ],
+)
+def test_container_inspection_requires_positive_evidence(runtime, rc, message, absent) -> None:
+    runner = Mock()
+    runner.run.return_value = CommandResult((), rc, "", message)
+    engine = ContainerEngine(runtime, runner)
+    if absent:
+        assert engine.container_id("demo", gate="preflight") is None
+    else:
+        with pytest.raises(ReleaseError, match="container_inspect_failed"):
+            engine.container_id("demo", gate="preflight")
+    if runtime == "podman":
+        assert runner.run.call_args.args[0] == ("podman", "container", "exists", "demo")
