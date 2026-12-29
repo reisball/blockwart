@@ -381,6 +381,11 @@ RELATIONSHIP_AGENT_INPUT_SCHEMA: JSON = {
     "required": ["object_id", "if_match", "from_ref", "relation_type", "to_ref"],
     "additionalProperties": False,
 }
+BATCH_OPERATION: JSON = {
+    **RELATIONSHIP_AGENT_INPUT_SCHEMA,
+    "properties": {k: v for k, v in RELATIONSHIP_PROPERTIES.items() if k != "if_match"},
+    "required": ["object_id", "from_ref", "relation_type", "to_ref"],
+}
 RELATIONSHIP_VALIDATION_SCHEMA: JSON = {
     **RELATIONSHIP_AGENT_INPUT_SCHEMA,
     "allOf": RELATIONSHIP_METADATA_CONDITIONS,
@@ -1201,6 +1206,26 @@ TOOLS: list[JSON] = [
             "additionalProperties": False,
         },
         "annotations": DELETE_ANNOTATIONS,
+    },
+    {
+        "name": "blockwart.relationship_batch",
+        "description": (
+            "Preview 1-32 explicit relationship upserts between readable objects. "
+            "Review all outcomes and ETags. Apply the same ordered operations with "
+            "preview_digest atomically. No deletes; on uncertainty read back before retry."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["preview", "apply"]},
+                "operations": {"type": "array", "items": BATCH_OPERATION,
+                               "minItems": 1, "maxItems": 32},
+                "preview_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64},
+            },
+            "additionalProperties": False,
+            "required": ["action", "operations"],
+        },
+        "annotations": WRITE_ANNOTATIONS,
     },
     {
         "name": "blockwart.create_relationship",
@@ -2423,10 +2448,28 @@ SERVICE_VERSION_VALIDATION_SCHEMA: JSON = {
 }
 
 
+_BATCH_INPUT = TOOL_DEFINITIONS["blockwart.relationship_batch"]["inputSchema"]
+_BATCH_FIELDS = _BATCH_INPUT["properties"]
+BATCH_VALIDATION_SCHEMA: JSON = {
+    **_BATCH_INPUT,
+    "if": {"properties": {"action": {"const": "apply"}}},
+    "then": {"required": ["preview_digest"]},
+    "else": {"properties": {"preview_digest": False}},
+    "properties": {
+        **_BATCH_FIELDS,
+        "operations": {
+            **_BATCH_FIELDS["operations"],
+            "items": {**BATCH_OPERATION, "allOf": RELATIONSHIP_METADATA_CONDITIONS},
+        },
+    },
+}
+
+
 TOOL_INPUT_VALIDATORS: dict[str, Validator] = {
     name: _compile_input_validator(
         RELATIONSHIP_DELETE_VALIDATION_SCHEMA if name == "blockwart.delete_relationship"
         else RELATIONSHIP_VALIDATION_SCHEMA if name == "blockwart.create_relationship"
+        else BATCH_VALIDATION_SCHEMA if name == "blockwart.relationship_batch"
         else SERVICE_VERSION_VALIDATION_SCHEMA if name == "blockwart.service_version"
         else tool["inputSchema"]
     )
@@ -2491,7 +2534,7 @@ def call_tool(
     # POST also serves reads. Keep the tool's intent across follow-up GETs
     # (e.g. retrieving the parent after creating a child).
     write_operation = not TOOL_DEFINITIONS[name]["annotations"]["readOnlyHint"]
-    if name == "blockwart.service_version":
+    if name in {"blockwart.service_version", "blockwart.relationship_batch"}:
         write_operation = args["action"] == "apply"
     if name == "blockwart.credential_safe" and args["action"] in {"read", "history"}:
         write_operation = False

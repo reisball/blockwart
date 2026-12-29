@@ -260,6 +260,9 @@ its v1 API route or local implementation:
 - blockwart.rename_object -> POST /api/v1/objects/{object_id}/rename
 - blockwart.preview_object_rename -> POST /api/v1/objects/{object_id}/rename-preview
 - blockwart.delete_object -> DELETE /api/v1/objects/{object_id}
+- blockwart.relationship_batch -> POST /api/v1/relationship-batch
+  ([preview, apply and recovery example](api-v1.md#atomic-relationship-batches);
+  up to 32 ordered upserts, no deletes; check every outcome before applying).
 - blockwart.create_relationship -> POST /api/v1/objects/{object_id}/relationships
 - blockwart.delete_relationship -> DELETE /api/v1/objects/{object_id}/relationships
 - blockwart.create_attached_device -> POST /api/v1/objects/{parent_id}/attached-devices

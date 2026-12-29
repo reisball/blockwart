@@ -145,6 +145,10 @@ def delete_object(name: str, args: JSON, fetch: Fetcher, request: Requester) -> 
     )
 
 
+def relationship_batch(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
+    return request("POST", "/api/v1/relationship-batch", args, {"X-Blockwart-Channel": "mcp"})
+
+
 def relationship(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
     object_id = _required_string(args, "object_id")
     body: JSON = {
@@ -233,6 +237,7 @@ HANDLERS: dict[str, Handler] = {
     "blockwart.rename_object": object_rename,
     "blockwart.service_version": service_version,
     "blockwart.delete_object": delete_object,
+    "blockwart.relationship_batch": relationship_batch,
     "blockwart.create_relationship": relationship,
     "blockwart.delete_relationship": relationship,
     "blockwart.create_attached_device": create_attached_device,

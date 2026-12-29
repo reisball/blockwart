@@ -72,6 +72,7 @@ from blockwart.schemas.projects import (
     ProjectOverviewPageOut,
     ProjectOverviewSort,
 )
+from blockwart.schemas.relationship_batch import RelationshipBatchIn, RelationshipBatchOut
 from blockwart.schemas.v1 import (
     MAX_BATCH_RESPONSE_BYTES,
     ActivityEventTypeValue,
@@ -179,6 +180,7 @@ from blockwart.services.project_chronology import (
 )
 from blockwart.services.read_access import ReadAccess
 from blockwart.services.read_projection import CapabilitySets, project_read_items
+from blockwart.services.relationship_batch import relationship_batch
 from blockwart.services.release_monitoring import (
     check_authorized_service_release,
     query_release_overview,
@@ -1562,6 +1564,19 @@ def delete_v1_object(
         deleted_revision=result.deleted_revision,
         changed=result.changed,
     )
+
+
+@router.post("/relationship-batch", response_model=RelationshipBatchOut)
+def upsert_v1_relationships(
+    payload: RelationshipBatchIn,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    access: Annotated[ReadAccess, Depends(require_api_read_access)],
+) -> RelationshipBatchOut:
+    """Preview or atomically apply upserts bound to all endpoint revisions."""
+    context = api_write_context(request, access)
+    execute = execute_api_read_only_command if payload.action == "preview" else execute_api_command
+    return execute(session, context, lambda: relationship_batch(session, context, payload))
 
 
 @router.post(

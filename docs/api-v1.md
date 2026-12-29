@@ -975,6 +975,57 @@ objects remain protected by the shared relationship and typed-reference
 integrity checks. Direct grants are removed only in the same successful delete
 transaction.
 
+### Atomic relationship batches
+
+Use `POST /api/v1/relationship-batch` or `blockwart.relationship_batch` when a
+partial topology would be misleading. This edits documentation, not the network.
+For example, with three existing objects:
+
+```json
+{
+  "action": "preview",
+  "operations": [
+    {"object_id":"node","from_ref":"host:node","relation_type":"member_of",
+     "to_ref":"network:lan","metadata":{"memberships":[{"interface":"eth0","kind":"segment"}]}},
+    {"object_id":"node","from_ref":"host:node","relation_type":"routes_via",
+     "to_ref":"service:router","metadata":{"routes":[{"destination":"192.0.2.51/32"}]}}
+  ]
+}
+```
+
+1. Check every ordered `outcomes` entry (canonical operation, `add`, `replace`
+   or `noop`, previous metadata, and whether placement clears an unassigned
+   marker). Review the `revisions` map of object IDs to strong `before` and
+   predicted `after` ETags. An incomplete preview is not an approval.
+2. Send the **same ordered operations** with `"action":"apply"` and the
+   returned `preview_digest`. This single precondition covers the actor, canonical
+   plan and **every endpoint instance and revision**, not just the writer.
+   No reservation: the server locks and rechecks authorization against the
+   original graph and recomputes the plan under lock. A mismatch fails with
+   412. Each changed endpoint advances once; `after` is then its final ETag.
+3. On timeout, **do not silently refresh the digest**. Read back the source
+   relationships, compare metadata and ETags, and check its audit details for
+   `batch_digest` and zero-based `operation_index` (one event per changed
+   edge on its edit target). In this example check the network path for
+   `192.0.2.51` and adjacent `192.0.2.52`; only the former matches this /32.
+   A successful change makes its old digest stale. A fresh preview of the same
+   desired state should show only no-ops, which write no revisions or audit
+   events. If it differs, review the new proposal before deciding.
+
+All single-edit rules below apply, including placement and responsibility
+authority. Both endpoints must also be readable because the preview includes
+prior metadata and both revisions. Only existing objects; no grant changes,
+deletes or implied removal of omitted edges. Metadata replaces the complete
+value for a triplet. Duplicate triplets are invalid. The final graph must be
+valid as a whole; any failure rolls back the entire set.
+
+Limits: 1–32 operations, 32,768 bytes per HTTP body (including the MCP
+forwarded request; 413), 20,000 bytes per complete success result measured
+as compact ASCII-escaped JSON before returning or applying (409 if too large).
+This leaves room for MCP text escaping within 48,000 bytes for the tool
+result, excluding outer transport framing. Reduce large metadata or use
+smaller independently valid sets **only** if separate commits are acceptable.
+
 ### `POST|DELETE /api/v1/objects/{object_id}/relationships`
 
 Requires `write` on the path object, discoverability of the peer, and current

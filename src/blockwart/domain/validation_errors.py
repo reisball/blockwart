@@ -133,6 +133,8 @@ _INPUT_PATH_KEYS = frozenset(
         "max_paths",
         "max_nodes",
         "max_result_bytes",
+        "operations",
+        "preview_digest",
         "timeout_ms",
         "parent",
         "match",

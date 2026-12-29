@@ -279,6 +279,7 @@ async def check_mcp(
                 "blockwart.create_child",
                 "blockwart.create_root",
                 "blockwart.update_object",
+                "blockwart.relationship_batch",
                 "blockwart.service_version",
                 "blockwart.preview_object_update",
                 "blockwart.rename_object",
