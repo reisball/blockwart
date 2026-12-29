@@ -24,9 +24,11 @@ a link neither updates state nor grants access. A missing or unreadable origin o
 record does not provide a return link.
 
 In record details, filtering or paging events leaves the displayed version history
-in place. A cited revision stays expanded until you select **All versions**. Browsing
-history does not reset the event filter or page. History preserves literal titles,
-descriptions and other free text, even when they match an option or a record ID.
+in place. This also applies to **View import details**. A cited revision stays
+expanded until you select **All versions**. Browsing history does not reset the
+event filter or page. History preserves literal titles, descriptions and other
+free text, including line breaks in nested fields, even when the text matches
+an option or a record ID.
 Only option fields are localized and only record references become record links.
 
 The next action on the Projects list is a source preview, not a live task status. Follow it

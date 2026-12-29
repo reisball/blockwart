@@ -4,18 +4,19 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ etag }}" /><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ suffix }}" />{% if record %}<input type="hidden" name="record_etag" value="{{ record.record_etag }}" />{% endif %}
 {%- endmacro %}
 {% macro structured(value, field='', parent='') -%}
-{% if value is mapping %}
-  <dl>{% for key, nested in value.items() %}
-    {% set label_key = 'project.pm.' ~ key %}
-    {% set label = t(label_key) %}
-    {% if label == label_key %}
-      {% set label_key = 'project.records.field.' ~ key %}
-      {% set label = t(label_key) %}
-    {% endif %}
-    <dt>{{ key|replace('_', ' ') if label == label_key else label }}</dt>
-    <dd>{{ structured(nested, key, field) }}</dd>
-  {% endfor %}</dl>
-{% elif value is boolean %}{{ t('project.pm.yes') if value else t('project.pm.no') }}
+{% if value is mapping -%}
+  <dl>
+  {%- for key, nested in value.items() -%}
+    {%- set label_key = 'project.pm.' ~ key -%}
+    {%- set label = t(label_key) -%}
+    {%- if label == label_key -%}
+      {%- set label_key = 'project.records.field.' ~ key -%}
+      {%- set label = t(label_key) -%}
+    {%- endif -%}
+    <dt>{{ key|replace('_', ' ') if label == label_key else label }}</dt><dd>{{ structured(nested, key, field) }}</dd>
+  {%- endfor -%}
+  </dl>
+{%- elif value is boolean %}{{ t('project.pm.yes') if value else t('project.pm.no') }}
 {% elif value is sequence and value is not string %}<ul>{% for nested in value %}<li>{{ structured(nested, field, parent) }}</li>{% endfor %}</ul>
 {% elif value is none %}—
 {% elif value is string and (field in ['parent_id', 'target_id', 'requirement_id', 'repository_id', 'open_work', 'unaccepted_requirements', 'evidence_ids'] or (field == 'id' and parent == 'evidence')) and by_id.get(value) %}{{ record_link(by_id[value]) }}
@@ -38,7 +39,7 @@
       {% set source = record.data.legacy_origin %}
       <p>{{ t('project.pm.source', field=t('project.pm.' ~ source.field), position=source.index + 1) }}</p>
       <blockquote class="preserve-lines">{{ source.text }}</blockquote>
-      <a href="?event_kind=import_legacy#events">{{ t('project.pm.provenance') }}</a>
+      <a href="?{{ dict(history_selection, event_kind='import_legacy')|urlencode }}#events">{{ t('project.pm.provenance') }}</a>
     {% endif %}
     {% if record.data.item_type == 'decision' %}{{ decision_help() }}{% endif %}
   </section>

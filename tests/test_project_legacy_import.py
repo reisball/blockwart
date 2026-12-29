@@ -163,3 +163,64 @@ def test_legacy_import_rechecks_source_shape_under_lock(work, monkeypatch, alrea
     assert response.status_code == 412
     assert response.json()["error"]["message"] == "Legacy entry changed"
     assert snapshot(state) == before
+
+
+@pytest.fixture
+def imported_item(work):
+    client, state = work
+    text = "First line\nSecond line"
+    set_source(state, open_questions=[text])
+    response = adopt(client, state, "open_questions", 0, text)
+    assert response.status_code == 200, response.text
+    return response.json()["record"]
+
+
+def test_history_preserves_source_lines_without_template_gaps(work, imported_item):
+    client, _ = work
+    page = client.get(f"{WORK}/record/{imported_item['id']}?cited_version=1")
+    assert page.status_code == 200
+    history = page.text.split('id="history">', 1)[1].split("</section>", 1)[0]
+    nested = re.findall(r'<dd class="preserve-lines">\s*(<dl>.*?</dl>)', history, re.S)
+    assert any("<dd>First line\nSecond line</dd>" in block for block in nested)
+    assert all(not re.search(r">\s+<", block) for block in nested)
+
+
+@pytest.mark.parametrize("selection", ["cited_version", "history_cursor"])
+def test_import_details_keep_history_selection(work, imported_item, selection):
+    from html import unescape
+    from urllib.parse import urljoin
+
+    from blockwart.models import ProjectRecordVersion
+
+    client, state = work
+    record_id = imported_item["id"]
+    path = f"{WORK}/record/{record_id}"
+    if selection == "history_cursor":
+        with state["session_factory"]() as session, session.begin():
+            first = session.get_one(ProjectRecordVersion, (record_id, 1))
+            for version in range(2, 52):
+                session.add(
+                    ProjectRecordVersion(
+                        entry_id=record_id,
+                        version=version,
+                        data_json=first.data_json,
+                        author_id=first.author_id,
+                        author_label=first.author_label,
+                        origin=first.origin,
+                        created_at=first.created_at,
+                    )
+                )
+        pager = re.search(r'href="([^"]*history_cursor=[^"]*#history)"', client.get(path).text)
+        assert pager
+        page = client.get(urljoin(path, unescape(pager[1])))
+    else:
+        page = client.get(path, params={"cited_version": 1, "event_kind": "comment"})
+
+    link = re.search(r'href="([^"]*#events)">View import details</a>', page.text)
+    assert link
+    details = client.get(urljoin(path, unescape(link[1])))
+    assert details.status_code == 200 and "Legacy entry imported" in details.text
+    assert details.url.params.get(selection) == page.url.params[selection]
+    assert "<summary>v1 " in details.text and "<summary>v51 " not in details.text
+    if selection == "cited_version":
+        assert "<details open><summary>v1 " in details.text
