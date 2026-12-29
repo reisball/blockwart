@@ -35,6 +35,7 @@ from blockwart.domain.attention import (
     ATTENTION_REASON_VALUES,
     ATTENTION_SEVERITY_VALUES,
 )
+from blockwart.domain.audit_projection import MAX_AUDIT_EVENT_ID, AuditProjection
 from blockwart.domain.auth import (
     CATALOG_ROLE_PERMISSIONS,
     CATALOG_ROLE_ROOT_KINDS,
@@ -781,12 +782,16 @@ TOOLS: list[JSON] = [
         "name": "blockwart.list_audit_events",
         "description": (
             "List the immutable system audit timeline for one readable object in "
-            "deterministic newest-first order. Operational comment content stays separate."
+            "deterministic newest-first order. Operational comment content stays separate. "
+            "Use projection=summary for bounded pages or part with event_id and optional "
+            "cursor only; concatenate fragments in order before parsing the event JSON."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "object_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "projection": {"type": "string", "enum": list(get_args(AuditProjection))},
+                "event_id": {"type": "integer", "minimum": 1, "maximum": MAX_AUDIT_EVENT_ID},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
                 "cursor": {"type": "string", "maxLength": 2048},
                 "include_total": {"type": "boolean", "default": False},

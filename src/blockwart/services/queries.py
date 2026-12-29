@@ -570,12 +570,13 @@ def _path_history_visible(
 
 def project_audit_details(
     audit_events, kind: str, object_id: str, access: ReadAccess, *, was_reference: bool = False,
+    metadata_only: bool = False,
 ) -> None:
-    """Apply the same historical redaction to the UI history and v1 page."""
+    """Apply historical redaction; timeline summaries never carry reference content."""
     for event in audit_events:
         if isinstance(event["details"], dict):
             event["details"].pop("path_instances", None)
-    if not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id):
+    if metadata_only or not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id):
         was_reference = was_reference or any(
             reference_audit_requires_projection(kind, event["details"])
             for event in audit_events

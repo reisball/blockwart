@@ -2,11 +2,13 @@
 
 from urllib.parse import quote
 
+from blockwart.domain.audit_projection import valid_audit_selectors
 from blockwart.mcp.tool_support import (
     JSON,
     Fetcher,
     Handler,
     Requester,
+    ToolInputError,
     _clean_params,
     _legacy_page_payload,
     _required_object_ids,
@@ -63,14 +65,14 @@ def list_comments(name: str, args: JSON, fetch: Fetcher, request: Requester) -> 
 
 def list_audit_events(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
     object_id = _required_string(args, "object_id")
-    return fetch(
-        f"/api/v1/objects/{quote(object_id, safe='')}/audit-events",
-        {
-            "limit": args.get("limit", 50),
-            "cursor": args.get("cursor"),
-            "include_total": args.get("include_total", False),
-        },
-    )
+    params = {key: value for key, value in args.items() if key != "object_id"}
+    if not valid_audit_selectors(params):
+        raise ToolInputError("Invalid audit projection parameters")
+    if args.get("projection") != "part":
+        params.setdefault("limit", 50)
+        params.setdefault("cursor", None)
+        params.setdefault("include_total", False)
+    return fetch(f"/api/v1/objects/{quote(object_id, safe='')}/audit-events", params)
 
 
 def add_comment(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:

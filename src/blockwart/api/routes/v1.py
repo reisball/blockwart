@@ -19,6 +19,11 @@ from blockwart.api.write_commands import (
 )
 from blockwart.config import Settings
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle
+from blockwart.domain.audit_projection import (
+    MAX_AUDIT_EVENT_ID,
+    AuditProjection,
+    valid_audit_selectors,
+)
 from blockwart.domain.auth import GrantScope, Role
 from blockwart.domain.decisions import (
     APPLIES_TO_MAX_LENGTH,
@@ -84,6 +89,8 @@ from blockwart.schemas.v1 import (
     V1AttachedDeviceCreateIn,
     V1AttentionPageOut,
     V1AuditPageOut,
+    V1AuditPartOut,
+    V1AuditSummaryPageOut,
     V1ContextPageOut,
     V1DeleteCommandOut,
     V1DeviceGraphOut,
@@ -1801,10 +1808,11 @@ def get_v1_relationships(
 
 @router.get(
     "/objects/{object_id}/audit-events",
-    response_model=V1AuditPageOut,
+    response_model=V1AuditPageOut | V1AuditSummaryPageOut | V1AuditPartOut,
 )
 def get_v1_audit_events(
     object_id: str,
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
     limit: PageLimit = 50,
@@ -1814,7 +1822,15 @@ def get_v1_audit_events(
         bool,
         Query(description="Compute the total audit-event count"),
     ] = False,
-) -> V1AuditPageOut:
+    projection: AuditProjection = "full",
+    event_id: Annotated[int | None, Query(ge=1, le=MAX_AUDIT_EVENT_ID)] = None,
+) -> V1AuditPageOut | V1AuditSummaryPageOut | V1AuditPartOut:
+    """Use summary for bounded pages, part with event_id and optional cursor for details."""
+    params = request.query_params
+    if not valid_audit_selectors(params) or (
+        "projection" in params and len(params.multi_items()) != len(params)
+    ):
+        raise HTTPException(status_code=400, detail="Invalid audit projection parameters")
     try:
         page = query_audit_page(
             session,
@@ -1824,11 +1840,15 @@ def get_v1_audit_events(
             cursor=cursor,
             direction=direction,
             include_total=include_total,
+            projection=projection,
+            event_id=event_id,
         )
     except InvalidCursor as exc:
         raise _invalid_cursor() from exc
     if page is None:
         raise HTTPException(status_code=404, detail="Catalog object not found")
+    if isinstance(page, V1AuditSummaryPageOut | V1AuditPartOut):
+        return page
     return V1AuditPageOut(
         items=page.items,
         next_cursor=page.next_cursor,

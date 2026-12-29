@@ -7,11 +7,13 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
 from blockwart.db.graph_history import graph_installed
+from blockwart.domain.audit_projection import MAX_AUDIT_EVENT_ID, AuditProjection
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.relationships import relationship_metadata
 from blockwart.models import AuditEvent, CatalogObject, Relationship
-from blockwart.schemas.v1 import SortDirection
+from blockwart.schemas.v1 import SortDirection, V1AuditPartOut, V1AuditSummaryPageOut
 from blockwart.services.audit import audit_page_visibility, history_has_reference
+from blockwart.services.audit_projection import audit_event_part, audit_summaries
 from blockwart.services.catalog import audit_event_from_row, audit_events_statement
 from blockwart.services.graph import visible_relationship_statement
 from blockwart.services.pagination import InvalidCursor, decode_page_cursor, encode_page_cursor
@@ -132,43 +134,70 @@ def query_audit_page(
     cursor: str | None,
     direction: SortDirection,
     include_total: bool,
-) -> AuditPage | None:
+    projection: AuditProjection = "full",
+    event_id: int | None = None,
+) -> AuditPage | V1AuditSummaryPageOut | V1AuditPartOut | None:
     kind = session.scalar(select(CatalogObject.kind).where(CatalogObject.id == object_id))
     if kind is None or not access.policy.can(Permission.READ, object_id):
         return None
+    scope = access.cursor_scope
+    query = {"access": scope, "object_id": object_id}
+    if projection == "summary":
+        query["projection"] = projection
     options = dict(
         resource=f"objects/{object_id}/audit-events", sort="created_at", direction=direction,
-        query={"access": access.cursor_scope, "object_id": object_id},
+        query=query,
     )
-    position = decode_page_cursor(cursor, **options)
+    # Part cursors bind to the selected, currently authorized event below.
+    position = None if projection == "part" else decode_page_cursor(cursor, **options)
     if position is not None:
         primary, tie = position
         try:
             timestamp = datetime.strptime(primary, "%Y-%m-%dT%H:%M:%S.%fZ")
-            event_id = int(tie)
-            if tie != f"{event_id:020d}" or not 0 < event_id <= 2**31 - 1:
+            last_id = int(tie)
+            if tie != f"{last_id:020d}" or not 0 < last_id <= MAX_AUDIT_EVENT_ID:
                 raise ValueError
         except ValueError as exc:
             raise InvalidCursor("Invalid audit position") from exc
-        position = (timestamp, event_id)
+        position = (timestamp, last_id)
     graph = graph_installed(session)
     statement = audit_events_statement(object_id, policy=access.policy, graph=graph).where(
         audit_page_visibility(access.policy, graph=graph)
     )
-    rows, more, total = _page_window(
-        session, statement, (AuditEvent.created_at, AuditEvent.id), position,
-        direction, limit, include_total,
-    )
+    if projection == "part":
+        row = session.scalar(statement.where(AuditEvent.id == event_id))
+        if row is None:
+            return None
+        rows = [row]
+    else:
+        rows, more, total = _page_window(
+            session, statement, (AuditEvent.created_at, AuditEvent.id), position,
+            direction, limit, include_total,
+        )
     items = [audit_event_from_row(row, graph=graph) for row in rows]
+    metadata_only = projection == "summary"
     was_reference = (
-        not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id)
+        (metadata_only or not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id))
         and history_has_reference(session, statement, kind, items, graph=graph)
     )
-    project_audit_details(items, kind, object_id, access, was_reference=was_reference)
+    project_audit_details(
+        items, kind, object_id, access, was_reference=was_reference, metadata_only=metadata_only,
+    )
+    if projection == "part":
+        return audit_event_part(items[0], object_id=object_id, scope=scope, cursor=cursor)
+    summaries = audit_summaries(items) if projection == "summary" else None
+    if summaries is not None and len(summaries) < len(items):
+        # Resume at the last returned event, not the end of the SQL window.
+        more = True
+        items = items[:len(summaries)]
     next_cursor = None
     if more and items:
         next_cursor = encode_page_cursor(
             **options, primary=items[-1]["created_at"], tie_breaker=f"{items[-1]['id']:020d}"
+        )
+    if summaries is not None:
+        return V1AuditSummaryPageOut(
+            items=summaries, next_cursor=next_cursor, total=total, direction=direction,
         )
     return AuditPage(items=items, next_cursor=next_cursor, total=total)
 

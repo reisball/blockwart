@@ -922,6 +922,35 @@ class V1AuditPageOut(BaseModel):
     direction: SortDirection
 
 
+class V1AuditSummaryOut(BaseModel):
+    id: int
+    action: str
+    actor: str
+    created_at: str
+    summary: str
+    summary_truncated: bool
+    changed_fields: list[str] | None = Field(description="Null when no structured diff is recorded")
+    changed_fields_truncated: bool
+    has_details: Literal[True] = True
+
+
+class V1AuditSummaryPageOut(BaseModel):
+    projection: Literal["summary"] = "summary"
+    items: list[V1AuditSummaryOut]
+    next_cursor: str | None
+    total: int | None
+    sort: Literal["created_at"] = "created_at"
+    direction: SortDirection
+
+
+class V1AuditPartOut(BaseModel):
+    projection: Literal["part"] = "part"
+    event_id: int
+    offset: int
+    fragment: str = Field(description="Concatenate in cursor order, then parse the event JSON once")
+    next_cursor: str | None
+
+
 class V1TopologyPortOut(BaseModel):
     label: str
     value: str
