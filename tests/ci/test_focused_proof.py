@@ -119,6 +119,18 @@ class FocusedProof(unittest.TestCase):
                 self.assertEqual((result.mode, result.profile), ("focused", profile))
                 self.assertIn("project_agent_instructions", TESTS[profile])
 
+    def test_project_context_selects_record_round_trip(self):
+        self.change("src/blockwart/ui/templates/project_context.html")
+        result = self.result(self.commit())
+        self.assertEqual((result.mode, result.profile), ("focused", "graph"))
+        # Select the complete module, including the English and German round trips.
+        self.assertTrue({
+            "project_work_authority", "project_context", "graph_explorer", "impact_ui",
+            "graph_walk", "graph_query_limits", "graph_clients", "mcp_graph_query",
+        }.issubset(TESTS[result.profile]))
+        self.change("src/blockwart/ui/templates/_project_navigation.html")
+        self.assertEqual(self.result(self.commit()).mode, "full")
+
     def test_mixed_changes_never_skip_full(self):
         for name in (
             "src/blockwart/ui/graph_explorer.py",

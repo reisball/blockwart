@@ -21,7 +21,9 @@ from uuid import uuid4
 from pg_template import database
 from sqlalchemy import create_engine
 
+from blockwart.config import Settings
 from blockwart.db.migrations import DatabaseMigrationError, upgrade_database
+from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
 from blockwart.release.postgres import CANDIDATE_URL, run
 from blockwart.release.runtime import (
     PACKAGED_SCHEMA_PROBE,
@@ -94,10 +96,11 @@ class FakeImage:
     def readiness_payload(self, *, candidate: bool, database_url: str) -> Any:
         value = self.candidate_readiness if candidate else self.service_readiness
         if value == "ok":
-            with connect(database_url) as db:
-                revision = db.exec_driver_sql(
-                    "SELECT version_num FROM alembic_version"
-                ).scalar_one()
+            try:
+                revision = check_database_readiness(Settings(database_url=database_url)).revision
+            except DatabaseReadinessError:
+                # The packaged probe exits nonzero for a non-200 readiness response.
+                return "never"
             return {
                 "ok": True,
                 "revision": revision,
@@ -295,6 +298,8 @@ class FakeHost:
                 if instance.container_id == arguments[position]:
                     arguments[position] = instance.name
                     break
+        if command[0] == "podman" and arguments[:2] == ["container", "exists"]:
+            return _result(command, 0 if arguments[-1] in self.containers else 1, "", "")
         if verb == "container" and arguments[1] == "inspect":
             return self._container_inspect(command, arguments)
         if verb == "stop":
@@ -324,14 +329,20 @@ class FakeHost:
             self.head = "f" * 40
         return _ok(command, "")
 
+    def _inspected_image(self, command: tuple[str, ...], digest: str) -> str:
+        # Podman fixtures alternate between bare and prefixed IDs for each query.
+        if command[0] == "podman" and self.calls.count(command) % 2:
+            return digest.removeprefix("sha256:")
+        return digest
+
     def _image_inspect(self, command: tuple[str, ...], arguments: list[str]) -> CommandResult:
         reference = arguments[-1]
         image = self.images.get(reference)
         if image is None:
-            return _result(command, 1, "", "no such image")
+            return _result(command, 1, "", f"Error: No such image: {reference}")
         template = arguments[arguments.index("--format") + 1]
         if template == "{{.Id}}":
-            return _ok(command, image.digest)
+            return _ok(command, self._inspected_image(command, image.digest))
         if template == "{{json .Config.Env}}":
             return _ok(command, json.dumps(image.environment()))
         return _result(command, 1, "", "unsupported format")
@@ -362,13 +373,17 @@ class FakeHost:
                     {
                         "Id": container.container_id,
                         "Name": "/" + container.name,
-                        "Image": container.image,
+                        "Image": self._inspected_image(command, container.image),
                         "State": {"Status": container.status},
                         "Config": {"Env": list(container.environment)},
                         "HostConfig": {
                             "RestartPolicy": {"Name": container.restart_policy},
                             "PortBindings": port_bindings,
-                            "NetworkMode": container.network_mode,
+                            "NetworkMode": (
+                                "bridge"
+                                if command[0] == "podman" and container.network_mode == "default"
+                                else container.network_mode
+                            ),
                         },
                         "Mounts": [
                             {
@@ -601,11 +616,22 @@ def restored_archive(archive: Path):
             yield connection
 
 
-def insert_object(url: str, key: str) -> None:
+def insert_object(url: str, key: str, *, catalog_owner: bool = True) -> None:
     with connect(url) as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO principals(id, principal_type, login, display_name, catalog_role) "
+            "VALUES ('release-owner', 'human', 'release.owner', 'Release Owner', %s) "
+            "ON CONFLICT (id) DO NOTHING",
+            ("catalog_owner" if catalog_owner else None,),
+        )
         connection.exec_driver_sql(
             "INSERT INTO catalog_objects(id, kind, label, status, lifecycle, health, data_json) "
             "VALUES (%s, 'host', 'Synthetic', 'active', 'active', 'healthy', '{}')",
+            (key,),
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO object_grants(principal_id, object_id, role, scope) "
+            "VALUES ('release-owner', %s, 'owner', 'self')",
             (key,),
         )
 

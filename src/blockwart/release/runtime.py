@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from blockwart.release.canonical import is_digest
+from blockwart.release.canonical import is_digest, is_image_digest
 from blockwart.release.errors import ReleaseError
 
 # Every command this workflow runs is an explicit argv list executed without a
@@ -162,6 +162,11 @@ class ContainerConfiguration:
     network_mode: str
 
 
+def _canonical_image_id(value: str) -> str:
+    """Podman may omit the SHA-256 prefix. Never expand a short or malformed ID."""
+    return f"sha256:{value}" if is_digest(value) else value
+
+
 @dataclass(frozen=True)
 class ContainerEngine:
     """Thin argv wrapper around a local OCI runtime (``docker`` or ``podman``)."""
@@ -199,12 +204,29 @@ class ContainerEngine:
             timeout_seconds=timeout_seconds,
         )
 
-    def image_id(self, reference: str) -> str | None:
+    def image_id(self, reference: str, *, gate: str | None = None) -> str | None:
+        """For tag writes and cleanup, distinguish confirmed absence from inspection errors."""
         result = self._run(("image", "inspect", "--format", "{{.Id}}", reference))
-        if not result.ok:
+        value = _canonical_image_id(result.stdout.strip())
+        if result.ok and value:
+            if gate is not None and not is_image_digest(value):
+                raise ReleaseError("image_inspect_failed", gate=gate)
+            return value
+        if gate is None:
             return None
-        value = result.stdout.strip()
-        return value or None
+        if self.binary == "podman":
+            exists = self._run(("image", "exists", reference))
+            if not exists.timed_out and exists.returncode == 1:
+                return None
+        elif (
+            not result.timed_out and result.returncode == 1 and not value
+            and result.stderr.strip() in {
+                f"Error: No such image: {reference}",
+                f"Error response from daemon: No such image: {reference}",
+            }
+        ):
+            return None
+        raise ReleaseError("image_inspect_failed", gate=gate)
 
     def image_environment(self, reference: str, *, gate: str = "image_resolved") -> tuple[str, ...]:
         result = self._run(("image", "inspect", "--format", "{{json .Config.Env}}", reference))
@@ -314,7 +336,7 @@ class ContainerEngine:
         return ContainerConfiguration(
             container_id=container_id,
             name=name.removeprefix("/"),
-            image=image,
+            image=_canonical_image_id(image),
             status=status,
             mounts=tuple(sorted(mounts)),
             published_ports=tuple(sorted(ports)),

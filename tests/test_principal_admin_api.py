@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Queue
+from threading import Barrier, Event
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
@@ -23,6 +26,7 @@ from blockwart.models import (
     ServiceToken,
 )
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services import identity, principal_management
 from blockwart.services.access import create_object_grant
 from blockwart.services.catalog import upsert_object
 from blockwart.services.identity import (
@@ -241,6 +245,139 @@ def test_admin_api_creates_principal_without_implicit_catalog_access(
     assert detail.status_code == 200
     assert detail.json()["direct_grants"] == []
     assert detail.json()["effective_access"] == []
+
+
+@pytest.mark.parametrize("kind", ["human", "service_account"])
+def test_concurrent_duplicate_login_matches_sequential_conflict(
+    principal_admin_api_client, principal_admin_api_state, monkeypatch, kind,
+) -> None:
+    state = principal_admin_api_state
+    lookup = identity._principal_by_login
+    ready = Barrier(2, timeout=10)
+    backends = []
+
+    def synchronized_lookup(session, login):
+        result = lookup(session, login)
+        if login == "duplicate.login":
+            assert result is None
+            session.execute(text("SET LOCAL lock_timeout = '10s'"))
+            backends.append(session.scalar(text("SELECT pg_backend_pid()")))
+            ready.wait()
+        return result
+
+    def create(login):
+        return principal_admin_api_client.post(
+            "/api/v1/admin/principals",
+            headers={**_auth(state["tokens"]["admin"]), "X-Correlation-ID": "duplicate-test"},
+            json={
+                "principal_type": kind,
+                "login": login,
+                "display_name": "Duplicate Login",
+                "platform_role": None,
+                **({"password": PASSWORD} if kind == "human" else {}),
+            },
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(identity, "_principal_by_login", synchronized_lookup)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(create, ["Duplicate.Login", "duplicate.login"]))
+    assert len(set(backends)) == 2
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    sequential = create("DUPLICATE.LOGIN")
+    assert sequential.status_code == 409
+    assert next(r for r in responses if r.status_code == 409).json() == sequential.json()
+    with state["session_factory"]() as session:
+        winner = session.scalars(
+            select(Principal).where(Principal.login == "duplicate.login")
+        ).one()
+        assert winner.principal_type == kind
+        assert session.scalars(select(SecurityEvent).where(
+            SecurityEvent.event_type == "principal_created"
+        )).one().principal_id == winner.id
+
+
+def test_unrelated_principal_unique_violation_remains_database_error(
+    principal_admin_api_client, principal_admin_api_state, monkeypatch,
+) -> None:
+    state = principal_admin_api_state
+    # Collide on the primary key, not the normalized login constraint.
+    monkeypatch.setattr(identity, "uuid4", lambda: state["target_id"])
+    response = principal_admin_api_client.post(
+        "/api/v1/admin/principals",
+        headers=_auth(state["tokens"]["admin"]),
+        json={
+            "principal_type": "service_account",
+            "login": "fresh.login",
+            "display_name": "Fresh Login",
+            "platform_role": None,
+        },
+    )
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "db_unavailable"
+    with state["session_factory"]() as session:
+        assert session.scalar(select(Principal).where(Principal.login == "fresh.login")) is None
+
+
+def test_overlapping_token_revocations_require_current_revision_even_for_noop(
+    principal_admin_api_client, principal_admin_api_state, monkeypatch,
+) -> None:
+    state = principal_admin_api_state
+    target = state["target_id"]
+    sessions = state["session_factory"]
+    with sessions() as session, transaction(session):
+        issue_service_token(session, principal_id=target, name="concurrent")
+    path = f"/api/v1/admin/principals/{target}/tokens/concurrent"
+    headers = _auth(state["tokens"]["admin"])
+
+    def revoke(etag, request_id):
+        return principal_admin_api_client.delete(
+            path, headers={**headers, "If-Match": etag, "X-Correlation-ID": request_id}
+        )
+
+    # Pause the first request after its revision check, before reading the token.
+    checked = Queue()
+    release = Event()
+    revoke_token = principal_management.revoke_service_token
+
+    def pause_first(session, **kwargs):
+        if kwargs["request_id"] == "first":
+            checked.put(session.scalar(text("SELECT pg_backend_pid()")))
+            assert release.wait(timeout=15)
+        return revoke_token(session, **kwargs)
+
+    monkeypatch.setattr(principal_management, "revoke_service_token", pause_first)
+    with ThreadPoolExecutor(max_workers=2) as pool, sessions() as observer:
+        first = pool.submit(revoke, '"rev-1"', "first")
+        try:
+            pid = checked.get(timeout=10)
+            second = pool.submit(revoke, '"rev-1"', "second")
+            # Let the contender commit, or prove that PostgreSQL serialized it.
+            blocked = text(
+                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname = current_database() "
+                "AND :pid = ANY(pg_blocking_pids(pid)))"
+            )
+            deadline = time.monotonic() + 10
+            while not second.done() and not observer.scalar(blocked, {"pid": pid}):
+                assert time.monotonic() < deadline, "competing revocation did not reach the lock"
+                observer.rollback()
+                time.sleep(0.01)
+        finally:
+            release.set()
+        winner, stale = first.result(timeout=10), second.result(timeout=10)
+    assert [winner.status_code, stale.status_code] == [200, 412]
+    assert winner.json()["changed"]
+    assert winner.headers["etag"] == '"rev-2"'
+    assert stale.json()["error"]["code"] == "precondition_failed"
+    repeated = revoke(winner.headers["etag"], "repeat")
+    assert repeated.status_code == 200 and not repeated.json()["changed"]
+    assert repeated.headers["etag"] == winner.headers["etag"]
+    with sessions() as session:
+        assert session.get(Principal, target).revision == 2
+        assert session.scalars(select(SecurityEvent).where(
+            SecurityEvent.event_type == "service_token_revoked",
+            SecurityEvent.principal_id == target,
+        )).one().outcome == "success"
 
 
 def test_service_token_secret_is_returned_once_with_no_store(
