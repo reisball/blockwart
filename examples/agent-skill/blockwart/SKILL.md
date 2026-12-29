@@ -43,13 +43,52 @@ when the installed client and server support the relevant reads.
   `blockwart.get_object_contexts` for up to 20 known IDs with `projection: full`
   when a bounded write set needs complete authorized state.
 - Use dedicated access, graph, chronology or Project-record reads for those
-  resources. Object context is not a substitute for `get_project_record`.
+  resources. Object context is not a Project record.
 - Reuse resolved contracts, state and tokens while unchanged. Read again after
   relevant writes, stale preconditions, observed drift or changed task facts.
   A partial page, concealed ID or stub never proves absence or complete coverage.
 
 **Check:** exact identity, visibility, current capabilities and required detail
 are proven; unresolved or denied targets are not speculative write candidates.
+
+### When to stop reading
+
+Use the discovered tools and arguments (`blockwart.` omitted here). No special
+client is required. Follow each `next_cursor` to null for complete lists, even
+after a short page.
+
+- **What's hosted here?** Try
+  `query_graph({"start_ref":"host:demo","direction":"outgoing","relations":["catalog.hosts"],"depth":2})`.
+  Count distinct node refs, not paths. Check depth, node, path, work and time
+  limits: `truncated:["depth"]` means **partial**, not “no more children”.
+  Increase depth up to four or page
+  `search({"parent":"host:demo","projection":"compact","limit":50})`.
+  Use that search also on older clients without graph support (omit an
+  unsupported projection) or when discovery matters: even an untruncated graph
+  follows only readable paths, so can miss stubs and descendants behind them.
+  Placement proves neither health nor inherited rights; use `get_object_access`
+  for the latter.
+- **Service status?** Use
+  `get_object_contexts({"object_ids":["svc-a","svc-b"],"projection":"context","fields":["monitoring"]})`.
+  Group at most 20 IDs; split a rejected `payload_too_large` group and retry
+  all parts, reporting unresolved IDs if even one won't fit. Check sections
+  and visibility per result. Read `monitoring.state`, freshness and error code
+  separately from `release_monitoring.status` and its error code. Missing,
+  stale or unknown is not healthy. Stop there; no full reads or live probes.
+- **Resume a task?** For example,
+  `list_project_records({"object_id":"work","kind":"item","item_type":"task"})`.
+  Reuse the exact unchanged item only if all needed fields, relations and
+  the action's `record_etag` are present. On gaps or version drift, fetch
+  `get_project_record` and reconcile. Request `link_direction` separately
+  for research links or `list_project_record_history` for prior versions.
+  Never substitute an object or Project ETag. Always read back after a change.
+- **Audit many assignments?** For your own direct grants use
+  `list_own_direct_grants({})`. As an authorized platform admin, page
+  `list_admin_principal_assignments` for the exact `principal_id` twice:
+  `assignment_type:"direct"`, then `"effective"`, rather than relying on
+  unbounded principal detail. Keep every source per object across pages;
+  distinguish direct grants, inherited access and separate global authority.
+  Report only the manageable scope and flag any incomplete audit.
 
 ## 3. Prepare one bounded catalog change
 
