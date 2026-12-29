@@ -7,9 +7,10 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import or_, select, update
+from pydantic import ValidationError
+from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.project_research import read_page
@@ -19,9 +20,12 @@ from blockwart.domain.search import normalize_search_text
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import CatalogObject, ObjectComment, ProjectRecord, ProjectRecordVersion
 from blockwart.schemas.project_workspace import (
+    RECORD_ADAPTER,
     ItemStatus,
     ItemType,
+    LegacyOriginIn,
     ProjectAccessIn,
+    ProjectActionIn,
     ProjectHistoryPageOut,
     ProjectRecordCommandOut,
     ProjectRecordIn,
@@ -32,6 +36,7 @@ from blockwart.schemas.project_workspace import (
     ProjectSearchPageOut,
     RecordKind,
 )
+from blockwart.services import commands
 from blockwart.services.access import lock_principal_rows
 from blockwart.services.audit import add_audit_event
 from blockwart.services.catalog import typed_reference_holders, upsert_object
@@ -45,18 +50,36 @@ from blockwart.services.commands import (
     _assign_creator_owner,
     _require_knowledge_reference_access,
     authorize_object_command,
-    lookup_idempotency_response,
     parse_if_match,
     refresh_write_context,
-    reserve_idempotency_record,
     revision_etag,
 )
-from blockwart.services.pagination import paginate_items
+from blockwart.services.pagination import InvalidCursor, decode_page_cursor, paginate_items
 from blockwart.services.policy import policy_for_principal
 from blockwart.services.project_experiments import review_filter, review_search
 from blockwart.services.project_research import search_text
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.read_access import ReadAccess
+
+# Full PUT always replaces these fields. Other fields can survive omission,
+# including item_type on PM items and body on structured research pages.
+_PUT_REPLACED_FIELDS = {
+    "kind",
+    "title",
+    "description",
+    "status",
+    "assignee",
+    "due_at",
+    "parent_id",
+    "issue_url",
+    "related_objects",
+    "review_after",
+    "url",
+    "purpose",
+    "account",
+    "credential_reference",
+    "new_credential_reference",
+}
 
 
 def read_project(session: Session, access: ReadAccess, object_id: str) -> CatalogObject:
@@ -221,6 +244,20 @@ def list_records(
     return ProjectRecordPageOut(items=page.items, next_cursor=page.next_cursor, total=page.total)
 
 
+def _record_window(session, model, filtered, ordered, limit):
+    """Count all matches and fetch a keyset window in one READ COMMITTED snapshot."""
+    totals = filtered.with_only_columns(
+        func.count().label("total"), maintain_column_froms=True
+    ).subquery()
+    window = aliased(model, ordered.limit(limit + 1).subquery())
+    # Preserve the count even for an exhausted cursor. paginate_items orders
+    # these bounded rows (the outer join does not guarantee their order).
+    pairs = session.execute(
+        select(window, totals.c.total).select_from(totals).outerjoin(window, true())
+    ).all()
+    return [row for row, _ in pairs if row is not None], pairs[0].total
+
+
 def record_history(
     session: Session,
     access: ReadAccess,
@@ -237,7 +274,31 @@ def record_history(
     query = select(ProjectRecordVersion).where(ProjectRecordVersion.entry_id == row.id)
     if version_number is not None:
         query = query.where(ProjectRecordVersion.version == version_number)
-    versions = session.scalars(query).all()
+    scope = {
+        "resource": f"projects/{object_id}/workspace/history/{record_id}",
+        "sort": "version",
+        "direction": "desc",
+        "query": {"access": access.cursor_scope, "instance": project.instance_id},
+    }
+    position = decode_page_cursor(cursor, **scope)
+    ordered = query.order_by(ProjectRecordVersion.version.desc())
+    if position is not None:
+        try:
+            version = int(position[0])
+        except ValueError as exc:
+            raise InvalidCursor("Invalid version cursor") from exc
+        if not 1 <= version <= 2147483647 or position != (f"{version:020d}", ""):
+            raise InvalidCursor("Invalid version cursor")
+        ordered = ordered.where(ProjectRecordVersion.version < version)
+    versions, total = _record_window(session, ProjectRecordVersion, query, ordered, limit)
+    page = paginate_items(
+        versions,
+        key=lambda item: (f"{item.version:020d}", ""),
+        limit=limit,
+        cursor=None,
+        include_total=False,
+        **scope,
+    )
     items = [
         ProjectRecordVersionOut(
             version=version.version,
@@ -248,20 +309,9 @@ def record_history(
             created_at=format_rfc3339_utc(version.created_at),
             completed_at=format_rfc3339_utc(version.completed_at),
         )
-        for version in versions
+        for version in page.items
     ]
-    page = paginate_items(
-        items,
-        key=lambda item: (f"{item.version:020d}", ""),
-        limit=limit,
-        resource=f"projects/{object_id}/workspace/history/{record_id}",
-        sort="version",
-        direction="desc",
-        query={"access": access.cursor_scope, "instance": project.instance_id},
-        cursor=cursor,
-        include_total=True,
-    )
-    return ProjectHistoryPageOut(items=page.items, next_cursor=page.next_cursor, total=page.total)
+    return ProjectHistoryPageOut(items=items, next_cursor=page.next_cursor, total=total)
 
 
 def _validate_refs(session, context, data):
@@ -291,19 +341,41 @@ def _validate_parent(session, project, record_id, data):
         parent_id = json.loads(parent.data_json).get("parent_id")
 
 
+def _record_request(payload, record_id, revision):
+    """Fingerprint the submitted intent, independent of today's mutable record or list."""
+    request = {"record_id": record_id, "revision": revision, "command": None}
+    data = payload.model_dump(mode="json")
+    if isinstance(payload, ProjectActionIn):
+        return {**request, "command": data}
+    if isinstance(payload, LegacyOriginIn):
+        return {**request, "command": {"import": data}}
+    new_ref = payload.new_credential_reference if isinstance(payload, ProjectAccessIn) else None
+    request["data"] = data
+    request["new_reference"] = new_ref.model_dump(mode="json") if new_ref else None
+    if record_id is not None:
+        # Non-default values already distinguish themselves in the full dump.
+        # Keep older clients' omission-only fingerprints unchanged.
+        resets = (
+            payload.model_fields_set
+            - _PUT_REPLACED_FIELDS
+            - payload.model_dump(exclude_defaults=True).keys()
+        )
+        if resets:
+            request["explicit_defaults"] = sorted(resets)
+    return request
+
+
 def save_record(
     session: Session,
     context: WriteContext,
     *,
     object_id: str,
-    payload: ProjectRecordIn,
+    payload: ProjectRecordIn | ProjectActionIn | LegacyOriginIn,
     record_id: str | None,
     expected_revision: str | None,
     idempotency_key: str,
     idempotency_ttl_seconds: int,
     record_expected: str | None = None,
-    command_data: dict | None = None,
-    legacy_import: bool = False,
     check_only: bool = False,
 ) -> ProjectRecordCommandOut | None:
     context = refresh_write_context(session, context, object_id=object_id)
@@ -314,31 +386,22 @@ def save_record(
     access = ReadAccess(context.principal, context.policy)
     project = read_project(session, access, object_id)
     expected = parse_if_match(expected_revision) if record_expected is None else None
-    data = payload.model_dump(mode="json")
-    new_ref = payload.new_credential_reference if isinstance(payload, ProjectAccessIn) else None
-    if new_ref:
+    legacy_import = isinstance(payload, LegacyOriginIn)
+    if (isinstance(payload, ProjectAccessIn) and payload.new_credential_reference) or (
+        isinstance(payload, ProjectActionIn)
+        and payload.changes.get("new_credential_reference") is not None
+    ):
         authorize_object_command(
             session, context, object_id=object_id, permission=Permission.CREATE_CREDENTIAL_REFERENCE
         )
-    now = datetime.now(UTC).replace(tzinfo=None)
-    request_data = {
-        "data": data,
-        "new_reference": new_ref.model_dump(mode="json") if new_ref else None,
-        "record_id": record_id,
-        "revision": record_expected or expected,
-        "command": command_data,
-    }
-    if command_data is not None:
-        request_data = {
-            "command": command_data,
-            "record_id": record_id,
-            "revision": record_expected or expected,
-        }
     if check_only and (
-        record_id is None or new_ref is not None
-        or (command_data or {}).get("action") != "sync_github"
+        record_id is None
+        or not isinstance(payload, ProjectActionIn)
+        or payload.action != "sync_github"
     ):
         raise ValueError("Read-only preflight is restricted to existing-record GitHub sync")
+    now = datetime.now(UTC).replace(tzinfo=None)
+    request_data = _record_request(payload, record_id, record_expected or expected)
     arguments = dict(
         key=idempotency_key,
         operation_context=f"project_record:{project.instance_id}",
@@ -348,9 +411,9 @@ def save_record(
     )
     if check_only:
         idem = None
-        replay = lookup_idempotency_response(session, context, **arguments)
+        replay = commands.lookup_idempotency_response(session, context, **arguments)
     else:
-        idem, replay = reserve_idempotency_record(session, context, **arguments)
+        idem, replay = commands.reserve_idempotency_record(session, context, **arguments)
     lock_principal_rows(session, (context.principal.id,))
     locked = session.scalar(
         select(CatalogObject)
@@ -359,7 +422,7 @@ def save_record(
             CatalogObject.instance_id == project.instance_id,
             *(
                 [CatalogObject.revision == expected]
-                if expected is not None and replay is None
+                if expected is not None and replay is None and not legacy_import
                 else []
             ),
         )
@@ -368,7 +431,6 @@ def save_record(
     )
     if locked is None:
         raise CommandPreconditionFailed("Project revision changed")
-    expected = locked.revision
     context = replace(context, policy=policy_for_principal(session, context.principal.id))
     access = ReadAccess(context.principal, context.policy)
     authorize_object_command(session, context, object_id=object_id, permission=Permission.WRITE)
@@ -378,83 +440,85 @@ def save_record(
         result.record.data = _projected_data(session, access, json.dumps(result.record.data))
         result.replayed = True
         return result
+    if legacy_import:
+        from blockwart.services.project_management import _legacy_import_target
+
+        # A previous adoption can also be found with a fresh key. Only a new
+        # adoption requires the current project revision.
+        target = _legacy_import_target(session, locked, payload, expected)
+        if isinstance(target, ProjectRecord):
+            result = ProjectRecordCommandOut(
+                record=record_out(session, access, target),
+                revision=locked.revision,
+                etag=revision_etag(locked.revision),
+                replayed=True,
+            )
+            idem.resource_id = object_id
+            idem.response_json = result.model_dump_json()
+            return result
+        payload = target
+    expected = locked.revision
     row = _record(session, project, record_id) if record_id else None
     if record_expected is not None and (row is None or record_etag(row) != record_expected):
         raise CommandPreconditionFailed("Record version changed")
+    # A targeted action merges the stored record, not the editor's projection.
+    # Only references supplied by the caller are candidates for replacement.
+    changes = payload.changes if isinstance(payload, ProjectActionIn) else None
+    if changes is not None:
+        data = json.loads(row.data_json)
+        data.update(changes)
+        # Validate inline creation against the editor's visible reference. The
+        # replacement check below still uses the original stored value.
+        if (
+            changes.get("new_credential_reference") is not None
+            and "credential_reference" not in changes
+            and data.get("credential_reference")
+            and not _visible_ref(session, access, data["credential_reference"])
+        ):
+            data["credential_reference"] = None
+        try:
+            payload = RECORD_ADAPTER.validate_python(data)
+        except ValidationError as exc:
+            raise CommandValidationFailed.from_validation("Invalid record changes", exc) from exc
+    new_ref = payload.new_credential_reference if isinstance(payload, ProjectAccessIn) else None
+    data = payload.model_dump(mode="json")
     if row:
-        # Older full-PUT clients know only the original fields. Preserve newly
-        # introduced PM fields if omitted; original PUT field semantics stay intact.
-        original_fields = {
-            "kind",
-            "title",
-            "description",
-            "item_type",
-            "status",
-            "assignee",
-            "due_at",
-            "parent_id",
-            "issue_url",
-            "related_objects",
-            "body",
-            "review_after",
-            "url",
-            "purpose",
-            "account",
-            "credential_reference",
-            "new_credential_reference",
-        }
         prior = json.loads(row.data_json)
-        if "body" not in payload.model_fields_set and read_page(prior):
-            data["body"] = prior["body"]
-        for field in set(type(payload).model_fields) - original_fields - payload.model_fields_set:
+        omitted = (
+            type(payload).model_fields.keys() - _PUT_REPLACED_FIELDS - payload.model_fields_set
+        )
+        if "body" in omitted and not read_page(prior):
+            omitted.remove("body")
+        if prior.get("item_type") not in {
+            "requirement", "requirement_group", "use_case", "decision", "evidence"
+        }:
+            omitted.discard("item_type")
+        for field in omitted:
             if field in prior:
                 data[field] = prior[field]
-    if (
-        row
-        and "item_type" not in payload.model_fields_set
-        and prior.get("item_type")
-        in {"requirement", "requirement_group", "use_case", "decision", "evidence"}
-    ):
-        data["item_type"] = prior["item_type"]
-    # Validate the actual merged representation, not only defaults supplied by
-    # an old client. This prevents persisting a schema-invalid hybrid.
-    from pydantic import ValidationError
-
-    from blockwart.schemas.project_workspace import RECORD_ADAPTER
-
+    if row and row.kind != payload.kind:
+        raise CommandValidationFailed("Record kind cannot be changed")
+    submitted = data if changes is None else {k: v for k, v in data.items() if k in changes}
+    _validate_refs(session, context, submitted)
+    if row:
+        # Keep concealed links out of the submitted set and preserve untouched
+        # fields exactly, including their order, for unrelated actions.
+        old_ref = prior.get("credential_reference")
+        if old_ref and ("credential_reference" in submitted or new_ref):
+            if not _visible_ref(session, access, old_ref):
+                if submitted.get("credential_reference") or new_ref:
+                    raise CommandNotFound("Referenced object not found")
+                data["credential_reference"] = old_ref
+        old_refs = prior.get("related_objects")
+        if old_refs and "related_objects" in submitted:
+            concealed = [ref for ref in old_refs if not _visible_ref(session, access, ref)]
+            data["related_objects"] = list(dict.fromkeys([*data["related_objects"], *concealed]))
+    # Apply the schema (including the link limit) to the final representation,
+    # after restoring both omitted fields and concealed links.
     try:
         data = RECORD_ADAPTER.validate_python(data).model_dump(mode="json")
     except ValidationError as exc:
         raise CommandValidationFailed.from_validation("Invalid merged record", exc) from exc
-    if row and row.kind != payload.kind:
-        raise CommandValidationFailed("Record kind cannot be changed")
-    # A hidden existing link must not be silently erased by an authorized projected edit.
-    if row:
-        old = json.loads(row.data_json)
-        for field in ("credential_reference", "related_objects"):
-            old_refs = old.get(field)
-            if (
-                field == "credential_reference"
-                and old_refs
-                and not _visible_ref(session, access, old_refs)
-            ):
-                if data.get(field) or new_ref:
-                    raise CommandNotFound("Referenced object not found")
-                data[field] = old_refs
-            elif field == "related_objects" and old_refs:
-                concealed = [ref for ref in old_refs if not _visible_ref(session, access, ref)]
-                data[field] = list(dict.fromkeys([*data.get(field, []), *concealed]))
-    visible_data = dict(data)
-    if row:
-        old = json.loads(row.data_json)
-        for field in ("credential_reference", "related_objects"):
-            if field == "credential_reference" and data.get(field) == old.get(field):
-                visible_data.pop(field, None)
-            elif field == "related_objects":
-                visible_data[field] = [
-                    ref for ref in data.get(field, []) if ref not in old.get(field, [])
-                ]
-    _validate_refs(session, context, visible_data)
     identity = row.id if row else str(uuid4())
     _validate_parent(session, project, identity, data)
     from blockwart.services.project_management import validate_record
@@ -584,24 +648,60 @@ def search_workspace(
     return _search_page(hits, access, project, term, limit, cursor)
 
 
+def item_search_text(data: dict) -> str:
+    """Closed projection of current item prose for both workspace searches."""
+    values = [
+        data.get(key) for key in ("title", "description", "assignee", "blocked_reason", "issue_url")
+    ]
+    for key, fields in (
+        ("requirement", ("original", "change_reason", "source_url")),
+        ("evidence", ("subject", "scope", "limitations", "source_url")),
+    ):
+        nested = data.get(key)
+        if isinstance(nested, dict):
+            values.extend(nested.get(field) for field in fields)
+    criteria = data.get("criteria", [])
+    if isinstance(criteria, list):
+        values.extend(row.get("description") for row in criteria if isinstance(row, dict))
+    return "\n".join(value for value in values if isinstance(value, str))
+
+
+def _field_hits(canonical, term):
+    """Match individual declared values, grouping hits by top-level field."""
+    from blockwart.domain.object_schema import BUILTIN_SCHEMAS
+
+    matches = {}
+    for field in BUILTIN_SCHEMAS["project"].fields:
+        if field.forbidden_message or field.field_type in {"array", "object"}:
+            continue
+        parts = field.path.split(".")
+        key = parts[0].removesuffix("[]")
+        values = [canonical]
+        for part in parts:
+            name = part.removesuffix("[]")
+            values = [v[name] for v in values if isinstance(v, dict) and name in v]
+            if part.endswith("[]"):
+                values = [item for v in values if isinstance(v, list) for item in v]
+        for value in values:
+            if field.field_type == "integer" and type(value) is int:
+                value = str(value)
+            if isinstance(value, str) and (
+                not term or term in (normalize_search_text(value) or "")
+            ):
+                matches.setdefault(key, []).append(value)
+    return [
+        ProjectSearchHitOut(kind="field", id=key, title=key, text="\n".join(values))
+        for key, values in matches.items()
+    ]
+
+
 def _text_hits(session, access, project, snapshot, term):
     object_id = project.id
     hits = []
-    # Search all curated canonical fields, not unknown imported extension payloads.
-    from blockwart.domain.object_schema import BUILTIN_SCHEMAS
-
     canonical = project_authorized_data(
         json.loads(project.data_json),
         can_discover=lambda key: access.policy.visibility_for(key) == ObjectVisibility.DETAIL,
     )
-    allowed = {
-        field.path.split(".")[0].removesuffix("[]") for field in BUILTIN_SCHEMAS["project"].fields
-    }
-    for key, value in canonical.items():
-        if key not in allowed:
-            continue
-        text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
-        hits.append(ProjectSearchHitOut(kind="field", id=key, title=key, text=text))
     if snapshot is not None:
         snapshot.check(project.instance_id)
         rows = snapshot.rows
@@ -611,6 +711,13 @@ def _text_hits(session, access, project, snapshot, term):
         ).all()
     for row in rows:
         data = _projected_data(session, access, row.data_json, snapshot)
+        if row.kind == "item":
+            hits.append(
+                ProjectSearchHitOut(
+                    kind=row.kind, id=row.id, title=data["title"], text=item_search_text(data)
+                )
+            )
+            continue
         if row.kind == "page":
             data["body"] = search_text(data)
         # Secret locations and even visible credential IDs are not indexed as prose.
@@ -644,7 +751,9 @@ def _text_hits(session, access, project, snapshot, term):
         )
         for row in comments
     )
-    return [hit for hit in hits if not term or term in (normalize_search_text(hit.text) or "")]
+    return _field_hits(canonical, term) + [
+        hit for hit in hits if not term or term in (normalize_search_text(hit.text) or "")
+    ]
 
 
 def _search_page(hits, access, project, term, limit, cursor):

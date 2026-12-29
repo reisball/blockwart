@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 from synthetic_projection_catalog import (
     BATCH_OBJECT_COUNT,
+    COMMENTS_PER_OBJECT,
     SEARCH_HIT_COUNT,
     SyntheticCatalog,
     build_synthetic_catalog,
@@ -49,10 +50,12 @@ MAX_COMPACT_SHARE_OF_FULL = 0.35
 
 
 @pytest.fixture
-def synthetic_catalog(alembic_session_factory) -> SyntheticCatalog:
+def synthetic_catalog(alembic_session_factory, request) -> SyntheticCatalog:
     with alembic_session_factory() as session:
         with transaction(session):
-            return build_synthetic_catalog(session)
+            return build_synthetic_catalog(
+                session, comments_per_object=getattr(request, "param", COMMENTS_PER_OBJECT)
+            )
 
 
 @pytest.fixture
@@ -140,6 +143,7 @@ def test_compact_20_object_batch_stays_inside_its_reviewed_budget(
     assert len(context.content) < len(full.content)
 
 
+@pytest.mark.parametrize("synthetic_catalog", [6], indirect=True)
 def test_batch_carries_no_comment_preview_unless_it_is_asked_for(
     synthetic_client: tuple[TestClient, SyntheticCatalog],
 ) -> None:
@@ -160,8 +164,16 @@ def test_batch_carries_no_comment_preview_unless_it_is_asked_for(
     )
 
     assert "recent_comments" not in default_batch.text
+    assert [item["id"] for item in default_batch.json()["objects"]] == object_ids
     assert with_comments.json()["projection"]["sections"].count("activity") == 1
-    assert len(default_batch.content) <= len(with_comments.content)
+    assert len(default_batch.content) < len(with_comments.content)
+    for object_id, item in zip(object_ids, with_comments.json()["objects"], strict=True):
+        assert item["id"] == object_id
+        comments = item["recent_comments"]
+        assert {comment["object_id"] for comment in comments} == {object_id}
+        assert [comment["body"].split(". ", 1)[0] for comment in comments] == [
+            f"Synthetic operational note {index} for `{object_id}`" for index in range(6, 1, -1)
+        ]
 
 
 def test_measured_projection_costs_match_the_documented_audit_case(

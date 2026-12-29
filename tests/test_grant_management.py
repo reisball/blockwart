@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
+import blockwart.models.access as access_models
 from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
 from blockwart.domain.auth import GrantScope, Permission, Role
@@ -229,6 +231,74 @@ def grant_management_client(
 
 def _authorization(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.parametrize("month", [1, 7])
+def test_direct_grant_times_ignore_session_timezone(
+    grant_management_client, grant_management_state, monkeypatch, month,
+):
+    state = grant_management_state
+    sessions = state["session_factory"]
+    engine = sessions.kw["bind"]
+    path = "/api/v1/objects/grant-root/access"
+    auth = _authorization(state["tokens"]["manager"])
+    old = datetime(2001, 2, 3, 10)
+    with sessions() as session, transaction(session):
+        grant = session.get(ObjectGrant, state["grants"]["owner"])
+        grant.created_at = grant.updated_at = old
+
+    instant = datetime(2026, month, 15, 10, 0, 0, 123456, tzinfo=UTC)
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is UTC
+            return instant
+
+    monkeypatch.setattr(access_models, "datetime", Frozen)
+
+    def set_timezone(connection):
+        connection.execute(text("SELECT set_config('TimeZone', :tz, true)"), {"tz": zone})
+        assert connection.scalar(text("SHOW TimeZone")) == zone
+
+    zone = "Europe/Berlin"
+    event.listen(engine, "begin", set_timezone)
+    try:
+        access = grant_management_client.get(path, headers=auth)
+        historical = next(g for g in access.json()["direct_grants"] if g["role"] == "owner")
+        assert historical["created_at"] == historical["updated_at"] == "2001-02-03T10:00:00.000000Z"
+        etag = access.headers["etag"]
+        created = []
+        for timezone, candidate in [("UTC", "candidate_a"), ("Europe/Berlin", "candidate_b")]:
+            zone = timezone
+            response = grant_management_client.post(
+                path + "/grants",
+                headers={**auth, "If-Match": etag},
+                json={"principal_id": state["principals"][candidate],
+                      "role": "viewer", "scope": "self"},
+            )
+            created.append(response.json()["grant"])
+            etag = response.headers["etag"]
+        expected = f"2026-{month:02d}-15T10:00:00.123456Z"
+        assert [grant["created_at"] for grant in created] == [expected, expected]
+        assert [grant["updated_at"] for grant in created] == [expected, expected]
+
+        # Edit each assignment in the other timezone in a later transaction.
+        instant += timedelta(hours=1)
+        for timezone, grant in zip(["Europe/Berlin", "UTC"], created, strict=True):
+            zone = timezone
+            response = grant_management_client.put(
+                f"{path}/grants/{grant['id']}",
+                headers={**auth, "If-Match": etag},
+                json={"role": "editor", "scope": "self"},
+            )
+            updated = response.json()["grant"]
+            assert updated["role"] == "editor"
+            assert updated["created_at"] == expected
+            assert updated["updated_at"] == f"2026-{month:02d}-15T11:00:00.123456Z"
+            etag = response.headers["etag"]
+    finally:
+        event.remove(engine, "begin", set_timezone)
 
 
 def test_access_view_is_minimized_and_preview_uses_only_canonical_placement(

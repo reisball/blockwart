@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import time
-from uuid import uuid4
+from contextlib import contextmanager
 
 # Runs only inside a disposable container. No output includes token files.
 PROVISION = r'''
@@ -97,17 +99,69 @@ assert p.parent.stat().st_mode & 0o777 == 0o700
 '''
 
 
+@contextmanager
+def remove_after(docker, *command):
+    """Report cleanup errors without replacing a launch or verification error."""
+    try:
+        yield
+    finally:
+        primary = sys.exception()
+        try:
+            docker(*command)
+        except (OSError, subprocess.SubprocessError) as error:
+            if primary is None:
+                raise
+            primary.add_note(f"Docker cleanup failed: {error}")
+
+
+@contextmanager
+def started_container(docker, *args):
+    # A failed 'run' may leave a stopped container. Own the exact ID before start.
+    container = docker("create", *args)
+    with remove_after(docker, "rm", "-f", container):
+        docker("start", container)
+        yield container
+
+
+AUDIT_STAT = r"""
+from pathlib import Path
+try:
+    info = Path("/openbao/audit/audit.json").stat()
+except FileNotFoundError:
+    print("missing 0")
+else:
+    print(info.st_ino, info.st_size)
+"""
+
+
+def wait_for_rotation(docker, name, before):
+    def audit_stat():
+        inode, size = docker("exec", name, "python", "-c", AUDIT_STAT).split()
+        return inode, int(size)
+
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        inode, size = audit_stat()
+        if inode not in ("missing", before):
+            docker("exec", name, "python", "-c", READY)
+            after, new_size = audit_stat()
+            if after == inode and new_size > size:
+                return
+        time.sleep(.2)
+    raise AssertionError("supervisor rotation timeout: no replacement audit file growth")
+
+
 def prove(docker, image, repo):
     """Same root user as Compose; real main loop owns logrotate and SIGHUP."""
-    name = "safe-supervisor-proof-" + uuid4().hex
-    try:
-        docker("run", "-d", "--name", name,
-               "--tmpfs", "/openbao/data:mode=0700", "--tmpfs", "/control:mode=0700",
-               "--tmpfs", "/openbao/audit:mode=0700", "--tmpfs", "/openbao/secrets:mode=0700",
-               "-v", f"{repo / 'docs/credential-safe.hcl'}:/etc/openbao/config.hcl:ro",
-               "--entrypoint", "sh", image, "-c",
-               "umask 077; head -c 32 /dev/urandom >/openbao/secrets/unseal.key; "
-               "exec python /supervisor.py")
+    with started_container(
+        docker,
+        "--tmpfs", "/openbao/data:mode=0700", "--tmpfs", "/control:mode=0700",
+        "--tmpfs", "/openbao/audit:mode=0700", "--tmpfs", "/openbao/secrets:mode=0700",
+        "-v", f"{repo / 'docs/credential-safe.hcl'}:/etc/openbao/config.hcl:ro",
+        "--entrypoint", "sh", image, "-c",
+        "umask 077; head -c 32 /dev/urandom >/openbao/secrets/unseal.key; "
+        "exec python /supervisor.py",
+    ) as name:
         deadline = time.monotonic() + 90
         while "safe_backend_ready" not in docker("logs", name):
             assert json.loads(docker("inspect", name))[0]["State"]["Running"]
@@ -120,17 +174,7 @@ def prove(docker, image, repo):
                             "from pathlib import Path; p=Path('/openbao/audit/audit.json'); "
                             "print(p.stat().st_ino); f=p.open('ab'); "
                             "f.truncate(10485760); f.close()")
-            deadline = time.monotonic() + 20
-            while True:
-                current = docker("exec", name, "python", "-c",
-                                 "from pathlib import Path; "
-                                 "print(Path('/openbao/audit/audit.json').stat().st_ino)")
-                if current != before:
-                    break
-                assert time.monotonic() < deadline, "supervisor did not rotate"
-                time.sleep(.2)
-            # A successful fresh operation must append to the new inode.
-            docker("exec", name, "python", "-c", READY)
+            wait_for_rotation(docker, name, before)
         docker("exec", name, "python", "-c",
                "from pathlib import Path; p=Path('/openbao/audit'); "
                "assert len(list(p.glob('audit.json.*')))==7; "
@@ -150,8 +194,6 @@ def prove(docker, image, repo):
         # A stopped container has no surviving Bao process.
         assert docker("inspect", "--format", "{{.State.Pid}}", name) == "0"
         print("root_supervisor=passed rotations=9 retained=7 rotation_fault=stopped")
-    finally:
-        docker("rm", "-f", name)
     # Verify the actual helper against a running existing initialized backend
     # at its default 127.0.0.1:8200, with no retained administration token.
     docker("run", "--rm", "--tmpfs", "/control", "--tmpfs", "/openbao/audit",

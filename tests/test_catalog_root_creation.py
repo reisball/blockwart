@@ -369,6 +369,62 @@ def test_rest_create_root_returns_canonical_projection_and_strong_etag(
         assert '"request_id":"root-correlation-0001"' in events[0].details_json
 
 
+@pytest.mark.parametrize(("field", "limit", "char"), [("id", 128, "a"), ("label", 255, "界")])
+def test_root_storage_limits(root_client, root_state, field, limit, char):
+    auth = _authorization(root_state["owner_token"])
+    headers = {**auth, "Idempotency-Key": "boundary-create-001"}
+    payload = {"id": "bounded", "label": "Boundary", "kind": "host", "data": {"schema_version": 1}}
+    payload[field] = char * (limit + 1)
+    response = root_client.post("/api/v1/roots", headers=headers, json=payload)
+    assert response.status_code == 422, response.text
+    detail = response.json()["error"]["details"][0]
+    assert detail["code"] == "value_too_long" and detail["location"] == f"body.{field}"
+    with root_state["session_factory"]() as session:
+        assert session.get(CatalogObject, payload["id"]) is None
+        assert not _create_root_audit_events(session, payload["id"])
+        assert not _grants_for(session, payload["id"])
+
+    payload[field] = char * limit
+    created = root_client.post("/api/v1/roots", headers=headers, json=payload)
+    assert created.status_code == 201, created.text
+    assert created.json()["catalog_object"][field] == char * limit
+
+
+def test_preview_and_update_label_storage_limit(root_client, root_state):
+    path = "/api/v1/objects/existing-object"
+    auth = _authorization(root_state["owner_token"])
+    payload = {
+        "id": "existing-object",
+        "kind": "host",
+        "data": {"schema_version": 1},
+        "label": "界" * 255,
+    }
+    headers = {**auth, "If-Match": root_client.get(path, headers=auth).headers["etag"]}
+    preview = root_client.post(path + "/update-preview", headers=headers, json=payload)
+    applied = root_client.put(path, headers=headers, json=payload)
+    assert preview.status_code == applied.status_code == 200
+    assert preview.json()["expected_result_etag"] == applied.headers["etag"]
+    current = root_client.get(path, headers=auth)
+    assert current.json()["label"] == payload["label"]
+    with root_state["session_factory"]() as session:
+        audits = set(session.scalars(select(AuditEvent.id)))
+
+    headers["If-Match"] = current.headers["etag"]
+    payload["label"] += "界"
+    for response in (
+        root_client.post(path + "/update-preview", headers=headers, json=payload),
+        root_client.put(path, headers=headers, json=payload),
+    ):
+        assert response.status_code == 422, response.text
+        detail = response.json()["error"]["details"][0]
+        assert detail["code"] == "value_too_long" and detail["location"] == "body.label"
+    after = root_client.get(path, headers=auth)
+    assert current.json() == after.json()
+    assert current.headers["etag"] == after.headers["etag"]
+    with root_state["session_factory"]() as session:
+        assert set(session.scalars(select(AuditEvent.id))) == audits
+
+
 def test_rest_create_root_replay_is_idempotent(
     root_client: TestClient,
     root_state,

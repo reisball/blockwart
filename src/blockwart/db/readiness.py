@@ -15,6 +15,7 @@ from blockwart.db.session import build_engine
 from blockwart.services.access import OwnerCoverageError, ensure_complete_owner_coverage
 
 CHECK_NAMES = ("database", "schema", "authorization", "writable", "graph")
+READINESS_LOCK_TIMEOUT_SECONDS = 2
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,9 @@ def check_database_readiness(settings: Settings) -> DatabaseReadiness:
 
             connection.rollback()
             try:
-                connection.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
+                connection.exec_driver_sql(
+                    f"SET LOCAL lock_timeout = '{READINESS_LOCK_TIMEOUT_SECONDS}s'"
+                )
                 write_probe = connection.execute(
                     text(
                         "UPDATE alembic_version "

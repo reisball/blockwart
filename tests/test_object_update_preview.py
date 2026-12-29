@@ -339,33 +339,26 @@ def test_preview_normalization_and_immediate_real_update_agree(
     """The shared plan makes the preview a faithful forecast of the write."""
     object_id = _kind_object_id("service")
     etag = _etag(preview_client, preview_state, object_id)
-    proposed = _object(
+    # Keep both items inside the preview text bound to inspect the whole array.
+    proposed = _raw(
         object_id,
         summary="after",
         data={
             "schema_version": 1,
             "components": {
                 "items": [
-                    {
-                        "id": "database",
-                        "name": "Database",
-                        "role": "database",
-                        "description": "Stores records.",
-                    },
-                    {
-                        "id": "api",
-                        "name": "API",
-                        "role": "api",
-                        "description": "HTTP boundary.",
-                    },
+                    {"id": "db", "name": "DB", "role": "database", "description": "DB"},
+                    {"id": "api", "name": "API", "role": "api", "description": "IO"},
                 ],
                 "dependencies": [],
             },
         },
-    ).model_dump(mode="json")
+    )
 
     preview = _preview(preview_client, preview_state, object_id, proposed, if_match=etag)
     assert preview.status_code == 200, preview.text
+    wire = json.loads(preview.request.content)
+    assert [item["id"] for item in wire["data"]["components"]["items"]] == ["db", "api"]
     body = preview.json()
 
     applied = preview_client.put(
@@ -382,8 +375,13 @@ def test_preview_normalization_and_immediate_real_update_agree(
     component_change = next(
         entry for entry in body["diff"] if entry["path"] == "/data/components/items"
     )
-    assert component_change["after"]["text"] is not None
-    assert applied.json()["catalog_object"]["data"]["components"]["items"][0]["id"] == "api"
+    assert applied.request.content == preview.request.content
+    assert component_change["after"]["state"] == "value"
+    items = json.loads(component_change["after"]["text"])
+    assert [item["id"] for item in items] == ["api", "db"]
+    assert applied.json()["catalog_object"]["data"]["components"]["items"] == items
+    current = preview_client.get(f"/api/v1/objects/{object_id}", headers=_auth(preview_state))
+    assert current.json()["data"]["components"]["items"] == items
 
     # Previewing the applied state is now the canonical no-op.
     settled = _preview(

@@ -83,10 +83,10 @@ from blockwart.ui.object_fields import (
     _decision_form_values,
     _display_access_methods,
     _endpoint_form_type,
+    _endpoint_type_options,
     _list_of_mappings,
     _padded_mappings,
     _split_form_lines,
-    _split_multivalue,
 )
 from blockwart.ui.project_forms import (
     PROJECT_CATEGORY_OPTIONS,
@@ -562,10 +562,7 @@ def _detail_template_context(
         submitted_rows.get("network_ports"),
         _padded_mappings(ports, max(1, len(ports))),
     )
-    endpoint_rows = _mapping_rows_override(
-        submitted_rows.get("network_endpoints"),
-        _endpoint_edit_rows(endpoints),
-    )
+    endpoint_rows = _endpoint_edit_rows(endpoints, submitted_rows.get("network_endpoints"))
     own_ref = f"{catalog_object.kind}:{catalog_object.id}"
     access_method_rows = [
         row
@@ -1128,7 +1125,7 @@ def _service_information_summary(data: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(raw_sources, list):
         sources = [str(source) for source in raw_sources if str(source).strip()]
     elif isinstance(raw_sources, str):
-        sources = _split_multivalue(raw_sources)
+        sources = _split_form_lines(raw_sources)
     else:
         sources = []
     return {
@@ -1370,10 +1367,15 @@ def _gatus_form_values(document: Any) -> dict[str, str]:
     return values
 
 
-def _endpoint_edit_rows(endpoints: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    rows = _padded_mappings(endpoints, max(1, len(endpoints)))
-    for row in rows:
-        row["type"] = _endpoint_form_type(row)
+def _endpoint_edit_rows(
+    endpoints: list[Mapping[str, Any]], submitted: list[Mapping[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    rows = _mapping_rows_override(submitted, _padded_mappings(endpoints, max(1, len(endpoints))))
+    for index, row in enumerate(rows):
+        original = endpoints[index] if index < len(endpoints) else {}
+        row["type_options"] = _endpoint_type_options(original)
+        if not submitted:
+            row["type"] = _endpoint_form_type(original)
     return rows
 
 

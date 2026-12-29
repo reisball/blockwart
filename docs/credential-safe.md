@@ -49,7 +49,11 @@ incomplete bootstrap as an operator; do not delete existing storage or replace
 a key to make an error disappear. Runtime credentials are published only after
 the restart persistence check and initial root-token revocation. Temporary
 root-token files are private (0600), are never runtime credentials, and are
-removed after recoverable finalization. Initialization response loss cannot
+removed after recoverable finalization. If interrupted after publishing
+`runtime/broker.json`, the supervisor verifies the existing broker and sentinel
+on restart, finishes removing the temporary root file and records `ready`
+before reporting success. It does not reissue credentials or rewrite a
+completed setup. Initialization response loss cannot
 be repaired by blindly reinitializing existing storage.
 
 ### Operator recovery material
@@ -209,8 +213,10 @@ catalog ETag. A concurrent mutation wins once; stale CAS gets 409 and missing
 CAS gets 428. Deletion uses a **CAS tombstone**, not OpenBao's non-conditional
 delete endpoint, so it cannot accidentally delete a concurrent newer version.
 An old version is still explicitly readable while the current version is
-deleted. Restoring a saved password does **not** change the password on any
-target system.
+deleted. For a historical read, restore or undelete, the backend must confirm
+the requested version in its response metadata. Missing or inconsistent version
+metadata returns 503 without revealing the value or dispatching a write.
+Restoring a saved password does **not** change the password on any target system.
 
 Current `read_reference_content` authorizes reveal and history, including old
 values. Current `write_reference_content` authorizes mutations, but never

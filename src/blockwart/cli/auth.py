@@ -8,11 +8,11 @@ from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from blockwart.db.migrations import build_alembic_config, check_database_revision
-from blockwart.db.session import build_engine, transaction
+from blockwart.db.session import build_engine, read_only_transaction, transaction
 from blockwart.domain.auth import (
     CatalogRole,
     GrantScope,
@@ -30,6 +30,8 @@ from blockwart.services.access import (
     active_catalog_owner_ids,
     create_object_grant,
     ensure_complete_owner_coverage,
+    grant_scope_object_ids,
+    lock_principal_rows,
 )
 from blockwart.services.identity import (
     IdentityConflict,
@@ -45,6 +47,14 @@ from blockwart.services.identity import (
     set_human_password,
     utc_now,
 )
+
+
+class BootstrapAnchorsRequired(IdentityError):
+    """The requested anchors must cover the populated catalog on every invocation."""
+
+
+class BootstrapConflict(IdentityConflict):
+    """Another initial identity appeared during bootstrap."""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -199,7 +209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif args.action in {"issue-token", "rotate-token"}:
                 with transaction(session):
-                    principal = principal_by_login(session, args.login)
+                    principal = _locked_principal_by_login(session, args.login)
                     if (
                         principal is None
                         or principal.principal_type != PrincipalType.SERVICE_ACCOUNT
@@ -233,7 +243,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif args.action == "revoke-token":
                 with transaction(session):
-                    principal = principal_by_login(session, args.login)
+                    principal = _locked_principal_by_login(session, args.login)
                     if (
                         principal is None
                         or principal.principal_type != PrincipalType.SERVICE_ACCOUNT
@@ -253,7 +263,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif args.action == "set-password":
                 password = _read_password(args.password_stdin)
                 with transaction(session):
-                    principal = principal_by_login(session, args.login)
+                    principal = _locked_principal_by_login(session, args.login)
                     if (
                         principal is None
                         or principal.principal_type != PrincipalType.HUMAN
@@ -271,6 +281,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif args.action == "deactivate-principal":
                 with transaction(session):
+                    # Deactivation locks and refreshes the target in Owner-coverage order.
                     principal = principal_by_login(session, args.login)
                     if principal is None:
                         raise IdentityError("principal not found")
@@ -286,7 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif args.action == "promote-admin":
                 with transaction(session):
-                    principal = principal_by_login(session, args.login)
+                    principal = _locked_principal_by_login(session, args.login)
                     if (
                         principal is None
                         or principal.principal_type != PrincipalType.HUMAN
@@ -296,8 +307,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     changed = principal.platform_role != PlatformRole.ADMIN
                     if changed:
                         principal.platform_role = PlatformRole.ADMIN
-                        principal.revision += 1
-                        principal.updated_at = utc_now()
+                        _advance_principal_revision(principal)
                         record_security_event(
                             session,
                             event_type="platform_admin_promoted",
@@ -314,6 +324,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 result = _bootstrap_catalog_owner(session, args)
             else:
                 raise IdentityError("unsupported auth action")
+    except BootstrapAnchorsRequired:
+        print("auth_bootstrap_owner_error=owner_anchors_required", file=sys.stderr)
+        return 1
+    except BootstrapConflict:
+        print("auth_bootstrap_owner_error=conflict", file=sys.stderr)
+        return 1
     except Exception:  # noqa: BLE001 - CLI boundary must redact credentials and DB details
         if output_created and output_path is not None:
             output_path.unlink(missing_ok=True)
@@ -330,36 +346,44 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _bootstrap_owner(session: Session, args: argparse.Namespace) -> str:
     object_ids = tuple(dict.fromkeys(args.object_ids))
     catalog_owner = bool(args.catalog_owner)
-    existing = _bootstrap_state(
-        session,
-        login=args.login,
-        display_name=args.display_name,
-        object_ids=object_ids,
-        scope=GrantScope(args.scope),
-        catalog_owner=catalog_owner,
-    )
-    if existing is not None:
-        principal, grants = existing
-        return _bootstrap_result(
-            mode="unchanged",
-            principal_id=principal.id,
-            grants=grants,
+    scope = GrantScope(args.scope)
+    # This read is only a prompt optimization. Never hold the bootstrap lock
+    # (or even an idle transaction) while waiting for interactive input.
+    with read_only_transaction(session):
+        _validate_bootstrap_anchors(session, object_ids, catalog_owner)
+        first = session.scalar(select(Principal.id).limit(1)) is None
+    password = _read_password(args.password_stdin) if first else None
+
+    with transaction(session):
+        # Serialize first inserts before reading state. A matching retry may
+        # lock the winner's row for coverage, so exclude FOR UPDATE as well
+        # as writes; otherwise a row holder can wait on our table lock.
+        if first:
+            session.execute(text("LOCK TABLE principals IN EXCLUSIVE MODE"))
+        _validate_bootstrap_anchors(session, object_ids, catalog_owner)
+        existing = _bootstrap_state(
+            session,
+            login=args.login,
+            display_name=args.display_name,
+            object_ids=object_ids,
+            scope=scope,
             catalog_owner=catalog_owner,
         )
+        if existing is not None:
+            principal, grants = existing
+            return _bootstrap_result(
+                mode="unchanged",
+                principal_id=principal.id,
+                grants=grants,
+                catalog_owner=catalog_owner,
+            )
 
-    principal_count = session.scalar(select(func.count()).select_from(Principal)) or 0
-    grant_count = session.scalar(select(func.count()).select_from(ObjectGrant)) or 0
-    if principal_count or grant_count:
-        raise IdentityConflict("bootstrap state conflicts with existing identities or grants")
-    if any(session.get(CatalogObject, object_id) is None for object_id in object_ids):
-        raise IdentityError("bootstrap object not found")
-    if not object_ids and (not catalog_owner or _catalog_object_count(session)):
-        # An anchor-free bootstrap only creates the identity that a following
-        # seed or import names as the first Owner of every object it creates.
-        raise IdentityError("bootstrap without an Owner anchor needs an empty catalog")
-
-    password = _read_password(args.password_stdin)
-    with transaction(session):
+        if password is None:
+            raise IdentityConflict("bootstrap state conflicts with existing identities")
+        if session.scalar(select(Principal.id).limit(1)) is not None or session.scalar(
+            select(ObjectGrant.id).limit(1)
+        ) is not None:
+            raise BootstrapConflict("bootstrap state changed during setup")
         principal_context = create_human_principal(
             session,
             login=args.login,
@@ -374,26 +398,34 @@ def _bootstrap_owner(session: Session, args: argparse.Namespace) -> str:
                 principal_id=principal_context.id,
                 object_id=object_id,
                 role=Role.OWNER,
-                scope=GrantScope(args.scope),
+                scope=scope,
                 actor_principal_id=principal_context.id,
                 channel="cli",
             )
             for object_id in object_ids
         )
         _ensure_bootstrap_coverage(session, catalog_owner=catalog_owner)
-    return _bootstrap_result(
-        mode="created",
-        principal_id=principal_context.id,
-        grants=grants,
-        catalog_owner=catalog_owner,
-    )
+        return _bootstrap_result(
+            mode="created",
+            principal_id=principal_context.id,
+            grants=grants,
+            catalog_owner=catalog_owner,
+        )
 
 
 def _bootstrap_catalog_owner(session: Session, args: argparse.Namespace) -> str:
     """Select the first catalog owner locally when no active one exists."""
     changed = False
     with transaction(session):
-        principal = principal_by_login(session, args.login)
+        # With no owner, selections for different logins have no row in
+        # common. Serialize only these CLI selections before taking the
+        # usual ordered principal locks and rechecking the owner set.
+        session.execute(text(
+            "SELECT pg_advisory_xact_lock(hashtextextended('blockwart:bootstrap-catalog-owner', 0))"
+        ))
+        principal = _locked_principal_by_login(
+            session, args.login, include_active_catalog_owners=True
+        )
         if principal is None or not principal.active:
             raise IdentityError("active principal not found")
         active_owner_ids = active_catalog_owner_ids(session)
@@ -415,6 +447,17 @@ def _bootstrap_catalog_owner(session: Session, args: argparse.Namespace) -> str:
         "auth_bootstrap_catalog_owner_ok "
         f"principal_id={principal.id} changed={int(changed)}"
     )
+
+
+def _validate_bootstrap_anchors(
+    session: Session, object_ids: tuple[str, ...], catalog_owner: bool
+) -> None:
+    if not object_ids and (not catalog_owner or _catalog_object_count(session)):
+        raise BootstrapAnchorsRequired("anchor-free setup requires an empty catalog and role")
+    if object_ids and session.scalar(
+        select(func.count(CatalogObject.id)).where(CatalogObject.id.in_(object_ids))
+    ) != len(object_ids):
+        raise IdentityError("bootstrap object not found")
 
 
 def _bootstrap_state(
@@ -453,6 +496,12 @@ def _bootstrap_state(
         and credential is not None
         and {grant.object_id for grant in grants} == set(object_ids)
     ):
+        # Other grants must not mask a missing component in the request.
+        covered: set[str] = set()
+        for object_id in object_ids:
+            covered.update(grant_scope_object_ids(session, object_id=object_id, scope=scope))
+        if len(covered) != _catalog_object_count(session):
+            raise BootstrapAnchorsRequired("incomplete bootstrap anchors")
         _ensure_bootstrap_coverage(session, catalog_owner=catalog_owner)
         return principal, grants
     raise IdentityConflict("bootstrap state is incomplete or conflicting")
@@ -533,6 +582,18 @@ def _expiry(seconds: int | None):
     if seconds < 300 or seconds > 31536000:
         raise IdentityError("token expiry must be between 300 and 31536000 seconds")
     return utc_now() + timedelta(seconds=seconds)
+
+
+def _locked_principal_by_login(
+    session: Session, login: str, *, include_active_catalog_owners: bool = False
+) -> Principal | None:
+    """Refresh the account under lock before deciding or applying a CLI change."""
+    principal = principal_by_login(session, login)
+    if principal is None:
+        return None
+    return lock_principal_rows(
+        session, (principal.id,), include_active_catalog_owners=include_active_catalog_owners
+    ).get(principal.id)
 
 
 def _advance_principal_revision(principal: Principal) -> None:

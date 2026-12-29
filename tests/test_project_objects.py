@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from blockwart.cli import database as database_cli
 from blockwart.db.session import transaction
-from blockwart.domain.auth import Permission, PrincipalContext, PrincipalType
+from blockwart.domain.auth import GrantScope, Permission, PrincipalContext, PrincipalType, Role
 from blockwart.domain.object_schema import (
     BUILTIN_SCHEMAS,
     PROJECT_CATEGORY_VALUES,
@@ -35,9 +35,15 @@ from blockwart.domain.ui_schema import (
     save_editable_schema_settings,
     ui_schema_payload,
 )
-from blockwart.mcp.server import QUERY_FILTER_PROPERTIES, describe_schema_payload
+from blockwart.mcp.server import (
+    QUERY_FILTER_PROPERTIES,
+    call_tool,
+    describe_schema_payload,
+    encode_query,
+)
 from blockwart.models import AuditEvent, CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.access import create_object_grant
 from blockwart.services.agent import get_agent_object_context, search_agent_objects
 from blockwart.services.audit import render_audit_summary_english
 from blockwart.services.catalog import upsert_object
@@ -46,7 +52,8 @@ from blockwart.services.commands import (
     WriteContext,
     update_catalog_object,
 )
-from blockwart.services.policy import PolicySnapshot
+from blockwart.services.identity import create_service_account
+from blockwart.services.policy import PolicySnapshot, policy_for_principal
 from blockwart.services.project_migration import (
     ProjectMigrationError,
     apply_project_migration_plan,
@@ -896,34 +903,51 @@ def test_project_write_requires_read_access_to_every_reference(
     with alembic_session_factory() as session:
         with transaction(session):
             upsert_object(session, _asset("target-asset"))
+            upsert_object(session, _asset("readable-asset"))
+            upsert_object(session, CatalogObjectIn(**minimal_object_example("runbook")))
             upsert_object(session, _project("write-project"))
+            writer = create_service_account(session, login="writer", display_name="Writer")
+            for target, role in (
+                ("write-project", Role.EDITOR),
+                ("readable-asset", Role.VIEWER),
+                ("example-runbook", Role.VIEWER),
+            ):
+                create_object_grant(
+                    session,
+                    principal_id=writer.id,
+                    object_id=target,
+                    role=role,
+                    scope=GrantScope.SELF,
+                )
         context = WriteContext(
-            principal=PrincipalContext(
-                id="writer",
-                principal_type=PrincipalType.SERVICE_ACCOUNT,
-                login="writer",
-                display_name="Writer",
-            ),
-            policy=PolicySnapshot(
-                "writer",
-                {"write-project": frozenset({Permission.WRITE})},
-                {},
-            ),
-            channel="api",
+            principal=writer, policy=policy_for_principal(session, writer.id), channel="api"
         )
-        for references in (
+        references = {
+            "related_assets": ["system:readable-asset"],
+            "related_runbooks": ["runbook:example-runbook"],
+        }
+        revision = session.get(CatalogObject, "write-project").revision
+
+        def update(**targets):
+            return update_catalog_object(
+                session,
+                context,
+                object_id="write-project",
+                payload=_project("write-project", **{**references, **targets}),
+                expected_revision=revision,
+            )
+
+        for target in (
             {"related_assets": ["system:target-asset"]},
             {"related_assets": ["system:missing-asset"]},
-            {"related_runbooks": ["runbook:target-asset"]},
+            {"related_runbooks": ["runbook:readable-asset"]},
         ):
-            with pytest.raises(CommandNotFound):
-                update_catalog_object(
-                    session,
-                    context,
-                    object_id="write-project",
-                    payload=_project("write-project", **references),
-                    expected_revision=1,
-                )
+            with pytest.raises(CommandNotFound, match="project reference target not found"):
+                update(**target)
+        control = update()
+        assert control.changed
+        for key, value in references.items():
+            assert control.catalog_object.data[key] == value
 
 
 # --------------------------------------------------------------------------
@@ -1252,19 +1276,58 @@ def test_migration_cli_dry_run_is_read_only_and_apply_is_separate(
 
 def test_rest_agent_and_mcp_share_project_filters(root_client, root_state) -> None:  # noqa: F811
     headers = {"Authorization": f"Bearer {root_state['owner_token']}"}
-    query = {
-        "project_category": "research",
-        "project_status": "planned",
-        "related_object": "system:example",
-    }
-    for path in (
-        "/api/v1/objects",
-        "/api/v1/context",
-        "/api/agent/search",
-        "/api/agent/context",
-    ):
-        response = root_client.get(path, headers=headers, params=query)
+    with root_state["session_factory"]() as session, transaction(session):
+        for target in ("example", "other"):
+            upsert_object(session, _asset(target))
+        for name, category, status, target in (
+            ("match", "research", "planned", "example"),
+            ("category-miss", "implementation", "planned", "example"),
+            ("status-miss", "research", "cancelled", "example"),
+            ("related-miss", "research", "planned", "other"),
+        ):
+            upsert_object(
+                session,
+                _project(
+                    name, category, project_status=status, related_assets=[f"system:{target}"]
+                ),
+            )
+
+    def fetch(path, params):
+        response = root_client.get(
+            path,
+            params=encode_query(params),
+            headers={
+                "Authorization": f"Bearer {root_state['owner_mcp_token']}",
+                "X-Blockwart-Channel": "mcp",
+            },
+        )
         assert response.status_code == 200, response.text
+        return response.json()
+
+    category = {"project_category": "research"}
+    status = {"project_status": "planned"}
+    related = {"related_object": "system:example"}
+    for filters, expected in (
+        (category, {"match", "status-miss", "related-miss"}),
+        (status, {"match", "category-miss", "related-miss"}),
+        (related, {"match", "category-miss", "status-miss"}),
+        (category | status | related, {"match"}),
+        ({"project_category": "migration"}, set()),
+    ):
+        query = {"limit": 10, **filters}
+        for path, field in (
+            ("/api/v1/objects", "items"),
+            ("/api/v1/context", "items"),
+            ("/api/agent/search", "results"),
+            ("/api/agent/context", "objects"),
+        ):
+            response = root_client.get(path, headers=headers, params=query)
+            assert response.status_code == 200, response.text
+            assert {row["id"] for row in response.json()[field]} == expected, (path, filters)
+        for tool, field in (("blockwart.search", "results"), ("blockwart.get_context", "objects")):
+            result = call_tool(tool, query, fetcher=fetch)
+            payload = json.loads(result["content"][0]["text"])
+            assert {row["id"] for row in payload[field]} == expected, (tool, filters)
 
     for path in ("/api/v1/objects", "/api/agent/search"):
         rejected = root_client.get(

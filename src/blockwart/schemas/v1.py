@@ -451,8 +451,10 @@ class V1RelationshipMetadata(BaseModel):
     )
     routes: list[Route] | None = Field(default=None, min_length=1, max_length=MAX_LINK_ENTRIES)
 
+    # No return annotation: Pydantic must keep the typed model schema for
+    # serialization. This wrapper only removes absent fields.
     @model_serializer(mode="wrap")
-    def _serialize_without_nulls(self, handler) -> dict[str, Any]:
+    def _serialize_without_nulls(self, handler):
         metadata = {key: value for key, value in handler(self).items() if value is not None}
         if "routes" in metadata:
             metadata["routes"] = [

@@ -18,6 +18,7 @@ from blockwart.domain.provenance import (
     CatalogProvenanceOut,
     manual_provenance,
 )
+from blockwart.domain.references import MAX_OBJECT_ID_LENGTH
 from blockwart.domain.security import input_security_violations
 
 ObjectKind = Literal[
@@ -45,8 +46,7 @@ PUBLIC_OBJECT_KINDS: tuple[PublicObjectKind, ...] = (
 )
 OBJECT_STATUSES: tuple[ObjectStatus, ...] = ("active", "inactive", "deleted")
 
-# The stored width of `catalog_objects.label`. Narrow label contracts publish
-# this bound instead of carrying a second, drifting copy of it.
+# Stored character widths shared with narrow commands and the MCP schemas.
 OBJECT_LABEL_MAX_LENGTH = 255
 
 ENDPOINT_TYPE_OPTIONS = ("Web", "REST API", "MCP", "HEC", "SSH")
@@ -64,9 +64,11 @@ class CatalogObjectIn(BaseModel):
     allow_legacy_runbook_without_status: ClassVar[bool] = False
     allow_legacy_runbook_data: ClassVar[bool] = False
 
-    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*[a-z0-9]$|^[a-z0-9]$")
+    id: str = Field(
+        pattern=r"^[a-z0-9][a-z0-9_-]*[a-z0-9]$|^[a-z0-9]$", max_length=MAX_OBJECT_ID_LENGTH
+    )
     kind: ObjectKind
-    label: str
+    label: str = Field(max_length=OBJECT_LABEL_MAX_LENGTH)
     status: ObjectStatus = "active"
     lifecycle: AssetLifecycle | None = None
     health: AssetHealth | None = None

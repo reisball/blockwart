@@ -116,7 +116,9 @@
         {{ token('legacy-' ~ entry.field ~ '-' ~ entry.index) }}
         <input type="hidden" name="field" value="{{ entry.field }}" />
         <input type="hidden" name="index" value="{{ entry.index }}" />
-        <input type="hidden" name="text" value="{{ entry.text }}" />
+        {# HTML parsing and form submission normalize literal line breaks. #}
+        <input type="hidden" name="text_encoding" value="url" />
+        <input type="hidden" name="text" value="{{ entry.text|urlencode }}" />
         <button>{{ t('project.pm.import') }}</button>
       </form>
     {% endif %}
