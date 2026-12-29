@@ -74,9 +74,30 @@ after a short page.
   limit. Stop splitting on `object_result_too_large`; split a rejected
   `payload_too_large` or `batch_result_too_large` group and retry
   all parts, reporting unresolved IDs if even one won't fit. Check sections
-  and visibility per result. Read `monitoring.state`, freshness and error code
-  separately from `release_monitoring.status` and its error code. Missing,
-  stale or unknown is not healthy. Stop there; no full reads or live probes.
+  and visibility per result. A response excerpt:
+
+  ```json
+  {
+    "lifecycle": "active", "status": "inactive", "health": "healthy",
+    "monitoring": {
+      "manual_health": "down", "collection": "active",
+      "state": "healthy", "observed_state": "healthy", "freshness": "fresh",
+      "last_checked_at": "2026-12-01T11:59:59.000000Z",
+      "effective_health": "healthy", "effective_health_source": "observation",
+      "health_disagreement": true
+    }
+  }
+  ```
+
+  Here the check succeeded despite manual **Down**. Legacy `status` reflects
+  lifecycle and manual health, not collection; omit `operational_only` to
+  include such services. The reverse disagreement is a current **Down** check.
+  Look for `service_status.health_disagreement` on relevant `get_attention`
+  rows; never count the flag as another incident. A manual-only healthy
+  assessment is not a measured success. Check errors do not prove outages;
+  stale, paused or pending checks cannot confirm health. Do not date manual
+  assessments from edits or verification. Read release status and errors
+  separately. Stop there; no full reads or live probes.
 - **Resume a task?** For example,
   `list_project_records({"object_id":"work","kind":"item","item_type":"task"})`.
   Reuse the exact unchanged item only if all needed fields, relations and

@@ -10,6 +10,7 @@ from pydantic import (
     model_validator,
 )
 
+from blockwart.domain.asset_state import AssetLifecycle, LegacyObjectStatus
 from blockwart.domain.attention import (
     ATTENTION_CATEGORY_VALUES,
     ATTENTION_DETAIL_CODE_VALUES,
@@ -63,6 +64,7 @@ from blockwart.schemas.agent import (
     AgentProjectedRead,
     AgentServiceReleaseMonitoring,
     ReadProjectionOut,
+    ServiceHealthEvidence,
 )
 from blockwart.schemas.catalog import (
     OBJECT_LABEL_MAX_LENGTH,
@@ -246,6 +248,17 @@ class V1AttentionTargetOut(BaseModel):
     project_label: str | None = Field(default=None, max_length=255)
 
 
+class V1AttentionServiceStatusOut(ServiceHealthEvidence):
+    """Health context on service lifecycle, monitoring and endpoint rows only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lifecycle: AssetLifecycle
+    compatibility_status: LegacyObjectStatus = Field(
+        description="Legacy status from lifecycle and manual health, not check availability."
+    )
+
+
 class V1AttentionItemOut(BaseModel):
     """One deduplicated attention item; every value is a closed vocabulary."""
 
@@ -259,6 +272,9 @@ class V1AttentionItemOut(BaseModel):
     description: str = Field(max_length=512)
     detail_code: AttentionDetailCodeValue | None = None
     observed_at: str | None = Field(default=None, max_length=64)
+    service_status: V1AttentionServiceStatusOut | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class V1AttentionSignalOut(BaseModel):

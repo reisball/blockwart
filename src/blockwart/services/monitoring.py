@@ -47,6 +47,7 @@ from blockwart.domain.monitoring import (
     read_monitoring_config,
     resolve_monitoring_target,
     scheduled_next_due,
+    service_health_context,
 )
 from blockwart.domain.monitoring_policy import (
     MonitoringPolicyError,
@@ -318,7 +319,7 @@ def monitoring_projection(
         data, object_id=object_id, provider=config.provider, settings=resolved,
     ):
         record = None
-    return monitoring_view(
+    view = monitoring_view(
         data=data,
         object_id=object_id,
         catalog_health=catalog_health,
@@ -330,6 +331,12 @@ def monitoring_projection(
         collection_paused=collection_paused,
         include_expiry=include_expiry,
     )
+    view.update(
+        service_health_context(
+            view, catalog_health=catalog_health, collection_paused=collection_paused
+        )
+    )
+    return view
 
 
 def record_service_observation(

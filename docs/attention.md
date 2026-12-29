@@ -82,11 +82,57 @@ The closed reason codes are:
 
 An item carries only bounded safe content: the closed classification, a fixed
 English `description`, an optional `detail_code` taken from an existing closed
-domain vocabulary, an optional evidence timestamp, and one authorized
-navigation reference (`kind:id` plus its detail path). No message, exception
+domain vocabulary, an optional evidence timestamp, one authorized
+navigation reference (`kind:id` plus its detail path), and the bounded service
+evidence below where applicable. No message, exception
 text, endpoint, path, credential, source excerpt, or private mapping is part of
 this contract. The browser view translates `reason_code` through the EN/DE
 catalogs rather than rendering the machine `description`.
+
+## Compare service health in one read
+
+Service rows in `lifecycle`, `monitoring` and `endpoint` include a
+`service_status` object. Other rows omit it. In the browser, see **Evidence**
+or open the service's **Monitoring** panel. A critical row is **not**
+necessarily a measured outage. For example, this is an excerpt from
+`GET /api/v1/attention?kind=service&severity=critical` or
+`blockwart.get_attention({"kind":"service","severity":"critical"})`:
+
+```json
+{
+  "reason_code": "lifecycle_health_down",
+  "observed_at": null,
+  "service_status": {
+    "lifecycle": "active",
+    "compatibility_status": "inactive",
+    "manual_health": "down",
+    "collection": "active",
+    "state": "healthy",
+    "observed_state": "healthy",
+    "freshness": "fresh",
+    "last_checked_at": "2026-12-01T11:59:59.000000Z",
+    "effective_health": "healthy",
+    "effective_health_source": "observation",
+    "health_disagreement": true
+  }
+}
+```
+
+The operator recorded **Down**, but the current check succeeded. The reverse
+case (manual **Healthy**, current **Down**) appears as
+`monitoring_observed_down`. Select rows with
+`service_status.health_disagreement == true` on each page. This is context on
+an existing signal, **not** an additional reason or count. The compatibility
+status is derived from lifecycle and manual health, not evidence that checks
+are off. A change to visible evidence invalidates the filtered cursor; start
+again with the same filters.
+
+`observed_at` still belongs to the **reason** (for example a failed pull's
+receipt time). `last_checked_at` dates the **measurement**, never the manual
+assessment. A check error is not proof of failure. Disabled or paused checks,
+stale or pending evidence, maintenance and non-comparable manual states do
+not establish disagreement. See [service health evidence](service-monitoring.md#reading-service-health)
+for interpretation and the bounded read for services without attention rows.
 
 ## Project-task deadlines
 

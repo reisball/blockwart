@@ -77,8 +77,8 @@ for this fixture and response schema, not performance guarantees.
 | --- | --- | ---: | ---: |
 | Which descendants of demo are visible? | Compact parent search, limit 50 | 3 | 36,079 |
 | Same | Outgoing hosts graph, depth 2 | 1 | 38,935 |
-| What are the five services' monitoring values? | Full single reads | 5 | 12,736 |
-| Same | One context batch, monitoring only | 1 | 5,172 |
+| What are the five services' monitoring values? | Full single reads | 5 | 13,306 |
+| Same | One context batch, monitoring only | 1 | 5,742 |
 | What are the task's status, assignment, relations and record ETag? | Task list + detail | 2 | 2,263 |
 | Same | Complete, unchanged list item | 1 | 1,152 |
 | Same | Incomplete client copy + detail | 2 | 2,263 |

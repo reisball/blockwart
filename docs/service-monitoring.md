@@ -134,6 +134,43 @@ provider-, instance-, or vendor-specific rule of its own. A disabled service is
 authoritative, and a pending or stale observation stays `unknown` or `stale`
 instead of becoming a healthy claim. See `attention.md`.
 
+## Reading service health
+
+Use `POST /api/v1/object-contexts` or `blockwart.get_object_contexts` with
+`{"object_ids":["svc-a"],"projection":"context","fields":["monitoring"]}`.
+The same fields appear in full reads. The browser's monitoring panel and
+[relevant attention rows](attention.md#compare-service-health-in-one-read)
+show the comparison without running another check.
+
+- `monitoring.manual_health` is the recorded assessment. Its time and author
+  are not recorded separately; neither the last edit nor documentation
+  verification dates the assessment.
+- `monitoring.collection` distinguishes a service configured for checks
+  (`active`), a service not enabled (`disabled`), application collection off
+  (`paused`) and a malformed configuration (`invalid`). Active is not proof
+  that a check ran. Inspect diagnostics, `state` and `freshness`.
+- `observed_state` and `last_checked_at` describe the last matching result.
+  `state` is the usable check state now. Even a fresh retained Gatus result
+  can coexist with a failed acquisition (`state="check_error"`).
+- `effective_health` is the service read's top-level `health`.
+  `effective_health_source="manual"` means declared maintenance or a known
+  manual assessment with monitoring off. **Healthy** then does not indicate
+  a successful check. `observation` means a current measured verdict;
+  `unknown` means there is no effective verdict. With monitoring enabled,
+  paused, stale, pending or failed checks yield unknown unless maintenance
+  takes precedence.
+- `health_disagreement` is true only for opposites: manual `down` versus a
+  fresh current `healthy` check, or manual `healthy` versus a fresh current
+  `down` check. False does not imply agreement: unknown, degraded, maintenance
+  and unavailable verdicts are not compared. No value is copied or corrected.
+
+Top-level `status` is for legacy clients. It combines **lifecycle and manual
+health**: retired maps to deleted; planned or active with manual down or
+maintenance maps to inactive; other active services map to active. Thus an
+active, manually down service with a fresh HTTP 200 remains absent under
+`operational_only=true`. Omit that filter when reconciling health. The
+`health` filter still uses effective health. Release monitoring is independent.
+
 ## Outbound security boundary
 
 No target is allowed by default. Set `BLOCKWART_MONITORING_POLLER_ENABLED=true`

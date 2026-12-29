@@ -29,7 +29,7 @@ from hashlib import sha256
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
-from blockwart.domain.asset_state import AssetHealth
+from blockwart.domain.asset_state import ASSET_HEALTH_VALUES, AssetHealth
 from blockwart.domain.interfaces import (
     InterfaceContractError,
     normalize_interface_data,
@@ -40,6 +40,8 @@ from blockwart.domain.timestamps import format_rfc3339_utc
 MonitoringProvider = Literal["builtin_http", "gatus"]
 MonitoringState = Literal["unknown", "healthy", "down", "check_error"]
 MonitoringFreshness = Literal["pending", "fresh", "stale"]
+MonitoringCollection = Literal["active", "disabled", "paused", "invalid"]
+EffectiveHealthSource = Literal["manual", "observation", "unknown"]
 MonitoringTargetSource = Literal["endpoint_health_url", "derived_health_path"]
 MonitoringDiagnostic = Literal[
     "ambiguous_health_url",
@@ -663,13 +665,7 @@ def effective_health(
     healthy/down claim into automated state.
     """
 
-    manual = catalog_health if catalog_health in {
-        "unknown",
-        "healthy",
-        "degraded",
-        "down",
-        "maintenance",
-    } else None
+    manual = catalog_health if catalog_health in ASSET_HEALTH_VALUES else None
     if manual == "maintenance":
         return "maintenance"
     if not enabled:
@@ -679,6 +675,43 @@ def effective_health(
     if state == "down":
         return "down"
     return "unknown"
+
+
+def service_health_context(
+    view: Mapping[str, Any], *, catalog_health: str | None, collection_paused: bool
+) -> dict[str, Any]:
+    """Explain a resolved monitoring view without making another health decision.
+
+    Compare the current check state, not the last stored result: even a fresh
+    measurement can be retained across a failed pull. No catalog edit or
+    provenance timestamp establishes when the manual assessment was made.
+    """
+    manual = catalog_health if catalog_health in ASSET_HEALTH_VALUES else None
+    collection: MonitoringCollection
+    if view["diagnostic"] == "invalid_monitoring_config":
+        collection = "invalid"
+    elif not view["enabled"]:
+        collection = "disabled"
+    else:
+        collection = "paused" if collection_paused else "active"
+
+    source: EffectiveHealthSource
+    if view["effective_health"] in {None, "unknown"}:
+        source = "unknown"
+    elif manual == "maintenance" or not view["enabled"]:
+        source = "manual"
+    else:
+        source = "observation"
+    return {
+        "manual_health": manual,
+        "collection": collection,
+        "effective_health_source": source,
+        "health_disagreement": (
+            source == "observation"
+            and view["freshness"] == "fresh"
+            and (manual, view["state"]) in {("healthy", "down"), ("down", "healthy")}
+        ),
+    }
 
 
 def monitoring_view(

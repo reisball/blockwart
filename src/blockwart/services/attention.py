@@ -52,7 +52,6 @@ from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordEvent, R
 from blockwart.schemas.catalog import ObjectKind
 from blockwart.services.catalog import catalog_objects_from_snapshot
 from blockwart.services.grant_management import adoption_channel_matches
-from blockwart.services.monitoring import application_collection_paused
 from blockwart.services.ownership import ownerless_object_ids
 from blockwart.services.pagination import SortDirection, paginate_items
 from blockwart.services.policy import GlobalPolicySource
@@ -287,11 +286,6 @@ def _load_signals(
         now=now,
         data_by_id=raw_data_by_id,
     )
-    if application_collection_paused(session):
-        # Private to attention: historical evidence is not an overdue check
-        # when this application is deliberately not collecting.
-        for view in monitoring_index.values():
-            view["collection_paused"] = True
     release_monitoring_index = build_release_monitoring_index(
         session,
         projected,
@@ -440,6 +434,7 @@ def _object_input(
         label=catalog_object.label,
         lifecycle=catalog_object.lifecycle,
         health=catalog_object.health,
+        compatibility_status=catalog_object.status,
         record_state=catalog_object.record_state,
         placement_state=placement_state,
         provenance_source_type=provenance.source_type,
@@ -656,6 +651,7 @@ def _attention_view_digest(items: list[AttentionItem]) -> str:
             "reason_code": item.reason_code,
             "severity": item.severity,
             "signal_state": item.signal_state,
+            **({"service_status": item.service_status} if item.service_status else {}),
             "target": {
                 "detail_path": item.target.detail_path,
                 "kind": item.target.kind,
