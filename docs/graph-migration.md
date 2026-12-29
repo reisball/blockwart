@@ -164,8 +164,28 @@ installs the graph storage and verifies the result before committing one
 target transaction. Source properties remain authoritative; JSONB projections
 are generated, not separately editable. The comparison includes primary keys,
 links, revisions, grants, project history, reference metadata and audit rows.
-It compares original JSON text, not just parsed object equivalence.
+The frozen source and backup must match, including the original JSON text.
 Reports do not include row contents or connection strings.
+
+### Missing legacy access endpoints (SQLite only)
+
+Some earlier readers derived a listener from an access method's inline
+`endpoint` URL without storing the declaration in `endpoints`. If a stored
+`endpoint_id` is missing from the declarations, the importer replays listener
+generation in source order. Each affected method must supply a URL and resolve
+to its original ID. A listener shared by multiple methods is added only once.
+A duplicate URL does not free a declaration's explicit or derived ID for
+another listener. Unresolved or conflicting bindings still fail validation.
+Do not remove IDs or run a catalog-wide normalization to force the import.
+
+When present, `counts.restored_access_endpoints` counts added declarations,
+not objects. Check this count in the dry run and again after applying. Neither
+input is edited: a temporary view adds only the missing declarations. Existing
+listeners, access methods, unrelated fields and revisions are retained.
+The affected JSON text may be compacted. Verification and reruns compare the
+target against the exact projected text, not just parsed object equivalence;
+all other JSON text must match the source unchanged. PostgreSQL source
+databases do not use this conversion.
 
 ## Reading a failed check
 

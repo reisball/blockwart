@@ -18,6 +18,9 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
   At 0030, stop and retain the original, a verified backup and the matching
   application. Do not edit the revision marker. Migration requires a separate
   PostgreSQL target and is forward-only. ([#435](https://github.com/reisball/blockwart/pull/435), [#439](https://github.com/reisball/blockwart/pull/439))
+- The SQLite 0034 graph importer now [restores missing access endpoints](docs/graph-migration.md#missing-legacy-access-endpoints-sqlite-only)
+  when the stored URLs reproduce their original IDs. Check the reported count
+  before applying; neither the source nor its backup is changed.
 - **PostgreSQL is the only runtime database.** For a [new installation](docs/deployment.md#choose-the-database-path-first),
   set `BLOCKWART_DATABASE_URL`, run `blockwart-db upgrade` on an empty
   database and create an owner. Startup checks readiness; it does not

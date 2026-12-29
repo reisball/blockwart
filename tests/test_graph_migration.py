@@ -1,5 +1,6 @@
 """Exercise the offline coordinator on disposable, independent databases."""
 
+import json
 import sqlite3
 
 import pytest
@@ -59,6 +60,172 @@ def sqlite_inputs(tmp_path, migrated_pg_engine):  # noqa: F811
         f"sqlite:///{path}",
         migrated_pg_engine.url.render_as_string(hide_password=False),
     )
+
+
+_SSH = {"type": "ssh", "endpoint": "ssh://192.0.2.5:22", "endpoint_id": "ssh-22-192-0-2-5"}
+_WEB = {"type": "Web", "url": "https://example.org"}
+_API = {
+    "type": "admin_api",
+    "endpoint": "https://example.org/api",
+    "endpoint_id": "rest-api-443-example-org",
+}
+
+
+def _set_legacy_access(inputs, data, kind="service"):
+    for url in inputs[:2]:
+        db = create_engine(url)
+        with db.begin() as conn:
+            conn.execute(
+                text("UPDATE catalog_objects SET kind=:kind, data_json=:data WHERE id='s'"),
+                {"kind": kind, "data": json.dumps(data, indent=2)},
+            )
+            if kind == "system":
+                conn.exec_driver_sql("DELETE FROM relationships")
+        db.dispose()
+
+
+@pytest.mark.parametrize("kind", ["service", "system"])
+def test_restore_only_missing_access_endpoints(sqlite_inputs, kind):
+    from pathlib import Path
+
+    from sqlalchemy.engine import make_url
+
+    from blockwart.domain.interfaces import normalize_interface_data
+
+    if kind == "service":
+        data = {
+            "endpoints": [_WEB],
+            "access_methods": [
+                {
+                    "type": "admin_web",
+                    "endpoint": _WEB["url"],
+                    "endpoint_id": "web-443-example-org",
+                },
+                _API,
+            ],
+        }
+        missing = _API
+    else:
+        data = {"access_methods": [_SSH, {**_SSH, "id": "second"}]}
+        missing = _SSH
+    data["extension"] = {"unrelated": ["keep", 4, True, None]}
+    _set_legacy_access(sqlite_inputs, data, kind)
+    files = [Path(make_url(url).database) for url in sqlite_inputs[:2]]
+    before = [p.read_bytes() for p in files]
+    revisions = (
+        "SELECT c.instance_id, c.revision, r.revision FROM catalog_objects c "
+        "JOIN object_revision_clocks r ON c.id=r.object_id WHERE c.id='s'"
+    )
+    source = sqlite3.connect(f"file:{files[0]}?mode=ro", uri=True)
+    identity = source.execute(revisions).fetchone()
+    source.close()
+    assert identity == ("s1", 2, 2)  # The fixture updated the original seed once.
+    derived = normalize_interface_data(
+        {"access_methods": [{"type": missing["type"], "endpoint": missing["endpoint"]}]},
+        kind=kind,
+    ).data["endpoints"]
+    assert [ep["id"] for ep in derived] == [missing["endpoint_id"]]
+    db = create_engine(sqlite_inputs[2])
+    try:
+        for apply, status in ((False, "ready"), (True, "migrated"), (True, "already_migrated")):
+            report = migration.migrate_graph(*sqlite_inputs, apply=apply)
+            assert report["status"] == status
+            assert report["counts"]["restored_access_endpoints"] == 1
+            if not apply:
+                with db.connect() as conn:
+                    assert conn.scalar(text("SELECT count(*) FROM catalog_objects")) == 0
+        with db.begin() as conn:
+            row = conn.execute(
+                text("SELECT * FROM catalog_objects WHERE id='s'")
+            ).one()
+            expected = {**data, "endpoints": data.get("endpoints", []) + derived}
+            assert json.loads(row.data_json) == expected == row.graph_properties
+            assert conn.execute(text(revisions)).one() == identity
+            assert conn.scalar(text("SELECT data_json FROM catalog_objects WHERE id='h'")) == (
+                '{"extension": null}'
+            )
+            conn.exec_driver_sql(
+                "UPDATE catalog_objects SET data_json=data_json || ' ' WHERE id='s'"
+            )
+        with pytest.raises(migration.MigrationError, match="^target_mismatch$"):
+            migration.migrate_graph(*sqlite_inputs, apply=True)
+        assert [p.read_bytes() for p in files] == before
+    finally:
+        db.dispose()
+
+
+@pytest.mark.parametrize("methods", [
+    [{**_API, "endpoint_id": "unrelated"}],
+    [_API, {"type": "admin_api", "endpoint_id": _API["endpoint_id"]}],
+    [_API, {**_API, "endpoint": "https://example.org/other"}],
+])
+def test_unresolved_access_binding_fails_closed(sqlite_inputs, methods):
+    _set_legacy_access(sqlite_inputs, {"access_methods": methods})
+    for apply in (False, True):
+        with pytest.raises(migration.MigrationError, match="^invalid_source$"):
+            migration.migrate_graph(*sqlite_inputs, apply=apply)
+    db = create_engine(sqlite_inputs[2])
+    with db.connect() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM catalog_objects")) == 0
+    db.dispose()
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize("apply", [False, True])
+def test_duplicate_url_cannot_hide_a_reserved_endpoint_id(sqlite_inputs, explicit, apply):
+    shadowed = {"type": "REST API", "url": _WEB["url"]}
+    if explicit:
+        shadowed["id"] = _API["endpoint_id"]
+    _set_legacy_access(sqlite_inputs, {
+        "endpoints": [_WEB, shadowed],
+        "access_methods": [_API],
+    })
+    with pytest.raises(migration.MigrationError, match="^invalid_source$"):
+        migration.migrate_graph(*sqlite_inputs, apply=apply)
+    db = create_engine(sqlite_inputs[2])
+    try:
+        with db.connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM catalog_objects")) == 0
+    finally:
+        db.dispose()
+
+
+def test_restore_api_beside_stale_implicit_web_binding(sqlite_inputs):
+    data = {
+        "endpoints": [_WEB],
+        "access_methods": [
+            {
+                "type": "admin_web",
+                "endpoint": "https://example.org/old",
+                "endpoint_id": "web-443-example-org",
+            },
+            _API,
+        ],
+    }
+    _set_legacy_access(sqlite_inputs, data)
+    report = migration.migrate_graph(*sqlite_inputs, apply=True)
+    assert report["counts"]["restored_access_endpoints"] == 1
+    db = create_engine(sqlite_inputs[2])
+    try:
+        with db.connect() as conn:
+            row = conn.execute(
+                text("SELECT data_json, graph_type FROM catalog_objects WHERE id='s'")
+            ).one()
+            payload = json.loads(row.data_json)
+            assert row.graph_type == "legacy.v02.service"
+            assert payload["access_methods"] == data["access_methods"]
+            web, api = payload["endpoints"]
+            assert web == _WEB
+            assert api["id"] == _API["endpoint_id"] and api["url"] == _API["endpoint"]
+    finally:
+        db.dispose()
+
+
+def test_postgresql_does_not_restore_missing_access_endpoints(restored_pg_inputs):
+    _set_legacy_access(restored_pg_inputs, {"access_methods": [_API]})
+    for apply in (False, True):
+        with pytest.raises(migration.MigrationError, match="^invalid_source$"):
+            migration.migrate_graph(*restored_pg_inputs, apply=apply)
 
 
 def test_dry_run_atomic_failure_retry_and_no_overwrite(sqlite_inputs, monkeypatch):
