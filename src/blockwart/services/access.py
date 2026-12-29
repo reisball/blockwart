@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from sqlalchemy import literal, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, literal, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from blockwart.domain.auth import CatalogRole, GrantScope, Role, validate_grant_target
 from blockwart.models import CatalogObject, ObjectGrant, Principal, Relationship
@@ -42,9 +42,11 @@ def lock_principal_rows(
     *,
     include_active_catalog_owners: bool = False,
     include_owner_grant_principals: bool = False,
+    return_requested_only: bool = False,
 ) -> dict[str, Principal]:
     """Lock and refresh principal state in deterministic principal-ID order."""
-    predicate = Principal.id.in_(sorted(frozenset(principal_ids)))
+    requested = sorted(frozenset(principal_ids))
+    predicate = Principal.id.in_(requested)
     if include_active_catalog_owners:
         predicate = or_(
             predicate,
@@ -60,13 +62,18 @@ def lock_principal_rows(
                 select(ObjectGrant.principal_id).where(ObjectGrant.role == Role.OWNER)
             ),
         )
-    rows = session.scalars(
+    statement = (
         select(Principal)
         .where(predicate)
         .order_by(Principal.id)
         .with_for_update(of=Principal)
-        .execution_options(populate_existing=True)
-    ).all()
+    )
+    if return_requested_only:
+        # Keep all lock participants and their order, but only return the
+        # requested principals to the command. Do not push this filter inside.
+        locked = aliased(Principal, statement.cte("locked_principals").prefix_with("MATERIALIZED"))
+        statement = select(locked).where(locked.id.in_(requested))
+    rows = session.scalars(statement.execution_options(populate_existing=True)).all()
     return {row.id: row for row in rows}
 
 
@@ -407,20 +414,32 @@ def lock_grant_command_state(
     principal_ids = set(extra_principal_ids)
     if actor_principal_id is not None:
         principal_ids.add(actor_principal_id)
+    lock_only = object_id == "<catalog-root>"
     principals = lock_principal_rows(
         session,
         principal_ids,
         include_active_catalog_owners=True,
         include_owner_grant_principals=True,
+        return_requested_only=lock_only,
     )
-    _locked_active_owner_grants(session)
-    _lock_placement_relationships(session)
+    _locked_active_owner_grants(session, lock_only=lock_only)
+    _lock_placement_relationships(session, lock_only=lock_only)
     _lock_command_grants(
         session,
         actor_principal_id=actor_principal_id,
         object_id=object_id,
+        lock_only=lock_only,
     )
     return principals
+
+
+def _locked_rows(session: Session, statement, *, lock_only: bool):
+    if lock_only:
+        # A disconnected creation never edits existing placements or grants.
+        # Consume the same ordered FOR UPDATE on the server, without ORM loads.
+        session.scalar(select(func.count()).select_from(statement.subquery()))
+        return []
+    return list(session.scalars(statement.execution_options(populate_existing=True)))
 
 
 def _lock_command_grants(
@@ -428,6 +447,7 @@ def _lock_command_grants(
     *,
     actor_principal_id: str | None,
     object_id: str,
+    lock_only: bool,
 ) -> None:
     predicate = ObjectGrant.object_id == object_id
     if actor_principal_id is not None:
@@ -435,29 +455,23 @@ def _lock_command_grants(
             predicate,
             ObjectGrant.principal_id == actor_principal_id,
         )
-    list(
-        session.scalars(
-            select(ObjectGrant)
-            .where(predicate)
-            .order_by(ObjectGrant.id)
-            .with_for_update(of=ObjectGrant)
-            .execution_options(populate_existing=True)
-        ).all()
+    statement = (
+        select(ObjectGrant)
+        .where(predicate)
+        .order_by(ObjectGrant.id)
+        .with_for_update(of=ObjectGrant)
     )
+    _locked_rows(session, statement, lock_only=lock_only)
 
 
-def _lock_placement_relationships(session: Session) -> None:
-    list(
-        session.scalars(
-            select(Relationship)
-            .where(
-                Relationship.relation_type.in_(AUTHORITY_RELATION_TYPES)
-            )
-            .order_by(Relationship.id)
-            .with_for_update(of=Relationship)
-            .execution_options(populate_existing=True)
-        ).all()
+def _lock_placement_relationships(session: Session, *, lock_only: bool = False) -> None:
+    statement = (
+        select(Relationship)
+        .where(Relationship.relation_type.in_(AUTHORITY_RELATION_TYPES))
+        .order_by(Relationship.id)
+        .with_for_update(of=Relationship)
     )
+    _locked_rows(session, statement, lock_only=lock_only)
 
 
 def _owner_grant_reach(
@@ -556,7 +570,7 @@ def grant_scope_object_ids(
 
 
 def _locked_active_owner_grants(
-    session: Session,
+    session: Session, *, lock_only: bool = False,
 ) -> list[ObjectGrant]:
     statement = (
         select(ObjectGrant)
@@ -567,9 +581,8 @@ def _locked_active_owner_grants(
         )
         .order_by(ObjectGrant.id)
         .with_for_update(of=ObjectGrant)
-        .execution_options(populate_existing=True)
     )
-    return list(session.scalars(statement).all())
+    return _locked_rows(session, statement, lock_only=lock_only)
 
 
 def grant_affected_object_ids(

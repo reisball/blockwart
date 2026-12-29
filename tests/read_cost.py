@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 @dataclass
 class ReadCost:
     selects: int = 0
+    rows: int = 0
     loads: Counter[str] = field(default_factory=Counter)
 
     def check(self, *, selects: int, **loads: int) -> None:
@@ -27,17 +28,18 @@ def measure_reads(session: Session) -> Iterator[ReadCost]:
     cost = ReadCost()
     connection = session.connection()
 
-    def before_execute(conn, cursor, statement, params, context, many):
+    def after_execute(conn, cursor, statement, params, context, many):
         if statement.lstrip().upper().startswith(("SELECT", "WITH")):
             cost.selects += 1
+            cost.rows += max(0, cursor.rowcount)
 
     def loaded(session, instance):
         cost.loads[type(instance).__name__] += 1
 
-    event.listen(connection, "before_cursor_execute", before_execute)
+    event.listen(connection, "after_cursor_execute", after_execute)
     event.listen(session, "loaded_as_persistent", loaded)
     try:
         yield cost
     finally:
         event.remove(session, "loaded_as_persistent", loaded)
-        event.remove(connection, "before_cursor_execute", before_execute)
+        event.remove(connection, "after_cursor_execute", after_execute)

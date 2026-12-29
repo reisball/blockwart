@@ -367,6 +367,7 @@ def _detail_template_context(
     request: Request,
     read_model: Any,
     *,
+    ui_schemas: Mapping[str, Mapping[str, Any]],
     error: str | None,
     notice: str | None,
     edit_section: str,
@@ -411,8 +412,7 @@ def _detail_template_context(
     if is_credential_reference:
         # The separate content editor is the only UI that submits this subtree.
         metadata_data.pop("reference", None)
-    schemas = _localized_ui_schema_payload(str(i18n["locale"]), translator)
-    ui_schema = schemas[catalog_object.kind]
+    ui_schema = ui_schemas[catalog_object.kind]
     schema_fields = list(ui_schema["schema_fields"])
     access_methods = _display_access_methods(
         catalog_object,

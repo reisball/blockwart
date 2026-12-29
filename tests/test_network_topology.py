@@ -358,6 +358,13 @@ def test_network_topology_stops_before_unreadable_network_neighbors(
             }
         ]
 
+        groups = queries_module.query_catalog_browse(
+            session, access, include_network_topology=True, include_inherited_services=True
+        ).explorer["network_path_groups"]
+        assert {group["anchor"]["id"] for group in groups} == set(permissions)
+        assert all(group["status"] == "incomplete" for group in groups)
+        assert not any(key in str(groups) for key in ("mesh-node", "core-router", "system-ap"))
+
         discover_only = ReadAccess(
             principal=access.principal,
             policy=PolicySnapshot(
@@ -487,3 +494,100 @@ def test_network_topology_direct_anchor_stops_at_exhausted_node_budget(
         ]
         assert topology["edges"] == []
         assert topology["paths"] == []
+
+
+def test_explorer_scales_by_one_network_index(
+    alembic_session_factory, unrestricted_read_access, monkeypatch
+):
+    from collections import Counter
+
+    with alembic_session_factory() as session:
+        with transaction(session):
+            _install_topology(session)
+        access = unrestricted_read_access(session)
+        model = queries_module.query_catalog_browse(session, access)
+    objects = model.all_objects
+    edges = model._relationships
+    host = next(obj for obj in objects if obj.kind == "host")
+    extra = [host.model_copy(update={"id": f"extra-{i}"}) for i in range(250)]
+    counts = Counter()
+    original = queries_module.PlacementGraph
+    original_sort = queries_module._network_edge_sort_key
+    original_index = queries_module._network_index
+
+    def index(*args):
+        counts["indexes"] += 1
+        return original_index(*args)
+
+    monkeypatch.setattr(queries_module, "_network_index", index)
+
+    def graph(*args):
+        counts["graphs"] += 1
+        return original(*args)
+
+    def sort_key(edge):
+        if edge["relation_type"] == "uplinks_to":
+            counts["uplinks"] += 1
+        return original_sort(edge)
+
+    monkeypatch.setattr(queries_module, "PlacementGraph", graph)
+    monkeypatch.setattr(queries_module, "_network_edge_sort_key", sort_key)
+
+    def browse(more, **options):
+        counts.clear()
+        return queries_module.build_explorer_read_model(
+            [*objects, *more],
+            edges,
+            include_network_topology=True,
+            include_inherited_services=True,
+            **options,
+        )["network_path_groups"]
+
+    selected = {"service:topology-service"}
+    single = browse([], included_refs=selected)
+    assert counts["graphs"] == counts["indexes"] == 1
+    assert len(single) == 1 and single[0]["resolution"] == "inherited"
+    assert [[r["asset"]["id"] for r in p["rows"]] for p in single[0]["paths"]] == [
+        [
+            "core-router",
+            "mesh-node",
+            "edge-switch",
+            "topology-host",
+            "topology-system",
+            "topology-service",
+        ],
+        ["core-router", "edge-switch", "topology-host", "topology-system", "topology-service"],
+    ]
+    baseline = browse([])
+    base_counts = counts.copy()
+    scale = browse(extra)
+    assert len(scale) == len(baseline) + len(extra)
+    assert counts == base_counts and counts["graphs"] == counts["indexes"] == 1
+    filtered = browse(extra, network_category="mesh")
+    assert filtered == [
+        g
+        for g in baseline
+        if any(row["asset"]["id"] == "mesh-node" for path in g["paths"] for row in path["rows"])
+    ]
+
+    # Fan-out exhausts the switch's path budget, not the next anchor's.
+    router = next(obj for obj in objects if obj.id == "core-router")
+    peers = [router.model_copy(update={"id": f"router-{i}"}) for i in range(257)]
+    edges = [
+        *edges,
+        *(
+            dict(
+                from_ref="network:edge-switch",
+                relation_type="uplinks_to",
+                to_ref=f"network:{peer.id}",
+                metadata={},
+            )
+            for peer in peers
+        ),
+    ]
+    groups = {
+        group["anchor"]["id"]: group
+        for group in browse(peers, included_refs={"network:edge-switch", "network:mesh-node"})
+    }
+    assert groups["edge-switch"]["truncated"] and len(groups["edge-switch"]["paths"]) == 256
+    assert not groups["mesh-node"]["truncated"] and len(groups["mesh-node"]["paths"]) == 1
