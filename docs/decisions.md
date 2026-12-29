@@ -176,7 +176,9 @@ blockwart-db --mapping decisions.yaml --apply decisions
 
 Both modes reject duplicate YAML keys at any depth. Before writing, apply locks
 all Decisions and the batch's typed data references together in ID order.
-It rechecks the combined supersession graph against the refreshed rows.
+If the set of Decisions changes while apply waits for the locks, it aborts
+rather than checking an incomplete graph. Otherwise it rechecks the combined
+supersession graph against the refreshed rows.
 A missing or wrong-kind target or a cycle involving a proposed change aborts
 the batch. The locks last until the transaction ends.
 

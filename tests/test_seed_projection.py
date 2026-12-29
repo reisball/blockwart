@@ -143,6 +143,53 @@ def test_normalization_rechecks_and_locks_indirect_supersession_peer(
         assert error.value.orig.pgcode == "55P03"
 
 
+@pytest.mark.parametrize("kind", ["decision", "runbook"])
+def test_normalization_sees_peer_inserted_while_waiting_for_seed(
+    session, alembic_session_factory, kind
+):
+    migration = decision_migration if kind == "decision" else runbook_migration
+    before = {"schema_version": 1}
+    session.add(CatalogObject(
+        id="a", kind=kind, label="a", status="active", data_json=json.dumps(before),
+        provenance_json='{"source_type": "manual", "manual_override": true}',
+    ))
+    upsert_object(session, CatalogObjectIn.model_validate(_object(kind, "b")))
+    session.commit()
+    mapping = {"a": {
+        "expected_data_sha256": getattr(migration, f"{kind}_data_sha256")(before),
+        "data_patch": _object(kind, "a", supersedes=[f"{kind}:b"])["data"],
+    }}
+    plan = getattr(migration, f"build_{kind}_migration_plan")(session, mapping)
+    assert not plan.diagnostics and len(plan.changes) == 1
+    backend = Queue()
+
+    def normalize():
+        with alembic_session_factory.begin() as writer:
+            backend.put(writer.scalar(text("SELECT pg_backend_pid()")))
+            getattr(migration, f"apply_{kind}_migration_plan")(writer, plan)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        # The seed preserves A and B. C joins them in a chain that becomes
+        # cyclic only if the previously planned normalization is applied.
+        with alembic_session_factory.begin() as seed:
+            assert _seed(seed, [
+                _object(kind, "a"), _object(kind, "b"),
+                _object(kind, "c", supersedes=[f"{kind}:a"], superseded_by=f"{kind}:b"),
+            ]) == SeedImportResult(1, 0)
+            expected = _snapshot(seed)
+            pending = pool.submit(normalize)
+            pid = backend.get(timeout=10)
+            blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+            deadline = time.monotonic() + 10
+            while not seed.scalar(blocked, {"pid": pid}):
+                assert not pending.done()
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        with pytest.raises(RuntimeError, match="changed after planning"):
+            pending.result(timeout=10)
+    assert _snapshot(session) == expected
+
+
 @pytest.mark.parametrize("project_first", [False, True])
 @pytest.mark.parametrize("preserved_kind", ["host", "service"])
 def test_seed_project_references_effective_kind(session, project_first, preserved_kind):

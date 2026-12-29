@@ -266,7 +266,8 @@ blockwart-db --mapping runbooks.yaml --apply runbooks
 Both modes reject duplicate YAML keys at any depth. Before writing, apply locks
 all Runbooks and the batch's typed data references together in ID order.
 It rechecks the combined supersession graph against the refreshed rows after
-verifying the complete Runbook state under those locks.
+verifying the complete Runbook state under those locks. This includes checking
+for Runbooks inserted while apply was waiting for the locks.
 A missing or wrong-kind target or a cycle involving a proposed change aborts
 the batch. The locks last until the transaction ends.
 

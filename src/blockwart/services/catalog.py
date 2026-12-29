@@ -780,6 +780,17 @@ def lock_normalization_batch(
             .execution_options(populate_existing=True)
         )
     }
+    if peer_kind is not None:
+        # FOR UPDATE can wait for a seed without seeing peers that seed inserted
+        # after the statement snapshot. Recheck membership in a fresh statement.
+        locked_ids = {key for key, row in rows.items() if row.kind == peer_kind}
+        current_ids = session.scalars(
+            select(CatalogObject.id).where(CatalogObject.kind == peer_kind)
+        )
+        if locked_ids != set(current_ids):
+            raise RelationshipIntegrityError(
+                "reference_check_incomplete", "supersession peers changed while acquiring locks",
+            )
     kinds = {key: row.kind for key, row in rows.items()}
     for object_id, data in proposed.items():
         validate_data_references(data, kinds, object_id=object_id)
