@@ -14,7 +14,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
@@ -52,8 +52,6 @@ def migrated_pg_engine(alembic_database) -> Engine:
 
 def test_postgres_metadata_create_all_works(pg_url_factory) -> None:
     """The ORM schema supports PostgreSQL constraints and generated identity DDL."""
-    from sqlalchemy import inspect
-
     engine = create_engine(pg_url_factory())
     try:
         Base.metadata.create_all(engine)
@@ -86,20 +84,22 @@ def test_postgres_metadata_create_all_works(pg_url_factory) -> None:
 # --- FK object_grants after 0013 rebuild (review follow-up #4) ---
 
 
+def _has_catalog_object_fk(keys) -> bool:
+    return any(
+        key["constrained_columns"] == ["object_id"]
+        and key["referred_table"] == "catalog_objects"
+        and key["referred_columns"] == ["id"]
+        and key["options"].get("ondelete") == "RESTRICT"
+        for key in keys
+    )
+
+
 def test_postgresql_object_grants_fk_after_0013(migrated_pg_engine: Engine) -> None:
-    """object_grants.object_id -> catalog_objects.id FK must exist after
-    the migration 0013 CASCADE rebuild."""
-    with migrated_pg_engine.connect() as conn:
-        fks = conn.execute(
-            text(
-                "SELECT conname FROM pg_constraint "
-                "WHERE contype = 'f' "
-                "AND conrelid = 'object_grants'::regclass"
-            )
-        ).all()
-        assert len(fks) >= 1, (
-            "object_grants FK to catalog_objects missing after 0013 rebuild"
-        )
+    """The 0013 CASCADE rebuild must restore the catalog FK, not just principal FKs."""
+    keys = inspect(migrated_pg_engine).get_foreign_keys("object_grants")
+    assert _has_catalog_object_fk(keys)
+    principal_only = [key for key in keys if key["referred_table"] == "principals"]
+    assert principal_only and not _has_catalog_object_fk(principal_only)
 
 
 # --- relationships.id auto-increment (review follow-up #4) ---

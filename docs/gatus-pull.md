@@ -111,5 +111,10 @@ redirect, uses no proxy, closes every connection, and bounds DNS, connect,
 total time, response headers, body bytes, endpoint results, and credential
 bytes. Errors are stable redacted codes.
 
+Only the final HTTP response supplies the status payload. If a fixed-length
+body ends before its declared `Content-Length`, the pull records a collection
+error even if the bytes already form valid JSON. The previous measurement and
+its last success time stay unchanged.
+
 See [Service monitoring](service-monitoring.md) for the shared observation and
 scheduling contract.

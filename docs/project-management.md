@@ -103,6 +103,10 @@ Legacy POST/PUT require project `If-Match: "rev-N"` and retain full-replacement 
 original fields. A legacy client omitting newly introduced PM fields preserves those fields.
 A new client may explicitly clear valid nullable fields or submit empty lists/text; `null` on a
 nonnullable field is invalid. Omitted patch keys never change other fields. Full PUT is not PATCH.
+On PUT, omitting a field that can be preserved and sending its default are different requests.
+For example, retrying an omitted `priority` as `"normal"`, `relations` as `[]`, or a structured
+research page's `body` as `""` with the same key returns 409. Use a fresh key and the current
+project ETag for a deliberate change; normal validation still applies.
 
 Targeted actions use the exact `record_etag` returned by record reads, not the project revision.
 Two updates of one record have one CAS winner; independent records do not fail merely because
@@ -111,6 +115,11 @@ the project revision, reauthorizes the actor, and commits record/history/event/a
 atomically. Project-wide graph invariants remain serialized. Every action needs an idempotency
 key; exact retries do not duplicate events/versions, changed retries conflict. Audience/origin
 checks happen before replay or mutation. No locks or preconditions were removed.
+
+After a lost response, retry with the **original key, ETag and payload**. An unexpired receipt
+returns the original result, not the current record. A patch is not merged again against later
+edits. GitHub sync resolves a short code to the same UUID as the completed action and checks
+for replay before contacting GitHub. Read the current record before making further changes.
 
 ## Canonical homes and explicit legacy adoption
 
@@ -135,7 +144,10 @@ Each reference is explicit. Linking does not duplicate, convert, accept or synch
 decision. Completing the project item does not change the catalog Decision's status.
 
 `import-legacy` requires field, occurrence index, exact original text and project revision.
-The source is preserved. Adoption provenance is server-controlled: generic record creation
+Only strings in a list are eligible, at their original indices even in mixed historical
+lists. The browser encodes the selection to preserve LF, CRLF and lone CR exactly. A missing
+or changed entry, including a non-list source, fails the precondition (412) without adopting
+anything. The source is preserved. Adoption provenance is server-controlled: generic record creation
 cannot supply `legacy_origin`; it must use the dedicated import action, which also reconciles
 occurrence identity under the shared project lock. Mapping is project-instance/field/index/text-bound, deduplicated beyond
 idempotency-key expiry and across different request keys. A server event retains source revision,
@@ -162,7 +174,10 @@ one leading linked **issue**. Other links never randomly select the status. A cl
 issue derives effective done only while fresh, never requirement/use-case acceptance. The local
 status and its completion timestamp are preserved. Effective status is shared by filters,
 overdue calculations, summaries and UI/API/MCP. A stale/failed GitHub-led status is unknown,
-not successful completion; prior successful observations stay visible separately.
+not successful completion; prior successful observations stay visible separately. For
+GitHub-led tasks, `last_success` retains the most recent attempt that observed the leading
+issue successfully, including any secondary failures. For local authority it requires all
+links to succeed. Only `last_attempt` can supply current GitHub status.
 
 A successful leading observation is fresh through **900 seconds** (inclusive). Each
 workspace snapshot uses one instant for status and assessment checks. Once the observation
@@ -183,8 +198,13 @@ write, credential provisioning or automatic integration activation is included.
 
 The observer uses fixed api.github.com:443, public-address policy, all-answer DNS admission,
 a pinned socket, hostname-verified TLS, GET only, no redirects/proxies/retries, bounded headers/
-body/deadline and a total manual action budget. Sync uses short current-authority/source
-preflight and completion transactions;
+body/deadline and an eight-second acquisition budget per manual sync. Each GET has at most
+three seconds or the remaining budget, whichever is shorter. After expiry, completed results
+are kept and unattempted links report `budget_exhausted`. Repository metadata is requested
+at most once per sync, even on failure. Other repositories remain eligible within the budget;
+a new sync with a fresh idempotency key can retry the failed lookup.
+
+Sync uses short current-authority/source preflight and completion transactions;
 no database transaction spans external acquisition. Completion rechecks Project
 instance/revision, record ETag and repository configuration before committing;
 concurrent edits reject stale completion rather than being overwritten. No
@@ -256,6 +276,9 @@ separately while the source fingerprint is unchanged. If their source changes
 and occurrence identity is ambiguous, overview returns
 `authority: reconciliation_required` and import refuses with a conflict. Resolve
 the source provenance explicitly before importing; no duplicate is guessed.
+An exact retry within the receipt lifetime and the same project instance returns the recorded
+import even if the entry has moved, disappeared or become ambiguous. A fresh request still
+checks the current selection and provenance.
 Older provenance without an occurrence count remains valid at its exact source
 fingerprint but requires reconciliation after an ambiguous source change.
 

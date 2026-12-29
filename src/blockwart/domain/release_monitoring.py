@@ -660,6 +660,34 @@ def scheduled_release_due(
     return checked + timedelta(seconds=delay + _stable_jitter(key, jitter_seconds))
 
 
+def release_next_due(
+    record: ReleaseRecord,
+    *,
+    object_id: str,
+    interval_seconds: int,
+    jitter_seconds: int,
+) -> datetime | None:
+    """Reconcile a normal deadline, preserving any outstanding failure delay."""
+
+    if record.consecutive_failures and record.next_due_at is not None:
+        # Retry-After is folded into this timestamp and cannot be recovered
+        # from the failure count or the current interval.
+        return _aware(record.next_due_at)
+    checked = record.last_checked_at
+    if not record.consecutive_failures and record.last_success_at is not None:
+        checked = record.last_success_at
+    if checked is None:
+        return None
+    return scheduled_release_due(
+        checked,
+        object_id=object_id,
+        object_instance_id=record.object_instance_id,
+        provider=record.provider,
+        interval_seconds=interval_seconds,
+        jitter_seconds=jitter_seconds,
+        consecutive_failures=record.consecutive_failures,
+    )
+
 def release_monitoring_view(
     *,
     data: Mapping[str, Any],
@@ -733,21 +761,14 @@ def release_monitoring_view(
         diagnostic=diagnostic,
     )
     next_due_at = (
-        _aware(matching.next_due_at)
-        if matching is not None and matching.next_due_at is not None
-        else (
-            scheduled_release_due(
-                matching.last_checked_at,
-                object_id=object_id,
-                object_instance_id=matching.object_instance_id,
-                provider=config.provider,
-                interval_seconds=config.interval_seconds,
-                jitter_seconds=jitter_seconds,
-                consecutive_failures=matching.consecutive_failures,
-            )
-            if matching is not None and matching.last_checked_at is not None
-            else None
+        release_next_due(
+            matching,
+            object_id=object_id,
+            interval_seconds=config.interval_seconds,
+            jitter_seconds=jitter_seconds,
         )
+        if matching is not None
+        else None
     )
     return {
         "enabled": config.enabled,
