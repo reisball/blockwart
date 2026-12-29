@@ -155,6 +155,7 @@ STATE_ROOT/
     manifest.json
     manifest.sha256
     artifacts/{build,contract,source}.json
+  releases/.deleting-<uuid>/  # only while bundle deletion is pending
   reports/
 ```
 
@@ -211,9 +212,16 @@ bundle, and report remain for diagnosis. Retention trouble is a recorded
 cutover.
 
 The controller records verified rollback pins and, before pruning a bundle,
-its managed build tag in `image-tags.json` under the release lock. A later
-successful cutover retries unfinished cleanup even if the bundle is gone
-or the configured repository changed. Only recorded references in the same
+its managed build tag in `image-tags.json` under the release lock. It atomically
+renames obsolete bundles to a reserved `.deleting-<uuid>` directory before
+unlinking files. Housekeeping resumes interrupted deletions there without
+treating partial contents as published evidence.
+
+If removing a temporary `retry-<uuid>` build tag fails, the controller records
+its observed digest, runtime and reference in the same registry without
+replacing the original release error. A successful cutover retries unfinished
+cleanup even if the bundle is gone or the configured repository changed.
+Only recorded references in the same
 runtime still pointing to the recorded digest are removed. A tag reassigned
 to another image, a spec's pre-existing image, and older rollback tags with
 no ownership record are not inferred from the current repository or deleted.

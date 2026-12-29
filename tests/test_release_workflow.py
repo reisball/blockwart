@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -972,6 +973,67 @@ def test_retry_rebuild_publishes_only_the_bundled_digest(
     assert not set(host.images) - {NEW_IMAGE, OLD_IMAGE, proposed, tag}
 
 
+@pytest.mark.parametrize("failure", ["command", "exception", "reassigned"])
+def test_failed_retry_tag_cleanup_preserves_error_and_retries_original_binding(
+    tmp_path: Path, release_db, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    installation = Installation(tmp_path, release_db, image={"candidate_check_ok": False})
+    workflow, host = installation.workflow, installation.host
+    failed = workflow.apply(expect_current="none")
+    assert gate(failed.report, "candidate_db_check")["status"] == "failed"
+    published = failed.report["image"]["tag"]
+    del host.images[NEW_IMAGE], host.images[published]
+    proposed = "sha256:" + "3" * 64
+    host.images[proposed] = FakeImage(proposed)
+    host.built_digest = proposed
+    expected = "image_digest_mismatch"
+    if failure == "exception":
+        # A build may have produced a tag before revision validation fails.
+        host.images[proposed].build_revision = "c" * 40
+        expected = "image_build_revision_mismatch"
+    original = host._container
+
+    def refuse_removal(command):
+        if command[1:3] == ("image", "rm"):
+            if failure == "exception":
+                raise OSError("runtime unavailable")
+            return CommandResult(command, 1, "", "image in use")
+        return original(command)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(host, "_container", refuse_removal)
+        retry = workflow.apply(expect_current="none")
+    assert retry.report["error"] == expected
+    assert "database_backup" not in gate_names(retry.report)
+    assert published not in host.images
+    (temporary,) = (tag for tag in host.images if tag.startswith("blockwart:retry-"))
+    pending = workflow.store.read_image_tags()
+    assert [(tag.runtime, tag.reference, tag.digest) for tag in pending] == [
+        ("docker", temporary, proposed)
+    ]
+    other = build_spec(installation.layout, image={"runtime": "podman"})
+    alternate = ReleaseWorkflow(other, runner=host, clock=installation.clock)
+    assert alternate._prune_image_references(()) == ()
+    assert workflow.store.read_image_tags() == pending
+
+    if failure == "reassigned":
+        host.images[temporary] = installation.old_image
+    host.images[NEW_IMAGE] = FakeImage(NEW_IMAGE)
+    host.built_digest = NEW_IMAGE
+    spec = build_spec(installation.layout, image={"repository": "next"})
+    following = ReleaseWorkflow(spec, runner=host, clock=installation.clock)
+    later = following.apply(expect_current="none")
+    assert later.outcome == OUTCOME_SUCCEEDED, later.report["error"]
+    assert gate(later.report, "retention_applied")["status"] == "passed"
+    assert workflow.store.read_image_tags() == []
+    if failure == "reassigned":
+        assert host.images[temporary] is installation.old_image
+    else:
+        assert temporary in later.report["retention"]["image_references_removed"]
+        assert temporary not in host.images
+    assert host.images[later.report["image"]["tag"]].digest == NEW_IMAGE
+
+
 def test_invalid_retry_bundle_stops_before_build_or_tagging(tmp_path: Path) -> None:
     installation = Installation(tmp_path, "postgresql://db.example.invalid/catalog")
     workflow = installation.workflow
@@ -1869,6 +1931,56 @@ def test_retention_retries_original_managed_tags_after_bundle_deletion(
         f"fifth:rollback-{fourth}", retry["image"]["tag"],
     ):
         assert tag in host.images
+
+
+def test_interrupted_bundle_deletion_resumes_before_backup_and_tag_cleanup(
+    tmp_path: Path, release_db, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    installation = Installation(tmp_path, release_db, image={"candidate_check_ok": False})
+    workflow, host = installation.workflow, installation.host
+    failed = workflow.apply(expect_current="none")
+    assert gate(failed.report, "candidate_db_check")["status"] == "failed"
+    stale_tag = failed.report["image"]["tag"]
+    stale_bundle = workflow.store.bundle_dir(workflow.release_id)
+    installation.new_image.candidate_check_ok = True
+    interrupted = []
+    original = shutil.rmtree
+
+    def interrupt_removal(path, *args, **kwargs):
+        if (Path(path) / "manifest.sha256").is_file():
+            interrupted.append(Path(path))
+            raise OSError("transient deletion failure")
+        return original(path, *args, **kwargs)
+
+    def apply(repository: str, previous: str):
+        installation.clock.advance(1)
+        spec = build_spec(
+            installation.layout, image={"repository": repository}, state={"retention": 2}
+        )
+        result = ReleaseWorkflow(spec, runner=host, clock=installation.clock).apply(
+            expect_current=previous
+        )
+        assert result.outcome == OUTCOME_SUCCEEDED, result.report["error"]
+        return result.report
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", interrupt_removal)
+        second = apply("second", "none")
+    assert gate(second, "retention_applied")["code"] == "retention_incomplete"
+    assert stale_tag in host.images
+    (pending,) = interrupted
+    assert (pending / "manifest.sha256").is_file()
+
+    third = apply("third", second["release_id"])
+    assert gate(third, "retention_applied")["status"] == "passed"
+    assert pending != stale_bundle
+    assert not pending.exists() and not stale_bundle.exists()
+    assert third["retention"]["backup_directories_removed"]
+    assert stale_tag in third["retention"]["image_references_removed"]
+    assert stale_tag not in host.images
+    for report in (second, third):
+        assert workflow.store.verify_bundle(report["release_id"]) == report["manifest_digest"]
+        assert report["image"]["tag"] in host.images
 
 
 def test_report_failure_restores_complete_pointer_pair_with_existing_bundles(

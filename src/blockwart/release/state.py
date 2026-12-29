@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import shutil
 import stat
 from collections.abc import Iterator, Mapping, Sequence
@@ -10,6 +11,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 from jsonschema import ValidationError, validate
 from pydantic import BaseModel, Field, TypeAdapter
@@ -101,12 +103,15 @@ class ManagedImageTag(BaseModel, frozen=True, extra="forbid"):
     """Exact runtime binding; only controller tag names are eligible for removal."""
 
     runtime: Literal["docker", "podman"]
-    reference: str = Field(pattern=r"^[a-z0-9][a-z0-9._/-]*:(rollback-)?[0-9a-f]{12}-[0-9a-f]{12}$")
+    reference: str = Field(
+        pattern=r"^[a-z0-9][a-z0-9._/-]*:((rollback-)?[0-9a-f]{12}-[0-9a-f]{12}|retry-[0-9a-f]{32})$"
+    )
     digest: str = Field(pattern=IMAGE_DIGEST_PATTERN)
 
     @property
-    def release_id(self) -> str:
-        return self.reference.split(":")[1].removeprefix("rollback-")
+    def release_id(self) -> str | None:
+        tag = self.reference.split(":")[1]
+        return None if tag.startswith("retry-") else tag.removeprefix("rollback-")
 
 
 _IMAGE_TAGS = TypeAdapter(list[ManagedImageTag])
@@ -427,6 +432,11 @@ class ReleaseStore:
         for directory in sorted(self.releases_dir.iterdir()):
             if not directory.is_dir() or directory.is_symlink():
                 continue
+            # Interrupted deletions are no longer published bundles. Their
+            # contents may already be incomplete; never re-verify them.
+            if re.fullmatch(r"\.deleting-[0-9a-f]{32}", directory.name):
+                _finish_bundle_deletion(directory)
+                continue
             if directory.name in keep or directory.name.startswith("."):
                 continue
             # Persist build ownership before losing the only copy of the
@@ -435,15 +445,19 @@ class ReleaseStore:
                 self.verify_bundle(directory.name)
                 image = self.read_manifest(directory.name)["image"]
                 if image["mode"] == "build":
-                    if image["tag"] != f"{image['repository']}:{directory.name}":
-                        raise ReleaseError("invalid_image_tags")
-                    self.remember_image_tag(ManagedImageTag(
+                    tag = ManagedImageTag(
                         runtime=image["runtime"], reference=image["tag"], digest=image["digest"]
-                    ))
-            _remove_immutable_tree(directory)
+                    )
+                    if (
+                        tag.release_id != directory.name
+                        or tag.reference != f"{image['repository']}:{directory.name}"
+                    ):
+                        raise ReleaseError("invalid_image_tags")
+                    self.remember_image_tag(tag)
+            pending = self.releases_dir / f".deleting-{uuid4().hex}"
+            directory.rename(pending)
+            _finish_bundle_deletion(pending)
             removed.append(directory.name)
-        if removed:
-            fsync_directory(self.releases_dir)
         return tuple(removed)
 
     def write_report(self, name: str, payload: Mapping[str, Any]) -> str:
@@ -571,12 +585,13 @@ def _bundle_staging(staging: Path) -> Iterator[None]:
             os.close(descriptor)
 
 
-def _remove_immutable_tree(directory: Path) -> None:
-    for path in sorted(directory.rglob("*"), reverse=True):
-        if path.is_dir() and not path.is_symlink():
-            continue
-        os.chmod(path, 0o600)
+def _finish_bundle_deletion(directory: Path) -> None:
+    require_protected_directory(directory, code="unsafe_release_bundle")
+    # Make the rename durable before unlinking anything. Only the parent
+    # directories need write permission, not the immutable evidence files.
+    fsync_directory(directory.parent)
     shutil.rmtree(directory)
+    fsync_directory(directory.parent)
 
 
 def _require_immutable_file(path: Path) -> None:

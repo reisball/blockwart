@@ -775,13 +775,14 @@ class ReleaseWorkflow:
         removed: list[str] = []
         failed = False
         for tag in tags:
-            directory = self.store.bundle_dir(tag.release_id)
-            if (
-                tag.runtime != self.engine.binary or tag.release_id in protected
-                or directory.exists() or directory.is_symlink()
-            ):
+            if tag.runtime != self.engine.binary:
                 pending.append(tag)
                 continue
+            if (release_id := tag.release_id) is not None:
+                directory = self.store.bundle_dir(release_id)
+                if release_id in protected or directory.exists() or directory.is_symlink():
+                    pending.append(tag)
+                    continue
             try:
                 # A missing or reassigned tag is no longer ours. Inconclusive
                 # inspection and removal errors must leave the binding pending.
@@ -1507,8 +1508,26 @@ class ReleaseWorkflow:
             return digest
         finally:
             if temporary is not None:
-                with suppress(ReleaseError, OSError):
-                    self.engine.remove_image_reference(temporary)
+                self._cleanup_retry_tag(temporary, observed)
+
+    def _cleanup_retry_tag(self, reference: str, digest: str | None) -> None:
+        """Keep failed cleanup retryable without masking the release error."""
+        try:
+            # A build can create the tag but fail revision validation before
+            # returning its digest. Never substitute the bundled digest.
+            current = self.engine.image_id(reference, gate="image_resolved")
+            if current is None or (digest is not None and current != digest):
+                return
+            digest = current
+            if self.engine.remove_image_reference(reference).ok:
+                return
+        except (ReleaseError, OSError, UnicodeError):
+            pass
+        if digest is not None:
+            with suppress(ReleaseError, OSError, ValueError):
+                self.store.remember_image_tag(ManagedImageTag(
+                    runtime=self.spec.image.runtime, reference=reference, digest=digest
+                ))
 
     def _build_image(self, source: SourceEvidence, tag: str) -> str:
         with self._exact_build_context(source) as context:
