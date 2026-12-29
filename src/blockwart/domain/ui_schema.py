@@ -853,8 +853,9 @@ def get_ui_schema(kind: str) -> UiTypeSchema:
 
 def ui_schema_payload() -> dict[str, dict[str, object]]:
     payload: dict[str, dict[str, object]] = {}
-    for kind in UI_SCHEMAS:
-        schema = get_ui_schema(kind)
+    overrides = _load_schema_overrides()
+    for kind, base in UI_SCHEMAS.items():
+        schema = _apply_schema_overrides(base, overrides.get(kind, {}))
         schema_payload = schema.as_dict()
         if kind in {"runbook", "decision", "project"}:
             schema_payload["object_schema"] = kind_schema_projection(kind)

@@ -1,18 +1,27 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
+from blockwart.db.graph_history import graph_installed
+from blockwart.domain.auth import ObjectVisibility, Permission
+from blockwart.domain.relationships import relationship_metadata
+from blockwart.models import AuditEvent, CatalogObject, Relationship
 from blockwart.schemas.v1 import SortDirection
-from blockwart.services.pagination import paginate_items
+from blockwart.services.audit import audit_page_visibility, history_has_reference
+from blockwart.services.catalog import audit_event_from_row, audit_events_statement
+from blockwart.services.graph import visible_relationship_statement
+from blockwart.services.pagination import InvalidCursor, decode_page_cursor, encode_page_cursor
 from blockwart.services.queries import (
     AuditEventReadModel,
     DeviceGraphReadModel,
     NetworkTopologyReadModel,
     RelationshipReadModel,
     TopologyReadModel,
-    query_catalog_detail,
+    project_audit_details,
     query_catalog_topology,
     query_device_graph,
     query_network_topology,
@@ -52,6 +61,19 @@ class TopologyResource:
     topology: TopologyReadModel
 
 
+def _page_window(session, statement, keys, position, direction, limit, include_total):
+    total = (
+        session.scalar(select(func.count()).select_from(statement.subquery()))
+        if include_total else None
+    )
+    if position is not None:
+        key = tuple_(*keys)
+        statement = statement.where(key > position if direction == "asc" else key < position)
+    order = [k.asc() if direction == "asc" else k.desc() for k in keys]
+    window = session.scalars(statement.order_by(*order).limit(limit + 1)).all()
+    return window[:limit], len(window) > limit, total
+
+
 def query_relationship_page(
     session: Session,
     object_id: str,
@@ -62,31 +84,43 @@ def query_relationship_page(
     direction: SortDirection,
     include_total: bool,
 ) -> RelationshipPage | None:
-    detail = query_catalog_detail(session, object_id, access)
-    if detail is None:
+    kind = session.scalar(select(CatalogObject.kind).where(CatalogObject.id == object_id))
+    if kind is None or access.policy.visibility_for(object_id) == ObjectVisibility.NONE:
         return None
-    page = paginate_items(
-        detail.relationships,
-        key=lambda item: (
-            item["relation_type"].casefold(),
-            f"{item['from_ref']}\0{item['to_ref']}",
-        ),
-        limit=limit,
-        resource=f"objects/{object_id}/relationships",
-        sort="relation_type",
-        direction=direction,
-        query={
-            "access": access.cursor_scope,
-            "object_id": object_id,
-        },
-        cursor=cursor,
-        include_total=include_total,
+    ref = f"{kind}:{object_id}"
+    options = dict(
+        resource=f"objects/{object_id}/relationships", sort="relation_type", direction=direction,
+        query={"access": access.cursor_scope, "object_id": object_id},
     )
-    return RelationshipPage(
-        items=page.items,
-        next_cursor=page.next_cursor,
-        total=page.total,
+    position = decode_page_cursor(cursor, **options)
+    if position is not None:
+        relation, pair = position
+        if "\0" in relation or pair.count("\0") != 1:
+            raise InvalidCursor("Invalid relationship position")
+        position = (relation, *pair.split("\0"))
+    statement = visible_relationship_statement(session, access, object_ref=ref)
+    # Relation names are closed lowercase ASCII. C order on each reference
+    # matches the old Python comparison of the NUL-separated pair.
+    keys = [column.collate("C") for column in (
+        Relationship.relation_type, Relationship.from_ref, Relationship.to_ref
+    )]
+    rows, more, total = _page_window(
+        session, statement, keys, position, direction, limit, include_total
     )
+    items = [
+        RelationshipReadModel(
+            from_ref=row.from_ref, relation_type=row.relation_type,
+            to_ref=row.to_ref, metadata=relationship_metadata(row),
+        )
+        for row in rows
+    ]
+    next_cursor = None
+    if more and rows:
+        last = rows[-1]
+        next_cursor = encode_page_cursor(
+            **options, primary=last.relation_type, tie_breaker=f"{last.from_ref}\0{last.to_ref}"
+        )
+    return RelationshipPage(items=items, next_cursor=next_cursor, total=total)
 
 
 def query_audit_page(
@@ -99,31 +133,44 @@ def query_audit_page(
     direction: SortDirection,
     include_total: bool,
 ) -> AuditPage | None:
-    detail = query_catalog_detail(session, object_id, access)
-    if detail is None or detail.catalog_object.visibility != "detail":
+    kind = session.scalar(select(CatalogObject.kind).where(CatalogObject.id == object_id))
+    if kind is None or not access.policy.can(Permission.READ, object_id):
         return None
-    page = paginate_items(
-        detail.audit_events,
-        key=lambda item: (
-            item["created_at"],
-            f"{item['id']:020d}",
-        ),
-        limit=limit,
-        resource=f"objects/{object_id}/audit-events",
-        sort="created_at",
-        direction=direction,
-        query={
-            "access": access.cursor_scope,
-            "object_id": object_id,
-        },
-        cursor=cursor,
-        include_total=include_total,
+    options = dict(
+        resource=f"objects/{object_id}/audit-events", sort="created_at", direction=direction,
+        query={"access": access.cursor_scope, "object_id": object_id},
     )
-    return AuditPage(
-        items=page.items,
-        next_cursor=page.next_cursor,
-        total=page.total,
+    position = decode_page_cursor(cursor, **options)
+    if position is not None:
+        primary, tie = position
+        try:
+            timestamp = datetime.strptime(primary, "%Y-%m-%dT%H:%M:%S.%fZ")
+            event_id = int(tie)
+            if tie != f"{event_id:020d}" or not 0 < event_id <= 2**31 - 1:
+                raise ValueError
+        except ValueError as exc:
+            raise InvalidCursor("Invalid audit position") from exc
+        position = (timestamp, event_id)
+    graph = graph_installed(session)
+    statement = audit_events_statement(object_id, policy=access.policy, graph=graph).where(
+        audit_page_visibility(access.policy, graph=graph)
     )
+    rows, more, total = _page_window(
+        session, statement, (AuditEvent.created_at, AuditEvent.id), position,
+        direction, limit, include_total,
+    )
+    items = [audit_event_from_row(row, graph=graph) for row in rows]
+    was_reference = (
+        not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id)
+        and history_has_reference(session, statement, kind, items, graph=graph)
+    )
+    project_audit_details(items, kind, object_id, access, was_reference=was_reference)
+    next_cursor = None
+    if more and items:
+        next_cursor = encode_page_cursor(
+            **options, primary=items[-1]["created_at"], tie_breaker=f"{items[-1]['id']:020d}"
+        )
+    return AuditPage(items=items, next_cursor=next_cursor, total=total)
 
 
 def query_topology_resource(

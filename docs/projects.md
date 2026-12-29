@@ -69,6 +69,11 @@ Optional `observed_at` and `verified_at` remain distinct from the catalog object
 verification cannot precede observation. Multiple findings may conflict. Blockwart preserves
 their separate IDs, statements, grades, sources, and timestamps and never merges one over another.
 
+The catalog detail view validates source entries once and checks each finding against
+the resulting source IDs. Display and edit views omit malformed historical rows and
+flag affected sections without changing stored data. A Project with an additive
+`endpoints` field can display its endpoints without gaining asset editing controls.
+
 ## Category fields
 
 The category discriminator controls the allowed result fields:

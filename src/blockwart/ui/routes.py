@@ -1427,6 +1427,7 @@ def _render_object_detail(
         _detail_template_context(
             request,
             detail_read_model,
+            ui_schemas=context["ui_schemas"],
             error=error,
             notice=notice or _relationship_notice(request),
             edit_section=edit_section,
@@ -2597,7 +2598,7 @@ def update_comment(
             session,
             object_id,
             error=form_error(request, exc),
-            edit_section="",
+            edit_section="comments",
             can_write_enabled=True,
             status_code=exc.status_code,
         )

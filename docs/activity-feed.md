@@ -40,6 +40,11 @@ Each item is a compact envelope: `event_id`, `event_type`, `occurred_at`
 details. Comment bodies, audit diffs, and project state never enter the
 envelope.
 
+REST and MCP keep the API paths for comments and audit events. In the browser,
+a comment opens the object's comment timeline (`/objects/{id}/comments`); other
+events open its audit section (`/objects/{id}#audit`). Both destinations use
+the current browser session and recheck access.
+
 ## Authorization Semantics
 
 - The visibility decision runs before items, counts, ordering, and cursors.

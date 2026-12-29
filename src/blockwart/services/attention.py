@@ -391,12 +391,13 @@ def _task_inputs(
         .where(ProjectRecordEvent.project_instance_id.in_(projects))
         .order_by(ProjectRecordEvent.created_at, ProjectRecordEvent.id)
     ).all()
-    rows_by_project: dict[str, list[ProjectRecord]] = {key: [] for key in projects}
-    events_by_project: dict[str, list[ProjectRecordEvent]] = {key: [] for key in projects}
+    rows_by_project: dict[str, dict[str, ProjectRecord]] = {key: {} for key in projects}
+    events_by_record: dict[tuple[str, str], list[ProjectRecordEvent]] = {}
     for row in rows:
-        rows_by_project[row.project_instance_id].append(row)
+        rows_by_project[row.project_instance_id][row.id] = row
     for event in events:
-        events_by_project[event.project_instance_id].append(event)
+        key = (event.project_instance_id, event.record_id)
+        events_by_record.setdefault(key, []).append(event)
     tasks = []
     for row in rows:
         if row.kind != "item":
@@ -413,7 +414,7 @@ def _task_inputs(
                 effective_status=effective_record_status(
                     row,
                     rows_by_project[row.project_instance_id],
-                    events_by_project[row.project_instance_id],
+                    events_by_record.get((row.project_instance_id, row.id), ()),
                     now=now,
                 ),
                 archived=data.get("archived", False),

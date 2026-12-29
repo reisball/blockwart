@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property
+from types import MappingProxyType
 from typing import Any, Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 
@@ -25,7 +26,7 @@ from blockwart.domain.relationships import (
 from blockwart.domain.runbooks import authorized_runbook_data
 from blockwart.domain.search import SearchQuery, rank_match
 from blockwart.domain.service_components import service_components_view
-from blockwart.domain.ui_schema import get_ui_schema
+from blockwart.domain.ui_schema import UI_SCHEMAS
 from blockwart.models import CatalogObject, Relationship
 from blockwart.schemas.catalog import (
     PUBLIC_OBJECT_KINDS,
@@ -39,6 +40,7 @@ from blockwart.schemas.catalog import (
 from blockwart.schemas.comments import CommentOut
 from blockwart.services.audit import path_endpoint_instances, render_audit_summary_english
 from blockwart.services.catalog import (
+    get_object,
     list_audit_events_for_object,
     list_objects,
     list_objects_with_instances,
@@ -368,13 +370,10 @@ def get_catalog_object(
     access: ReadAccess,
 ) -> CatalogObjectReadOut | None:
     """Return one canonical catalog read model used by the JSON API."""
-    catalog_object = next(
-        (candidate for candidate in list_objects(session) if candidate.id == object_id),
-        None,
-    )
-    if catalog_object is None:
+    if access.policy.visibility_for(object_id) == ObjectVisibility.NONE:
         return None
-    return _project_catalog_object(catalog_object, access)
+    obj = get_object(session, object_id)
+    return _project_catalog_object(obj, access) if obj is not None else None
 
 
 def query_catalog_browse(
@@ -569,6 +568,29 @@ def _path_history_visible(
     return True
 
 
+def project_audit_details(
+    audit_events, kind: str, object_id: str, access: ReadAccess, *, was_reference: bool = False,
+) -> None:
+    """Apply the same historical redaction to the UI history and v1 page."""
+    for event in audit_events:
+        if isinstance(event["details"], dict):
+            event["details"].pop("path_instances", None)
+    if not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id):
+        was_reference = was_reference or any(
+            reference_audit_requires_projection(kind, event["details"])
+            for event in audit_events
+        )
+        for event in audit_events:
+            if reference_audit_requires_projection(
+                kind, event["details"], was_reference=was_reference,
+            ):
+                event["details"] = reference_audit_details(event["details"])
+                event["summary"] = render_audit_summary_english(
+                    event["action"], event["details"],
+                    legacy_summary="Credential reference changed",
+                )
+
+
 def query_catalog_detail(
     session: Session,
     object_id: str,
@@ -583,13 +605,8 @@ def query_catalog_detail(
     if catalog_object is None:
         return None
     object_map = {f"{candidate.kind}:{candidate.id}": candidate for candidate in all_objects}
-    all_relationships = _list_relationships(session, access)
     object_ref = f"{catalog_object.kind}:{catalog_object.id}"
-    relationships = [
-        relationship
-        for relationship in all_relationships
-        if relationship["from_ref"] == object_ref or relationship["to_ref"] == object_ref
-    ]
+    relationships = _list_relationships(session, access, object_ref=object_ref)
     relationship_groups = group_relationships(
         catalog_object,
         relationships,
@@ -619,23 +636,7 @@ def query_catalog_detail(
         event for event in audit_events
         if _path_history_visible(event["details"], object_map, instances)
     ]
-    for event in audit_events:
-        if isinstance(event["details"], dict):
-            event["details"].pop("path_instances", None)
-    if not access.policy.can(Permission.READ_REFERENCE_CONTENT, object_id):
-        was_reference = any(
-            reference_audit_requires_projection(catalog_object.kind, event["details"])
-            for event in audit_events
-        )
-        for event in audit_events:
-            if reference_audit_requires_projection(
-                catalog_object.kind, event["details"], was_reference=was_reference,
-            ):
-                event["details"] = reference_audit_details(event["details"])
-                event["summary"] = render_audit_summary_english(
-                    event["action"], event["details"],
-                    legacy_summary="Credential reference changed",
-                )
+    project_audit_details(audit_events, catalog_object.kind, object_id, access)
     comment_page = (
         query_comment_page(
             session,
@@ -704,6 +705,21 @@ def query_catalog_topology(
     )
 
 
+def preferred_attachments[T: Mapping[str, Any]](edges: Sequence[T]) -> dict[str, T]:
+    """Select the upstream edge for each child before walking roots in display order."""
+    def rank(edge: T) -> tuple[bool, str]:
+        metadata = edge.get("metadata")
+        primary = isinstance(metadata, Mapping) and metadata.get("primary") is True
+        return not primary, str(edge["to_ref"])
+
+    chosen: dict[str, T] = {}
+    for edge in edges:
+        child = str(edge["from_ref"])
+        if child not in chosen or rank(edge) < rank(chosen[child]):
+            chosen[child] = edge
+    return chosen
+
+
 def query_device_graph(
     session: Session,
     object_id: str,
@@ -736,12 +752,11 @@ def query_device_graph(
     ]
 
     incident_edges: dict[str, list[RelationshipReadModel]] = {}
-    outgoing_edges: dict[str, list[RelationshipReadModel]] = {}
+    upstream_edges = preferred_attachments(attached_edges)
     incoming_edges: dict[str, list[RelationshipReadModel]] = {}
     for edge in attached_edges:
         incident_edges.setdefault(edge["from_ref"], []).append(edge)
         incident_edges.setdefault(edge["to_ref"], []).append(edge)
-        outgoing_edges.setdefault(edge["from_ref"], []).append(edge)
         incoming_edges.setdefault(edge["to_ref"], []).append(edge)
 
     edge_set: dict[tuple[str, str, str], RelationshipReadModel] = {}
@@ -758,14 +773,7 @@ def query_device_graph(
     upstream_path: list[str] = []
     cursor_ref = current_ref
     seen_upstream = {current_ref}
-    while candidates := outgoing_edges.get(cursor_ref):
-        parent_edge = min(
-            candidates,
-            key=lambda edge: (
-                edge["metadata"].get("primary") is not True,
-                edge["to_ref"],
-            ),
-        )
+    while parent_edge := upstream_edges.get(cursor_ref):
         parent_ref = parent_edge["to_ref"]
         if parent_ref in seen_upstream:
             break
@@ -887,19 +895,52 @@ def query_network_topology(
     )
     if catalog_object is None or catalog_object.visibility != ObjectVisibility.DETAIL:
         return None
+    object_map = {f"{obj.kind}:{obj.id}": obj for obj in all_objects}
+    relationships = _list_relationships(session, access)
     return _build_network_topology(
         catalog_object,
-        all_objects,
-        _list_relationships(session, access),
+        _network_index(object_map, PlacementGraph(all_objects, relationships), relationships),
         max_paths=max_paths,
         max_nodes=max_nodes,
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _NetworkIndex:
+    objects: Mapping[str, CatalogObjectReadOut]
+    placement: PlacementGraph
+    hosts: Mapping[str, RelationshipReadModel]
+    attached: Mapping[str, tuple[RelationshipReadModel, ...]]
+    uplinks: Mapping[str, tuple[RelationshipReadModel, ...]]
+
+
+def _network_index(object_map, placement, relationships) -> _NetworkIndex:
+    """Only share visibility-scoped inputs; each traversal owns its limits and trail."""
+    hosts = {}
+    attached = {}
+    uplinks = {}
+    for edge in relationships:
+        if edge["relation_type"] == "hosts":
+            hosts[edge["to_ref"]] = edge
+        elif edge["relation_type"] == "attached_to":
+            attached.setdefault(edge["from_ref"], []).append(edge)
+        elif edge["relation_type"] == "uplinks_to":
+            uplinks.setdefault(edge["from_ref"], []).append(edge)
+
+    def ordered(groups):
+        return MappingProxyType({
+            ref: tuple(sorted(edges, key=_network_edge_sort_key)) for ref, edges in groups.items()
+        })
+
+    return _NetworkIndex(
+        MappingProxyType(object_map), placement, MappingProxyType(hosts),
+        ordered(attached), ordered(uplinks),
+    )
+
+
 def _build_network_topology(
     catalog_object: CatalogObjectReadOut,
-    all_objects: list[CatalogObjectReadOut],
-    relationships: list[RelationshipReadModel],
+    index: _NetworkIndex,
     *,
     max_paths: int,
     max_nodes: int,
@@ -907,18 +948,9 @@ def _build_network_topology(
     if max_paths < 1 or max_nodes < 1:
         raise ValueError("network topology limits must be positive")
 
-    object_map: dict[str, CatalogObjectReadOut] = {
-        f"{candidate.kind}:{candidate.id}": candidate for candidate in all_objects
-    }
-    placement_graph = PlacementGraph(object_map.values(), relationships)
+    object_map = index.objects
     current_ref = f"{catalog_object.kind}:{catalog_object.id}"
-    placement_path = placement_graph.parent_path_refs(current_ref)
-    attached_edges = [edge for edge in relationships if edge["relation_type"] == "attached_to"]
-    attached_by_source: dict[str, list[RelationshipReadModel]] = {}
-    for edge in attached_edges:
-        attached_by_source.setdefault(edge["from_ref"], []).append(edge)
-    for edges in attached_by_source.values():
-        edges.sort(key=_network_edge_sort_key)
+    placement_path = index.placement.parent_path_refs(current_ref)
 
     (
         resolution,
@@ -930,7 +962,7 @@ def _build_network_topology(
         catalog_object,
         current_ref=current_ref,
         placement_path=placement_path,
-        attached_by_source=attached_by_source,
+        attached_by_source=index.attached,
         object_map=object_map,
     )
     prefix_truncated = len(prefix_refs) > max_nodes
@@ -938,25 +970,10 @@ def _build_network_topology(
         prefix_refs = prefix_refs[:max_nodes]
 
     edge_set: dict[tuple[str, str, str], RelationshipReadModel] = {}
-    prefix_edge_keys = {
-        (edge["from_ref"], edge["relation_type"], edge["to_ref"])
-        for edge in relationships
-        if edge["relation_type"] == "hosts"
-        and edge["from_ref"] in prefix_refs
-        and edge["to_ref"] in prefix_refs
-    }
-    for edge in relationships:
-        key = (edge["from_ref"], edge["relation_type"], edge["to_ref"])
-        if key in prefix_edge_keys:
-            edge_set[key] = edge
-
-    uplinks_by_source: dict[str, list[RelationshipReadModel]] = {}
-    for edge in relationships:
-        if edge["relation_type"] != "uplinks_to":
-            continue
-        uplinks_by_source.setdefault(edge["from_ref"], []).append(edge)
-    for edges in uplinks_by_source.values():
-        edges.sort(key=_network_edge_sort_key)
+    for ref in prefix_refs:
+        edge = index.hosts.get(ref)
+        if edge and edge["from_ref"] in prefix_refs:
+            edge_set[(edge["from_ref"], edge["relation_type"], edge["to_ref"])] = edge
 
     paths: list[NetworkTopologyPathReadModel] = []
     included_refs = set(prefix_refs)
@@ -986,7 +1003,7 @@ def _build_network_topology(
         if network_ref in trail:
             append_path(refs, "incomplete")
             return
-        outgoing = uplinks_by_source.get(network_ref, [])
+        outgoing = index.uplinks.get(network_ref, ())
         if not outgoing:
             category = _network_category_for_ref(network_ref, object_map)
             append_path(
@@ -1060,14 +1077,14 @@ def _network_start(
     *,
     current_ref: str,
     placement_path: list[str],
-    attached_by_source: dict[str, list[RelationshipReadModel]],
-    object_map: dict[str, CatalogObjectReadOut],
+    attached_by_source: Mapping[str, Sequence[RelationshipReadModel]],
+    object_map: Mapping[str, CatalogObjectReadOut],
 ) -> tuple[
     Literal["direct", "inherited"] | None,
     Literal["host", "system", "placement_host", "network"] | None,
     str | None,
     list[str],
-    list[RelationshipReadModel],
+    Sequence[RelationshipReadModel],
 ]:
     if catalog_object.kind == "network":
         category = _network_category_for_ref(current_ref, object_map)
@@ -1128,7 +1145,7 @@ def _network_edge_sort_key(edge: RelationshipReadModel) -> tuple[bool, str, str,
 
 def _network_category_for_ref(
     ref: str,
-    object_map: dict[str, CatalogObjectReadOut],
+    object_map: Mapping[str, CatalogObjectReadOut],
 ) -> str | None:
     catalog_object = object_map.get(ref)
     if (
@@ -1338,7 +1355,7 @@ def build_explorer_read_model(
     )
     network_path_groups = (
         _explorer_network_path_groups(
-            objects,
+            _network_index(object_map, graph, relationships),
             relationships,
             assets,
             included_refs=included_refs,
@@ -1391,7 +1408,7 @@ def build_explorer_read_model(
 
 
 def _explorer_network_path_groups(
-    objects: list[CatalogObjectReadOut],
+    index: _NetworkIndex,
     relationships: list[RelationshipReadModel],
     assets: dict[str, ExplorerAssetReadModel],
     *,
@@ -1405,7 +1422,7 @@ def _explorer_network_path_groups(
         if edge["relation_type"] in {"hosts", "attached_to", "uplinks_to"}
     }
     groups: list[ExplorerNetworkPathGroupReadModel] = []
-    for catalog_object in objects:
+    for catalog_object in index.objects.values():
         object_ref = f"{catalog_object.kind}:{catalog_object.id}"
         if catalog_object.visibility != ObjectVisibility.DETAIL:
             continue
@@ -1421,8 +1438,7 @@ def _explorer_network_path_groups(
             continue
         topology = _build_network_topology(
             catalog_object,
-            objects,
-            relationships,
+            index,
             max_paths=256,
             max_nodes=512,
         )
@@ -1514,9 +1530,8 @@ def _explorer_device_chains(
             if edge["from_ref"] in component and edge["to_ref"] in component
         ]
         children_by_parent: dict[str, list[RelationshipReadModel]] = {}
-        child_refs: set[str] = set()
-        for edge in component_edges:
-            child_refs.add(edge["from_ref"])
+        upstream = preferred_attachments(component_edges)
+        for edge in upstream.values():
             children_by_parent.setdefault(edge["to_ref"], []).append(edge)
 
         def asset_key(ref: str) -> tuple[str, str]:
@@ -1557,7 +1572,7 @@ def _explorer_device_chains(
             ):
                 add_branch(child_edge["from_ref"], depth + 1, child_edge)
 
-        roots = sorted(component - child_refs, key=asset_key)
+        roots = sorted(component - upstream.keys(), key=asset_key)
         for root_ref in roots:
             add_branch(root_ref, 0)
         for remaining_ref in sorted(component - visited, key=asset_key):
@@ -1601,7 +1616,8 @@ def group_relationships(
 def primary_name_value(catalog_object: CatalogObjectReadOut) -> str:
     if catalog_object.visibility == ObjectVisibility.STUB:
         return catalog_object.label
-    schema = get_ui_schema(catalog_object.kind)
+    # Field overrides change form labels and order, never primary-name storage.
+    schema = UI_SCHEMAS.get(catalog_object.kind, UI_SCHEMAS["system"])
     if schema.primary_name_storage == "network_hostname":
         network = catalog_object.data.get("network")
         if isinstance(network, Mapping):
@@ -1666,11 +1682,13 @@ def _matching_object_ids(
 def _list_relationships(
     session: Session,
     access: ReadAccess,
+    *,
+    object_ref: str | None = None,
 ) -> list[RelationshipReadModel]:
     from blockwart.services.graph import visible_relationships
 
     relationships: list[RelationshipReadModel] = []
-    for row in visible_relationships(session, access):
+    for row in visible_relationships(session, access, object_ref=object_ref):
         relationships.append(
             {
                 "from_ref": row.from_ref,

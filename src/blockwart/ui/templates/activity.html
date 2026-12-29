@@ -45,7 +45,7 @@
                 <tr class="attention-row">
                   <td><time>{{ item.occurred_at }}</time></td>
                   <td><span class="badge">{{ t("activity.type." ~ item.event_type) }}</span></td>
-                  <td><a href="{{ item.detail_path }}"><strong>{{ item.object.label or item.object.object_id }}</strong></a><br /><code>{{ item.object.ref }}</code></td>
+                  <td><a href="/objects/{{ item.object.object_id }}{{ '/comments' if item.event_type == 'comment_create' else '#audit' }}"><strong>{{ item.object.label or item.object.object_id }}</strong></a><br /><code>{{ item.object.ref }}</code></td>
                   <td>{{ item.summary }}</td>
                   <td>{% if item.actor %}<code>{{ item.actor }}</code>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
                 </tr>
