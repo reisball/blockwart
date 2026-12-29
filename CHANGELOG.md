@@ -10,14 +10,14 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 
 ### Breaking changes and upgrade notes
 
-- **No direct upgrade from v0.2.0.** That release stops at `20261023_0030`.
-  Only pre-graph SQLite or PostgreSQL catalogs already at `20261223_0034`
-  qualify for the [offline migration](docs/graph-migration.md#check-the-legacy-source-revision).
-  Before migrating, stop all writers, keep the source unchanged and
-  independently verify a full backup.
-  At 0030, stop and retain the original, a verified backup and the matching
-  application. Do not edit the revision marker. Migration requires a separate
-  PostgreSQL target and is forward-only. ([#435](https://github.com/reisball/blockwart/pull/435), [#439](https://github.com/reisball/blockwart/pull/439))
+- **Offline upgrade from v0.2.0.** For SQLite or PostgreSQL at 0030–0033,
+  [`blockwart-db prepare-legacy`](docs/graph-migration.md#prepare-a-0034-working-copy)
+  verifies a separate working restore against the frozen source and independent
+  backup. Only `--apply` upgrades that restore to 0034. Back it up separately
+  before the graph import. Do not upgrade the original in place. At cutover,
+  [switch scheduled backups and check every MCP client](docs/deployment.md#offline-cutover-from-02).
+  After writes resume, recover forward on PostgreSQL.
+  ([#435](https://github.com/reisball/blockwart/pull/435), [#439](https://github.com/reisball/blockwart/pull/439), [#744](https://github.com/reisball/blockwart/issues/744))
 - The SQLite 0034 graph importer now [restores missing access endpoints](docs/graph-migration.md#missing-legacy-access-endpoints-sqlite-only)
   when the stored URLs reproduce their original IDs. Check the reported count
   before applying; neither the source nor its backup is changed.

@@ -75,7 +75,7 @@ class _DatabaseParser(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
         # argparse otherwise repeats unrecognized options, including pasted URLs.
         if self.redact_errors:
-            message = "migrate-graph accepts only --apply; set URLs in the environment."
+            message = "Offline migration accepts only --apply; set URLs in the environment."
         super().error(message)
 
 
@@ -84,6 +84,8 @@ def build_parser() -> _DatabaseParser:
         prog="blockwart-db",
         description="Manage and verify the Blockwart database schema.",
         epilog=(
+            "prepare-legacy [--apply]: verify 0030-0033 and upgrade a separate same-backend "
+            "working restore to 0034 using the three migration URLs below. "
             "prepare-import: initialize an empty PostgreSQL target for SQLite import using "
             "BLOCKWART_MIGRATION_TARGET_URL only. "
             "migrate-graph [--apply]: offline migration to PostgreSQL. Requires "
@@ -128,6 +130,7 @@ def build_parser() -> _DatabaseParser:
         "action",
         choices=(
             "upgrade",
+            "prepare-legacy",
             "prepare-import",
             "migrate-graph",
             "check",
@@ -149,16 +152,17 @@ def build_parser() -> _DatabaseParser:
 def main(argv: Sequence[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = build_parser()
-    parser.redact_errors = "migrate-graph" in argv
+    parser.redact_errors = "migrate-graph" in argv or "prepare-legacy" in argv
     args = parser.parse_args(argv)
 
     try:
-        if args.action == "migrate-graph":
+        if args.action in ("migrate-graph", "prepare-legacy"):
             # Never accept global options or argparse abbreviations such as --app.
-            if any(arg not in ("migrate-graph", "--apply") for arg in argv):
-                print("database_migrate_graph_error=invalid_arguments", file=sys.stderr)
+            if any(arg not in (args.action, "--apply") for arg in argv):
+                prefix = args.action.replace("-", "_")
+                print(f"database_{prefix}_error=invalid_arguments", file=sys.stderr)
                 return 1
-            return _migrate_graph(apply=args.apply)
+            return _offline_migration(args.action, apply=args.apply)
         if args.action == "prepare-import":
             if list(argv) != ["prepare-import"]:
                 print("database_prepare_import_error=invalid_arguments", file=sys.stderr)
@@ -412,28 +416,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _migrate_graph(*, apply: bool) -> int:
+def _offline_migration(action: str, *, apply: bool) -> int:
+    prefix = f"database_{action.replace('-', '_')}_error"
     source = os.environ.get("BLOCKWART_MIGRATION_SOURCE_URL", "")
     backup = os.environ.get("BLOCKWART_MIGRATION_BACKUP_URL", "")
     target = os.environ.get("BLOCKWART_MIGRATION_TARGET_URL", "")
     if not all(url.strip() for url in (source, backup, target)):
-        print("database_migrate_graph_error=missing_urls", file=sys.stderr)
+        print(f"{prefix}=missing_urls", file=sys.stderr)
         return 1
 
     from blockwart.db.graph_migration import MigrationError, migrate_graph
 
+    operation = migrate_graph
+    fields = ("status", "source", "counts")
+    if action == "prepare-legacy":
+        from blockwart.db.legacy_upgrade import prepare_legacy
+
+        operation = prepare_legacy
+        fields += ("from_revision", "to_revision")
+
     try:
-        result = migrate_graph(source, backup, target, apply=apply)
+        result = operation(source, backup, target, apply=apply)
     except MigrationError as exc:
         tables = f" tables={','.join(exc.tables)}" if exc.tables else ""
-        diagnostic = f"database_migrate_graph_error={exc.code}{tables}"
+        diagnostic = f"{prefix}={exc.code}{tables}"
         if exc.code == "invalid_source" and exc.stage:
             diagnostic += f" stage={exc.stage}"
             if exc.object_id and exc.field:
                 diagnostic += f" object_id={exc.object_id} field={exc.field}"
         print(diagnostic, file=sys.stderr)
         return 1
-    print(_compact_json({key: result[key] for key in ("status", "source", "counts")}))
+    print(_compact_json({key: result[key] for key in fields}))
     return 0
 
 
