@@ -10,6 +10,7 @@ from sqlalchemy.engine import make_url
 
 import blockwart.models  # noqa: F401 - register every mapped table
 from blockwart.db.base import Base
+from blockwart.db.graph_history import audit_bindings_match
 from blockwart.db.graph_history import count_unbound_audit as _unbound_audit
 from blockwart.db.graph_preflight import PreflightError, validate_input
 from blockwart.db.graph_research import check_research_links
@@ -19,7 +20,12 @@ from blockwart.db.graph_storage import (
     check_graph_types,
     install_graph_storage,
 )
-from blockwart.db.graph_transfer import assert_empty_target, copy_rows, sqlite_value
+from blockwart.db.graph_transfer import (
+    assert_empty_target,
+    copy_rows,
+    sqlite_value,
+    unsafe_sequences,
+)
 from blockwart.db.session import build_engine, build_read_only_engine
 from blockwart.db.sqlite_import import open_snapshot, sqlite_database_path
 
@@ -196,6 +202,8 @@ def _run(source, backup, target, *, apply):
     installed = _layout(target, target=True)
     if installed or backend == "postgresql":
         _compare(source, target, "target_mismatch")
+        if unsafe := unsafe_sequences(target):
+            raise MigrationError("target_mismatch", *unsafe)
     else:
         try:
             assert_empty_target(target)
@@ -213,9 +221,11 @@ def _run(source, backup, target, *, apply):
         target.exec_driver_sql("SET CONSTRAINTS ALL IMMEDIATE")
         _compare(source, target, "verification_failed")
         status = "migrated"
-    if (installed or backend == "postgresql" or apply) and (
-        _unbound_audit(target) != counts["unbound_legacy_audit"]
-    ):
+    if installed or apply:
+        if not audit_bindings_match(source, target):
+            code = "target_mismatch" if installed else "verification_failed"
+            raise MigrationError(code, "audit_events")
+    elif backend == "postgresql" and _unbound_audit(target) != counts["unbound_legacy_audit"]:
         raise MigrationError("verification_failed", "audit_events")
     return {"status": status, "source": backend, "counts": counts}
 

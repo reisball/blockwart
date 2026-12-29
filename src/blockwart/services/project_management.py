@@ -23,10 +23,11 @@ from blockwart.models import (
     ProjectRecordVersion,
 )
 from blockwart.schemas.project_workspace import (
-    RECORD_ADAPTER,
+    LegacyOriginIn,
     ProjectActionIn,
     ProjectEventOut,
     ProjectEventPageOut,
+    ProjectItemIn,
 )
 from blockwart.services.commands import (
     CommandConflict,
@@ -229,9 +230,7 @@ def validate_record(session, context, project, identity, data, previous, *, lega
     if origin and not previous:
         if not legacy_import:
             raise CommandValidationFailed("Legacy provenance requires the import action")
-        values = json.loads(project.data_json).get(origin["field"], [])
-        if origin["index"] >= len(values) or values[origin["index"]] != origin["text"]:
-            raise CommandPreconditionFailed("Legacy entry changed")
+        values = _legacy_source(project, **origin)
         existing, ambiguous = _legacy_match(
             rows, _all_events(session, project), origin["field"], values, origin["index"]
         )
@@ -493,11 +492,10 @@ def apply_action(
         session,
         context,
         object_id=object_id,
-        record_id=record_id,
-        payload=RECORD_ADAPTER.validate_json(row.data_json),
+        record_id=row.id,
+        payload=payload,
         expected_revision=None,
         record_expected=expected_record,
-        command_data=payload.model_dump(mode="json"),
         idempotency_key=idempotency_key,
         idempotency_ttl_seconds=idempotency_ttl_seconds,
         check_only=True,
@@ -541,28 +539,17 @@ def _apply_action_locked(
     project = read_project(session, access, object_id)
     source_revision = project.revision
     row = _record(session, project, record_id)
-    data = json.loads(row.data_json)
-    if payload.action == "patch":
-        if {"kind", "legacy_origin"} & payload.changes.keys():
-            raise CommandValidationFailed("Kind and legacy provenance are immutable")
-        data.update(payload.changes)
-    from pydantic import ValidationError
-
-    try:
-        record_payload = RECORD_ADAPTER.validate_python(data)
-    except ValidationError as exc:
-        raise CommandValidationFailed.from_validation("Invalid record changes", exc) from exc
-    # save_record reserves/replays the complete action, locks, reauthorizes and
-    # validates record-version CAS. Never use a stale merge without CAS.
+    if payload.action == "patch" and {"kind", "legacy_origin"} & payload.changes.keys():
+        raise CommandValidationFailed("Kind and legacy provenance are immutable")
+    # Resolve the original action receipt before merging with the locked record.
     result = save_record(
         session,
         context,
         object_id=object_id,
         record_id=row.id,
-        payload=record_payload,
+        payload=payload,
         expected_revision=None,
         record_expected=expected_record,
-        command_data=payload.model_dump(mode="json"),
         idempotency_key=idempotency_key,
         idempotency_ttl_seconds=idempotency_ttl_seconds,
     )
@@ -582,7 +569,7 @@ def _apply_action_locked(
     if payload.action == "assess":
         event_data = _assessment(session, project, row, payload)
     elif payload.action == "reuse_evidence":
-        if data.get("item_type") != "requirement":
+        if result.record.data.get("item_type") != "requirement":
             raise CommandValidationFailed("Evidence reuse belongs to a requirement")
         evidence_refs = []
         for identity in payload.evidence_ids:
@@ -734,6 +721,19 @@ def legacy_entries(project_data, snapshot):
     return legacy
 
 
+def _legacy_source(project, *, field, index, text):
+    """Match the overview's list/string eligibility without renumbering historical entries."""
+    values = json.loads(project.data_json).get(field)
+    if (
+        not isinstance(values, list)
+        or not 0 <= index < len(values)
+        or not isinstance(values[index], str)
+        or values[index] != text
+    ):
+        raise CommandPreconditionFailed("Legacy entry changed")
+    return values
+
+
 def _legacy_match(rows, events, field, values, index):
     """Unique text survives reordering; identical occurrences need exact provenance.
 
@@ -770,6 +770,29 @@ def _legacy_match(rows, events, field, values, index):
     return (matches[0], False) if len(matches) == 1 else (None, len(matches) > 1)
 
 
+def _legacy_import_target(
+    session, project, origin: LegacyOriginIn, expected: int
+) -> ProjectRecord | ProjectItemIn:
+    """Resolve the current occurrence only on a receipt miss, under the project lock."""
+    field, index, text = origin.field, origin.index, origin.text
+    current = _legacy_source(project, field=field, index=index, text=text)
+    existing, ambiguous = _legacy_match(
+        _rows(session, project), _all_events(session, project), field, current, index
+    )
+    if ambiguous:
+        raise CommandConflict(
+            "Legacy occurrence is ambiguous; reconcile source provenance before importing"
+        )
+    if existing:
+        return existing
+    if project.revision != expected:
+        raise CommandPreconditionFailed("Project revision changed")
+    kind = {"open_questions": "question", "blockers": "blocker", "next_actions": "task"}[field]
+    return ProjectItemIn(
+        kind="item", title=text[:255], description=text, item_type=kind, legacy_origin=origin
+    )
+
+
 def import_legacy(
     session,
     context,
@@ -782,103 +805,23 @@ def import_legacy(
     idempotency_key,
     idempotency_ttl_seconds,
 ):
-    from dataclasses import replace
-
-    from blockwart.domain.auth import Permission
-    from blockwart.models import CatalogObject
-    from blockwart.schemas.project_workspace import ProjectItemIn, ProjectRecordCommandOut
-    from blockwart.services.access import lock_principal_rows
-    from blockwart.services.commands import (
-        authorize_object_command,
-        parse_if_match,
-        refresh_write_context,
-        reserve_idempotency_record,
-        revision_etag,
-    )
-    from blockwart.services.policy import policy_for_principal
-    from blockwart.services.project_workspace import _projected_data, require_record_origin
+    from blockwart.services.commands import parse_if_match, refresh_write_context
 
     context = refresh_write_context(session, context, object_id=object_id)
-    authorize_object_command(session, context, object_id=object_id, permission=Permission.WRITE)
-    require_record_origin(context, object_id)
-    access = ReadAccess(context.principal, context.policy)
-    project = read_project(session, access, object_id)
-    origin = {"field": field, "index": index, "text": text}
-    command = {"import": origin}
-    expected = parse_if_match(expected_revision)
-    current = json.loads(project.data_json).get(field, [])
-    if index >= len(current) or current[index] != text:
-        raise CommandPreconditionFailed("Legacy entry changed")
-    existing, ambiguous = _legacy_match(
-        _rows(session, project), _all_events(session, project), field, current, index
-    )
-    if ambiguous:
-        raise CommandConflict(
-            "Legacy occurrence is ambiguous; reconcile source provenance before importing"
-        )
-    if existing:
-        idem, replay = reserve_idempotency_record(
-            session,
-            context,
-            key=idempotency_key,
-            operation_context=f"project_record:{project.instance_id}",
-            request_payload={"command": command, "record_id": None, "revision": expected},
-            ttl_seconds=idempotency_ttl_seconds,
-            now=datetime.now(UTC).replace(tzinfo=None),
-        )
-        lock_principal_rows(session, (context.principal.id,))
-        locked = session.scalar(
-            select(CatalogObject)
-            .where(CatalogObject.id == object_id, CatalogObject.instance_id == project.instance_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if locked is None:
-            raise CommandPreconditionFailed("Project instance changed")
-        context = replace(context, policy=policy_for_principal(session, context.principal.id))
-        authorize_object_command(session, context, object_id=object_id, permission=Permission.WRITE)
-        access = ReadAccess(context.principal, context.policy)
-        if replay:
-            result = ProjectRecordCommandOut.model_validate(replay)
-            result.record.data = _projected_data(session, access, json.dumps(result.record.data))
-            result.replayed = True
-            return result
-        current = json.loads(locked.data_json).get(field, [])
-        if index >= len(current) or current[index] != text:
-            raise CommandPreconditionFailed("Legacy entry changed")
-        existing, ambiguous = _legacy_match(
-            _rows(session, locked), _all_events(session, locked), field, current, index
-        )
-        if ambiguous or existing is None:
-            raise CommandConflict("Legacy occurrence changed; review source provenance")
-        result = ProjectRecordCommandOut(
-            record=record_out(session, access, existing),
-            revision=locked.revision,
-            etag=revision_etag(locked.revision),
-            replayed=True,
-        )
-        idem.resource_id = object_id
-        idem.response_json = result.model_dump_json()
-        return result
-    current = json.loads(project.data_json).get(field, [])
-    if index >= len(current) or current[index] != text:
-        raise CommandPreconditionFailed("Legacy entry changed")
-    kind = {"open_questions": "question", "blockers": "blocker", "next_actions": "task"}[field]
+    project = read_project(session, ReadAccess(context.principal, context.policy), object_id)
+    origin = LegacyOriginIn(field=field, index=index, text=text)
     result = save_record(
         session,
         context,
         object_id=object_id,
         record_id=None,
-        payload=ProjectItemIn(
-            kind="item", title=text[:255], description=text, item_type=kind, legacy_origin=origin
-        ),
+        payload=origin,
         expected_revision=expected_revision,
         idempotency_key=idempotency_key,
-        command_data=command,
-        legacy_import=True,
         idempotency_ttl_seconds=idempotency_ttl_seconds,
     )
     if not result.replayed:
+        current = json.loads(project.data_json)[field]
         row = _record(session, project, result.record.id)
         _event(
             session,
@@ -887,8 +830,8 @@ def import_legacy(
             context,
             "import_legacy",
             {
-                "origin": origin,
-                "source_revision": expected,
+                "origin": origin.model_dump(),
+                "source_revision": parse_if_match(expected_revision),
                 "source_fingerprint": hashlib.sha256(json.dumps(current).encode()).hexdigest(),
                 "source_occurrences": current.count(text),
                 "authority": "structured_record",

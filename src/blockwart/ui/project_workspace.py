@@ -1,6 +1,7 @@
 """Accessible, structured browser workspace; all writes use shared commands."""
 
 from typing import Annotated
+from urllib.parse import unquote
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
@@ -425,6 +426,10 @@ def save_project_record_ui(
             else None
         )
         values = dict(editing.data) if editing else {}
+        # The editor never submits provenance. A first save of an older item
+        # materializes null; don't treat it as an explicit reset on retry.
+        if values.get("legacy_origin") is None:
+            values.pop("legacy_origin", None)
         if values and values["kind"] != kind:
             raise CommandNotFound("Record not found")
         values.update({"kind": kind, "title": title})
@@ -653,14 +658,18 @@ def import_legacy_ui(
     access = read_access_from_request(request)
     try:
         index = int(str(form.get("index") or ""))
+        text = str(form.get("text") or "")
+        # Forms rendered before the encoding marker sent plain text.
+        if form.get("text_encoding") == "url":
+            text = unquote(text, errors="strict")
         if (
             index < 0
             or form.get("field") not in {"open_questions", "blockers", "next_actions"}
-            or not str(form.get("text") or "").strip()
+            or not text.strip()
         ):
             raise ValueError("Invalid legacy entry")
     except ValueError as exc:
-        raise HTTPException(422, "Invalid legacy index") from exc
+        raise HTTPException(422, "Invalid legacy entry") from exc
     context = ui_write_context(request, access)
     try:
         execute_ui_command(
@@ -672,7 +681,7 @@ def import_legacy_ui(
                 object_id=object_id,
                 field=str(form.get("field") or ""),
                 index=index,
-                text=str(form.get("text") or ""),
+                text=text,
                 expected_revision=str(form.get("if_match") or ""),
                 idempotency_key=str(form.get("idempotency_key") or ""),
                 idempotency_ttl_seconds=request.app.state.settings.idempotency_ttl_seconds,

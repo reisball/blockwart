@@ -400,7 +400,7 @@ def _auth_response(
     error: str | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
-    i18n = translation_context(request)
+    i18n = translation_context(request, language_path=request.url_for("auth_page").path)
     response = templates.TemplateResponse(
         request,
         "auth.html",

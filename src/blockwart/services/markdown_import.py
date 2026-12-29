@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from blockwart.domain.asset_state import AssetState
+from blockwart.domain.auth import GrantScope, Role
 from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.placement import SUPPORTED_PLACEMENT_PAIRS
 from blockwart.domain.provenance import (
@@ -42,7 +43,7 @@ from blockwart.domain.source_coverage import (
     validate_snapshot,
 )
 from blockwart.domain.timestamps import format_rfc3339_utc
-from blockwart.models import CatalogObject, Relationship
+from blockwart.models import CatalogObject, ObjectGrant, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import (
     ensure_owner_coverage_preserved,
@@ -101,6 +102,13 @@ PILOT_LABEL_IDS = {
 
 
 @dataclass(frozen=True)
+class _LegacyServiceEvidence:
+    label_fingerprint: str
+    service: dict[str, Any]
+    runtime: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class MarkdownImportPlan:
     payload: dict[str, Any]
     source_rows: int
@@ -109,7 +117,8 @@ class MarkdownImportPlan:
     coverage_snapshot: SourceSnapshot
     explicit_children: frozenset[str]
     ambiguous_ids: frozenset[str]
-    colliding_service_ids: frozenset[str]
+    service_groups: dict[tuple[str, str], tuple[str, ...]]
+    legacy_service_evidence: dict[str, _LegacyServiceEvidence]
 
 
 class MarkdownPlacementError(ValueError):
@@ -150,6 +159,7 @@ def build_tools_import_plan(
     base_counts: Counter[str] = Counter()
     hosted_services: dict[str, str] = {}
     service_groups: dict[tuple[str, str], list[str]] = {}
+    legacy_service_evidence: dict[str, _LegacyServiceEvidence] = {}
     coverage_rows: list[
         tuple[
             dict[str, str],
@@ -172,7 +182,7 @@ def build_tools_import_plan(
         slug_label = _slugify(_plain_text(label))
         base_id = PILOT_LABEL_IDS.get(slug_label, slug_label) if pilot else slug_label
         typ = _plain_text(row.get("Typ", "") or row.get("Type", ""))
-        is_hosted_service = _is_hosted_service_row(row)
+        is_hosted_service = bool(re.search(r"\b(?:ct|vm|lxc|container)\b", typ, re.I))
         system_base = _host_system_id(base_id, typ) if is_hosted_service else base_id
         base_counts[system_base] += 1
         system_id = _unique_id(system_base, seen_ids)
@@ -185,7 +195,7 @@ def build_tools_import_plan(
         ref_cell = row.get("Ref", "")
         source_references = _source_references(path, references_base, ref_cell)
         addresses = _addresses_from_cell(ip_port)
-        ports = _ports_from_cell(ip_port)
+        ports = _ports_from_cell(ip_port, addresses)
         documented_urls = _urls_from_cell(ip_port)
         system_ports = _system_ports(ports) if is_hosted_service else ports
         service_ports = _service_ports(ports) if is_hosted_service else ports
@@ -243,6 +253,29 @@ def build_tools_import_plan(
         if is_hosted_service:
             service_id = _unique_id(_service_id(system_id, base_id), seen_ids)
             service_groups.setdefault((system_base, base_id), []).append(service_id)
+            if len(source_references) > 1 or _LINK.search(ip_port) or len(addresses) > 1:
+                # The old renderer deduplicated ports by number and inferred
+                # every endpoint from the first address. Reconstruct only its
+                # derived fields, never relax the source or ownership checks.
+                first = addresses[:1]
+                old_ports = _ports_from_cell(ip_port, first)
+                system = _system_ports(old_ports)
+                service = _service_ports(old_ports)
+                legacy_service_evidence[service_id] = _LegacyServiceEvidence(
+                    label_fingerprint=_entry_fingerprint(row, legacy=True),
+                    service={
+                        "endpoints": _endpoints_from_network(display_label, first, service),
+                        "access_methods": _access_methods(
+                            _service_access_text(access), first, service, documented_urls,
+                        ),
+                    },
+                    runtime={
+                        "ports": system,
+                        "access_methods": _access_methods(
+                            _system_access_text(access), first, system, documented_urls,
+                        ),
+                    },
+                )
             service_ref = f"service:{service_id}"
             system_ref = f"system:{system_id}"
             system_data["related_services"] = [service_ref]
@@ -351,17 +384,27 @@ def build_tools_import_plan(
         coverage_snapshot=coverage_snapshot,
         explicit_children=explicit_children,
         ambiguous_ids=frozenset(ambiguous_ids & seen_ids),
-        colliding_service_ids=frozenset(
-            service for group in service_groups.values() if len(group) > 1 for service in group
-        ),
+        service_groups={key: tuple(group) for key, group in service_groups.items()},
+        legacy_service_evidence=legacy_service_evidence,
     )
 
 
-def _entry_fingerprint(row: dict[str, str]) -> str:
+_LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+
+
+def _entry_fingerprint(row: dict[str, str], *, legacy: bool = False) -> str:
     normalized = {
         _plain_text(key): _plain_text(value)
         for key, value in sorted(row.items())
     }
+    # Hash destinations as written, never the collector's resolved local paths.
+    destinations = [uri for _, uri in _LINK.findall(row.get("Ref", ""))]
+    network = row.get("IP:Port") or row.get("Ort", "")
+    network_links = [uri for _, uri in _LINK.findall(network)]
+    if network_links and not legacy:
+        return content_fingerprint([normalized, destinations, network_links])
+    if destinations and not legacy:
+        return content_fingerprint([normalized, destinations])
     return content_fingerprint([normalized])
 
 
@@ -616,6 +659,7 @@ def import_tools_markdown(
 
     object_payloads = [CatalogObjectIn.model_validate(raw_object) for raw_object in objects]
     known_object_kinds = current_object_kinds(session)
+    _check_service_identities(session, plan, object_payloads, known_object_kinds)
     known_object_kinds.update({payload.id: payload.kind for payload in object_payloads})
 
     planned_hosts = {
@@ -632,17 +676,8 @@ def import_tools_markdown(
     ):
         placed_refs.add(child)
         # Edges outside the plan cannot be reassigned to ambiguous IDs.
-        # Regenerated edges with colliding slugs need a row check below.
         if (parent, child) not in planned_hosts:
             preserved_refs.update((parent, child))
-    # Check every colliding source row before updating either end of a pair.
-    if plan.colliding_service_ids:
-        planned = {obj.id: obj for obj in object_payloads}
-        previous = session.scalars(
-            select(CatalogObject).where(CatalogObject.id.in_(plan.colliding_service_ids))
-        )
-        if any(not _same_service_entry(row, planned[row.id]) for row in previous):
-            raise MarkdownPlacementError
 
     imported_objects = 0
     created_ids: list[str] = []
@@ -651,8 +686,7 @@ def import_tools_markdown(
         existing = session.get(CatalogObject, payload.id)
         if existing is not None:
             planned_ref = f"{payload.kind}:{payload.id}"
-            payload = _merge_existing_object(existing, payload)
-            if payload is None:
+            if not _same_import_source(existing, payload, for_update=True):
                 protected_refs.add(planned_ref)
                 continue
             if (
@@ -678,7 +712,7 @@ def import_tools_markdown(
             created_ids.append(payload.id)
         imported_objects += 1
 
-    _remove_stale_workspace_services(session, objects)
+    _remove_stale_workspace_services(session, object_payloads, owner.id, set(created_ids))
 
     inserted_relationships = 0
     for relationship in relationships:
@@ -721,53 +755,100 @@ def import_tools_markdown(
     )
 
 
-def _remove_stale_workspace_services(session: Session, objects: list[dict[str, Any]]) -> None:
-    imported_service_ids = {
-        str(obj["id"])
-        for obj in objects
-        if obj.get("kind") == "service"
-        and isinstance(obj.get("data"), dict)
-        and obj["data"].get("source") == "workspace_markdown_import"
-    }
-    imported_services = {
-        str(obj["label"]): str(obj["id"])
-        for obj in objects
-        if obj.get("kind") == "service"
-        and isinstance(obj.get("data"), dict)
-        and obj["data"].get("source") == "workspace_markdown_import"
-        and obj["data"].get("import_notes", {}).get("import_role") == "hosted_service"
-    }
-    if not imported_services:
+def _remove_stale_workspace_services(
+    session: Session, objects: list[CatalogObjectIn], owner_id: str, created: set[str],
+) -> None:
+    planned = {obj.id for obj in objects}
+    replacements: dict[str, list[CatalogObjectIn]] = {}
+    for obj in objects:
+        if (
+            # An unchanged sibling with the same label is not a conversion.
+            obj.id in created
+            and obj.kind == "service"
+            and obj.data.get("source") == "workspace_markdown_import"
+            and obj.data.get("import_notes", {}).get("import_role") == "hosted_service"
+        ):
+            replacements.setdefault(obj.label, []).append(obj)
+    if not replacements:
         return
 
     rows = session.scalars(select(CatalogObject).where(CatalogObject.kind == "service")).all()
     for row in rows:
-        if row.id in imported_service_ids:
+        matches = replacements.get(row.label)
+        # Only retire the old unsplit slug from this input, never a service
+        # from another TOOLS.md or a split sibling with the same display label.
+        if not matches or row.id in planned or row.id != _slugify(row.label):
             continue
-        expected_id = imported_services.get(row.label)
-        if not expected_id or row.id == expected_id:
+        if not _is_workspace_import(row) or not _same_import_source(
+            row, matches[0], for_update=True,
+        ):
             continue
-        if not _is_workspace_import(row):
-            continue
-        # Only retire the old unsplit service slug, not a split ID from
-        # another conversion that happens to have the same display label.
-        if row.id != _slugify(row.label):
-            continue
+        if len(matches) != 1:
+            raise MarkdownPlacementError
+        replacement = matches[0]
         stale_ref = f"service:{row.id}"
-        stale_relationships = session.scalars(
+        # Only legacy runtime placements are generated links to an unsplit
+        # service. Leave all other references for delete_object to reject.
+        placements = session.scalars(
             select(Relationship).where(
-                (Relationship.from_ref == stale_ref) | (Relationship.to_ref == stale_ref)
+                Relationship.to_ref == stale_ref,
+                Relationship.relation_type == "hosts",
             )
         ).all()
-        for stale_relationship in stale_relationships:
+        for edge in placements:
+            runtime = session.get(CatalogObject, edge.from_ref.partition(":")[2])
+            provenance, _ = load_provenance(row.provenance_json)
+            data = load_catalog_data(row.id, row.data_json).data
+            if (
+                runtime is None
+                or runtime.kind != "system"
+                or not _same_import_source(runtime, replacement, for_update=True)
+                or (
+                    provenance.source_ref != "workspace_markdown_import"
+                    and data.get("system_id") != edge.from_ref
+                )
+            ):
+                raise MarkdownPlacementError
             delete_relationship(
                 session,
-                stale_relationship.id,
+                edge.id,
                 audit_action="markdown_relationship_delete",
                 audit_actor="markdown-import",
                 enforce_owner_coverage=False,
             )
+
+        _retire_service_owner(session, row.id, replacement.id, owner_id)
         delete_object(session, row.id)
+
+
+def _retire_service_owner(
+    session: Session, old_id: str, replacement_id: str, owner_id: str,
+) -> None:
+    grants = session.scalars(select(ObjectGrant).where(ObjectGrant.object_id == old_id)).all()
+    if not grants:
+        return  # Legacy import without direct grants.
+    if (
+        len(grants) != 1
+        or grants[0].principal_id != owner_id
+        or grants[0].role != Role.OWNER
+        or grants[0].scope != GrantScope.SELF
+    ):
+        raise MarkdownPlacementError
+
+    # Existing objects keep their grants. Only retire the old Owner/self when
+    # both members of the replacement pair actually carry the same grant.
+    pair = {replacement_id, replacement_id.partition("_")[0]}
+    owned = session.scalars(
+        select(ObjectGrant.object_id).where(
+            ObjectGrant.object_id.in_(pair),
+            ObjectGrant.principal_id == owner_id,
+            ObjectGrant.role == Role.OWNER,
+            ObjectGrant.scope == GrantScope.SELF,
+        )
+    )
+    if set(owned) != pair:
+        raise MarkdownPlacementError
+    session.delete(grants[0])
     session.flush()
 
 
@@ -837,7 +918,92 @@ def workspace_import_object_ids(session: Session) -> frozenset[str]:
     )
 
 
-def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> bool:
+def _check_service_identities(
+    session: Session,
+    plan: MarkdownImportPlan,
+    objects: list[CatalogObjectIn],
+    existing_kinds: Mapping[str, str],
+) -> None:
+    if not plan.service_groups:
+        return
+    planned = {obj.id: obj for obj in objects}
+    check: set[str] = set()
+    for group in plan.service_groups.values():
+        if len(group) > 1:
+            check.update(group)
+
+    # _unique_id numbers runtimes, not service slugs. Only old pairs outside
+    # the current plan can be displaced by a shrink, including N -> N-1.
+    siblings: dict[str, tuple[str, ...]] = {}
+    for object_id, kind in existing_kinds.items():
+        if kind != "service" or object_id in planned:
+            continue
+        runtime, _, slug = object_id.partition("_")
+        group = plan.service_groups.get((runtime, slug))
+        if group is None:
+            base, _, suffix = runtime.rpartition("-")
+            if suffix.isdecimal():
+                group = plan.service_groups.get((base, slug))
+        if group:
+            siblings[object_id] = group
+
+    alternatives: dict[str, list[CatalogObject]] = {}
+    if siblings:
+        for row in session.scalars(select(CatalogObject).where(CatalogObject.id.in_(siblings))):
+            group = siblings[row.id]
+            if not _same_import_source(row, planned[group[0]], for_update=False):
+                continue
+            for target in group:
+                # A new pair could duplicate an already displaced survivor.
+                if target not in existing_kinds:
+                    raise MarkdownPlacementError
+                check.add(target)
+                alternatives.setdefault(target, []).append(row)
+    if not check:
+        return
+
+    # Check every colliding source row before updating either end of a pair.
+    previous = session.scalars(select(CatalogObject).where(CatalogObject.id.in_(check)))
+    for row in previous:
+        imported = planned[row.id]
+        runtime = planned.get(row.id.partition("_")[0])
+        legacy = plan.legacy_service_evidence.get(row.id)
+        if not _same_service_entry(session, row, imported, runtime, legacy):
+            raise MarkdownPlacementError
+        if row.id not in alternatives:
+            continue
+        notes = load_catalog_data(row.id, row.data_json).data["import_notes"]
+        # A legacy projection can lose both the qualifier and the endpoint.
+        # Do not assign a first fingerprint based on row order alone.
+        if "source_entry_fingerprint" not in notes and any(
+            _could_be_survivor(session, other, imported, runtime, legacy)
+            for other in alternatives[row.id]
+        ):
+            raise MarkdownPlacementError
+
+
+def _could_be_survivor(
+    session: Session, other: CatalogObject, imported: CatalogObjectIn,
+    expected: CatalogObjectIn | None, legacy: _LegacyServiceEvidence | None,
+) -> bool:
+    # A hand edit can erase the only distinguishing feature of a legacy
+    # pair. Its changed projection cannot disprove the original identity.
+    notes = load_catalog_data(other.id, other.data_json).data.get("import_notes")
+    if not isinstance(notes, dict) or "source_entry_fingerprint" not in notes:
+        runtime = session.get(CatalogObject, other.id.partition("_")[0])
+        for member in (other, runtime):
+            if member is None:
+                return True
+            provenance, valid = load_provenance(member.provenance_json)
+            if not valid or provenance.manual_override:
+                return True
+    return _same_service_entry(session, other, imported, expected, legacy)
+
+
+def _same_service_entry(
+    session: Session, existing: CatalogObject, imported: CatalogObjectIn,
+    expected: CatalogObjectIn | None, legacy: _LegacyServiceEvidence | None,
+) -> bool:
     # The runtime suffix follows row order. Neither a regenerated edge nor
     # a display label (which drops parenthetical qualifiers) identifies a row.
     data = load_catalog_data(existing.id, existing.data_json).data
@@ -846,14 +1012,61 @@ def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> b
         return False
     fingerprint = imported.data["import_notes"]["source_entry_fingerprint"]
     if "source_entry_fingerprint" in notes:
-        return notes["source_entry_fingerprint"] == fingerprint
+        stored_fingerprint = notes["source_entry_fingerprint"]
+        label_hash = legacy.label_fingerprint if legacy else fingerprint
+        if label_hash != fingerprint and stored_fingerprint == fingerprint:
+            return True
+        # The old hash dropped link destinations. Require independent evidence
+        # even if a link was removed and only its label is left in the new row.
+        if stored_fingerprint != label_hash or expected is None:
+            return False
+        # IP:Port and Ort destinations may affect either member of a pair.
+        runtime = session.get(CatalogObject, existing.id.partition("_")[0])
+        if runtime is None:
+            return False
+        host = load_catalog_data(runtime.id, runtime.data_json).data
+        for member, stored, planned, old, keys in (
+            (existing, data, imported.data, legacy.service if legacy else {},
+             ("source_references", "endpoints", "access_methods")),
+            (runtime, host, expected.data, legacy.runtime if legacy else {},
+             ("source_references", "network", "ports", "access_methods")),
+        ):
+            # A protected catalog edit is not evidence that the file changed.
+            # Only trust it to retain its identity, never to upgrade a hash.
+            provenance, valid = load_provenance(member.provenance_json)
+            if stored_fingerprint == fingerprint and valid and provenance.manual_override:
+                continue
+            if all(stored.get(k) == planned.get(k) for k in keys):
+                continue
+            if not old or any(stored.get(k) != old.get(k, planned.get(k)) for k in keys):
+                return False
+        return True
 
     # Older imports lack the fingerprint. Require the complete stored service
     # projection to match before binding the source row on its first reimport.
     notes["source_entry_fingerprint"] = fingerprint
+    # SSH/SMB and some addresses occur only on the generated runtime. A
+    # service-only comparison could bind a different row to the old pair.
+    runtime_id = existing.id.partition("_")[0]
+    runtime = session.get(CatalogObject, runtime_id)
+    if runtime is None or expected is None or runtime.kind != expected.kind:
+        return False
+    stored = load_catalog_data(runtime.id, runtime.data_json).data
+    summary = existing.summary
+    if existing.id != imported.id:
+        # Relabel only generated self-references when comparing another pair.
+        if stored.get("related_services") == [f"service:{existing.id}"]:
+            stored["related_services"] = [f"service:{imported.id}"]
+        if summary == f"Service running on {runtime_id}.":
+            summary = f"Service running on {expected.id}."
+    # Placement can be independently assigned after import.
+    if {k: v for k, v in stored.items() if k != "placement"} != {
+        k: v for k, v in expected.data.items() if k != "placement"
+    }:
+        return False
     return (
         existing.label == imported.label
-        and existing.summary == imported.summary
+        and summary == imported.summary
         and existing.status == imported.status
         and existing.lifecycle == imported.lifecycle
         and existing.health == imported.health
@@ -861,20 +1074,28 @@ def _same_service_entry(existing: CatalogObject, imported: CatalogObjectIn) -> b
     )
 
 
-def _merge_existing_object(
-    existing: CatalogObject,
-    imported: CatalogObjectIn,
-) -> CatalogObjectIn | None:
+def _same_import_source(
+    existing: CatalogObject, imported: CatalogObjectIn, *, for_update: bool
+) -> bool:
+    # Manually confirmed rows are still identity evidence but never writable.
     existing_provenance, valid = load_provenance(existing.provenance_json)
-    if (
+    if not for_update and valid and existing_provenance.source_type == "manual":
+        # Older editors replaced provenance entirely. Retained import markers
+        # can still identify a possible sibling, never grant permission to write.
+        data = load_catalog_data(existing.id, existing.data_json).data
+        notes = data.get("import_notes")
+        return (
+            data.get("source") == "workspace_markdown_import"
+            and isinstance(notes, dict)
+            and notes.get("import_role") == "hosted_service"
+        )
+    return (
         valid
-        and not existing_provenance.manual_override
+        and (not for_update or not existing_provenance.manual_override)
         and existing_provenance.source_type == "import"
         and existing_provenance.source_ref
         in {"workspace_markdown_import", imported.provenance.source_ref}
-    ):
-        return imported
-    return None
+    )
 
 
 def _is_unframed_table_row(line: str) -> bool:
@@ -908,15 +1129,21 @@ def _is_damaged_separator(header: list[str], cells: list[str]) -> bool:
     return len(markers) > 1 or ":" in markers[0] or not (label and typ)
 
 
+def _is_table_separator(line: str) -> bool:
+    line = line.strip()
+    return (
+        line.startswith("|") and line.endswith("|")
+        and all(_is_separator_cell(field) for field in escapedSplit(line[1:-1]))
+    )
+
+
 def _is_adjacent_header(
     header: list[str], cells: list[str], following_line: str,
 ) -> bool:
     # Even a non-inventory table can follow without a blank line. Do not
     # import its header or data using the previous column layout.
-    following = following_line.strip()
-    if following.startswith("|") and following.endswith("|"):
-        if all(_is_separator_cell(field) for field in escapedSplit(following[1:-1])):
-            return True
+    if _is_table_separator(following_line):
+        return True
     if not _is_inventory_header(cells):
         return False
     if cells == header:
@@ -950,10 +1177,18 @@ def _parse_markdown_tables(markdown: str) -> list[dict[str, str]]:
             awaiting_separator or (cells and _is_damaged_separator(header, cells))
         ):
             raise MarkdownTableError(f"line={line_number} invalid_separator")
+        following = lines[line_number] if line_number < len(lines) else ""
         if cells is None:
-            if header is not None and not awaiting_separator and (
+            # At a new table boundary, distinguish a broken inventory header
+            # from prose containing pipes by its following separator.
+            broken_header = (
+                "|" in line
+                and _is_table_separator(following)
+                and _is_inventory_header([cell.strip() for cell in escapedSplit(line)])
+            )
+            if broken_header or (header is not None and not awaiting_separator and (
                 leading or trailing or _is_unframed_table_row(raw_line)
-            ):
+            )):
                 raise MarkdownTableError(f"line={line_number} missing_outer_pipe")
             header = None
             awaiting_separator = False
@@ -964,10 +1199,10 @@ def _parse_markdown_tables(markdown: str) -> list[dict[str, str]]:
         if not separator and (
             header is None
             or awaiting_separator
-            or _is_adjacent_header(
-                header, cells, lines[line_number] if line_number < len(lines) else "",
-            )
+            or _is_adjacent_header(header, cells, following)
         ):
+            if _is_inventory_header(cells) and len(set(cells)) != len(cells):
+                raise MarkdownTableError(f"line={line_number} duplicate_heading")
             header = cells
             awaiting_separator = True
             continue
@@ -1040,17 +1275,6 @@ def _source_decision(
     else:
         reason = default_reason
     return classification, intent, reason
-
-
-def _is_hosted_service_row(row: dict[str, str]) -> bool:
-    typ = _plain_text(row.get("Typ", "") or row.get("Type", "")).casefold()
-    if not typ:
-        return False
-    host_markers = ("ct", "vm", "lxc", "container")
-    non_service_markers = ("host", "network", "raspberry pi", "wsl2")
-    return any(marker in typ for marker in host_markers) and not any(
-        marker == typ for marker in non_service_markers
-    )
 
 
 def _object_kind_from_type(typ: str) -> str:
@@ -1206,11 +1430,12 @@ def _endpoints_from_network(
     addresses: list[dict[str, str]],
     ports: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    if not addresses:
-        return []
-    ip = addresses[0]["ip"]
+    default_ip = addresses[0]["ip"] if len(addresses) == 1 else ""
     endpoints = []
     for port in ports:
+        ip = port.get("ip", default_ip)
+        if not ip:
+            continue
         port_number = port["port"]
         scheme = "https" if port_number in {443, 8443, 8006} else "http"
         endpoints.append(
@@ -1227,7 +1452,7 @@ def _endpoints_from_network(
 
 
 def _plain_text(value: str) -> str:
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", value)
+    text = _LINK.sub(r"\1", value)
     text = text.replace(chr(96), "")
     return re.sub(r"\s+", " ", text).strip()
 
@@ -1288,7 +1513,7 @@ def _state_from_cell(value: str) -> AssetState:
         return AssetState("active", "degraded", "active")
     if any(term in text for term in ("down", "offline", "failed")):
         return AssetState("active", "down", "inactive")
-    if "healthy" in text:
+    if text == "healthy":
         return AssetState("active", "healthy", "active")
     return AssetState("active", "unknown", "active")
 
@@ -1299,7 +1524,7 @@ def _source_references(
     ref_cell: str,
 ) -> list[dict[str, str]]:
     refs = [{"label": "TOOLS.md", "uri": str(tools_path)}]
-    for label, uri in re.findall(r"\[([^\]]+)\]\(([^)]+)\)", ref_cell):
+    for label, uri in _LINK.findall(ref_cell):
         if uri.startswith("references/"):
             refs.append({"label": label, "uri": str(references_base / uri)})
         else:
@@ -1307,10 +1532,13 @@ def _source_references(
     return refs
 
 
+_IPV4_PATTERN = r"\b(?:\d{1,3}\.){3}\d{1,3}\b"
+
+
 def _addresses_from_cell(value: str) -> list[dict[str, str]]:
     addresses = []
     seen = set()
-    for ip in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", value):
+    for ip in re.findall(_IPV4_PATTERN, value):
         if ip in seen:
             continue
         seen.add(ip)
@@ -1341,16 +1569,22 @@ def _urls_from_cell(value: str) -> list[str]:
     return urls
 
 
-def _ports_from_cell(value: str) -> list[dict[str, Any]]:
+def _ports_from_cell(
+    value: str, addresses: list[dict[str, str]],
+) -> list[dict[str, Any]]:
     ports = []
     seen = set()
-    for port_text in re.findall(r":(\d{1,5})\b", value):
+    for ip, port_text in re.findall(rf"({_IPV4_PATTERN})?:(\d{{1,5}})\b", value):
         port = int(port_text)
-        if not 1 <= port <= 65535 or port in seen:
+        # One address is implicit, including for shorthand like ":22 · :8080".
+        # With multiple addresses preserve the documented pair through the split.
+        binding = ip if len(addresses) > 1 else ""
+        if not 1 <= port <= 65535 or (binding, port) in seen:
             continue
-        seen.add(port)
+        seen.add((binding, port))
         ports.append(
             {
+                **({"ip": binding} if binding else {}),
                 "port": port,
                 "protocol": "tcp",
                 "purpose": _purpose_for_port(port),
@@ -1396,8 +1630,11 @@ def _access_methods(
     documented_urls: list[str],
 ) -> list[dict[str, Any]]:
     methods = []
-    ip = addresses[0]["ip"] if addresses else ""
-    port_numbers = {port["port"] for port in ports}
+    default_ip = addresses[0]["ip"] if len(addresses) == 1 else ""
+    port_ips: dict[int, str] = {}
+    for port in ports:
+        if ip := port.get("ip", default_ip):
+            port_ips.setdefault(port["port"], ip)
     for chunk in re.split(r"\s+·\s+|,\s*", access):
         text = _plain_text(chunk)
         if not text or text == "-":
@@ -1405,8 +1642,8 @@ def _access_methods(
         method_type = _method_type(text)
         endpoint = _endpoint_for_method(
             method_type,
-            ip,
-            port_numbers,
+            default_ip,
+            port_ips,
             documented_urls,
         )
         if not endpoint:
@@ -1432,27 +1669,30 @@ def _method_type(value: str) -> str:
 
 def _endpoint_for_method(
     method_type: str,
-    ip: str,
-    ports: set[int],
+    default_ip: str,
+    port_ips: dict[int, str],
     documented_urls: list[str],
 ) -> str:
     if documented_urls and method_type in {"web", "api", "other"}:
         return documented_urls[0]
-    if not ip:
-        return ""
     if method_type == "ssh":
-        return f"ssh://{ip}:22"
-    if method_type == "web":
-        web_ports = {80, 443, 8000, 8006, 8080, 8443}
-        port = next((item for item in sorted(ports) if item in web_ports), None)
-        scheme = "https" if port in {443, 8443, 8006} else "http"
-        return f"{scheme}://{ip}:{port}" if port else f"http://{ip}"
-    if method_type == "api":
-        port = next((item for item in sorted(ports) if item not in {22}), None)
-        return f"http://{ip}:{port}" if port else f"http://{ip}"
+        ip = port_ips.get(22, default_ip)
+        return f"ssh://{ip}:22" if ip else ""
     if method_type == "smb":
-        return f"//{ip}"
-    return ip
+        ip = port_ips.get(445, default_ip)
+        return f"//{ip}" if ip else ""
+    if method_type == "web":
+        port = min(port_ips.keys() & {80, 443, 8000, 8006, 8080, 8443}, default=None)
+        if port is not None:
+            scheme = "https" if port in {443, 8443, 8006} else "http"
+            return f"{scheme}://{port_ips[port]}:{port}"
+    elif method_type == "api":
+        port = min(port_ips.keys() - {22}, default=None)
+        if port is not None:
+            return f"http://{port_ips[port]}:{port}"
+    else:
+        return default_ip
+    return f"http://{default_ip}" if default_ip else ""
 
 
 def _auth_mode(value: str) -> str:

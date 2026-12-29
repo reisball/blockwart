@@ -1,23 +1,29 @@
 """Target-bound evidence, late results and lease reset. Refs #269."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select
+from instance_support import replace_instance
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import sessionmaker
+from test_database_cli import _source_state
 from test_postgresql_compat_regressions import (  # noqa: F401
     migrated_pg_engine,
     pg_database_name,
 )
 
 import blockwart.services.monitoring as monitoring_service
+from blockwart.cli import database as database_cli
 from blockwart.domain.monitoring import MonitoringObservation
 from blockwart.domain.monitoring_sources import parse_monitoring_pull_sources
+from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import AuditEvent, CatalogObject, ServiceCheckLease
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import upsert_object
 from blockwart.services.monitoring import (
     MonitoringSettings,
+    build_monitoring_plan,
     load_observation_index,
     monitoring_projection,
     monitoring_target_fingerprint,
@@ -99,6 +105,100 @@ def test_target_change_invalidates_old_health_and_schedules_new_check(binding_se
         session.commit()
         lease = session.scalar(select(ServiceCheckLease))
         assert lease.due_at <= (NOW + timedelta(seconds=1)).replace(tzinfo=None)
+
+
+def test_monitoring_dry_run_only_shows_current_target_deadlines(
+    alembic_database, capsys, monkeypatch
+):
+    settings = MonitoringSettings(poller_enabled=True, jitter_seconds=0)
+    old_url = "https://old.example/health"
+    new_url = "https://new.example/health"
+
+    def payload(object_id, url):
+        return _service(
+            object_id,
+            monitoring={"enabled": True},
+            endpoints=[_endpoint(url=url, health_url=url)],
+        )
+
+    def unexpected_probe(*args, **kwargs):
+        pytest.fail("the dry run must not probe services")
+
+    monkeypatch.setattr(monitoring_service, "_acquire", unexpected_probe)
+    monkeypatch.setattr(database_cli, "monitoring_settings", lambda _: settings)
+
+    def dry_run():
+        before = _source_state(alembic_database.engine)
+        args = ["--database-url", alembic_database.database_url, "monitoring"]
+        assert database_cli.main(args) == 0
+        assert _source_state(alembic_database.engine) == before
+        output = capsys.readouterr().out
+        assert "mode=dry-run" in output
+        entries = [
+            json.loads(line.removeprefix("monitoring_service "))
+            for line in output.splitlines()
+            if line.startswith("monitoring_service ")
+        ]
+        return {entry["object_id"]: entry for entry in entries}
+
+    with alembic_database.sessions() as session:
+        upsert_object(session, payload("changed", old_url))
+        upsert_object(session, payload("unchanged", old_url))
+        synchronize_check_schedule(session, now=NOW, settings=settings)
+        session.commit()
+        upsert_object(session, payload("changed", new_url))
+        session.commit()
+
+        plan = dry_run()
+        assert plan["unchanged"]["due_at"] == format_rfc3339_utc(NOW)
+        assert plan["changed"]["target_url"] == new_url
+        assert plan["changed"]["due_at"] is None
+
+        reconciled = NOW + timedelta(seconds=1)
+        synchronize_check_schedule(session, now=reconciled, settings=settings)
+        session.commit()
+        plan = dry_run()
+        assert plan["changed"]["due_at"] == format_rfc3339_utc(reconciled)
+        assert plan["unchanged"]["due_at"] == format_rfc3339_utc(NOW)
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_monitoring_plan_ignores_predecessor_lease(alembic_session_factory, newest_first):
+    settings = MonitoringSettings(jitter_seconds=0)
+    url = "https://svc.example/health"
+    service = _service(
+        "recreated",
+        monitoring={"enabled": True},
+        endpoints=[_endpoint(url=url, health_url=url)],
+    )
+
+    def order_leases(state):
+        if state.is_select and state.statement.column_descriptions[0].get("entity") is (
+            ServiceCheckLease
+        ):
+            key = ServiceCheckLease.id
+            state.statement = state.statement.order_by(key.desc() if newest_first else key.asc())
+
+    with alembic_session_factory() as session:
+        upsert_object(session, service)
+        synchronize_check_schedule(session, now=NOW, settings=settings)
+        # Reconciliation must keep an in-flight predecessor until it expires.
+        old = session.scalars(select(ServiceCheckLease)).one()
+        old.lease_owner = "previous-worker"
+        old.lease_expires_at = (NOW + timedelta(minutes=1)).replace(tzinfo=None)
+        session.commit()
+        replace_instance(session, service.id)
+        session.commit()
+        event.listen(session, "do_orm_execute", order_leases)
+        before = build_monitoring_plan(session, settings=settings, now=NOW)
+
+        later = NOW + timedelta(seconds=1)
+        assert synchronize_check_schedule(session, now=later, settings=settings) == 1
+        session.commit()
+        assert len(session.scalars(select(ServiceCheckLease)).all()) == 2
+        after = build_monitoring_plan(session, settings=settings, now=later)
+        assert after.entries[0].due_at == format_rfc3339_utc(later)
+        assert before.entries[0].due_at is None
 
 
 @pytest.mark.parametrize("provider", ["builtin_http", "gatus"])
