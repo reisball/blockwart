@@ -14,6 +14,11 @@ never fills it. Writes preserve the value as supplied; for comparison,
 Blockwart trims strings and uses only values of 1–64 characters after trimming.
 Missing or out-of-bounds values and non-strings are treated as unknown.
 
+In the Service information editor, enter one source per line. Blank lines
+are ignored; commas in paths and queries are part of the URL. Clearing a
+field removes only that field. Editing sources or the running version
+preserves other service information, including false, zero and empty lists.
+
 ## Service configuration
 
 The service document is closed and absent by default:
@@ -56,6 +61,12 @@ and certificate validation remain bound to `api.github.com`. Connect and total
 deadlines, header count and size, body size, response encoding, User-Agent, and
 accepted JSON fields are fixed and bounded.
 
+Informational responses such as `103 Early Hints` consume the same header and
+time budgets as the final response. Only the final headers supply the ETag.
+A short fixed-length body fails the check without replacing the cached release
+or advancing last success, even if the JSON parses. A `304 Not Modified`
+confirmation has no body to read.
+
 An accepted result must be HTTP 200 JSON with one bounded `tag_name`,
 `draft=false`, `prerelease=false`, and a valid `published_at`. Blockwart stores
 only tag, normalized comparison value, publish time, ETag, HTTP status, stable
@@ -91,14 +102,23 @@ switch additionally starts the periodic due loop. Enabling either variable
 does not opt in any service. This repository ships both switches false and does
 not change a production allowlist or catalog.
 
-Every service/provider observation and lease is bound to the immutable catalog
-object instance. SQLite and PostgreSQL use one conditional lease update, so
-manual and scheduled processes cannot check the same instance concurrently.
+Every observation and lease is bound to the immutable catalog object instance.
+Readers select only the current instance's observations, even if an earlier
+service with the same ID still has cached evidence and the poller is off.
+
+Manual and scheduled checks compete for the same lease through a conditional
+PostgreSQL update. After claiming, a worker reloads the service and skips a
+disabled, replaced or retargeted monitor. Scheduled checks also recheck the
+latest deadline before sending a request. The worker renews its live claim,
+closes the transaction for the provider GET and checks ownership and expiry
+again before publishing. Observation and lease completion commit together.
+A worker that loses the lease discards its result.
+
 Checks are serial and every pass is bounded. New schedules receive stable
 jitter, and that initial due time is kept across polls until the first check runs;
-only a target change may pull it earlier. Expired leases recover automatically. A manual UI or
-`POST /api/v1/objects/{id}/release-check` request requires object `write`, uses
-the same application function and lease, and observes a five-minute cooldown.
+only a target change may pull it earlier. Expired leases recover automatically.
+A manual UI or `POST /api/v1/objects/{id}/release-check` request requires
+object `write` and observes a five-minute cooldown.
 
 GitHub currently associates unauthenticated requests with the deployment IP
 and documents 60 requests per hour. Conditional `If-None-Match` requests reuse
@@ -180,9 +200,13 @@ Provider references:
 
 Successful release evidence stays fresh through the normal due time:
 `last_success_at + interval_seconds` plus the deterministic jitter for that
-success. It becomes stale immediately afterwards. The stored `next_due_at` is
-only the next attempt's schedule; error backoff, Retry-After and jitter from
-later attempts cannot extend the window. Failed attempts retain prior evidence and its
-original success instant; a service with no success remains pending. A successful
-200/304 acquisition starts a new evidence window. Stable-only release selection,
-error/status precedence and retry cadence are unchanged.
+success. It becomes stale immediately afterwards. After a successful 200/304,
+the projected deadline and the next schedule reconciliation both use the
+current interval and that same success instant, including when rebuilding a
+missing lease. Increasing or decreasing the interval does not restart the
+clock at reconciliation time.
+
+After a failure, the stored `next_due_at` retains the retry deadline, including
+any provider delay. Neither that delay nor later attempts extend the freshness
+window. Failed attempts retain prior evidence and its original success instant;
+a service with no success remains pending.

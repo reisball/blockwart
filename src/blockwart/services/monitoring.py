@@ -575,8 +575,14 @@ def synchronize_check_schedule(
     }
     for key, row in existing.items():
         if key not in wanted:
-            if row.lease_expires_at is None or row.lease_expires_at <= _naive(moment):
-                session.delete(row)
+            # The service may already have been re-enabled and claimed.
+            session.execute(
+                delete(ServiceCheckLease).where(
+                    ServiceCheckLease.id == row.id,
+                    (ServiceCheckLease.lease_expires_at.is_(None))
+                    | (ServiceCheckLease.lease_expires_at <= _naive(moment)),
+                )
+            )
             continue
         selected_provider, interval_seconds, selected_target = wanted[key]
         if row.provider != selected_provider or row.target_fingerprint != selected_target:
