@@ -425,6 +425,10 @@ def save_project_record_ui(
             else None
         )
         values = dict(editing.data) if editing else {}
+        # The editor never submits provenance. A first save of an older item
+        # materializes null; don't treat it as an explicit reset on retry.
+        if values.get("legacy_origin") is None:
+            values.pop("legacy_origin", None)
         if values and values["kind"] != kind:
             raise CommandNotFound("Record not found")
         values.update({"kind": kind, "title": title})

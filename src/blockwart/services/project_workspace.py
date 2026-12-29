@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,9 +20,12 @@ from blockwart.domain.search import normalize_search_text
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import CatalogObject, ObjectComment, ProjectRecord, ProjectRecordVersion
 from blockwart.schemas.project_workspace import (
+    RECORD_ADAPTER,
     ItemStatus,
     ItemType,
+    LegacyOriginIn,
     ProjectAccessIn,
+    ProjectActionIn,
     ProjectHistoryPageOut,
     ProjectRecordCommandOut,
     ProjectRecordIn,
@@ -57,6 +61,26 @@ from blockwart.services.project_experiments import review_filter, review_search
 from blockwart.services.project_research import search_text
 from blockwart.services.project_snapshot import ProjectSnapshot
 from blockwart.services.read_access import ReadAccess
+
+# Full PUT always replaces these fields. Other fields can survive omission,
+# including item_type on PM items and body on structured research pages.
+_PUT_REPLACED_FIELDS = {
+    "kind",
+    "title",
+    "description",
+    "status",
+    "assignee",
+    "due_at",
+    "parent_id",
+    "issue_url",
+    "related_objects",
+    "review_after",
+    "url",
+    "purpose",
+    "account",
+    "credential_reference",
+    "new_credential_reference",
+}
 
 
 def read_project(session: Session, access: ReadAccess, object_id: str) -> CatalogObject:
@@ -291,19 +315,41 @@ def _validate_parent(session, project, record_id, data):
         parent_id = json.loads(parent.data_json).get("parent_id")
 
 
+def _record_request(payload, record_id, revision):
+    """Fingerprint the submitted intent, independent of today's mutable record or list."""
+    request = {"record_id": record_id, "revision": revision, "command": None}
+    data = payload.model_dump(mode="json")
+    if isinstance(payload, ProjectActionIn):
+        return {**request, "command": data}
+    if isinstance(payload, LegacyOriginIn):
+        return {**request, "command": {"import": data}}
+    new_ref = payload.new_credential_reference if isinstance(payload, ProjectAccessIn) else None
+    request["data"] = data
+    request["new_reference"] = new_ref.model_dump(mode="json") if new_ref else None
+    if record_id is not None:
+        # Non-default values already distinguish themselves in the full dump.
+        # Keep older clients' omission-only fingerprints unchanged.
+        resets = (
+            payload.model_fields_set
+            - _PUT_REPLACED_FIELDS
+            - payload.model_dump(exclude_defaults=True).keys()
+        )
+        if resets:
+            request["explicit_defaults"] = sorted(resets)
+    return request
+
+
 def save_record(
     session: Session,
     context: WriteContext,
     *,
     object_id: str,
-    payload: ProjectRecordIn,
+    payload: ProjectRecordIn | ProjectActionIn | LegacyOriginIn,
     record_id: str | None,
     expected_revision: str | None,
     idempotency_key: str,
     idempotency_ttl_seconds: int,
     record_expected: str | None = None,
-    command_data: dict | None = None,
-    legacy_import: bool = False,
     check_only: bool = False,
 ) -> ProjectRecordCommandOut | None:
     context = refresh_write_context(session, context, object_id=object_id)
@@ -314,31 +360,22 @@ def save_record(
     access = ReadAccess(context.principal, context.policy)
     project = read_project(session, access, object_id)
     expected = parse_if_match(expected_revision) if record_expected is None else None
-    data = payload.model_dump(mode="json")
-    new_ref = payload.new_credential_reference if isinstance(payload, ProjectAccessIn) else None
-    if new_ref:
+    legacy_import = isinstance(payload, LegacyOriginIn)
+    if (isinstance(payload, ProjectAccessIn) and payload.new_credential_reference) or (
+        isinstance(payload, ProjectActionIn)
+        and payload.changes.get("new_credential_reference") is not None
+    ):
         authorize_object_command(
             session, context, object_id=object_id, permission=Permission.CREATE_CREDENTIAL_REFERENCE
         )
-    now = datetime.now(UTC).replace(tzinfo=None)
-    request_data = {
-        "data": data,
-        "new_reference": new_ref.model_dump(mode="json") if new_ref else None,
-        "record_id": record_id,
-        "revision": record_expected or expected,
-        "command": command_data,
-    }
-    if command_data is not None:
-        request_data = {
-            "command": command_data,
-            "record_id": record_id,
-            "revision": record_expected or expected,
-        }
     if check_only and (
-        record_id is None or new_ref is not None
-        or (command_data or {}).get("action") != "sync_github"
+        record_id is None
+        or not isinstance(payload, ProjectActionIn)
+        or payload.action != "sync_github"
     ):
         raise ValueError("Read-only preflight is restricted to existing-record GitHub sync")
+    now = datetime.now(UTC).replace(tzinfo=None)
+    request_data = _record_request(payload, record_id, record_expected or expected)
     arguments = dict(
         key=idempotency_key,
         operation_context=f"project_record:{project.instance_id}",
@@ -359,7 +396,7 @@ def save_record(
             CatalogObject.instance_id == project.instance_id,
             *(
                 [CatalogObject.revision == expected]
-                if expected is not None and replay is None
+                if expected is not None and replay is None and not legacy_import
                 else []
             ),
         )
@@ -368,7 +405,6 @@ def save_record(
     )
     if locked is None:
         raise CommandPreconditionFailed("Project revision changed")
-    expected = locked.revision
     context = replace(context, policy=policy_for_principal(session, context.principal.id))
     access = ReadAccess(context.principal, context.policy)
     authorize_object_command(session, context, object_id=object_id, permission=Permission.WRITE)
@@ -378,50 +414,52 @@ def save_record(
         result.record.data = _projected_data(session, access, json.dumps(result.record.data))
         result.replayed = True
         return result
+    if legacy_import:
+        from blockwart.services.project_management import _legacy_import_target
+
+        # A previous adoption can also be found with a fresh key. Only a new
+        # adoption requires the current project revision.
+        target = _legacy_import_target(session, locked, payload, expected)
+        if isinstance(target, ProjectRecord):
+            result = ProjectRecordCommandOut(
+                record=record_out(session, access, target),
+                revision=locked.revision,
+                etag=revision_etag(locked.revision),
+                replayed=True,
+            )
+            idem.resource_id = object_id
+            idem.response_json = result.model_dump_json()
+            return result
+        payload = target
+    expected = locked.revision
     row = _record(session, project, record_id) if record_id else None
     if record_expected is not None and (row is None or record_etag(row) != record_expected):
         raise CommandPreconditionFailed("Record version changed")
+    if isinstance(payload, ProjectActionIn):
+        data = json.loads(row.data_json)
+        data.update(payload.changes)
+        try:
+            payload = RECORD_ADAPTER.validate_python(data)
+        except ValidationError as exc:
+            raise CommandValidationFailed.from_validation("Invalid record changes", exc) from exc
+    new_ref = payload.new_credential_reference if isinstance(payload, ProjectAccessIn) else None
+    data = payload.model_dump(mode="json")
     if row:
-        # Older full-PUT clients know only the original fields. Preserve newly
-        # introduced PM fields if omitted; original PUT field semantics stay intact.
-        original_fields = {
-            "kind",
-            "title",
-            "description",
-            "item_type",
-            "status",
-            "assignee",
-            "due_at",
-            "parent_id",
-            "issue_url",
-            "related_objects",
-            "body",
-            "review_after",
-            "url",
-            "purpose",
-            "account",
-            "credential_reference",
-            "new_credential_reference",
-        }
         prior = json.loads(row.data_json)
-        if "body" not in payload.model_fields_set and read_page(prior):
-            data["body"] = prior["body"]
-        for field in set(type(payload).model_fields) - original_fields - payload.model_fields_set:
+        omitted = (
+            type(payload).model_fields.keys() - _PUT_REPLACED_FIELDS - payload.model_fields_set
+        )
+        if "body" in omitted and not read_page(prior):
+            omitted.remove("body")
+        if prior.get("item_type") not in {
+            "requirement", "requirement_group", "use_case", "decision", "evidence"
+        }:
+            omitted.discard("item_type")
+        for field in omitted:
             if field in prior:
                 data[field] = prior[field]
-    if (
-        row
-        and "item_type" not in payload.model_fields_set
-        and prior.get("item_type")
-        in {"requirement", "requirement_group", "use_case", "decision", "evidence"}
-    ):
-        data["item_type"] = prior["item_type"]
     # Validate the actual merged representation, not only defaults supplied by
     # an old client. This prevents persisting a schema-invalid hybrid.
-    from pydantic import ValidationError
-
-    from blockwart.schemas.project_workspace import RECORD_ADAPTER
-
     try:
         data = RECORD_ADAPTER.validate_python(data).model_dump(mode="json")
     except ValidationError as exc:

@@ -103,6 +103,10 @@ Legacy POST/PUT require project `If-Match: "rev-N"` and retain full-replacement 
 original fields. A legacy client omitting newly introduced PM fields preserves those fields.
 A new client may explicitly clear valid nullable fields or submit empty lists/text; `null` on a
 nonnullable field is invalid. Omitted patch keys never change other fields. Full PUT is not PATCH.
+On PUT, omitting a field that can be preserved and sending its default are different requests.
+For example, retrying an omitted `priority` as `"normal"`, `relations` as `[]`, or a structured
+research page's `body` as `""` with the same key returns 409. Use a fresh key and the current
+project ETag for a deliberate change; normal validation still applies.
 
 Targeted actions use the exact `record_etag` returned by record reads, not the project revision.
 Two updates of one record have one CAS winner; independent records do not fail merely because
@@ -111,6 +115,11 @@ the project revision, reauthorizes the actor, and commits record/history/event/a
 atomically. Project-wide graph invariants remain serialized. Every action needs an idempotency
 key; exact retries do not duplicate events/versions, changed retries conflict. Audience/origin
 checks happen before replay or mutation. No locks or preconditions were removed.
+
+After a lost response, retry with the **original key, ETag and payload**. An unexpired receipt
+returns the original result, not the current record. A patch is not merged again against later
+edits. GitHub sync resolves a short code to the same UUID as the completed action and checks
+for replay before contacting GitHub. Read the current record before making further changes.
 
 ## Canonical homes and explicit legacy adoption
 
@@ -256,6 +265,9 @@ separately while the source fingerprint is unchanged. If their source changes
 and occurrence identity is ambiguous, overview returns
 `authority: reconciliation_required` and import refuses with a conflict. Resolve
 the source provenance explicitly before importing; no duplicate is guessed.
+An exact retry within the receipt lifetime and the same project instance returns the recorded
+import even if the entry has moved, disappeared or become ambiguous. A fresh request still
+checks the current selection and provenance.
 Older provenance without an occurrence count remains valid at its exact source
 fingerprint but requires reconciliation after an ambiguous source change.
 
