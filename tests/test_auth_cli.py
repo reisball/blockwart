@@ -1,8 +1,11 @@
 import io
 import json
 import stat
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from queue import Queue
 from threading import Barrier
 
 import pytest
@@ -798,3 +801,99 @@ def test_catalog_owner_recovery_rejects_unknown_and_inactive_principals(
             select(Principal).where(Principal.catalog_role.is_not(None))
         ).all() == []
     engine.dispose()
+
+
+def _start_competing_command(session, pool, monkeypatch, args):
+    """Keep the caller's transaction open until the competitor finishes or waits on it."""
+    backend = Queue()
+    transaction = auth_cli.transaction
+
+    @contextmanager
+    def observe_transaction(other):
+        with transaction(other):
+            backend.put(other.scalar(text("SELECT pg_backend_pid()")))
+            yield
+
+    with monkeypatch.context() as patch:
+        patch.setattr(auth_cli, "transaction", observe_transaction)
+        pending = pool.submit(auth_cli.main, args)
+        pid = backend.get(timeout=10)
+        blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+        deadline = time.monotonic() + 10
+        while not pending.done() and not session.scalar(blocked, {"pid": pid}):
+            assert time.monotonic() < deadline, "competing CLI operation did not reach the lock"
+            time.sleep(0.01)
+    return pending
+
+
+def test_competing_catalog_owner_selections_promote_only_one_target(
+    auth_database, monkeypatch, capsys,
+):
+    database_url, engine = auth_database
+    base = ["--database-url", database_url]
+    for login in ("first.agent", "second.agent"):
+        assert auth_cli.main([
+            *base, "create-service-account", "--login", login, "--display-name", login,
+        ]) == 0
+    select_owner = [*base, "bootstrap-catalog-owner", "--login"]
+    competing = []
+    record = auth_cli.record_security_event
+
+    def before_commit(session, **kwargs):
+        # The first promotion is not yet visible to the second transaction.
+        monkeypatch.setattr(auth_cli, "record_security_event", record)
+        competing.append(_start_competing_command(
+            session, pool, monkeypatch, [*select_owner, "second.agent"],
+        ))
+        return record(session, **kwargs)
+
+    monkeypatch.setattr(auth_cli, "record_security_event", before_commit)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert auth_cli.main([*select_owner, "first.agent"]) == 0
+        assert competing[0].result(timeout=10) == 1
+    assert capsys.readouterr().out.count("changed=1") == 1
+    with Session(engine) as session:
+        owner = session.scalars(
+            select(Principal).where(Principal.catalog_role == "catalog_owner")
+        ).one()
+        assert owner.login == "first.agent"
+        assert session.scalars(select(SecurityEvent.principal_id).where(
+            SecurityEvent.event_type == "catalog_owner_selected"
+        )).one() == owner.id
+
+
+def test_same_bootstrap_and_principal_update_finish_without_deadlock(
+    auth_database, monkeypatch, capsys,
+):
+    database_url, engine = auth_database
+    base = ["--database-url", database_url]
+    bootstrap = [
+        *base, "bootstrap-owner", "--login", "first.owner", "--display-name", "First",
+        "--object-id", "fabrik", "--catalog-owner", "--password-stdin",
+    ]
+    update = [*base, "set-password", "--login", "first.owner", "--password-stdin"]
+    competing = []
+    bootstrap_state = auth_cli._bootstrap_state
+
+    def before_coverage(session, **kwargs):
+        # The repeat holds its table lock and still needs the owner's row for coverage.
+        competing.append(_start_competing_command(session, pool, monkeypatch, update))
+        return bootstrap_state(session, **kwargs)
+
+    def complete_other_setup(_from_stdin):
+        # Both invocations saw an empty principals table before prompting.
+        monkeypatch.setattr(auth_cli, "_read_password", lambda _: PASSWORD)
+        assert auth_cli.main(bootstrap) == 0
+        monkeypatch.setattr(auth_cli, "_bootstrap_state", before_coverage)
+        return PASSWORD
+
+    monkeypatch.setattr(auth_cli, "_read_password", complete_other_setup)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        repeat = auth_cli.main(bootstrap)
+        assert (repeat, competing[0].result(timeout=10)) == (0, 0)
+    output = capsys.readouterr()
+    assert "mode=created" in output.out and "mode=unchanged" in output.out
+    assert output.err == ""
+    with Session(engine) as session:
+        assert session.scalars(select(Principal.revision)).one() == 2
+        assert session.scalars(select(ObjectGrant.object_id)).one() == "fabrik"

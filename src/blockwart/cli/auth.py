@@ -355,10 +355,11 @@ def _bootstrap_owner(session: Session, args: argparse.Namespace) -> str:
     password = _read_password(args.password_stdin) if first else None
 
     with transaction(session):
-        # Even an empty principals table must serialize competing first inserts.
-        # Take the lock before the first read so the loser sees the winner.
+        # Serialize first inserts before reading state. A matching retry may
+        # lock the winner's row for coverage, so exclude FOR UPDATE as well
+        # as writes; otherwise a row holder can wait on our table lock.
         if first:
-            session.execute(text("LOCK TABLE principals IN SHARE ROW EXCLUSIVE MODE"))
+            session.execute(text("LOCK TABLE principals IN EXCLUSIVE MODE"))
         _validate_bootstrap_anchors(session, object_ids, catalog_owner)
         existing = _bootstrap_state(
             session,
@@ -416,7 +417,12 @@ def _bootstrap_catalog_owner(session: Session, args: argparse.Namespace) -> str:
     """Select the first catalog owner locally when no active one exists."""
     changed = False
     with transaction(session):
-        # Match the principal lock order used by ordinary catalog writes.
+        # With no owner, selections for different logins have no row in
+        # common. Serialize only these CLI selections before taking the
+        # usual ordered principal locks and rechecking the owner set.
+        session.execute(text(
+            "SELECT pg_advisory_xact_lock(hashtextextended('blockwart:bootstrap-catalog-owner', 0))"
+        ))
         principal = _locked_principal_by_login(
             session, args.login, include_active_catalog_owners=True
         )

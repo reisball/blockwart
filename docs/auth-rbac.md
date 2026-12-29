@@ -1023,8 +1023,10 @@ a password in command-line arguments. Bootstrap is idempotent only when the
 complete requested principal, password credential, catalog-role choice, and
 Owner grant already exist. A repeat does not prompt for a password or change
 the stored credential. Parallel first runs prompt outside the transaction,
-then serialize on the PostgreSQL principals table and recheck the catalog
-before writing. If another job created the same setup, the repeat reports
+then lock the PostgreSQL principals table in `EXCLUSIVE` mode and recheck
+the catalog before writing. Ordinary reads can continue, but changes that
+lock individual accounts wait until the setup transaction ends. If another
+job created the same setup, the repeat reports
 `mode=unchanged`; a competing first identity returns
 `auth_bootstrap_owner_error=conflict`. Any partial or conflicting identity
 state fails closed.
@@ -1072,7 +1074,10 @@ it succeeds only while there is no active catalog owner, is idempotent for the
 principal that already holds the role, takes no secret in arguments, prints and
 logs no secret, advances the principal revision on change, writes a redacted
 `catalog_owner_selected` security event with a protected-CLI actor, and leaves
-every existing object grant untouched.
+every existing object grant untouched. Concurrent selections share a
+transaction-scoped advisory lock even when there is no owner row to lock.
+Once the first selection commits, a competing selection for a different
+login fails without promoting that account or recording another event.
 
 Neither bootstrap path can remove the last active catalog owner afterwards:
 demotion, deactivation, and deletion fail with the repository's normal safe
