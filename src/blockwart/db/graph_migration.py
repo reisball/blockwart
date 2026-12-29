@@ -67,21 +67,23 @@ def _connect(stack: ExitStack, url: str, *, writable: bool = False) -> Connectio
     return conn
 
 
-def _layout(conn: Connection, *, target: bool = False) -> bool:
+def _layout(
+    conn: Connection, *, target: bool = False, revision: str = SOURCE_REVISION, tables=_TABLES,
+) -> bool:
     inspector = inspect(conn)
     names = set(inspector.get_table_names())
     graph = target and "graph_types" in names
-    expected = set(_TABLES) | {"alembic_version"}
+    expected = set(tables) | {"alembic_version"}
     if graph:
         expected.add("graph_types")
         if "project_research_links" in names:
             expected.add("project_research_links")
     if "alembic_version" not in names or conn.exec_driver_sql(
         "SELECT version_num FROM alembic_version"
-    ).scalars().all() != [SOURCE_REVISION]:
+    ).scalars().all() != [revision]:
         raise MigrationError("unsupported_revision")
     if names != expected:
-        raise MigrationError("unexpected_schema", *(_TABLES.keys() - names))
+        raise MigrationError("unexpected_schema", *(tables.keys() - names))
     if "project_research_links" in names:
         # Earlier graphs have no extension. Never install it on a retry
         # or silently accept writes absent from the frozen source.
@@ -93,7 +95,7 @@ def _layout(conn: Connection, *, target: bool = False) -> bool:
             raise MigrationError("target_mismatch", "project_research_links")
     columns = inspector.get_multi_columns()
     bad = []
-    for name, table in _TABLES.items():
+    for name, table in tables.items():
         required = set(table.c.keys())
         if graph:
             required.update(_EXTRA.get(name, ()))
@@ -139,11 +141,11 @@ def _invalid_constant(_):
     raise ValueError("invalid JSON number")
 
 
-def _compare(source, other, code, *, check_json=False):
+def _compare(source, other, code, *, check_json=False, tables=_TABLES):
     counts = {}
     mismatched = []
     invalid = set()
-    for name, table in _TABLES.items():
+    for name, table in tables.items():
         total = 0
         fields = [i for i, c in enumerate(table.c) if c.name.endswith("_json")]
         differs = False

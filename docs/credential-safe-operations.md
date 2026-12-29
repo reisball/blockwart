@@ -135,6 +135,36 @@ On startup failure, check the code immediately before
   uninitialized storage. Check that the storage and control mounts belong to
   the same installation. **Do not reinitialize or replace the broker credentials.**
 
+## Coordinated backup and restore
+
+For [cutover and recovery](deployment.md#offline-cutover-from-02), the catalog
+holds operation records, **not** the KV data. Application readiness does not
+test the Safe. Use the deployment's own protected backup and restore procedure:
+
+1. With application and Safe writers stopped, account for outstanding
+   [operations](#value-free-write-state). Capture a consistent OpenBao backup
+   (stop the backend before copying its data files). Preserve the matching
+   static seal key separately, the **entire** control directory (runtime broker,
+   recovery and operator material, markers and any pending state), backend
+   image and configuration, and the separate native audit volume including
+   rotated logs. Bind these to the same recovery point as the database.
+2. Independently verify the stored copies and restore the complete set on an
+   isolated network, never against live mounts. Check permissions and
+   [mount boundaries](credential-safe.md#deployment-bundle-and-trust-boundary).
+   Reject missing or mismatched inputs **before startup**; never bootstrap a
+   replacement. Follow the [existing-instance procedure](#existing-instance-configuration-and-rollback)
+   if audit provisioning is required.
+3. Start the restored Safe alone. Require `safe_backend_ready` from this start
+   and verify native audit is working. Then start the isolated application.
+   With explicit authorization, check version and deletion metadata via
+   `history` for a known test reference and correlate the audit events. Do not
+   reveal or rewrite values. Resolve discrepancies before accepting the set.
+
+On the selected installation verify the matching mounts, Safe startup and
+audit **before** starting Blockwart. Keep backup timers off until the
+[application checks succeed](deployment.md#offline-cutover-from-02), including
+on [rollback](deployment.md#recovery-decision).
+
 ## Existing-instance configuration and rollback
 
 The optional Compose overlay is **not managed by the version-1 release
@@ -142,7 +172,7 @@ controller**. Check the [runtime layout boundary](release-workflow.md#check-the-
 before planning downtime. Keep the read-only control mount, the internal
 network and backend storage intact. Plan the application and backend upgrade,
 backups and recovery together under the deployment's own change procedure;
-a Blockwart database backup alone does not capture the Safe backend.
+use the [coordinated backup](#coordinated-backup-and-restore).
 
 Fresh bootstrap configures the fixed header and verifies a durable, narrowly
 scoped maintenance AppRole before revoking its initial root. See

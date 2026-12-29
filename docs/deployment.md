@@ -21,8 +21,8 @@ Never point test tooling at deployment data.
 - **New catalog:** select a known empty database. Initialize it explicitly
   with `blockwart-db upgrade`, then bootstrap and seed as below.
 - **Pre-graph catalog (SQLite or PostgreSQL):** first [check eligibility](graph-migration.md#check-the-legacy-source-revision).
-  The v0.2.0 release stops at 0030. Only development snapshots at 0034
-  can use the [offline migration](graph-migration.md)
+  For v0.2.0 (0030) through 0033, [prepare a separate 0034 working copy](graph-migration.md#prepare-a-0034-working-copy).
+  From 0034 follow the [offline migration](graph-migration.md)
   and [cutover checks](#offline-cutover-from-02).
   Do not initialize, stamp, seed or upgrade the original in place.
 - **Graph from an earlier development build:** provide the verified PostgreSQL target URL. For a
@@ -480,13 +480,26 @@ For an authentication-denial incident:
 ## Offline cutover from 0.2
 
 [Check the legacy source revision](graph-migration.md#check-the-legacy-source-revision)
-first. Only `20261223_0034` is eligible, not v0.2.0's 0030. Follow
+first. The graph importer requires `20261223_0034`. For v0.2.0 (0030)
+through 0033, run [prepare-legacy](graph-migration.md#prepare-a-0034-working-copy)
+on a disposable restore first. Follow
 [Preparing the 0.3 graph database](graph-migration.md) for URL variables, independent backup requirements, comparison
 report and retry rules. Rehearse on isolated copies. Stop **all** writers,
 including background jobs. Keep the original unchanged and the target offline.
 Do not put connection strings on the command line.
 
-1. For **SQLite**, verify an independent SQLite backup and run
+**Before the freeze:** inventory [every MCP client](mcp.md#client-cutover-checklist)
+and all backup, verification and retention jobs. Record their targets, schedules
+and enabled states. Stage the PostgreSQL replacement **disabled**. At the freeze,
+block traffic and automatic restarts, stop the application and workers, suspend
+both old and new timers (including catch-up runs) and drain active jobs. Preserve
+the final legacy backup, matching build, client pins, job definitions and
+[external state](#backup-and-forward-recovery) together. Prove an isolated
+recovery of that set with the old build before proceeding.
+
+1. Start with the **frozen 0034 source**. If prepared above, make new
+   backups and change all three migration URLs. For **SQLite**, verify
+   an independent SQLite backup and run
    `blockwart-db prepare-import` once against a dedicated empty PostgreSQL
    target. It creates staging tables, not a runnable catalog. For **PostgreSQL**,
    restore the frozen source dump into *two* separate databases: the backup
@@ -499,40 +512,75 @@ Do not put connection strings on the command line.
    result means the commit succeeded. Retry apply only for a verified pending
    transfer. Do not repeat `prepare-import` on a staged target. Never
    reinitialize a partial or unexpected target.
-4. Verify the completed target against the backup. Rehearse the checks below
-   on an isolated restoration, not by opening the original to traffic.
-   Point `BLOCKWART_DATABASE_URL` at the verified target for startup. Require
-   successful readiness and client checks before opening traffic. Keep the
-   old source and backup protected. Once writes resume, do not switch back.
+4. Verify the completed target against the migration backup. Retire SQLite
+   backup jobs and file checks. Point the replacement job at the **converted
+   PostgreSQL target**, not the frozen source or comparison database. Check its
+   service identity, protected connection, destination, retention, failure alerts
+   and restore procedure. Exclude the legacy set from pruning. With timers still
+   off, run the new job manually and [validate its output](#backup-and-forward-recovery)
+   on an isolated restore, including all client checks.
+5. Keep traffic, clients and background writers blocked. Start and verify the
+   [Safe](credential-safe-operations.md#coordinated-backup-and-restore) first if
+   enabled, then start the matching application with `BLOCKWART_DATABASE_URL`
+   pointing at the verified target. Check the actual database, build and
+   [readiness](#liveness-and-readiness). Do not run authenticated smoke tests
+   on the live target before acceptance: even a read can persist token use.
+6. **After acceptance**, resume only the approved PostgreSQL schedule. Confirm
+   its target and next run; leave SQLite jobs disabled. Repeat the [per-client
+   reads](mcp.md#client-cutover-checklist) before releasing traffic and workers.
+   Verify the first scheduled backup and alerts when due. If any gate fails,
+   follow [recovery](#recovery-decision) instead.
 
 ## Backup and forward recovery
 
-1. Record the application revision, image identity, database revision and
-   recovery point. Pause writes for a coordinated snapshot. Take a consistent
-   PostgreSQL backup with `pg_dump` or a managed snapshot, including the full
-   schema, constraints, triggers, sequences, graph, revision clocks, grants,
-   histories and audit data. Preserve required roles and privileges separately
-   if the backup does not include them. Protect configuration, keys, files and
-   [credential-safe state](credential-safe-operations.md) separately.
-2. **Prove the backup before relying on it.** Restore into a separate isolated
-   database. Use the matching application build and direct the test environment
-   only at that restore. Keep polling, integrations and outside traffic off.
-   Run `blockwart-db check`, `blockwart-db integrity` and `blockwart-db owners`.
-   Resolve discrepancies before proceeding. Require readiness including
-   `graph=ok` and `authorization=ok`.
-3. Compare counts, object identities, revisions, representative graph paths,
-   grants, Project versions, research links, comments and audit history with
-   recorded evidence.
-   Verify permitted and denied reads through existing UI, API and MCP clients.
-   Authentication can write even during read tests. Use an isolated copy for
-   those checks. Reconcile external dependencies separately.
-4. For an incident, stop application writers and preserve the failed database
-   for diagnosis. Recover **forward on PostgreSQL** using the last verified
-   backup and available recovery logs under the platform's recovery procedure.
-   Reconcile any recovery gap, outstanding external operations and
-   [stale client revisions](object-concurrency.md) before resuming. Repeat
-   the checks above and require readiness on the chosen target. Do not run
-   Alembic downgrades, restore over the source, or convert back to SQLite.
+1. **Capture one recovery point.** Record the application revision, image
+   identity, database revision and time. Pause writes for a coordinated snapshot.
+   Take a consistent PostgreSQL backup with `pg_dump` or a managed snapshot,
+   including the full schema, constraints, triggers, sequences, graph, revision
+   clocks, grants, histories and audit data. Preserve required roles and privileges
+   separately if omitted. Back up configuration, mounted files, schema overrides,
+   keys, protected credentials and any [external Safe state](credential-safe-operations.md#coordinated-backup-and-restore)
+   separately with their ownership and permissions. Protect copies independently
+   of the host. Record a protected inventory and checksums; re-read and verify
+   the stored artifacts independently of the job's exit status.
+2. **Prove a like-for-like restore.** Restore into an isolated empty database.
+   Before starting any clients, compare the complete set of schema-qualified
+   application sequences and each exact pair `(last_value, is_called)` with
+   readings taken on the frozen PostgreSQL database at backup time. Read
+   `SELECT last_value, is_called FROM schema_name.sequence_name;` on each side,
+   including unused sequences: `(1, false)` issues 1 next, unlike `(1, true)`.
+   Never call `nextval` or reset a sequence to test it. A maximum ID or the
+   [importer's collision check](graph-migration.md#postgresql-source) cannot
+   prove equality. Stop on missing, unreadable, extra or mismatched state.
+3. **Validate the restored installation.** Compare counts, object identities,
+   revisions, graph paths, grants, Project versions, research links, comments
+   and audit history against the frozen evidence. Point all checks only at
+   the restore; keep polling, integrations and outside traffic off. Restore
+   and verify external files. Run `blockwart-db check`, `blockwart-db integrity`
+   and `blockwart-db owners`. Verify the isolated Safe if enabled, then start
+   the matching application. Require readiness including `graph=ok` and
+   `authorization=ok`. Test permitted and denied reads via UI, API and
+   [MCP](mcp.md#client-cutover-checklist) on this copy only.
+
+### Recovery decision
+
+Stop traffic, writers and both schedules. Preserve the failed database, external
+state, logs and last good backups. Never re-enable a timer in unconditional
+cleanup: it could back up the wrong database or prune the only good copy.
+
+- **Before any new live writes**, if reverting, recover the verified legacy
+  set, including the matching build, client pins and external state. Verify
+  Safe first if enabled, then the old application, its database and readiness.
+  Only after successful recovery and confirmation of the old job's target
+  restore its previous enabled state. Keep the replacement disabled.
+- **After any new live writes, or if unsure**, recover **forward on PostgreSQL**
+  from the last verified backup and available recovery logs. Reconcile gaps,
+  outstanding external operations and [stale client revisions](object-concurrency.md).
+  Repeat restore validation and the Safe, application and schedule gates above.
+  Never downgrade Alembic, restore over the source or switch back to SQLite.
+- **If recovery or rollback fails**, keep traffic blocked, the application and
+  writers stopped, any unverified Safe isolated and **both schedules disabled**.
+  Verify containment, retain evidence and escalate.
 
 For host release tooling and its operational limits, use the separate
 [release workflow](release-workflow.md). A release is not a database conversion.
@@ -717,11 +765,12 @@ To keep a time limit, specify `--expires-in-seconds` on rotation.
 even if the old token was time-limited. To enable comment writes, rotate
 the exact named runtime token with `blockwart-auth rotate-token --audience mcp`
 to a new protected output file, atomically replace the runtime secret file, and
-verify `blockwart.list_comments` plus one explicitly approved idempotent
-`blockwart.add_comment` smoke. Token rotation and runtime injection remain
-separate deployment approvals; migration does not rotate live credentials.
+verify `blockwart.list_comments`. Run an explicitly approved idempotent
+`blockwart.add_comment` smoke only **after** live acceptance. Token rotation
+and runtime injection remain separate deployment approvals; migration does
+not rotate live credentials.
 
-Before a scoped wrapper rollout, run `blockwart-mcp --doctor` and follow the
-[MCP wrapper/API contract evidence and controlled refresh](mcp.md#wrapperapi-contract-evidence-and-controlled-refresh)
-procedure. The verifier is read-only: it does not alter OpenClaw configuration,
-perform a deployment, or restart Blockwart, Gateway, or another agent.
+Follow the [MCP client cutover checklist](mcp.md#client-cutover-checklist)
+for inventory, compatibility and per-agent permission checks. The verifier
+does not alter OpenClaw configuration, perform a deployment, or restart
+Blockwart, Gateway, or another agent.

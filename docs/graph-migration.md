@@ -2,7 +2,8 @@
 
 **Scope: [0.3.0 in development](../CHANGELOG.md#unreleased).** An existing
 0.3 graph here means a database created by an earlier development build.
-There is [no direct upgrade from v0.2.0](#check-the-legacy-source-revision).
+For v0.2.0, [prepare a separate 0034 working copy](#prepare-a-0034-working-copy)
+before importing. Never upgrade the original in place.
 
 This offline operation prepares a dedicated PostgreSQL target. It is not
 called by server startup or a normal schema upgrade. It does **not** switch
@@ -69,23 +70,73 @@ writes, recover forward instead.
 ## Check the legacy source revision
 
 Check a verified copy with `SELECT version_num FROM alembic_version;`.
-The only supported legacy input has exactly one row, `20261223_0034`, and
-the corresponding pre-graph schema. The **0.2.0 release** stops at
-`20261023_0030`. This package provides **no supported upgrade from 0030 to
-0034** for either backend, even on a copy:
+Require exactly one revision and its matching standard pre-graph schema:
 
-- **SQLite:** `blockwart-db prepare-import` creates an empty PostgreSQL
-  target. It does not upgrade the source file or its backup.
-- **PostgreSQL:** `blockwart-db upgrade` refuses an existing catalog
-  without graph storage. Restoring a 0030 dump does not change its revision.
+- `20261023_0030` (v0.2.0), `20261026_0031`, `20261028_0032` or
+  `20261111_0033`: [prepare a working copy](#prepare-a-0034-working-copy) first.
+- `20261223_0034`: skip preparation and [prepare independent copies](#prepare-independent-copies)
+  for the graph import. If graph storage already exists, use the
+  [installed graph procedure](#upgrading-an-existing-03-graph) instead.
+- Anything else: stop and retain the original, verified backup and matching
+  application. Never edit the marker, stamp a revision or run Alembic directly.
 
-For 0030 or any other unsupported revision, stop before preparing the
-target. Retain the original, a verified backup and the matching application
-until a supported source upgrade is available. Do not run Alembic directly,
-stamp a revision or edit the marker. `migrate-graph` checks the revision;
-it never upgrades the source.
+## Prepare a 0034 working copy
+
+This extra step is **only for 0030–0033**. First rehearse on disposable copies.
+Stop all writers, freeze the inputs and separately protect configuration,
+keys and the external Safe as described [below](#prepare-independent-copies).
+Keep the original backup and matching application for recovery.
+
+Use three **distinct databases of the same kind at the same old revision**.
+Set the following environment variables for the preparation process only.
+Use read-only access for the first two. Verify the identities before applying;
+the last one must be a disposable working restore, never the running catalog.
+
+| Variable | SQLite | PostgreSQL |
+| --- | --- | --- |
+| `BLOCKWART_MIGRATION_SOURCE_URL` | Frozen original file | Frozen original database |
+| `BLOCKWART_MIGRATION_BACKUP_URL` | Independent SQLite backup | Independent restore of the full dump |
+| `BLOCKWART_MIGRATION_TARGET_URL` | Separate existing working copy, plain `sqlite:////absolute/path` URL without options | Second full restore, owned by the migration role |
+
+Create SQLite copies with the SQLite backup API, not by copying a live file.
+Use distinct PostgreSQL database names, even on different clusters. Preserve
+sequences, constraints and triggers. Preparation checks the PostgreSQL
+auto-increment sequences against the source, including `last_value` and
+`is_called`. Provide enough space for table rebuilds.
+
+1. Run `blockwart-db prepare-legacy` with no arguments. Require `ready`,
+   inspect `from_revision`, `to_revision` and the original table counts.
+   This compares all application rows across the three databases, not just
+   counts. It does not test write permissions or reserve the target.
+2. With those inputs still frozen, run `blockwart-db prepare-legacy --apply`.
+   It repeats the checks, runs the packaged migrations through 0034 on the
+   working restore only, then verifies its layout and contents before commit.
+   Before 0033 there was no `safe_operations` table: the new table must be
+   empty. Existing operation receipts must be retained. Require `prepared`.
+   On failure or an uncertain outcome, keep the evidence and start preparation
+   again with a fresh working restore from the original backup. Do not reuse a
+   partially prepared database or change its revision manually.
+3. **Change all three URLs for the import phase.** Freeze the prepared 0034
+   copy as the new source. Make a **new** independent backup of it. For
+   SQLite use a new empty PostgreSQL target and `prepare-import`; for
+   PostgreSQL use two fresh restores of the prepared dump as backup and
+   target. Never mix revisions or overwrite the original recovery set.
+
+A nonzero exit means stop. For `database_prepare_legacy_error`, check the
+revision, layout and identity of all three inputs. `invalid_working_copy`
+requires a plain SQLite file URL. For `backup_mismatch` or `target_mismatch`,
+verify the rows and sequence state, then restore again from the frozen source.
+For `preparation_failed`, check disk space, access and locks privately; do
+not put connection URLs in incident reports.
+
+Preparation produces **no graph** and does not check all target domain rules.
+Continue with the normal offline import below. Only `migrate-graph` performs
+the SQLite endpoint reconstruction and graph conversion.
 
 ## Prepare independent copies
+
+In this section **source** means a frozen pre-graph database at 0034,
+including the prepared working copy if you started below 0034.
 
 1. Rehearse on disposable copies first. Use a dedicated Blockwart database
    with the [required source revision](#check-the-legacy-source-revision)
@@ -106,7 +157,7 @@ it never upgrades the source.
 
 ### SQLite source
 
-- `BLOCKWART_MIGRATION_SOURCE_URL`: original SQLite file.
+- `BLOCKWART_MIGRATION_SOURCE_URL`: frozen 0034 SQLite file.
 - `BLOCKWART_MIGRATION_BACKUP_URL`: an independent, complete SQLite backup
   made using the SQLite backup API. Never copy just the main file of a running
   WAL database. The source and backup must not refer to the same file.
@@ -118,7 +169,7 @@ it never upgrades the source.
 
 ### PostgreSQL source
 
-- `BLOCKWART_MIGRATION_SOURCE_URL`: frozen original PostgreSQL database.
+- `BLOCKWART_MIGRATION_SOURCE_URL`: frozen 0034 PostgreSQL database.
 - `BLOCKWART_MIGRATION_BACKUP_URL`: a separate restoration of a verified
   dump of that source. This is a database URL, not a path to a dump.
 - `BLOCKWART_MIGRATION_TARGET_URL`: another full restoration of the same
@@ -230,7 +281,7 @@ database_migrate_graph_error=invalid_source stage=catalog_identity_and_reference
 | `invalid_arguments`, `missing_urls`, `missing_database` | Set all three [migration URLs](#prepare-independent-copies) in the environment. Use only `blockwart-db migrate-graph` for preview. |
 | `unsupported_backend` | Source and backup must use the same backend (SQLite or PostgreSQL); the target must be PostgreSQL. |
 | `distinct_databases_required` | Use different SQLite files for source and backup, and distinct PostgreSQL database names even across clusters. |
-| `unsupported_revision` | [Check the revision](#check-the-legacy-source-revision) on all three inputs. Do not change the marker. |
+| `unsupported_revision` | [Check the revision](#check-the-legacy-source-revision). For 0030–0033 use `prepare-legacy` on a separate restore first. Graph import requires all three inputs at `20261223_0034`. Never edit a revision marker. |
 | `unexpected_schema`, `unexpected_columns` | Check the selected databases, search paths, table sets and columns of the listed tables against the expected layout. Recover a verified copy, not a hand-edited schema. |
 | `invalid_sqlite`, `invalid_foreign_key` | Check both SQLite copies for integrity or foreign key failures. Recover an intact source and verify a new backup. |
 | `invalid_sqlite_value`, `invalid_json` | Inspect the listed tables for values that cannot transfer losslessly or invalid JSON, including duplicate keys. After a source correction, freeze again, back up and prepare a fresh target. |
@@ -266,7 +317,7 @@ Bei einem Fehler die Migration anhalten und das Ziel offline lassen.
 | `invalid_arguments`, `missing_urls`, `missing_database` | Alle drei [Migrations-URLs](#prepare-independent-copies) in der Umgebung setzen. Zur Vorschau nur `blockwart-db migrate-graph` ausführen. |
 | `unsupported_backend` | Quelle und Sicherung müssen dasselbe Datenbanksystem nutzen (SQLite oder PostgreSQL), das Ziel PostgreSQL. |
 | `distinct_databases_required` | Für SQLite zwei verschiedene Dateien verwenden. PostgreSQL-Datenbanken auch über Cluster hinweg unterschiedlich benennen. |
-| `unsupported_revision` | [Revision prüfen](#check-the-legacy-source-revision): Alle drei Eingaben benötigen genau `20261223_0034`. Für 0030 aus 0.2.0 anhalten; die Markierung nicht ändern. |
+| `unsupported_revision` | [Revision prüfen](#check-the-legacy-source-revision): Alle drei Eingaben benötigen genau `20261223_0034`. Bei 0030–0033 zuerst [eine Arbeitskopie vorbereiten](#prepare-a-0034-working-copy). Die Markierung nicht ändern. |
 | `unexpected_schema`, `unexpected_columns` | Datenbanken, Suchpfade, Tabellen und Spalten der genannten Tabellen prüfen. Eine verifizierte Kopie wiederherstellen, nicht das Schema von Hand ändern. |
 | `invalid_sqlite`, `invalid_foreign_key` | Beide SQLite-Kopien auf Integritäts- oder Fremdschlüsselfehler prüfen. Eine intakte Quelle wiederherstellen und neu sichern. |
 | `invalid_sqlite_value`, `invalid_json` | Genannte Tabellen auf nicht verlustfrei übertragbare Werte oder ungültiges JSON einschließlich doppelter Schlüssel prüfen. Nach einer Korrektur der Quelle Schreibzugriffe wieder anhalten, neu sichern und ein frisches Ziel vorbereiten. |

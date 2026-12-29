@@ -109,9 +109,10 @@ and choose the path for the database you have:
   Follow the [graph upgrade and capability checks](docs/graph-migration.md#upgrading-an-existing-03-graph).
   Readiness alone does not confirm research-link support. Do not reseed.
 - **Pre-graph catalog?** [Check the source revision](docs/graph-migration.md#check-the-legacy-source-revision)
-  before planning an offline migration. Only SQLite or PostgreSQL sources at
-  `20261223_0034` qualify. **Stop at 0030** (the v0.2.0 schema): this package
-  provides no upgrade to 0034. See [cutover checks](docs/deployment.md#offline-cutover-from-02).
+  before planning an offline migration. For v0.2.0 (0030) or 0031–0033, run
+  [`blockwart-db prepare-legacy`](docs/graph-migration.md#prepare-a-0034-working-copy)
+  on a separate restore first. Only frozen 0034 catalogs can enter the graph
+  importer. See [cutover checks](docs/deployment.md#offline-cutover-from-02).
 
 Keep [PostgreSQL recovery](docs/deployment.md#backup-and-forward-recovery) handy
 for all three paths.

@@ -13,7 +13,8 @@ implemented by the official Python MCP SDK.
 
 This page is the detailed reference: [configuration](#configuration),
 [tool map](#tool-map), [tool selection](#agent-intent-guide), and
-[wrapper/API compatibility](#wrapperapi-contract-evidence-and-controlled-refresh).
+[wrapper/API compatibility](#wrapperapi-contract-evidence-and-controlled-refresh)
+and the [client cutover checklist](#client-cutover-checklist).
 
 See the [tool-by-tool assessment and workflow checks](mcp-tool-assessment.md)
 for selection trade-offs and synthetic verification scenarios.
@@ -178,6 +179,43 @@ diagnosed `incompatible` through both the installed
 reduced catalog is rejected against a same-commit API; a genuinely stale
 wrapper against a newer API is covered by the unit tests in
 `tests/test_mcp_manifest_contract.py`, not by the installed smoke.
+
+## Client cutover checklist
+
+For an [offline cutover](deployment.md#offline-cutover-from-02), check **every**
+installed client, including idle agents, shared launchers and automation.
+Keep a private result per client and agent; one working wrapper is not proof
+for the others.
+
+1. **Inventory before downtime.** Record each transport, API target, actual
+   executable and virtual environment or HTTP endpoint, installed revisions,
+   package locks, Git and image pins, tool cache and approved service account.
+   Check its [token source and audience](#configuration). Preserve previous
+   settings and pins; record credential references only, never token values.
+2. **Align and test on the isolated restore.** Use each real client runtime
+   with its own authorized identity, isolated from live endpoints. For stdio,
+   align the installed wrapper **and its launch/install pins** with the approved
+   API commit. Verify `BLOCKWART_BUILD_REVISION` against that installation.
+   Follow the [metadata and runtime catalog checks](#wrapperapi-contract-evidence-and-controlled-refresh);
+   require `status` and `runtime_catalog_status` both `compatible` from
+   `--doctor --runtime-catalog`. For [Streamable HTTP](#streamable-http),
+   verify the server build and client protocol, not a local wrapper. For both,
+   initialize a fresh connection, compare `tools/list` and schemas with the
+   approved manifest and check the tools actually exposed to that agent.
+3. **Check authority, not just discovery.** Run `blockwart.search` and
+   `blockwart.get_object_context` on approved fixtures. Compare returned
+   capabilities, visible detail, discover-only stubs and concealed results
+   with that principal's expected scope. Include a permitted read and a
+   denied or concealed control where applicable. For Project access check
+   `blockwart.list_project_records` too. Direct grants alone omit inherited
+   and global rights. Do not broaden grants, reveal Safe values or test
+   mutations. Even authenticated reads and diagnostics can write usage
+   or audit data; keep them off the live target before acceptance.
+4. **Gate reconnection.** Confirm the intended live endpoint, pins and token
+   binding without connecting. Stop on missing evidence, drift, unknown status
+   or unexpected access. After acceptance repeat the read checks on the live
+   route before releasing that client to automation. Writes require separate
+   approval.
 
 ## Tool map
 
