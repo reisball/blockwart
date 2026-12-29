@@ -241,7 +241,7 @@ def update_principal_from_ui(
     access = read_access_from_request(request)
     platform_role = platform_role_values[0]
     try:
-        _execute_admin_ui(
+        result = _execute_admin_ui(
             session,
             lambda: update_managed_principal(
                 session,
@@ -263,6 +263,8 @@ def update_principal_from_ui(
             error=form_error(request, exc, fallback="validation.invalid"),
             status_code=exc.status_code,
         )
+    if result.principal.id == access.principal.id and result.principal.platform_role is None:
+        return RedirectResponse(url="/settings", status_code=303)
     return RedirectResponse(url=f"/admin/principals/{principal_id}", status_code=303)
 
 
@@ -625,7 +627,9 @@ def _preview_roles(
         preview = preview_grant_scope(session, context, object_id=object_id, role=role, scope=scope)
     except CommandConflict as exc:
         # Malformed legacy grants confer nothing but must remain removable.
-        if stored and exc.code == "invalid_reference_content_grant":
+        if stored and exc.code in {
+            "invalid_reference_content_grant", "invalid_responsibility_grant",
+        }:
             return {}
         raise
     assert preview.role is not None

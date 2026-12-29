@@ -197,7 +197,9 @@ in the same setup. It follows catalog → attention → object → projects → 
 workspace → activity and back with both languages and both themes. It checks
 keyboard access to content, language and settings, links and browser history,
 filters, selection, permission-dependent actions and header bounds at emulated
-320 and 1280 CSS pixels.
+320 and 1280 CSS pixels. It also checks grant previews before and after a
+conflicting edit in another tab, then searches for a recipient and previews
+a scope before returning to the filtered network topology.
 
 The normal CI suite covers server-rendered pages, permissions and impact queries;
 its Node field-order checks do not run a browser. This local check requires the

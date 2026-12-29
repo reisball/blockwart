@@ -1887,10 +1887,9 @@
             {% if edit_section == "permissions" %}
               <h3>{{ t("grant.add") }}</h3>
               <form class="form-grid" method="get" action="/objects/{{ object.id }}">
-                <input type="hidden" name="view" value="{{ view }}" />
-                <input type="hidden" name="q" value="{{ q }}" />
-                <input type="hidden" name="kind" value="{{ kind }}" />
-                {% if return_state %}<input type="hidden" name="return_state" value="{{ return_state }}" />{% endif %}
+                {% for name, value in detail_params %}
+                  <input type="hidden" name="{{ name }}" value="{{ value }}" />
+                {% endfor %}
                 <input type="hidden" name="edit" value="permissions" />
                 <label>{{ t("grant.search") }}
                   <input name="principal_q" value="{{ grant_principal_query }}" minlength="2" maxlength="100" autocomplete="off" placeholder="{{ t('grant.search_placeholder') }}" />
@@ -1971,6 +1970,9 @@
               {% endif %}
               <p class="meta">{{ t("grant.preview_help") }}</p>
               <form class="form-grid" method="get" action="/objects/{{ object.id }}" data-grant-form data-responsibility-eligible="{{ 'true' if grant_responsibility_eligible else 'false' }}" data-grant-preview-form{% if grant_new_owner_scope.value == "subtree" %} data-owner-default-scope="subtree"{% endif %}>
+                {% for name, value in detail_params %}
+                  <input type="hidden" name="{{ name }}" value="{{ value }}" />
+                {% endfor %}
                 <input type="hidden" name="edit" value="permissions" />
                 <input type="hidden" name="principal_q" value="{{ grant_principal_query }}" />
                 {% if grant_principal_results or grant_preview_principal is not none %}

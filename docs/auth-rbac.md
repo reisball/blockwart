@@ -211,9 +211,12 @@ issuing a token. **Cancel** returns to the list without changes. Confirm with
 your current admin password to invalidate the old value and activate the
 replacement. Copy the replacement immediately; it is displayed only once.
 
-Principal search uses opaque, filter-bound keyset cursors and exposes no total
-count. The browser keeps the active filters while following the exhaustive
-next-page link; REST and the read-only MCP wrapper forward the same cursor.
+The admin list and object grant picker search logins and display names by
+case-insensitive substring. Characters such as `%` and `_` are literal. The
+picker lists active accounts only. The admin list uses opaque, filter-bound
+keyset cursors and exposes no total count. Keep the same query when paging.
+The browser preserves the filters, and REST and the read-only MCP wrapper
+forward the same cursor.
 
 Human and service-account logins share a normalized, case-insensitive namespace.
 If two create requests race for the same login, only one succeeds; the other
@@ -221,8 +224,10 @@ receives the same HTTP 409 conflict as a later duplicate.
 
 Principal changes use their own positive revision and strong ETag. A service
 guard and PostgreSQL triggers prevent demotion, deactivation, or deletion of the
-last active platform admin, including concurrent writers. Credential-creating
-browser actions require the current human admin password. REST may use an
+last active platform admin, including concurrent writers. Removing your own
+admin role in the browser returns you to Settings instead of an admin-only
+page. Browser actions that create credentials require the current human admin
+password. REST may use an
 explicit admin service-account bearer credential as the equivalent protected
 machine authorization. New tokens are returned once with `no-store`; MCP has
 no password or token-value operation.
@@ -234,7 +239,9 @@ each advance its revision once; failed transactions and no-ops do not.
 Revoking a service token through REST requires the current principal ETag
 even if another request has already revoked it. A stale ETag returns 412;
 repeating with the current ETag returns `changed: false` without another
-revision or revocation event.
+revision or revocation event. Token issue, rotation, replay and revocation
+responses report the same principal-level `last_used_at` as a detail read:
+the most recent recorded use, or `null` if there is none.
 
 Password work is bounded before Argon2 verification by configurable global,
 per-source, and per-account-fingerprint limits plus a per-process concurrency
@@ -402,6 +409,10 @@ are terminal; their descriptive links do not extend ownership. New descendants
 are included immediately. Existing `self` and `subtree` grants retain their
 meaning and are never rewritten by migration.
 
+If the role or object kind does not support `responsibility`, grant preview,
+creation and update return HTTP 409 (`invalid_responsibility_grant`) without
+changing grants or advancing the object revision.
+
 An Operations Runbook has at most one responsible target. Additional `documents`
 or `data.applies_to` associations may describe shared use but confer no rights.
 To change responsibility online, the actor must already be an effective Owner
@@ -422,7 +433,10 @@ non-placement links. Select `self` for ownership of the anchor only, or
 `responsibility` for the broader reach above. New Owner assignments on a service
 still default to `responsibility`. Review the selected scope and affected objects
 before saving. Repeating the scope preview keeps the selected recipient.
-Editing an existing grant always starts with its stored scope.
+Editing an existing grant always starts with its stored scope. Even after an
+edit conflict, **Preview selection** opens the read-only preview on the object
+page. Searching for a recipient and previewing a scope preserve the explorer
+filters and return selection.
 REST and MCP grant creation continue to require an explicit scope; automatic
 Owner/self on object creation and ownerless adoption are unchanged.
 

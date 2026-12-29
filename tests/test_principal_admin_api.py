@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from queue import Queue
 from threading import Barrier, Event
@@ -220,6 +221,45 @@ def test_admin_api_is_admin_only_and_reverse_view_does_not_leak_hidden_objects(
     assert detail.headers["etag"] == '"rev-1"'
 
 
+@pytest.mark.parametrize("query", ["Groß", "UNRELATED.LOGIN", "%_"])
+def test_admin_and_grant_search_match_literal_names_and_logins(
+    principal_admin_api_client, principal_admin_api_state, query,
+):
+    state = principal_admin_api_state
+    with state["session_factory"]() as session, transaction(session):
+        target = session.get(Principal, state["target_id"])
+        target.display_name = "Groß" if query != "%_" else "Budget %_"
+        target.login = "unrelated.login"
+        inactive = create_service_account(
+            session, login="unrelated.login.disabled", display_name=target.display_name,
+        )
+        session.get(Principal, inactive.id).active = False
+        create_service_account(session, login="other.budget", display_name="Budget 10")
+
+    headers = _auth(state["tokens"]["admin"])
+    for path in ("/api/v1/admin/principals", "/api/v1/objects/api-visible/access/principals"):
+        params = {"q": query, "limit": 1}
+        first = principal_admin_api_client.get(path, params=params, headers=headers)
+        assert first.status_code == 200
+        assert [item["id"] for item in first.json()["items"]] == [state["target_id"]]
+        if path.startswith("/api/v1/admin/"):
+            second = principal_admin_api_client.get(
+                path, params={**params, "cursor": first.json()["next_cursor"]}, headers=headers,
+            )
+            assert second.status_code == 200
+            assert [item["id"] for item in second.json()["items"]] == [inactive.id]
+            assert second.json()["next_cursor"] is None
+            if query == "Groß":
+                mismatched = principal_admin_api_client.get(
+                    path, params={"q": "Gross", "cursor": first.json()["next_cursor"], "limit": 1},
+                    headers=headers,
+                )
+                assert mismatched.status_code == 400
+        else:
+            all_matches = principal_admin_api_client.get(path, params={"q": query}, headers=headers)
+            assert all_matches.json()["items"] == first.json()["items"]
+
+
 def test_admin_api_creates_principal_without_implicit_catalog_access(
     principal_admin_api_client: TestClient,
     principal_admin_api_state,
@@ -378,6 +418,45 @@ def test_overlapping_token_revocations_require_current_revision_even_for_noop(
             SecurityEvent.event_type == "service_token_revoked",
             SecurityEvent.principal_id == target,
         )).one().outcome == "success"
+
+
+@pytest.mark.parametrize("used_at", [None, datetime(2026, 1, 2, 3, 4, 5)])
+def test_admin_token_responses_match_stored_principal_last_use(
+    principal_admin_api_client, principal_admin_api_state, used_at,
+):
+    state = principal_admin_api_state
+    target = state["target_id"]
+    with state["session_factory"]() as session, transaction(session):
+        earlier = issue_service_token(session, principal_id=target, name="earlier")
+        session.get(ServiceToken, earlier.token_id).last_used_at = used_at
+
+    client = principal_admin_api_client
+    path = f"/api/v1/admin/principals/{target}"
+    auth = _auth(state["tokens"]["admin"])
+    headers = {**auth, "If-Match": '"rev-1"', "Idempotency-Key": "admin-api-usage-0001"}
+
+    def check(response):
+        assert response.status_code == 200
+        detail = client.get(path, headers=auth)
+        assert detail.status_code == 200
+        expected = detail.json()["principal"]["last_used_at"]
+        assert expected == ("2026-01-02T03:04:05.000000Z" if used_at else None)
+        assert response.json()["principal"]["last_used_at"] == expected
+
+    for changed in (True, False):
+        issued = client.post(f"{path}/tokens", headers=headers, json={"name": "second"})
+        check(issued)
+        assert issued.json()["changed"] is changed
+    etag = issued.headers["etag"]
+    for changed in (True, False):
+        revoked = client.delete(
+            f"{path}/tokens/second", headers={**auth, "If-Match": etag},
+        )
+        check(revoked)
+        assert revoked.json()["changed"] is changed
+        etag = revoked.headers["etag"]
+    with state["session_factory"]() as session:
+        assert session.get(ServiceToken, earlier.token_id).last_used_at == used_at
 
 
 def test_service_token_secret_is_returned_once_with_no_store(
