@@ -13,6 +13,8 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 - **No direct upgrade from v0.2.0.** That release stops at `20261023_0030`.
   Only pre-graph SQLite or PostgreSQL catalogs already at `20261223_0034`
   qualify for the [offline migration](docs/graph-migration.md#check-the-legacy-source-revision).
+  Before migrating, stop all writers, keep the source unchanged and
+  independently verify a full backup.
   At 0030, stop and retain the original, a verified backup and the matching
   application. Do not edit the revision marker. Migration requires a separate
   PostgreSQL target and is forward-only. ([#435](https://github.com/reisball/blockwart/pull/435), [#439](https://github.com/reisball/blockwart/pull/439))
@@ -78,8 +80,10 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
   role form rejects unsupported roles with a localized message.
   ([#422](https://github.com/reisball/blockwart/pull/422))
 - Safe clients reject redirects and ignore environment proxies. Access is
-  checked again after backend calls, and interrupted operations can be
-  reconciled against the audit trail. ([#336](https://github.com/reisball/blockwart/pull/336), [#338](https://github.com/reisball/blockwart/pull/338))
+  checked again after backend calls. To [reconcile an interrupted write](docs/credential-safe-operations.md),
+  Blockwart compares the operation ID with the one stored in OpenBao at
+  version `CAS+1`. A missing version leaves the outcome pending (HTTP 409).
+  Audit records help trace requests but do not determine the outcome. ([#336](https://github.com/reisball/blockwart/pull/336), [#338](https://github.com/reisball/blockwart/pull/338))
 - Browser token rotation keeps the audience and unexpired deadline by
   default. [CLI and REST rotation](docs/auth-rbac.md#service-account-credentials)
   still require an explicit lifetime to avoid removing the deadline. ([#505](https://github.com/reisball/blockwart/pull/505))
