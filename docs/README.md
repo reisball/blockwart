@@ -27,6 +27,10 @@ permission grants, and a historical test result is not evidence for your build.
 
 ## Active Operating Documentation
 
+- [Updating a running version](service-version-update.md) and
+  [keeping deployment history separately](deployment-history.md)
+- [Reading large audit events](audit-event-parts.md)
+
 - [Local evaluation and first useful catalog](quickstart.md), including prerequisites,
   Python/container alternatives, local HTTPS and an optional fictional demo
 

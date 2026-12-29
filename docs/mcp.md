@@ -254,6 +254,7 @@ its v1 API route or local implementation:
 - blockwart.credential_safe -> POST /api/v1/objects/{object_id}/safe
 - blockwart.create_child -> POST /api/v1/objects/{parent_id}/children
 - blockwart.create_root -> POST /api/v1/roots
+- blockwart.service_version -> GET or POST /api/v1/objects/{object_id}/service-version, POST /api/v1/objects/{object_id}/service-version-preview
 - blockwart.update_object -> PUT /api/v1/objects/{object_id}
 - blockwart.preview_object_update -> POST /api/v1/objects/{object_id}/update-preview
 - blockwart.rename_object -> POST /api/v1/objects/{object_id}/rename
@@ -467,6 +468,13 @@ and `update_object`. This [link condition](security.md) is required to remove
 or replace visible links. A missing or stale condition can cause `412` even
 with an unchanged object ETag: re-read, reconcile the links and preview again.
 
+For *only* a Service's reported running version, use
+[`blockwart.service_version`](service-version-update.md): read the current value,
+preview and apply with the same object ETag, then read back. The tool is
+write-capable even though read and preview do not mutate the object.
+This does not deploy software. Keep [deployment history](deployment-history.md)
+separate where appropriate.
+
 `blockwart.preview_object_update` takes the same arguments as
 `blockwart.update_object`: `object_id`, `if_match`, the complete `object` and,
 when applicable, `if_links_match`. It requires the same effective metadata or
@@ -568,6 +576,7 @@ An `intent tool` bundles lower-level API concerns behind one agent call.
 | `get_source_coverage` | Inspect source inventory coverage and drift | `directly sufficient` | Projects the authorized REST snapshot with identical filters, state vocabulary, digest-bound cursor, and no workspace access. |
 | `create_child` | Create a placed child | `intent tool`, `response improved` | Resolves the parent internally and proves placement, ownership, revision, and idempotency. |
 | `create_root` | Create a disconnected catalog root | `intent tool`, `response improved` | Requires an already active principal whose catalog role covers the kind: `catalog_owner` for every kind, `project_creator` for `project` only. Proves ownership, revision, idempotency, and the absence of a placement parent at creation. Never mutates any catalog role. |
+| `service_version` | Record a running version | `directly sufficient` | Read, preview and conditionally set or clear only the version; no deployment. |
 | `update_object` | Update one known object | `directly sufficient` | Uses the current object ETag plus `if_links_match` for visible link removals or replacements. |
 | `preview_object_update` | Review one proposed full-object update | `directly sufficient` | Uses the exact update arguments and shared plan, but returns only the bounded redacted diff and digest without mutating catalog or authentication state. |
 | `rename_object` | Change only one object's display name | `directly sufficient` | Carries the resource, the proposed label, and the precondition only, so a display-name change needs neither a reconstructed object document nor general write authority. |
@@ -736,7 +745,11 @@ with `changed: false`; delete matches the triplet only, independent of metadata.
 Endpoint predicates, duplicates, primary conflicts, and cycles depend on
 stored state and remain upstream conflicts.
 
-`blockwart.list_audit_events` carries `object_id`, `limit`, the opaque
+For a limited client, use [audit summaries and event parts](audit-event-parts.md):
+`projection=summary` pages the timeline. Use `projection=part` with the selected
+`event_id` and only its continuation cursor to read the complete redacted event.
+
+By default, `blockwart.list_audit_events` carries `object_id`, `limit`, the opaque
 `cursor`, and optional `include_total`. It directly projects
 `GET /api/v1/objects/{object_id}/audit-events`, preserving the REST default
 limit of 50, the 1..100 bounds, fixed `created_at desc` order, redacted event

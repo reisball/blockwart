@@ -70,7 +70,9 @@ after a short page.
   for the latter.
 - **Service status?** Use
   `get_object_contexts({"object_ids":["svc-a","svc-b"],"projection":"context","fields":["monitoring"]})`.
-  Group at most 20 IDs; split a rejected `payload_too_large` group and retry
+  Group at most 20 IDs. If supported, set `max_result_bytes` below the client
+  limit. Stop splitting on `object_result_too_large`; split a rejected
+  `payload_too_large` or `batch_result_too_large` group and retry
   all parts, reporting unresolved IDs if even one won't fit. Check sections
   and visibility per result. Read `monitoring.state`, freshness and error code
   separately from `release_monitoring.status` and its error code. Missing,

@@ -824,6 +824,16 @@ Access inspection
 publishes the effective capabilities; role-aware grant previews accept `role`
 and publish the proposed permissions.
 
+### Service version only
+
+[Read, preview, apply and verify a Service version](service-version-update.md)
+without transferring unrelated data. Use `GET` on
+`/api/v1/objects/{object_id}/service-version`, then `POST` to
+`/api/v1/objects/{object_id}/service-version-preview` and
+`/api/v1/objects/{object_id}/service-version` with the same strong `If-Match`
+and only `{"running_version":"1.0.0"}` (or explicit null to clear).
+Full replacement below is unchanged.
+
 ### `POST /api/v1/objects/{object_id}/update-preview`
 
 Previews exactly the safe full-object `PUT` above without applying it. The path
@@ -1250,6 +1260,11 @@ endpoints. The stable order is `relation_type`, then `from_ref`, then
 `to_ref`; direction defaults to `asc`.
 
 ### `GET /api/v1/objects/{object_id}/audit-events`
+
+For bounded output, [page summaries and retrieve one event in parts](audit-event-parts.md).
+Pass `projection=summary`, then `projection=part&event_id=42` with that event's
+ID and optional part cursor only. Omitted projection or `full` keeps the
+original timeline behavior.
 
 Returns audit events only when the object is readable, with their stable
 numeric ID and RFC3339 UTC timestamp. Discover-only and undiscoverable objects

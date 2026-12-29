@@ -17,7 +17,36 @@ from blockwart.mcp.server import TOOLS, local_contract_metadata, validate_runtim
 
 
 def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
-    assert contract_metadata(TOOLS, build_revision="issue-551") == {
+    assert contract_metadata(TOOLS, build_revision="issue-746") == {
+        "build_revision": "issue-746",
+        "contract_version": "1",
+        "manifest_digest": "018b67cfe0d8313b35393c39b5ca733b906603113a6c9970e8a10bfe4b54ba77",
+        "tool_count": 52,
+    }
+
+
+def _before_bounded_workflows() -> list[JSON]:
+    """Reverse only the four reviewed changes relative to 6ac83a4."""
+    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    version = previous.pop("blockwart.service_version")
+    assert version["inputSchema"]["properties"]["action"]["enum"] == ["read", "preview", "apply"]
+    batch = previous["blockwart.get_object_contexts"]["inputSchema"]["properties"]
+    assert batch.pop("max_result_bytes")["minimum"] == 512
+    principal = previous["blockwart.get_admin_principal"]["inputSchema"]["properties"]
+    assert principal.pop("projection")["enum"] == ["full", "metadata"]
+    audit = previous["blockwart.list_audit_events"]
+    selectors = audit["inputSchema"]["properties"]
+    assert selectors.pop("projection")["enum"] == ["full", "summary", "part"]
+    assert selectors.pop("event_id")["minimum"] == 1
+    audit["description"] = audit["description"].removesuffix(
+        " Use projection=summary for bounded pages or part with event_id and optional "
+        "cursor only; concatenate fragments in order before parsing the event JSON."
+    )
+    return list(previous.values())
+
+
+def test_bounded_workflows_preserve_the_prior_catalog() -> None:
+    assert contract_metadata(_before_bounded_workflows(), build_revision="issue-551") == {
         "build_revision": "issue-551",
         "contract_version": "1",
         "manifest_digest": "9443b8392d1bcb16ddb0ec5f88fd2d547d9b26cd696529288363f5147b25fbb1",
@@ -26,7 +55,7 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
 
 
 def _before_full_object_limits() -> list[JSON]:
-    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    previous = {tool["name"]: tool for tool in _before_bounded_workflows()}
     fields = previous["blockwart.save_project_record"]["inputSchema"]["$defs"]["CatalogObjectIn"]
     assert fields["properties"]["id"].pop("maxLength") == 128
     assert fields["properties"]["label"].pop("maxLength") == 255
@@ -363,7 +392,7 @@ def test_reduced_catalog_is_incompatible_before_normal_tool_use() -> None:
 
     diagnosis = diagnose_contract(local, api=reduced)
 
-    assert local["tool_count"] == 51
+    assert local["tool_count"] == 52
     assert reduced["tool_count"] == 22
     assert diagnosis["status"] == "incompatible"
     assert diagnosis["classification"] == "wrapper_drift"

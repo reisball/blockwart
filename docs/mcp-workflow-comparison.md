@@ -40,7 +40,7 @@ view is not a blind test of name discovery.
 Initial and cumulative definition sizes include the directory where used but
 not the separate notes. Count each compact tools envelope once, not repeated
 prompt transmission. Both selected runs loaded edit and projects; only the
-unguided one also loaded operations. Every client first discovered all 51
+unguided one also loaded operations. In that run each client first discovered all 51
 tools. Counts exclude discovery, group loads, the reader switch, completion
 and independent verification. Responses are UTF-8 bytes of the first text
 block as delivered, excluding protocol framing. Repeats are potentially
