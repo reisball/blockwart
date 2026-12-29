@@ -62,13 +62,30 @@ events. A rollback requires the paired database backup from before review
 writes, restored before starting the older code. To preserve subsequent
 writes, recover forward instead.
 
+## Check the legacy source revision
+
+Check a verified copy with `SELECT version_num FROM alembic_version;`.
+The only supported legacy input has exactly one row, `20261223_0034`, and
+the corresponding pre-graph schema. The **0.2.0 release** stops at
+`20261023_0030`. This package provides **no supported upgrade from 0030 to
+0034** for either backend, even on a copy:
+
+- **SQLite:** `blockwart-db prepare-import` creates an empty PostgreSQL
+  target. It does not upgrade the source file or its backup.
+- **PostgreSQL:** `blockwart-db upgrade` refuses an existing catalog
+  without graph storage. Restoring a 0030 dump does not change its revision.
+
+For 0030 or any other unsupported revision, stop before preparing the
+target. Retain the original, a verified backup and the matching application
+until a supported source upgrade is available. Do not run Alembic directly,
+stamp a revision or edit the marker. `migrate-graph` checks the revision;
+it never upgrades the source.
+
 ## Prepare independent copies
 
-1. Rehearse on disposable copies first. The input must be a dedicated Blockwart
-   database at Alembic revision `20261223_0034`. Upgrade older sources with
-   their supported procedures before this operation. Use trusted standard
-   schemas and resolve malformed records in the source application. Do not
-   adjust the revision marker by hand.
+1. Rehearse on disposable copies first. Use a dedicated Blockwart database
+   with the [required source revision](#check-the-legacy-source-revision)
+   and standard schema. Resolve malformed records in the source application.
 2. Stop writes, including workers, integrations and monitoring jobs. Keep
    all inputs frozen until cutover. The command checks a consistent view of
    each input; it cannot stop other writers or compare changes made later.
@@ -184,6 +201,17 @@ database_migrate_graph_error=invalid_source stage=catalog_identity_and_reference
   rerun the read-only check before another apply, especially if commit
   status is uncertain.
 
+| Additional code | What to check before retrying |
+| --- | --- |
+| `invalid_arguments`, `missing_urls`, `missing_database` | Set all three [migration URLs](#prepare-independent-copies) in the environment. Use only `blockwart-db migrate-graph` for preview. |
+| `unsupported_backend` | Source and backup must use the same backend (SQLite or PostgreSQL); the target must be PostgreSQL. |
+| `distinct_databases_required` | Use different SQLite files for source and backup, and distinct PostgreSQL database names even across clusters. |
+| `unsupported_revision` | [Check the revision](#check-the-legacy-source-revision) on all three inputs. Do not change the marker. |
+| `unexpected_schema`, `unexpected_columns` | Check the selected databases, search paths, table sets and columns of the listed tables against the expected layout. Recover a verified copy, not a hand-edited schema. |
+| `invalid_sqlite`, `invalid_foreign_key` | Check both SQLite copies for integrity or foreign key failures. Recover an intact source and verify a new backup. |
+| `invalid_sqlite_value`, `invalid_json` | Inspect the listed tables for values that cannot transfer losslessly or invalid JSON, including duplicate keys. After a source correction, freeze again, back up and prepare a fresh target. |
+| `verification_failed` | Data or audit evidence did not match during verification. Keep the target offline, investigate the listed tables against the frozen inputs and repeat preview on a fresh target. |
+
 ### Fehlerbehebung auf Deutsch
 
 Bei einem Fehler die Migration anhalten und das Ziel offline lassen.
@@ -200,9 +228,25 @@ Bei einem Fehler die Migration anhalten und das Ziel offline lassen.
   Eine neue Sicherung der unveränderten Quelle verifizieren.
 - `target_not_empty`: Für den SQLite-Import ein eigenes, leeres Ziel
   vorbereiten. Die vorhandene Datenbank nicht leeren oder überschreiben.
+- `target_mismatch`: Die genannten Tabellen im Offline-Ziel prüfen, auch
+  die Sequenzstände für automatisch vergebene IDs und bei Wiederholungen
+  die gespeicherten Zuordnungen der Auditereignisse. Wiederherstellung
+  prüfen und ein frisches Ziel vorbereiten. Sequenzen nicht von Hand
+  weitersetzen und die Historie nicht umschreiben.
 - `migration_failed` oder `failed`: Verbindung, Rechte, Sperren und freien
   Speicherplatz in geschützter Umgebung prüfen. Vor einem weiteren Versuch
   die Prüfung ohne `--apply` wiederholen.
+
+| Weiterer Fehlercode | Prüfung vor dem nächsten Versuch |
+| --- | --- |
+| `invalid_arguments`, `missing_urls`, `missing_database` | Alle drei [Migrations-URLs](#prepare-independent-copies) in der Umgebung setzen. Zur Vorschau nur `blockwart-db migrate-graph` ausführen. |
+| `unsupported_backend` | Quelle und Sicherung müssen dasselbe Datenbanksystem nutzen (SQLite oder PostgreSQL), das Ziel PostgreSQL. |
+| `distinct_databases_required` | Für SQLite zwei verschiedene Dateien verwenden. PostgreSQL-Datenbanken auch über Cluster hinweg unterschiedlich benennen. |
+| `unsupported_revision` | [Revision prüfen](#check-the-legacy-source-revision): Alle drei Eingaben benötigen genau `20261223_0034`. Für 0030 aus 0.2.0 anhalten; die Markierung nicht ändern. |
+| `unexpected_schema`, `unexpected_columns` | Datenbanken, Suchpfade, Tabellen und Spalten der genannten Tabellen prüfen. Eine verifizierte Kopie wiederherstellen, nicht das Schema von Hand ändern. |
+| `invalid_sqlite`, `invalid_foreign_key` | Beide SQLite-Kopien auf Integritäts- oder Fremdschlüsselfehler prüfen. Eine intakte Quelle wiederherstellen und neu sichern. |
+| `invalid_sqlite_value`, `invalid_json` | Genannte Tabellen auf nicht verlustfrei übertragbare Werte oder ungültiges JSON einschließlich doppelter Schlüssel prüfen. Nach einer Korrektur der Quelle Schreibzugriffe wieder anhalten, neu sichern und ein frisches Ziel vorbereiten. |
+| `verification_failed` | Daten oder Auditnachweise stimmen nicht überein. Ziel offline lassen, genannte Tabellen mit den unveränderten Eingaben abgleichen und die Vorschau auf einem frischen Ziel wiederholen. |
 
 ## Interrupted or repeated execution
 

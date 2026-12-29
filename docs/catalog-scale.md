@@ -28,8 +28,8 @@ order including ties, plus the new edge, changed flag, revision and ETag.
 - **detail**: `get_catalog_object` for one service and its compatibility JSON.
 - **history**: read-authorized `list_audit_events_for_object` alone. Its full JSON
   array is a size reference, **not** a public unpaged endpoint.
-- **page**: first 50 events via `get_v1_audit_events`, including the full detail
-  query, cursor and JSON, without a total.
+- **page**: first 50 events via `get_v1_audit_events`, cursor and JSON,
+  without a total. Only the baseline (`af1f9c0`) included a full detail query.
 - **add**: `create_object_relationship` for a new `supports` edge and the v1 JSON
   result. Each trial rolls back outside timing, so this is not a replay or a
   durability measurement.
@@ -52,19 +52,22 @@ RSS or PostgreSQL memory. Body size is uncompressed UTF-8 bytes without headers.
 
 ### Decisions
 
+These decisions reflect the baseline at `af1f9c0`. The [follow-up](#bounded-reads-follow-up-to-498)
+shows the changes to detail and audit reads.
+
 - Prioritize a targeted detail read with the same placement and visibility
-  semantics. At N = 10,000, broad detail reads 23,000 rows after authorization
-  for a 1,389-byte body. The initial broad policy alone returns 10,001 rows;
+  semantics. At N = 10,000, broad detail returned 23,000 rows after authorization
+  for a 1,389-byte body. The initial broad policy alone returned 10,001 rows;
   narrowing the detail query would not remove that work.
-- Page **before** materializing history. The v1 response is already paged but
-  the query loads every visible event plus the catalog detail model: 10,000
+- Page **before** materializing history. The v1 response was already paged but
+  the query loaded every visible event plus the catalog detail model: 10,000
   events for B and 8,000 for R for just 50 returned at N = 10,000. Preserve
   instance and peer authorization before limiting, and the timestamp/ID order.
 - Profile browse model construction before optimizing templates or SQL alone.
   At N = 10,000, broad browse took 53.85 s for the operation versus 1.02 s for
   rendering at p95. The separate operation SQL sample took 141 ms. Narrowing
-  candidates is most relevant to restricted visibility; broad browse still
-  delivers 17.26 MB of HTML. The fixture scales both catalog and hot history,
+  candidates is most relevant to restricted visibility; broad browse
+  delivered 17.26 MB of HTML. The fixture scales both catalog and hot history,
   so it cannot isolate their individual effects on combined requests.
 - Adding one edge at N = 10,000 loaded 10,000 objects and 20,000 relationship
   instances per scope (including repeat loads). Investigate that cost, but do
@@ -145,8 +148,9 @@ Ereignisfolge einschließlich gleicher Zeitstempel sowie die neue Kante,
 - **detail**: einzelner Dienst als JSON der unversionierten API.
 - **history**: vollständige autorisierte Historie allein. Das JSON-Array dient
   als Größenvergleich und ist kein öffentlicher Endpunkt ohne Seitenlimit.
-- **page**: erste 50 Ereignisse über die v1-Route samt vollständiger
-  Detailabfrage, Cursor und JSON, ohne Gesamtzahl.
+- **page**: erste 50 Ereignisse über die v1-Route samt Cursor und JSON,
+  ohne Gesamtzahl. Nur die Ausgangsmessung (`af1f9c0`) umfasste auch die
+  vollständige Detailabfrage.
 - **add**: neue `supports`-Kante über den regulären Befehl und v1-JSON.
   Außerhalb der Zeitmessung wird jede Transaktion zurückgerollt. Gemessen
   werden weder Wiederholungen einer bestehenden Kante noch dauerhafte Commits.
@@ -171,21 +175,24 @@ Datenbankspeicher. **Body** zählt unkomprimierte UTF-8-Bytes ohne Kopfzeilen.
 
 ### Entscheidungen
 
+Stand der Ausgangsmessung: `af1f9c0`. Der [Nachtrag](#begrenzte-abfragen-nachtrag-zu-498)
+zeigt die Änderungen an Detail- und Auditabfragen.
+
 - Die gezielte Detailabfrage hat Vorrang. Platzierungs- und Sichtbarkeitsregeln
-  müssen erhalten bleiben. Bei N = 10.000 liest die Detailabfrage mit voller
+  müssen erhalten bleiben. Bei N = 10.000 lieferte die Detailabfrage mit voller
   Sicht nach der Autorisierung 23.000 Zeilen für 1.389 Byte Ausgabe. Die
   10.001 Zeilen des anfänglichen Berechtigungsaufbaus bleiben auch bei einer
   engeren Detailabfrage ein eigener Kostenpunkt.
-- Die Historie bereits beim Lesen begrenzen. Die v1-Antwort ist zwar paginiert,
-  lädt aber alle sichtbaren Ereignisse und das Detailmodell des Katalogs.
-  Für 50 Ergebnisse bei N = 10.000 sind das 10.000 Ereignisse für B und 8.000
+- Die Historie bereits beim Lesen begrenzen. Die v1-Antwort war zwar paginiert,
+  die Abfrage lud aber alle sichtbaren Ereignisse und das Detailmodell des Katalogs.
+  Für 50 Ergebnisse bei N = 10.000 waren das 10.000 Ereignisse für B und 8.000
   für R. Objektinstanz und Gegenstellen vor dem Seitenlimit prüfen; bei gleichem
   Zeitstempel entscheidet weiterhin die ID.
 - Bei der Übersicht zuerst den Modellaufbau untersuchen, nicht allein SQL oder
   Vorlagen optimieren. Bei N = 10.000 und voller Sicht betrug das p95 für die
   Verarbeitung 53,85 s, für die Ausgabe 1,02 s; die separate SQL-Stichprobe
   der Verarbeitung ergab 141 ms. Eine engere Vorauswahl ist besonders bei
-  eingeschränkter Sicht sinnvoll. Bei voller Sicht bleiben 17,26 MB HTML.
+  eingeschränkter Sicht sinnvoll. Bei voller Sicht waren es 17,26 MB HTML.
   Da Katalog und lange Historie gemeinsam wachsen, lassen sich ihre Anteile
   an kombinierten Abfragen hier nicht einzeln bestimmen.
 - Für eine neue Kante lud das ORM bei N = 10.000 mit jeder Rolle 10.000 Objekte
@@ -202,6 +209,47 @@ Datenbankspeicher. **Body** zählt unkomprimierte UTF-8-Bytes ohne Kopfzeilen.
   validiert die Gesamtheit der Kanten. Eine inkrementelle Prüfung muss Zyklen,
   Eindeutigkeit und Platzierungen ebenso absichern und den Umgang mit
   vorhandenen Inkonsistenzen klären.
+
+### Begrenzte Abfragen: Nachtrag zu #498
+
+Am 28.12.2026 bestand derselbe Benchmark mit PostgreSQL 17.11, Python 3.12.3,
+SQLAlchemy 2.0.51 und psycopg2 2.9.12 (`fsync=on`) bei allen Größen auch die
+Graphprüfungen. Die [Vorher-nachher-Tabelle](#bounded-reads-follow-up-to-498)
+vergleicht **zurückgegebene Zeilen nach der Autorisierung**, nicht Laufzeiten:
+Der Rechner war geteilt und die Datenbankeinstellungen unterschieden sich.
+Die ursprünglichen Messwerte unten bleiben die Vergleichsbasis.
+
+- Die Einzelabfrage lädt den Dienst, zwei Vorfahren und zwei Platzierungen
+  und wendet dieselben Sichtbarkeitsregeln an wie der Katalog. Bei 10.000
+  Objekten sank die Zahl der Zeilen für beide Rollen von 23.000 auf fünf.
+  Der vorherige Berechtigungsaufbau liest für B weiterhin N + 1 Zeilen,
+  für R drei.
+- Für die ersten 50 Auditereignisse liest v1 die Objektart, den
+  Installationsstatus des Graphen und 51 Ereignisse einschließlich eines
+  weiteren für die Seitenerkennung. Das sind 53 Zeilen statt 46.003 für B
+  und 31.004 für R bei 10.000 Objekten. SQL prüft die aktuelle Instanz,
+  Leserechte auf Gegenstellen und Netzwerkpfadbindungen vor dem Seitenlimit.
+  Eine angeforderte Gesamtzahl oder ein mehrdeutiger historischer Verweis
+  kann eine zusätzliche Einzelwertabfrage erfordern. Bei regulären Änderungen
+  entfällt die Historienabfrage, wenn die Schwärzung weder Details noch
+  Zusammenfassung ändern würde. Beziehungsseiten laden nur sichtbare Kanten
+  am Objekt und dekodieren keine Audithistorie.
+- Die [Tests zum Leseaufwand](../tests/test_read_cost.py) prüfen auch das
+  Anlegen eines Wurzelobjekts bei vorhandenen, unabhängigen Freigaben und
+  Platzierungen. Der Server sperrt dieselben Zeilen, überträgt aber weniger.
+  Für einen Zugangsdatenverweis grenzt die Datenbank mögliche Verknüpfungen
+  für die Zuständigkeit ein; die Anwendung prüft weiterhin die Freigaben.
+  Bei Beziehungsänderungen einschließlich der Platzierung neuer Kinder bleibt
+  die Prüfung des gesamten Graphen erhalten. Die Grenzen gelten nicht für
+  die HTML-Detailansicht mit Katalogseitenleiste oder den ausdrücklichen
+  Abruf der vollständigen Historie.
+
+Die übrigen Regressionstests zählen Arbeit statt Laufzeit: einen nach
+Sichtbarkeit gefilterten Netzwerkindex pro Explorer, ein Dokument mit
+Überschreibungen pro gerenderter Katalog- oder Objektdetailansicht, einen
+gemeinsamen Durchlauf der Freigaben pro Objektzugriffsliste und eine
+sortierte Ereignisliste je Projektaufgabe. Nichts davon wird über Anfragen
+hinweg zwischengespeichert.
 
 ## Data / Messwerte
 

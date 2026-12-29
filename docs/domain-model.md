@@ -52,7 +52,7 @@ The values are stored in dedicated `catalog_objects` columns for `host`, `system
 projects. Free-form
 `data.lifecycle` and `data.health` fields are rejected.
 
-The legacy `status` column remains a derived compatibility field while UI work is out of scope:
+The legacy `status` column remains a derived compatibility field:
 `retired` maps to `deleted`; `planned`, `down`, and `maintenance` map to `inactive`; all other
 active-lifecycle pairs map to `active`. Health is never inferred as healthy. A legacy `active`
 record becomes `active`/`unknown`, `inactive` becomes `planned`/`unknown`, and `deleted` becomes
@@ -140,8 +140,8 @@ or arbitrary JSON data.
 The shared placement graph is used by the catalog REST API, Agent API, MCP, and
 the UI topology. Multiple canonical parents fail closed instead of being
 silently ordered. Invalid or dangling relationships do not become placement
-edges; the central diagnostics and enforcement for every relationship type are
-tracked in #34.
+edges. See [relationship enforcement](relationship-integrity.md#enforcement)
+and [diagnostics](relationship-integrity.md#diagnosis).
 
 `service.data.system_id` and `provides` relationships are legacy placement
 sources. Alembic revision `20260724_0003` reconciles them with any existing
@@ -203,22 +203,22 @@ inherit the previous object's timeline. Comments are append-only and do not
 replace the technical object audit; see `object-comments.md`.
 
 Seed input rejects duplicate IDs across kinds. A kind change retains the same
-global identity, but updating existing typed references during kind changes is
-part of the general referential-integrity contract in #34.
+global ID but changes the typed reference. Blockwart
+[blocks the kind change](relationship-integrity.md#kind-changes-and-deletion)
+while a relationship or JSON reference still uses the old typed reference.
 
 ## Migration boundaries
 
 This contract chooses the hierarchy and canonical storage. It does not guess
 which real hardware owns an unassigned runtime or service.
 
-- #34 owns the complete relationship vocabulary, database constraints,
-  referential integrity, and diagnostics.
-- #38 owns classification of live and pilot inventory, including hardware kind
-  corrections, runtime metadata, and the explicit unassigned state.
+[Relationship integrity](relationship-integrity.md) defines the relationship
+vocabulary, database constraints, object-lifecycle rules and diagnostics (#34).
+Generic dependencies are stored only as directed `depends_on` relationships;
+they are not duplicated in object JSON.
 
-The complete implemented relationship and object-lifecycle contract is documented in
-`relationship-integrity.md`. Generic dependencies are stored only as directed `depends_on`
-relationships; they are not duplicated in object JSON.
+Classifying live and pilot inventory (#38) is a separate task, including
+hardware kind corrections, runtime metadata and explicit unassigned markers.
 
 Preserve canonical placement and relationships in a full PostgreSQL backup.
 Use [forward recovery](deployment.md#backup-and-forward-recovery), not a schema downgrade.

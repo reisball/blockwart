@@ -94,21 +94,100 @@ with `credential_reference:` in the resulting data, including a note or
 link, stops planning with `markdown_import_error=invalid_payload`. Replace
 the pointer with a sanitized description.
 
+## Inventory columns
+
+Use these case-sensitive headings in `TOOLS.md`. The synthetic inventory for
+[Knowledge planning](knowledge-planning.md) is not a Markdown import template.
+For example, use:
+
+~~~markdown
+| Name | Type | Entry ID | Status | IP:Port |
+|---|---|---|---|---|
+| Box | Host | node-01 | healthy | 192.0.2.10:22 |
+| Example Router | Network | edge-01 | | 192.0.2.1 |
+~~~
+
+- `System` or `Name`: rows without a name are skipped. The label normally
+  supplies the catalog ID slug.
+- `Entry ID`, `Source Entry ID` or `Source ID`: use a unique, stable coverage
+  ID per row (1–256 ASCII letters or digits, with `.`, `_`, `:`, `/` or `-`
+  allowed inside). Without one, the label slug is used; changing it can leave
+  a `missing_source` entry. Duplicate IDs get fingerprint-based suffixes that
+  can change on edit. An entry ID does not pin the catalog object ID.
+- `Typ` or `Type`: runtime markers take precedence (see
+  [What the plan contains](#what-the-plan-contains)). Otherwise, ignoring
+  case, exact `Host` or text containing `Raspberry Pi` gives a host, exact
+  `Network` a network, text containing `Service` a service, and other types
+  (including `Proxmox Host`) a system.
+- `IP:Port` or `Ort`: network details. `Access` and `Auth` each fall back to
+  `Access/Auth`. Use `Nutzung` or `Usage` for purpose and `Ref` for source links.
+- `Status` sets asset lifecycle and health, not coverage classification.
+  Markers take precedence in this order: ✅ and 🟢 mean active/unknown,
+  🟡 and ⚠️ mean active/degraded, ❌ means active/down. Otherwise the first
+  matching group below wins (case-insensitive substring unless noted).
+
+| Status text | Lifecycle | Health |
+|---|---|---|
+| `deleted`, `retired`, `decommissioned` | `retired` | `unknown` |
+| `planned`, `inactive` | `planned` | `unknown` |
+| `maintenance` | `active` | `maintenance` |
+| `partial`, `degraded`, `warning` | `active` | `degraded` |
+| `down`, `offline`, `failed` | `active` | `down` |
+| Exactly `healthy` | `active` | `healthy` |
+| Other or blank | `active` | `unknown` |
+
+### Coverage columns
+
+`Classification` or `Source Classification` defaults to `operational`.
+A missing or empty type, a type of `Typ`, or a `Zeitplan` or `Activity`
+column defaults the row to `ignored` with reason `not_infrastructure`.
+Only `operational` rows with intent `expect_object` produce catalog objects.
+Usage, auth and reference text never determine classification.
+
+The optional `Catalog Intent` (or `Mapping Intent`) and `Decision Reason`
+columns accept the values below. The table shows the defaults by class:
+
+| Classification | Catalog Intent | Decision Reason |
+|---|---|---|
+| `operational` | `expect_object` | `operational_inventory` |
+| `retired` | `no_catalog_object` | `retired_asset` |
+| `historical` | `no_catalog_object` | `historical_record` |
+| `research` | `no_catalog_object` | `research_material` |
+| `migration` | `no_catalog_object` | `migration_artifact` |
+| `generated` | `no_catalog_object` | `generated_artifact` |
+| `ignored` | `no_catalog_object` | `explicitly_ignored` |
+
+Markdown also accepts `not_infrastructure` and `unclassified` as reasons.
+Unknown values stop planning with `markdown_import_error=invalid_payload`.
+
 ## Dry Run
 
-Use blockwart-import-markdown with the workspace TOOLS.md path, references root,
-and the reviewed Network mapping. Classification is part of plan construction,
-so missing, unknown, or conflicting evidence fails before schema or catalog
-writes.
+For the example above, create a reviewed Network mapping like this:
+
+~~~yaml
+schema_version: 1
+networks:
+  - object_id: example-router
+    target_category: router
+    evidence_source: references/router.md#role
+~~~
+
+Use your own paths, IDs and evidence. Include exactly one entry per planned
+Network, using the bare catalog ID, not the coverage ID. Categories are
+`segment`, `switch`, `router`, `access_point`, `mesh`, `firewall`, `gateway` and
+`other_device`. Missing, unknown or conflicting evidence stops planning before
+schema or catalog writes. The pilot seed contains fictitious IDs only.
+**Omit `--network-mapping` if there are no Networks**; otherwise supply the
+same mapping for preview, coverage recording and apply.
 
 ~~~bash
 blockwart-import-markdown \
   --tools /path/to/workspace/TOOLS.md \
   --references-root /path/to/workspace \
-  --network-mapping seeds/pilot_network_mapping.yaml
+  --network-mapping /path/to/reviewed-network-mapping.yaml
 ~~~
 
-Example output (excerpt):
+Example output from a larger inventory (excerpt):
 
 ~~~text
 markdown_import_plan source_rows=39 objects=70 credential_references=0 mode=general
@@ -149,19 +228,21 @@ outer pipe on a header or data row stops the import with
 `markdown_import_error=malformed_table_row` and a one-based line number,
 without echoing the row or replacing the last recorded snapshot.
 
-The dry run classifies each `System`/`Name` row without reading linked reference
-prose. Infrastructure rows default to `operational`; an explicit
-`Classification` or `Source Classification` cell may be `operational`,
-`retired`, `historical`, `research`, `migration`, `generated`, or `ignored`.
-The optional `Catalog Intent`/`Mapping Intent` and `Decision Reason` cells use
-the closed vocabulary printed by the command. A new operational row is
-`unmapped_operational`; a historical or research row defaults to
-`intentionally_unmapped` with its controlled, auditable reason. Classification
-is never guessed from free-form usage, auth, or reference text.
+## Record coverage
 
-`--record-coverage` records this dry-run snapshot in the database without
-creating, updating, or deleting any catalog object. It is intentionally
-incompatible with `--apply`. Set `BLOCKWART_DATABASE_URL` for an
+The dry run knows neither the live catalog nor earlier mappings. With the
+default intents, operational rows appear as `unmapped_operational`; historical
+and research rows appear as `intentionally_unmapped`.
+
+**Only one coverage snapshot is current across both collectors.** Recording
+inventory B alone marks entries unique to A as absent (`missing_source`),
+even with distinct URIs. They disappear from the default `mapped` view.
+Collect entries together if they must remain present together.
+
+`--record-coverage` rebuilds the snapshot using the previous collection and
+matching imported objects. It saves coverage without creating, updating or
+deleting any catalog object. Do not combine it with `--apply` or `--replace`.
+Set `BLOCKWART_DATABASE_URL` for an
 [initialized PostgreSQL catalog](deployment.md#local-package-run) before
 recording or applying:
 
@@ -170,6 +251,7 @@ blockwart-import-markdown \
   --tools /path/to/workspace/TOOLS.md \
   --references-root /path/to/workspace \
   --source-uri workspace://TOOLS.md \
+  --network-mapping /path/to/reviewed-network-mapping.yaml \
   --record-coverage
 ~~~
 
@@ -181,12 +263,17 @@ imports without a path. Manually overridden objects are not candidates.
 Give each inventory its own stable `--source-uri`: this URI and the entry ID
 identify historical coverage evidence independently of the local path.
 
-If a row is unmapped, apply the reviewed inventory and record it again.
+For a new `unmapped_operational` row, [apply](#apply) the reviewed inventory
+and record it again.
 A new mapping requires the imported content of every object in the row to
 match the inventory. Placement can be assigned separately. If you edit a row
 between applying it and recording its first mapping, apply the edited row
-before recording again. Recording retains existing import fingerprints, so
-recording alone cannot clear source drift.
+before recording again.
+
+For **existing mappings**, even `--apply` followed by `--record-coverage`
+keeps the original import fingerprints. A legitimate edit can therefore
+remain `source_changed_since_import`. See
+[Handling import drift](source-coverage.md#handling-import-drift) before retrying.
 
 Only the stable source URI and entry ID, classification/intent/reason,
 fingerprints, timestamps, presence, and explicit object mappings are recorded.
@@ -194,8 +281,7 @@ Markdown rows, source excerpts, credentials, arbitrary reference content, and
 absolute collector paths are not stored in the coverage tables. Repeating the
 same normalized inventory produces the same digest even at a later collection
 time. A later snapshot carries deleted or renamed prior entries as
-`missing_source`; changed fingerprints and deleted targets remain visible as
-drift until the collector records a newer reviewed state.
+`missing_source` when their old keys are absent.
 
 The row fingerprint includes link destinations in `Ref` and the selected
 network cell (`IP:Port` or `Ort`), in order within each cell, not
@@ -205,7 +291,8 @@ a stable ID. A snapshot collected before destinations were included may
 also show drift on the first new collection. For colliding hosted services,
 replay with an older label-only fingerprint requires matching stored source
 references and network details on the service and its runtime before the
-importer can refresh that fingerprint. An unchanged row can also match the
+importer can refresh the fingerprint in `import_notes`. This does not reset
+the coverage baseline. An unchanged row can also match the
 older first-address rendering of a multi-address service. Reimport repairs
 that rendering on writable objects. Manual overrides remain protected; their
 edited fields do not invalidate an otherwise unchanged fingerprint.
@@ -216,7 +303,10 @@ edited fields do not invalidate an otherwise unchanged fingerprint.
 `--apply` or `--record-coverage`. Only `--apply --replace` deletes **all**
 prior catalog objects (including manually maintained ones), relationships,
 object grants and audit events before importing. New events do not restore
-that history. Do not use replacement to resolve a placement conflict.
+that history. Even reusing an object ID creates a new instance: old comments,
+Project chronology and workspace records, and other instance-bound history
+are no longer accessible through the new object. Do not use replacement to
+resolve a placement conflict or coverage drift.
 Both replacement preview and apply reject a plan with no importable objects
 (`markdown_import_error=empty_replacement`) before database work. Check the
 input tables and classifications instead of retrying an empty replacement.
@@ -230,7 +320,7 @@ Markdown import is not a database conversion.
 blockwart-import-markdown \
   --tools /path/to/workspace/TOOLS.md \
   --references-root /path/to/workspace \
-  --network-mapping seeds/pilot_network_mapping.yaml \
+  --network-mapping /path/to/reviewed-network-mapping.yaml \
   --owner-login example-owner \
   --apply
 ~~~
@@ -274,7 +364,18 @@ workspace; they project only the latest already-recorded sanitized snapshot.
 
 Ohne `--apply` oder `--record-coverage` zeigt der Befehl nur den Plan und
 öffnet keine Datenbank. `--record-coverage` speichert nur den bereinigten
-Abdeckungsnachweis. Für Netzwerke ist eine geprüfte Zuordnung erforderlich.
+Abdeckungsnachweis. Es ist immer nur eine Sammlung aktuell: Fehlende Einträge
+anderer Inventare werden als `missing_source` geführt und verschwinden aus
+der Standardansicht. Auch nach `--apply` aktualisiert `--record-coverage`
+bestehende Import-Fingerabdrücke nicht. Siehe
+[Umgang mit Abweichungen](source-coverage.md#handling-import-drift).
+
+[Beispieltabelle und Spalten](#inventory-columns) sowie
+[Netzwerkzuordnung](#dry-run) stehen oben. Für jedes geplante Netzwerk die
+geprüfte Zuordnung bei Vorschau, Aufzeichnung und Import über
+`--network-mapping` angeben, ohne Netzwerke die Option weglassen.
+`--apply` erfordert `--owner-login` mit dem Login eines bestehenden, aktiven
+Principals. Er erhält für jedes neu angelegte Objekt direkt `Owner/self`.
 
 Im Standardmodus `general` entstehen aus einer Container- oder VM-Zeile
 ein System und sein Dienst samt Beziehung. Für Beziehungen zwischen Zeilen
@@ -322,7 +423,11 @@ die Planung mit `invalid_payload`, auch in Notizen und Links.
 
 **Achtung:** `--replace` allein zeigt die Folgen an. `--apply --replace`
 löscht vor dem Import alle bisherigen Katalogobjekte, Beziehungen,
-Objektberechtigungen und Audit-Ereignisse. Zuerst eine Sicherung prüfen.
+Objektberechtigungen und Audit-Ereignisse. Auch bei gleicher Objekt-ID
+entsteht eine neue Instanz. Bisherige Kommentare, Projektchronik,
+Projekt-Workspace-Daten und weitere instanzgebundene Historie sind über
+das neue Objekt nicht mehr zugänglich. Zuerst eine Sicherung prüfen.
+
 Auf eine Kopfzeile mit `System` oder `Name` muss direkt die Trennzeile folgen.
 Auch nach einer Leerzeile braucht die Kopfzeile beide äußeren Trennstriche
 (`|`). Fließtext zwischen Tabellen darf weiterhin solche Zeichen enthalten.

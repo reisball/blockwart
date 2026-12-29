@@ -120,11 +120,20 @@ operations fail closed. Rotation failure emits
 Catalog/login/metadatas do not depend on the sink. Protected audit-volume
 capacity and failure markers must be included in the deployment's monitoring.
 
-Startup failures still end with `safe_backend_unavailable`. A fixed preceding
-code distinguishes a backend still sealed at the readiness deadline
-(`safe_backend_sealed`), a failed process (`safe_backend_start_failed`) or
-a readiness timeout (`safe_backend_start_timeout`). Unknown failures carry
-no exception text.
+On startup failure, check the code immediately before
+`safe_backend_unavailable`. Unknown failures carry no exception text.
+
+- `safe_backend_sealed`: the initialized backend was still sealed at the
+  readiness deadline.
+- `safe_backend_start_failed`: the backend process exited before readiness.
+- `safe_backend_start_timeout`: the backend did not become ready in time.
+- `safe_backend_audit_configuration_required`: the broker file exists but the
+  audit marker is missing or does not match the expected version. Follow the
+  [existing-instance procedure](#existing-instance-configuration-and-rollback)
+  with `--configure-audit`; do not create the marker by hand.
+- `safe_backend_state_missing`: the broker file exists but the backend reports
+  uninitialized storage. Check that the storage and control mounts belong to
+  the same installation. **Do not reinitialize or replace the broker credentials.**
 
 ## Existing-instance configuration and rollback
 
@@ -142,10 +151,9 @@ Its short-lived login token suffices for this fixed-header helper.
 An existing installation must first provision the same header against its
 running internal backend using an explicitly authorized temporary administration
 token with OpenBao ACL `create`, `update`, and `sudo` capabilities on
-`sys/config/auditing/request-headers/x-blockwart-operation`, then persist
-`/control/audit.json` with `{"version":1}`. Here `sudo` is an OpenBao ACL
-capability, not operating-system sudo.
-The new supervisor deliberately refuses runtime startup without this marker.
+`sys/config/auditing/request-headers/x-blockwart-operation`. Here `sudo` is
+an OpenBao ACL capability, not operating-system sudo. The new supervisor
+requires the helper's `/control/audit.json` marker (`{"version":1}`) at startup.
 
 Run the helper `python /supervisor.py --configure-audit /protected/token.json`
 from the candidate/new image, never by executing the old container’s supervisor.

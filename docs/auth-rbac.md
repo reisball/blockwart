@@ -192,8 +192,16 @@ A preview does not reserve access or freeze the graph.
 After saving, check **Effective permissions** for the combined direct,
 inherited and global sources. Revoking one source does not remove other access.
 
-Use **Project creator capability** to allow root-project creation independently
-of catalog access. The legacy `project_creator` catalog role is selectable only
+Use **Project creator capability** to let an active principal create root
+Projects independently of catalog access. You must be both a platform admin
+and a catalog owner. Confirm with your current password; the form supplies
+the target principal's ETag and CSRF token. The equivalent browser-only
+`POST /api/v1/admin/principals/{principal_id}/project-creator` requires
+`project_creator: true|false` and `current_admin_password` in the JSON body,
+the target ETag in `If-Match` and the
+[browser session and CSRF header](#catalog-role-administration).
+
+The legacy `project_creator` catalog role is selectable only
 when already assigned. It can be kept, replaced or cleared separately; disabling
 the independent capability does not revoke a legacy role or a catalog owner's
 root-creation authority.
@@ -205,6 +213,8 @@ defaults keep the audience and exact deadline, even when less than five
 minutes remain. To change the deadline, choose **Set new deadline** and enter
 a UTC time 5 minutes to 365 days ahead at confirmation, or explicitly choose
 **No expiration**. An expired deadline cannot be kept.
+If you [rotate via CLI or REST](#service-account-credentials) instead,
+**the deadline is removed** unless you specify a new lifetime.
 
 **Review token rotation** compares the current and proposed settings without
 issuing a token. **Cancel** returns to the list without changes. Confirm with
@@ -523,8 +533,9 @@ The role is deliberately narrow in every direction:
   their existing object permissions or `catalog_owner`;
 - it never implies platform administration, credential administration, token
   administration, or catalog reading; and
-- it is assigned and revoked independently of `catalog_owner`, through the same
-  protected catalog-role command, and carries no last-active-holder invariant.
+- the independent capability uses the protected `project-creator` command,
+  separate from the legacy `catalog-role` assignment. Neither form of Project
+  Creator has a last-active-holder invariant.
 
 Each root it creates receives the same atomic direct `Owner/self` grant for the
 creating principal as a catalog owner's, so the creator can then read and manage
@@ -549,11 +560,11 @@ remaining active object Owner coverage; global administration cannot mask a gap.
 
 Normal catalog-role assignment and removal are performed through one dedicated
 application command and its REST/UI surfaces, described below. The role is never
-part of the generic principal create or update mutation. Disconnected-root
-creation is a separate catalog write available to already-authorized active
-catalog owners, described below; it never assigns or removes any role. Until a
-catalog owner exists, the protected local commands below remain the only
-first-owner and recovery path.
+part of the generic principal create or update mutation.
+[Disconnected-root creation](#catalog-role-root-creation) is a separate catalog
+write for catalog owners and, for Projects only, project creators. It never
+assigns or removes any role. Until a catalog owner exists, the protected local
+commands below remain the only first-owner and recovery path.
 
 ## Catalog-role administration
 
@@ -588,7 +599,7 @@ the dual-role gate cannot be satisfied.
 No catalog role is assigned to an inactive principal, because such a principal
 could later be activated through the generic principal update and gain global
 catalog permissions without the dual-role gate or its audit event. Assigning
-either role to an inactive target is rejected with the stable principal
+any catalog role to an inactive target is rejected with the stable principal
 conflict, and — for legacy rows or raw writes that already hold that state —
 generic principal update refuses to activate a principal that currently carries
 any catalog role. The safe sequence is to remove the role through catalog-role
@@ -605,19 +616,22 @@ mirrors the failed platform-admin reauthentication evidence and never names the
 target, the missing role axis, or any credential, so a requester cannot learn
 which of the two required roles was absent.
 
-REST exposes the action at `POST /api/v1/admin/principals/{principal_id}/catalog-role`
-with the `CatalogRoleMutationIn` body and the same `If-Match` header and stable
-error envelopes as principal administration. Unlike the other `/api/v1/admin`
-routes, which use service-account bearer tokens, this one dedicated JSON
-mutation authenticates an active human browser identity through the opaque
-`blockwart_identity_session` cookie and requires a bounded double-submit
-`X-CSRF-Token` header matched against the secure `blockwart_identity_csrf` cookie
-and verified against the browser session. A missing or invalid browser session
-returns a JSON `401`; a missing or mismatched CSRF header returns a JSON `403`
-with a redacted `browser_write_csrf` denial event. Bearer authentication is never
-accepted as a fallback, so service-account and MCP actors cannot mutate the
-catalog role. Every other `/api/v1/admin` read and write route keeps its existing
-bearer-token contract. The browser UI adds a dedicated **Catalog role** panel on
+Two JSON mutations under `/api/v1/admin` require an active human browser
+session rather than a service-account bearer token:
+
+- `POST /api/v1/admin/principals/{principal_id}/catalog-role` (`CatalogRoleMutationIn`)
+- `POST /api/v1/admin/principals/{principal_id}/project-creator` (`ProjectCreatorMutationIn`)
+
+Both require the dual role, current password and target principal `If-Match`
+described above. The `blockwart_identity_session` cookie authenticates the
+actor. The `X-CSRF-Token` header must match the secure `blockwart_identity_csrf`
+cookie and pass verification against that session. A missing or invalid
+session returns a JSON `401`; a missing or mismatched CSRF header returns a
+JSON `403` with a redacted `browser_write_csrf` denial event. Neither route
+accepts a bearer token as a fallback. Other `/api/v1/admin` routes retain
+their service-account bearer-token contract.
+
+The browser UI adds a dedicated **Catalog role** panel on
 the principal detail page, separate from the generic principal edit form, and
 shows the current catalog role in the principal list and detail views without
 implying platform-admin equivalence. The canonical principal, admin summary, and
@@ -666,12 +680,11 @@ authority, so it stays on the ordinary platform-admin contract.
 
 ## Catalog-role root creation
 
-An active principal holding a catalog role that covers the requested kind may
-create a new disconnected top-level catalog root through the dedicated
-`create_root` application command, exposed on REST (`POST /api/v1/roots`), the
-browser UI (**Add object**, top-level placement), and MCP (`blockwart.create_root`). This
-is a catalog write, not a role mutation, and it is the only creation path that
-does not require a placement parent.
+An active principal with a qualifying catalog role or the independent Project
+Creator capability may create a disconnected top-level root through the
+`create_root` command. REST (`POST /api/v1/roots`), the browser UI (**Add object**,
+top-level placement) and MCP (`blockwart.create_root`) expose the same catalog
+write. It requires no placement parent and does not change roles.
 
 | Catalog role | Creatable root kinds |
 |---|---|
@@ -683,9 +696,9 @@ does not require a placement parent.
 Authorization is resolved from current database state inside the command
 transaction: the actor must be active and hold either a catalog role whose
 creatable kinds contain the requested `kind`, or the independent creator
-capability for `kind = project`. Platform-admin alone is denied, and neither
-catalog role needs a platform-admin role for this operation. Every missing
-property — inactive principal, absent role, uncovered kind, or wrong channel —
+capability for `kind = project`. Platform administration is neither necessary
+nor sufficient. Each failure — inactive principal, missing authority,
+uncovered kind, or wrong channel —
 raises one indistinguishable denial, so a caller cannot probe which one it
 lacks. The trusted channel must also match the credential: browser UI actors use
 their browser session, REST writes require an `api`-audience service token,
@@ -873,8 +886,9 @@ request ID, old/new revision, and structured before/after grant state. An exact
 duplicate create or unchanged update is a revision-preserving no-op and emits
 no extra audit event.
 
-Owner coverage is evaluated over the affected canonical placement set, plus the
-whole catalog when the affected principal is an active catalog owner. A
+Owner coverage checks include affected placement descendants and, for
+`responsibility`, the associated Operations Runbooks. They cover the whole
+catalog when the affected principal is an active catalog owner. A
 revoke, role downgrade, scope shrink, principal deactivation, placement
 change, or delete that would leave any existing affected object without an
 active effective Owner fails closed. A principal also cannot use a grant
@@ -893,8 +907,10 @@ denials and write the normal redacted denial security event with the reason.
 ## Ownership invariant and ownerless recovery
 
 Every catalog object must be reached by at least one active object Owner grant,
-directly or through a canonical subtree grant. A global `catalog_owner`
-administers every object but is deliberately not an object Owner source: it
+directly or by inheritance. Both `subtree` and `responsibility` cover canonical
+placement descendants; only [responsibility](#explicit-operational-responsibility-revision-0032)
+also covers assigned Operations Runbooks. A global `catalog_owner` administers
+every object but is deliberately not an object Owner source: it
 neither satisfies nor masks this per-object invariant. It **can** add, change,
 or remove existing-object Owner grants without a local grant, subject to the
 same local coverage and revision constraints. The first Owner of a legacy
@@ -905,7 +921,8 @@ writes the first direct `Owner/self` grant inside every creation transaction:
 
 | Creation path | First Owner |
 |---|---|
-| REST `POST /api/v1/roots`, `/children`, `/attached-devices`, `/credential-references`; MCP `create_root`, `create_child`, `create_attached_device`, `create_service_credential_reference`; browser create forms | the authenticated creator |
+| REST POST: `/api/v1/roots`, `/api/v1/objects/{parent_id}/children`, `/api/v1/objects/{parent_id}/attached-devices`, `/api/v1/objects/{service_id}/credential-references`; MCP `create_root`, `create_child`, `create_attached_device`, `create_service_credential_reference`; browser create forms | the authenticated creator |
+| [Project access record](project-workspace.md#rights-and-atomic-writes) with `new_credential_reference` | the authenticated creator of the new reference; linking an existing one grants no ownership |
 | `blockwart-seed` | the explicit `--owner-login` principal |
 | `blockwart-import-markdown --apply` | the explicit `--owner-login` principal |
 | reviewed Knowledge apply | the applying catalog-owner principal |
@@ -987,8 +1004,10 @@ Inherited IP addresses and hostnames are stricter: inheritance requires
 
 Principal-scoped UI and API responses use `Cache-Control: private, no-store`,
 `Pragma: no-cache`, and `Vary: Authorization, Cookie`. Health/readiness,
-static assets, OpenAPI documentation, and `/auth` remain outside catalog-read
-authorization.
+static assets and `/auth` remain outside catalog-read authorization.
+`/docs`, `/redoc` and `/openapi.json` are disabled (404). For MCP wrapper
+contract metadata, use authenticated `GET /api/v1/mcp-contract`; it does not
+serve the OpenAPI schema.
 
 Every object has a positive monotone `revision`. Object, relationship, and
 grant mutations advance the affected revision. The same effective-owner guard
@@ -1021,8 +1040,9 @@ their existing trusted-channel requirements.
 Set `BLOCKWART_DATABASE_URL` to the intended PostgreSQL catalog. For a **new
 empty database** run `blockwart-db upgrade`, then follow the
 [first-owner and seed sequence](deployment.md#local-package-run). For an
-existing 0.2 installation, complete the [offline migration](graph-migration.md)
-instead. Use the verified target for these commands, never the source.
+legacy installation, [check the source revision](graph-migration.md#check-the-legacy-source-revision)
+before attempting offline migration. Use the verified target for these commands,
+never the source.
 
 On a populated target with no first identity, create the first human
 platform admin, its explicit Owner grant and the global catalog owner
@@ -1153,6 +1173,7 @@ blockwart-auth issue-token \
   --login inventory-agent \
   --name primary \
   --audience api \
+  --expires-in-seconds 86400 \
   --output-file /protected/runtime/blockwart-api-token
 ```
 
@@ -1160,8 +1181,12 @@ The output path must not already exist. The token is never written to stdout.
 Use `rotate-token`, `revoke-token`, `set-password`, and
 `deactivate-principal` for their corresponding lifecycle operations.
 Use `--audience mcp` only for the token installed into an approved MCP runtime.
-Rotation can explicitly change the audience of an existing named token; if an
-API or CLI rotation omits the audience, the current value is preserved.
+CLI and REST rotation preserve the current audience if omitted, **not the
+expiration**. For both issuance and rotation, set `--expires-in-seconds` (CLI)
+or `expires_in_seconds` (REST) to a lifetime of 300–31536000 seconds from
+now. The example uses one day. Omitting the lifetime issues a token with
+**no expiration**, even if the previous token had a deadline. To keep the
+exact unexpired deadline, use **Rotate existing token** in the browser UI.
 
 ## Audit boundaries
 
@@ -1197,42 +1222,47 @@ details.
 
 ## Control-plane boundary
 
-Identity sessions do not by themselves enable writes: UI, REST, and MCP commands
-also require the matching object permission. Schema settings are read-only over
-HTTP, and normal object creation requires an authorized placement parent through
-the shared `create_child` command. New top-level roots are created either as an
-explicit seed or import control-plane operation or by an active catalog owner
-through the dedicated `create_root` command described above. A credential
-reference bound to one service access method is created only through the
-service-scoped `create_credential_reference` capability described above. Production
-identity bootstrap, token injection, and runtime rollout still require their
-dedicated approval.
+Authentication alone does not enable writes. Schema settings are read-only
+over HTTP. The shared `create_child` command requires an authorized placement
+parent. For [top-level roots](#catalog-role-root-creation), `create_root`
+requires an active catalog owner for any kind or an active project creator
+(independent capability or legacy role) for Projects only. Explicit seeds and
+imports are separate control-plane operations.
 
+[Service-bound references](#service-bound-credential-reference-creation)
+require `create_credential_reference` on the service. Creating a reference
+in a [Project access record](project-workspace.md#rights-and-atomic-writes)
+requires both `create_credential_reference` and `write` on that Project.
+Production identity bootstrap, token injection, and runtime rollout still
+require their dedicated approval.
 
 ## Consolidated role contract (#297)
 
 The product labels **Global Catalog Owner** and **Global Catalog Reader** map
-to the existing stored values `catalog_owner` and `catalog_viewer`. There is no
-new reader role, schema revision or automatic assignment. New human and
+to the stored values `catalog_owner` and `catalog_viewer`. New human and
 service accounts default to no platform role, no catalog role, no project
-creation capability and no object grants. Existing explicit assignments survive
-unchanged. Authentication is not authorization.
+creation capability and no object grants. Authentication is not authorization.
 
-| Object role | Discover | Read | Rename | Write/comments/PM/sync | New children | New credential reference | Manage non-Owner grants | Manage Ownership | Delete |
-|---|---|---|---|---|---|---|---|---|---|
-| discoverer | yes | — | — | — | — | — | — | — | — |
-| viewer | yes | yes | — | — | — | — | — | — | — |
-| renamer | yes | yes | yes | — | — | — | — | — | — |
-| editor | yes | yes | yes | yes | — | — | — | — | — |
-| creator | yes | yes | — | — | yes | — | — | — | — |
-| credential_reference_creator | yes | yes | — | — | — | yes | — | — | — |
-| access_manager | yes | yes | — | — | — | — | yes | — | — |
-| owner | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Object role | Discover | Read | Rename | Write/comments/PM/sync | New children | New credential reference | Reference content | Manage non-Owner grants | Manage Ownership | Delete |
+|---|---|---|---|---|---|---|---|---|---|---|
+| discoverer | yes | — | — | — | — | — | — | — | — | — |
+| viewer | yes | yes | — | — | — | — | — | — | — | — |
+| renamer | yes | yes | yes | — | — | — | — | — | — | — |
+| editor | yes | yes | yes | yes | — | — | — | — | — | — |
+| creator | yes | yes | — | — | yes | — | — | — | — | — |
+| credential_reference_creator | yes | yes | — | — | — | yes | — | — | — | — |
+| reference_content_reader | yes | yes | — | — | — | — | read | — | — | — |
+| reference_content_editor | yes | yes | — | — | — | — | write | — | — | — |
+| access_manager | yes | yes | — | — | — | — | — | yes | — | — |
+| owner | yes | yes | yes | yes | yes | yes | read/write | yes | yes | yes |
 
-The credential-reference capability creates new metadata through its narrow
-service command; a Project workspace reference creation additionally needs
-Project write authority. Optional [credential-safe](credential-safe.md) reveal
-requires `read_reference_content`; no role grants external target-system access.
+The [reference creation paths](#control-plane-boundary) concern metadata.
+The two [content roles](#credential-reference-metadata-and-protected-content)
+apply only to a credential reference with `self` scope. [Safe](credential-safe.md)
+reveal and history require `read_reference_content`; mutations require
+`write_reference_content`, which does not imply read access to values.
+No role grants external target-system access.
+
 The last local Owner cannot be removed without replacement, even by a global
 Owner. Global Owner controls all present/future roots and objects, independent
 of local Owners, but is not an identity administrator. Ownerless repair remains
@@ -1247,10 +1277,13 @@ creator receives Owner/self atomically only on genuinely new objects; it may
 not capture an existing foreign object. Revocation removes that source only.
 
 `self` is anchor-only. `subtree` propagates only down canonical `hosts` edges
-Host -> System, Host -> Service and System -> Service. No inheritance follows
-Project links, network links, attached devices, references, assignees, authors,
-`managed_by` or repository ownership. Direct grants do not override inherited
-or global rights; effective rights are their union.
+Host -> System, Host -> Service and System -> Service.
+[Owner/responsibility](#explicit-operational-responsibility-revision-0032)
+on a host, system or service adds assigned Operations Runbooks to that reach.
+It grants only Viewer metadata access on [linked credential references](#credential-exception),
+never ownership or content access. No inheritance follows other references,
+Project or network links, attached devices, assignees, authors, `managed_by`
+or repository ownership. Direct, inherited and global rights are additive.
 
 ### Existing-object placement is an access-boundary mutation
 
@@ -1308,29 +1341,28 @@ never counted as local coverage. Active explicit global principals are included
 even with no ObjectGrant rows; candidate selection uses an IN-subquery instead
 of DISTINCT, preserving deterministic case-insensitive ordering on PostgreSQL.
 
-This change needs no data migration or mass grant creation. The release version,
-DB schema, current identities/role assignments and existing grants are unchanged.
-Verify explicit Reader assignment/revocation, role combinations, global Owner
-create/update/revoke, valid/denied placement and concurrent revocation before
-rollout. Rollback changes code only; no new role value needs conversion. A
-rollback would restore the old security gaps and is not a security remediation.
+Before rollout, verify explicit Reader assignment and revocation, role
+combinations, global Owner grant changes, allowed and denied placement changes,
+and concurrent revocation. The [0.3 graph migration](graph-migration.md) is
+forward-only. Follow [backup and forward recovery](deployment.md#backup-and-forward-recovery)
+rather than reverting code against a migrated database.
 
-The separate identity-admin trust decision is deliberately unchanged: a
-platform admin can still take over non-global-Owner identities through the
-existing protected credential contract. Global-Owner targets retain the
-existing human dual-role/password protection. This issue does not silently
-extend that restriction to every locally authorized identity.
+A platform admin can take over identities without global ownership through
+the protected credential workflow. The
+[human dual-role and password check](#credential-administration-of-a-catalog-owner)
+applies to Global Owner targets, not to every locally authorized identity.
 
+Manually triggered release checks in UI/REST use short authorization/lease
+transactions before provider acquisition and fresh authorization plus
+instance/revision validation before observation persistence. No database
+transaction spans the provider request. Revoked completion releases its own
+lease without storing an observation (scheduled workers keep short lease
+transactions).
 
-Review follow-up strengthens three equivalent boundaries: manually triggered
-release checks in UI/REST use short authorization/lease transactions before
-provider acquisition and fresh authorization plus instance/revision validation
-before observation persistence. No database transaction spans the provider
-request. Revoked completion releases its own lease without storing an
-observation (scheduled workers keep short lease transactions); identity-role/capability and credential mutations
-lock actor/target/coverage before password reauthentication can insert its FK
-audit event; creation replays re-check the created object's current readability
-and re-project current fields/capabilities, not historical Owner authority.
+Identity role, capability and credential mutations lock the actor, target and
+coverage before password reauthentication can insert its FK audit event.
+Creation replays re-check the created object's current readability and
+re-project current fields/capabilities, not historical Owner authority.
 Fresh creation records bind an immutable object instance; legacy records bind
 the recorded creation timestamp. Hidden or replaced results are refused even
 when the caller retains creation rights on the old parent. Replay performs no

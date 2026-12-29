@@ -164,6 +164,19 @@ URLs are returned once. Generic HTTP endpoints remain `HTTP`; the read layer
 does not guess whether they are Web, REST, metrics, or webhooks. See
 `service-interfaces.md`.
 
+### GET /api/agent/graph
+
+Supply a typed `start_ref` for a bounded traversal of visible relationships.
+Use `depth=1` for neighbors or `direction=impact` for possible documented
+impact. See [Graph queries](graph-queries.md#rest-agent-and-mcp-reads).
+
+### GET /api/agent/objects/{object_id}/network-path
+
+Omit `destination` for a route inventory or supply one unscoped IPv4 or IPv6
+address for a longest-prefix lookup. This reads
+[documented network paths](network-paths.md#reading-the-result), not live
+reachability.
+
 ### GET /api/agent/context
 
 Returns a small context bundle for a search query.

@@ -18,8 +18,10 @@ The change adds 1,770 characters across the full list of descriptions.
 
 ## Tool assessment
 
-Names omit the common `blockwart.` prefix. "Keep" means no change for this
-iteration, not that every path has been exercised end to end.
+This table covers the 49 tools at `cde77f2`, before `query_graph` and
+`get_network_path`. See the [current tool map](mcp.md#tool-map) for later
+additions. Names omit the common `blockwart.` prefix. "Keep" means no change
+for this iteration, not that every path has been exercised end to end.
 
 | Tool | Decision | Selection issue or reason to keep |
 | --- | --- | --- |

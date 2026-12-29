@@ -90,9 +90,11 @@ To add another language:
 
 1. copy `en.json` to `<locale>.json`;
 2. translate values without changing keys or format placeholders;
-3. add the locale to the schema-override locale validation when overrides must
+3. add the switcher label `language.<locale>` to **every** catalog, including
+   the new one. Translate the label in each catalog and keep key sets identical;
+4. add the locale to the schema-override locale validation when overrides must
    be editable in that language;
-4. run the UI, accessibility, package, and full test suites.
+5. run the UI, accessibility, package, and full test suites.
 
 ## Schema override file migration
 

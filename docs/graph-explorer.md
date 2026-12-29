@@ -44,9 +44,10 @@ use the ordinary links, browser Back and manual refresh.
 
 Each step to a new view costs one HTML GET and one bounded graph traversal,
 not one request per node. A cold view also links two local stylesheets and
-one local script. There are no background graph requests while browsing a
-visible page. The default filters correspond to the following REST request
-or the same arguments to `blockwart.query_graph`:
+three local scripts: `theme.js`, `navigation.js` and `graph.js`. There are
+no background graph requests while browsing a visible page. The default
+filters correspond to the following REST request or the same arguments to
+`blockwart.query_graph`:
 
 ```text
 GET /api/v1/graph?start_ref=service:provider&direction=both&depth=1&max_nodes=13&max_paths=20&timeout_ms=2000

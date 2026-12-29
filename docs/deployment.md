@@ -18,8 +18,9 @@ Never point test tooling at deployment data.
 
 - **New catalog:** select a known empty database. Initialize it explicitly
   with `blockwart-db upgrade`, then bootstrap and seed as below.
-- **Existing 0.2 catalog (SQLite or PostgreSQL):** use the
-  [offline migration](graph-migration.md) and [cutover checks](#offline-cutover-from-02).
+- **Existing 0.2 catalog (SQLite or PostgreSQL):** first [check eligibility](graph-migration.md#check-the-legacy-source-revision).
+  Only sources at 0034 can use the [offline migration](graph-migration.md)
+  and [cutover checks](#offline-cutover-from-02).
   Do not initialize, stamp, seed or upgrade the original in place.
 - **Already converted:** provide the verified PostgreSQL target URL. For a
   graph predating research links, follow the [explicit 0.3 upgrade](graph-migration.md#upgrading-an-existing-03-graph).
@@ -475,8 +476,9 @@ For an authentication-denial incident:
 
 ## Offline cutover from 0.2
 
-Follow [Preparing the 0.3 graph database](graph-migration.md) for the exact
-source revision, URL variables, independent backup requirements, comparison
+[Check the legacy source revision](graph-migration.md#check-the-legacy-source-revision)
+first. Only `20261223_0034` is eligible, not v0.2.0's 0030. Follow
+[Preparing the 0.3 graph database](graph-migration.md) for URL variables, independent backup requirements, comparison
 report and retry rules. Rehearse on isolated copies. Stop **all** writers,
 including background jobs. Keep the original unchanged and the target offline.
 Do not put connection strings on the command line.
@@ -585,17 +587,25 @@ pre-upgrade backup and image.
 
 ## Data normalization on PostgreSQL
 
-For a fresh Markdown import, bind the reviewed mapping directly to both the
-dry-run and apply commands. The importer requires exact coverage of all Network
-rows and rejects missing, unknown, or conflicting evidence before schema or
-catalog writes:
+For a fresh Markdown import, prepare `reviewed-network-mapping.yaml` for the
+Network IDs in **your** workspace. The IDs in the
+[pilot mapping](../seeds/pilot_network_mapping.yaml) are fictional. The
+importer rejects missing categories, unknown IDs or conflicting evidence
+before schema or catalog writes. Omit `--network-mapping` if there are no
+Network rows. See the [mapping format](markdown-import.md#dry-run).
+Preview first:
 
 ```bash
 blockwart-import-markdown \
   --tools /path/to/workspace/TOOLS.md \
   --references-root /path/to/workspace \
-  --network-mapping seeds/pilot_network_mapping.yaml
+  --network-mapping reviewed-network-mapping.yaml
 ```
+
+Review the plan, verify a backup and follow the
+[Markdown apply procedure](markdown-import.md#apply) with the same inputs,
+`--apply` and `--owner-login` for the existing active principal who will
+receive the Owner grants.
 
 Run the classification gate with `BLOCKWART_DATABASE_URL` set to the
 restored candidate database:
@@ -632,20 +642,26 @@ Startup does not perform these repairs. Regenerate plans after concurrent edits.
 
 Use the [server configuration reference](config.md#server-settings) for all
 supported environment variables, defaults and validation bounds. Explicitly
-set `BLOCKWART_DATABASE_URL` for the intended PostgreSQL instance; there
-is no fallback database. Keep runtime secrets in protected files, not
-catalog documents or committed environment files. Do not give the running
-service migration credentials for the source or backup.
+set `BLOCKWART_DATABASE_URL` for the intended PostgreSQL instance. The process
+environment overrides `.env` in the current working directory; there is no
+default database. For containers, check
+[Compose variable forwarding](config.md#compose-overrides). Keep runtime
+secrets in protected files, not catalog documents or committed environment
+files. Do not give the running service migration credentials for the source
+or backup.
 
 Use a writable PostgreSQL connection. Authentication can use a write
 transaction even for a GET request (for example, bearer token accounting).
 
 For both monitoring features, `lease_seconds * 1000 >= total_timeout_ms + 1000`
 (the mandatory acquisition safety margin); connect timeout cannot exceed total
-timeout. Invalid combinations fail
-configuration validation. Do not enable polling until the exact target plan,
-smallest necessary CIDRs/ports, backup, and recovery procedure have been
-reviewed. A broad public CIDR still does not allow special-purpose networks.
+timeout. Invalid combinations fail configuration validation. Review the
+target plan, backup and recovery procedure before enabling polling. For
+[service checks](service-monitoring.md#outbound-security-boundary), allow
+only the necessary CIDRs and ports. Alternatively, `builtin_http` accepts
+an exact `hostname:port` without CIDR or port-list entries when all answers
+are public unicast. Gatus requires CIDRs and ports. A broad public CIDR
+still does not allow special-purpose networks.
 Gatus catalog documents name only a source identity plus group and endpoint;
 they cannot select the status URL or credential. Startup rejects duplicate,
 malformed, or cross-source credential bindings, and acquisition fails closed
@@ -693,7 +709,9 @@ catalog access is the approved requirement. Migration, startup, bootstrap,
 login, token injection, and platform-admin assignment never make that choice.
 Any private-instance role assignment is a separate rollout with named principal,
 approval, verification, and rollback; this repository change performs none.
-To enable comment writes, rotate
+To keep a time limit, specify `--expires-in-seconds` on rotation.
+[Omitting it creates a token without expiration](auth-rbac.md#service-account-credentials),
+even if the old token was time-limited. To enable comment writes, rotate
 the exact named runtime token with `blockwart-auth rotate-token --audience mcp`
 to a new protected output file, atomically replace the runtime secret file, and
 verify `blockwart.list_comments` plus one explicitly approved idempotent

@@ -17,10 +17,11 @@ project scope. Do not retry a denial through a different identity.
   provider, not a locator or secret. If starting from a service, follow the
   requested access method's exact reference first. Never use a safe operation
   to answer a metadata question.
-- For an approved Runbook, filter by `kind="runbook"`, `runbook_status="approved"`
-  and subject. Verify applicability and required risk before recommending it.
-  `related_object="service:indigo"` finds expressly linked guides; a text match
-  alone is not applicability. Do not execute it.
+- For current Runbooks, search by `kind="runbook"` and subject twice: once with
+  `runbook_status="approved"` and once with `runbook_status="active"`. Each
+  filter matches just one status. `related_object="service:indigo"` finds
+  expressly linked guides; a text match alone is not applicability. Verify
+  scope and risk before recommending a guide. Do not execute it.
 
 ## Explain a maintenance question
 
@@ -91,10 +92,13 @@ text matches for citations on older servers.
 ## If and only if a change was requested
 
 A proposal is not an assignment. For a summary change get full writable
-state, inspect the scoped schema, preserve unrelated fields, omit computed
-freshness, check the preview diff and use the unchanged ETag. For an existing
-task use `act_on_project_record` with its record ETag; create only missing
-records via `save_project_record` with the latest project ETag. Preserve
+state, inspect the scoped schema, preserve unrelated fields and omit computed
+freshness. For assets, set `object.health` from `manual_health`, not the
+effective `health`. Verify that only `/summary` changes in the preview, not
+`/health`. Use the unchanged ETag and any applicable [link condition](../SKILL.md#4-write-with-the-resources-own-preconditions).
+
+For an existing task use `act_on_project_record` with its record ETag. Create
+only missing records via `save_project_record` with the latest project ETag. Preserve
 assignment and existing relations. Link a blocker via `blocked_by` and proof
 via `informed_by`. Check requirement revision, criteria, subject and scope;
 ask for missing evidence rather than inventing it. Never infer acceptance.

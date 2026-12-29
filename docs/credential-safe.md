@@ -207,6 +207,17 @@ Supported actions:
 - `action: delete`: write a reversible tombstone with mandatory `cas`.
 - `action: restore` or `undelete`: copy a non-deleted source `version`
   into a new current version with mandatory `cas`.
+- `action: reconcile`: check the original mutation using its `operation_id`,
+  without sending a new write. Omit `cas`, `version`, `fields` and `preset`.
+  Success returns the original version number, not the current value.
+
+For explicit reconciliation after a timeout, generate and retain an
+`operation_id` (64 lowercase hexadecimal characters) **before** sending
+the mutation. This field is optional for mutations, required for `reconcile`
+and not accepted for `read` or `history`. Use the same actor, channel and
+object instance with current `write_reference_content` permission. See
+[operation custody](credential-safe-operations.md#value-free-write-state)
+for pending outcomes and retries without an explicit ID.
 
 CAS is the current safe version (0 for the first write), independent of the
 catalog ETag. A concurrent mutation wins once; stale CAS gets 409 and missing
@@ -284,7 +295,12 @@ released 2026-10-26, source commit
   source is the pinned official release above. No modified OpenBao source or
   automatic upstream update is included.
 
-Run the disposable proof using the locked development environment:
+Use the [locked development environment](ci.md#install-from-the-committed-locks).
+The smoke test builds and runs containers, so it needs the Docker CLI and
+a running Docker engine. Before running pytest, follow the
+[disposable PostgreSQL 17 setup](ci.md#disposable-postgresql-prerequisite)
+and export `BLOCKWART_TEST_PG_URL` for that local test server. Never use a
+production database.
 
 ```bash
 PYTHONPATH=src python scripts/ci/credential_safe_smoke.py

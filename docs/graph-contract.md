@@ -135,8 +135,9 @@ may carry target_version, which must exist. Capture the target version on
 creation and retain the pin until explicitly refreshed.
 Derive related_objects and credential_reference from their owner. Evidence
 bindings retain the requirement, version and criteria; never infer acceptance
-from an edge. Future #377 citations pin project instance, record and version,
-not arbitrary writes or permissions across projects.
+from an edge. [Cross-project research citations](project-research-links.md)
+pin both project instances, records and versions in `project_research_links`,
+separate from the operational graph. They grant no access.
 
 ## Type evolution and access
 
@@ -174,7 +175,7 @@ no cached path, count or title may remain accessible.
 ## Reference workloads and gates
 
 Use synthetic instances only. Baseline tests exercise both legacy backends.
-For #430 build the same deterministic workloads on PostgreSQL:
+Use these deterministic PostgreSQL workloads for the [bounded graph query](graph-queries.md):
 
 1. One host → one system → 10 hosted services; nine depend on the first.
    Nine distinct projects each reference one distinct consumer. Follow only
@@ -207,12 +208,14 @@ endpoint limits and performance checks still apply.
 
 The internal `blockwart.db.graph_storage.install_graph_storage(connection)`
 step runs in a PostgreSQL transaction on an isolated target at revision
-`20261223_0034`. For a new store, first create that empty schema using
-Alembic. For an existing installation use a prepared copy, never the active
-source. This step takes exclusive locks. It is intentionally **not** an
-automatic 0.2 upgrade, a new public write API or a supported cutover procedure.
-The coordinator (#428) owns the backup, source validation, retry, target
-publication and version handoff; SQLite never executes this DDL.
+`20261223_0034`. For a new store, `blockwart-db upgrade` creates that empty
+schema and installs graph storage in one transaction. For a legacy catalog,
+[check the source revision](graph-migration.md#check-the-legacy-source-revision)
+and use the offline coordinator on a prepared target, never the active source.
+It verifies the independent backup and source before conversion and checks
+retries; operators handle backup and cutover separately. The storage step
+takes exclusive locks. It is **not** an automatic 0.2 upgrade or a public
+write API. SQLite never executes this DDL.
 
 - `graph_types` contains immutable, namespaced declarations. The field,
   predicate, metadata and cardinality descriptions come from the domain
@@ -264,8 +267,9 @@ publication and version handoff; SQLite never executes this DDL.
 - Domain commands still enforce permissions, current write schemas, category
   predicates, metadata, project semantics, cycle detection, revision checks
   and atomic audit. Direct SQL is not a supported command interface. Never
-  grant access by following an unfiltered foreign key. Integrating authorized
-  projections and instance-aware history is the next service step (#429).
+  grant access by following an unfiltered foreign key. The service uses
+  [authorized projections and instance-aware history](graph-relationships.md)
+  to exclude unreadable participants and stale instance bindings.
 
 The PostgreSQL storage tests upgrade populated and fresh schemas, check
 rollback on incompatible JSON and inspect both query plans on a 2,000-edge

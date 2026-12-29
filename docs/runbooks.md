@@ -251,9 +251,11 @@ approval, provenance, commands, rollback, or recovery. The planner indexes
 stored supersession links once, checks individual patches against unchanged
 peers, then checks the combined changes for cycles.
 
-A reviewed version-1 mapping binds each change to the SHA-256 of the exact old
-canonical JSON data. `data_patch` is a shallow patch, so every unmentioned
-extension remains intact:
+For each change, replace the example `expected_data_sha256` with the
+[migration fingerprint](decisions.md#compute-the-migration-fingerprint) of the
+original `catalog_objects.data_json` (sorted keys, compact JSON, `ensure_ascii=True`).
+The dry run prints the plan digest, not this per-row hash. The version-1 mapping
+uses a shallow `data_patch`, so every unmentioned extension remains intact:
 
 ```yaml
 version: 1
@@ -297,10 +299,17 @@ Die Statuswerte sind abgeschlossen: `draft`, `approved`, `active`,
 `deprecated`, `superseded`, `retired`. Die Risikowerte sind `read-only`,
 `safe-change`, `disruptive`, `destructive`. Freigegebene und aktive Runbooks
 benötigen Zweck, Risiko, Voraussetzungen, Schritte, Verifikation und
-`last_verified_at`. Disruptive/destruktive Abläufe benötigen Freigabe sowie
-Rollback oder Recovery. Ein Rollback macht eine Änderung rückgängig; Recovery
-stellt einen sicheren oder gesunden Zustand wieder her, wenn Umkehr allein
-nicht genügt. Wirkung eines Schritts und Erfolgsprüfung bleiben getrennt.
+`last_verified_at`. Disruptive und destruktive Abläufe benötigen eine
+Freigabe mit Beschreibung. Wirkung eines Schritts und Erfolgsprüfung bleiben
+getrennt.
+
+Für alle ändernden Runbooks, auch `safe-change`, ist `change_fallback` Pflicht:
+
+- `rollback` erfordert Schritte unter `rollback`, die die Änderung rückgängig machen.
+- `recovery` erfordert Schritte unter `recovery`, die einen sicheren oder gesunden
+  Zustand wiederherstellen, sowie eine Begründung in `change_fallback_rationale`.
+- `no_rollback` erfordert ebenfalls `change_fallback_rationale` und ist bei
+  `disruptive` und `destructive` nicht zulässig.
 
 Die Runbook-Bereitschaft eines Dienstes verwendet das explizite Dienstfeld
 `data.criticality` mit den abgeschlossenen Werten `standard` und `critical`;

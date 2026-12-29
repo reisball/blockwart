@@ -21,11 +21,18 @@ declared paths exactly, and every file SHA-256 must match. Files outside those
 closed directories are neither crawled nor opened.
 
 Sources use stable sanitized `knowledge://`, `repository://`, or
-`workspace://` URIs, never an absolute local path. Every entry has a stable ID,
-`present`/`absent` presence, an opaque SHA-256 fingerprint, one controlled
-classification/intent/reason decision, and either explicit primary/derived
-catalog mappings or the explicit `no_catalog_object` decision. Mapping target
-kinds and imported entry fingerprints are reviewed facts. Unknown fields,
+`workspace://` URIs, never an absolute local path. Use lowercase throughout:
+after `://` use `a-z`, digits, `.`, `_`, `-` and `/`, starting and ending with
+a letter or digit. Empty, `.` and `..` path segments are forbidden. For example,
+`workspace://tools.md` is valid; the Markdown collector's default
+`workspace://TOOLS.md` fails with `invalid_manifest`. Changing case creates a
+different coverage identity.
+
+Every entry has a stable ID, `present`/`absent` presence, an opaque SHA-256
+fingerprint, one controlled classification/intent/reason decision, and either
+explicit primary/derived catalog mappings or the explicit `no_catalog_object`
+decision. Mapping target kinds and imported entry fingerprints are reviewed
+facts. Unknown fields,
 duplicate keys and identities, incomplete counts, unstable paths/URIs/IDs,
 unclassified decisions, raw secret-shaped values, ACL-shaped data, and
 unbounded inputs are rejected.
@@ -65,10 +72,12 @@ IDs, missing targets and changed revisions or fingerprints still fail validation
 Source bytes, excerpts, secret values, private paths, catalog object bodies,
 and ACL rows are never printed or stored.
 
-The normalized opaque entry fingerprints are domain-separated with each
-declared file SHA-256 before the canonical snapshot is built. The existing
-aggregate source fingerprint rule is retained, while the snapshot digest is
-therefore also bound to the exact verified file bytes.
+For each mapped entry the manifest supplies the reviewed import baseline.
+The collector binds both `entry_fingerprint` and each
+`imported_entry_fingerprint` to the same declared file SHA-256 before comparing
+them. The snapshot digest therefore also covers the verified file bytes. See
+[Handling import drift](source-coverage.md#handling-import-drift) before
+switching collectors.
 
 The input digest binds the canonical manifest, exact verified file hashes, and
 the previous current coverage snapshot used to create deterministic absent
@@ -85,6 +94,12 @@ jq '.target_evidence' coverage-plan.json > reviewed-target-evidence.json
 ```
 
 ## Explicit record gates
+
+**There is one current snapshot, not one per manifest or URI.** Include all
+sources that must remain present in the same manifest. Entries omitted from
+the new collection, including those from Markdown inventories, become
+`missing_source` and disappear from the default `mapped` view. A later Markdown
+collection can likewise displace these entries.
 
 Recording is a separate `record` action and requires every retained digest and
 the complete evidence document:
@@ -106,12 +121,11 @@ Before opening a write transaction, the command repeats the exact dry-run and
 checks all retained evidence. It repeats the check again in the transaction.
 Recording fails closed for source or prior-snapshot drift; stale, missing,
 concealed, kind-mismatched, incomplete, ambiguous, or duplicate target
-evidence; an inactive/missing principal; or any dry-run blocker. A complete new
-manifest never erases prior current entries: omitted entries and sources are
-carried forward with `presence=absent`, which resolves to `missing_source`.
-A deleted target referenced only by absent entries stays in the reviewed
-target evidence but not in `missing_targets` or the blockers. Any present
-entry referencing it, even in a derived mapping, still blocks recording.
+evidence; an inactive/missing principal; or any dry-run blocker. Omitted
+entries are carried forward with `presence=absent`. A deleted target referenced
+only by absent entries stays in the reviewed target evidence but not in
+`missing_targets` or the blockers. Any present entry referencing it, even in a
+derived mapping, still blocks recording.
 New and changed entries continue to use the canonical source-coverage drift
 resolver. A semantically changed collection must use a `collected_at` later
 than the current snapshot; this prevents equal-time digest tie-breaking from

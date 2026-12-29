@@ -18,15 +18,22 @@ Quellen-Bundle, Implementierungs-Commit und -Tree sowie alle Schema- und
 Planner-Versionen und baut exakt den Phase-A-Plan erneut. Jede Abweichung endet
 vor Backup und Transaktion.
 
+Apply prüft zusätzlich die [Batch-Grenzen](knowledge-apply.md#apply-contract):
+höchstens 1.000 Manifest-Einträge einschließlich übersprungener Einträge,
+500 verschiedene geplante Ziele und 1.000 verschiedene geplante Beziehungen.
+Auch bei `apply_ready=true` kann `apply_batch_too_large` auftreten. Größere
+Bestände aufteilen und jeden Batch mit aktuellem Ziel-Snapshot neu planen.
+
 Die schreibfreie Vorprüfung vergleicht IDs, Arten, Revisionen, kanonischen
 Zustand und alle Relationship-Nachweise mit der aktuellen Datenbank. Sie weist
 veraltete Revisionen, Manual-Override-Drift, fehlende Provenienz oder
 Relationship-Evidenz, Konflikte, unsichere beziehungsweise ACL-förmige Inhalte
 und wiederverwendete Quell-Einträge ab. Berechtigungen werden aus dem aktuellen
-Principal- und Grant-Zustand berechnet. Bestehende Objekte und beide Endpunkte
-einer neuen Relationship benötigen `discover` und `write`; neue Runbooks,
-Decisions oder Projects erfordern zusätzlich einen aktiven globalen Catalog
-Owner. Alle Ablehnungen verwenden denselben verdeckenden Fehler.
+Principal- und Grant-Zustand berechnet. Alle bestehenden Objekte im Snapshot
+benötigen `discover` und `write`, auch Beziehungsendpunkte und Objekte, die
+nur in `data` referenziert sind. Neue Runbooks, Decisions oder Projects
+erfordern zusätzlich einen aktiven globalen Catalog Owner. Alle Ablehnungen
+verwenden denselben verdeckenden Fehler.
 
 Nur Runbook, Decision und Project dürfen neu angelegt werden. Bei bestehenden
 Assets dürfen ausschließlich ausdrücklich zugeordnete `data.*`-Felder bei
@@ -37,13 +44,18 @@ vollständig aktiv. Apply prüft die geplanten Ersetzungen zusammen mit den
 gespeicherten Verweisen, auch für unveränderte Decisions und Runbooks.
 Selbstverweise und Zyklen über ein geprüftes Ziel stoppen Apply vor dem Backup.
 
+Das Backup-Verzeichnis muss bereits existieren, dem ausführenden Benutzer
+gehören und darf für Gruppe und andere nicht schreibbar sein (empfohlen:
+`0700`). Das Dateisystem muss Hardlinks und fsync unterstützen.
+
 Apply sperrt die Tabellen vor der Änderung und schreibt ein geschütztes
 COPY-Archiv. Es liest das Archiv in temporäre Tabellen zurück und vergleicht
 den logischen Zustand. Das Archiv enthält sensible Daten. Es sichert weder
 DDL noch Sequenzstände, externe Dateien oder Geheimnisspeicher und ersetzt
-kein PostgreSQL-Backup. Archiv und Receipt erhalten Modus `0400`. Unter der Schreibsperre werden Zustand und Berechtigung erneut
-validiert. Eine einzige Transaktion führt optimistische Änderungen aus, prüft
-die erwarteten Deltas, Owner-Abdeckung, Kommentar-Neutralität und Integrität
+kein PostgreSQL-Backup. Archiv und Receipt erhalten Modus `0400`. Unter der
+Schreibsperre werden Zustand und Berechtigung erneut validiert. Eine einzige
+Transaktion führt optimistische Änderungen aus, prüft die erwarteten Deltas,
+Owner-Abdeckung, Kommentar-Neutralität und Integrität
 und schreibt genau einen begrenzten Audit-Eintrag. Dieser enthält nur Digests,
 Anzahlen, IDs und typisierte Relationship-Identitäten. Eine Identität enthält
 Endpunkt-Referenzen und Relationship-Typ sowie einen domänengetrennten Digest
@@ -63,6 +75,20 @@ lesbar. Bei mehreren Schrägstrichen lässt sich die ursprüngliche Trennstelle
 nicht bestimmen. Der alte Schlüssel sperrt deshalb weiterhin jedes Paar, das
 unter einem anderen Plan denselben alten Schlüssel ergeben würde.
 
+**Fehlt das Apply-Ergebnis**, die Schreiber gestoppt lassen. Bei `apply`
+schließt `database_replaced=false` einen Commit nicht aus: `apply_evidence_drift`
+kann auch bei der Prüfung nach dem Commit auftreten. In der Datenbank prüfen,
+ob genau ein `knowledge_apply`-Audit zum `plan_digest` vorliegt und die
+betroffenen Objekte und Beziehungen dem erwarteten Endzustand entsprechen.
+Backup-Dateien allein belegen keinen Commit.
+
+Bei passendem Audit und unverändertem Endzustand denselben Apply-Befehl mit
+identischen Eingaben und demselben Backup-Pfad wiederholen. Bei `changed=false`
+und `replayed=true` die zurückgegebenen Werte für `backup_receipt_digest`,
+`post_state_digest` und `database_state_digest` mit dem Plan-Digest für den
+Rollback sichern. Das bestätigt nicht den Zustand der gesamten Datenbank.
+Unklarheiten oder Abweichungen vor weiteren Schreibzugriffen klären.
+
 Rollback ist ein eigener Unterbefehl. Er verlangt Receipt-Digest, Plan-Digest,
 Post-State-Digest und den von Apply gelieferten vollständigen
 Datenbank-Digest. Receipt, schreibgeschütztes Backup, Backup-Integrität,
@@ -77,8 +103,8 @@ Import bestätigt ist, werden Rollback-Audit und Wiederherstellung gemeinsam
 festgeschrieben. Eine neue Verbindung prüft das Ergebnis. Ein erneuter
 Rollback scheitert, weil der Apply-Nachweis nicht mehr vorhanden ist.
 
-Das bestehende CLI-Feld `database_replaced=false` kennzeichnet einen Fehler
-vor dem Commit. Bei `true` oder unklarem Ausgang die Schreiber gestoppt lassen
+Nur bei `rollback` kennzeichnet `database_replaced=false` einen Fehler vor
+dem Commit. Bei `true` oder unklarem Ausgang die Schreiber gestoppt lassen
 und Datenbank und Audit vor einem erneuten Versuch prüfen. Es findet kein
 Dateitausch statt.
 

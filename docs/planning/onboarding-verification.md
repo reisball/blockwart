@@ -1,5 +1,10 @@
 # First-value onboarding verification
 
+> **Historical evidence** (2026-10-27, [fe8330e](https://github.com/reisball/blockwart/commit/fe8330ecf09296f72da8ed2413c89093b1492bbd)).
+> This SQLite trial predates the PostgreSQL-only runtime and the
+> [agent skill](../agent-skill.md). Use the [current quickstart](../quickstart.md)
+> for installation.
+
 Scope: documentation and fictional evaluation assets for the next version;
 no application/security-policy change, production deployment or release publication.
 The agent-skill template tracked in #317 remains separate work.

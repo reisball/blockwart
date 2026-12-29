@@ -21,6 +21,7 @@ and are corrected in different places:
 | Category | Question | Source of truth |
 |---|---|---|
 | `record_integrity` | Does the stored row satisfy the canonical schema? | catalog record diagnostics |
+| `access` | Does an active Owner cover the object? | direct and inherited Owner grants |
 | `monitoring` | What does the current observation say? | the provider-neutral projection (`service-monitoring.md`) |
 | `release` | Is a newer stable upstream release safely proven? | the separate public release projection (`release-monitoring.md`) |
 | `lifecycle` | What did an operator manually record? | canonical `lifecycle`/`health` |
@@ -37,8 +38,11 @@ Severities are `critical`, `warning`, and `info`. Item signal states are
 `current` (present evidence asserts the problem now), `stale` (evidence exists
 but passed its freshness boundary), and `unknown` (the signal applies but no
 usable evidence exists). A whole category may additionally be
-`not_applicable` in the summary when nothing in the authorized scope produces
-that signal at all; an item never carries that value.
+`not_applicable` in the summary when nothing in the authorized scope was
+evaluated for that category; an item never carries that value. For example,
+`access` is evaluated only on readable objects where the caller also has
+`manage_access`. If none qualify, `not_applicable` does not mean every object
+has an Owner.
 
 The closed reason codes are:
 
@@ -167,8 +171,8 @@ precedence over the observed state in effective health and suppresses observed
 incidents in Needs attention. The last observation and its freshness remain
 visible. To end maintenance, save another manual health value (**Unknown** if
 not assessed). Effective health and attention then reflect the current evidence
-again: for example, a fresh **Down** observation still takes effect even if the
-manual value is **Healthy**.
+again: for example, with automatic checks running, a fresh **Down**
+observation takes effect even if the manual value is **Healthy**.
 
 The saved status for older clients is read-only here: both **Maintenance** and
 **Down** on an active asset map to **Inactive**. Older forms can still post
@@ -180,7 +184,8 @@ The saved status for older clients is read-only here: both **Maintenance** and
 An intentional state must never be published as a problem:
 
 - planned and retired assets, and finished or withdrawn Runbooks, Decisions,
-  and Projects, contribute no signal except record integrity;
+  and Projects, still undergo record integrity and authorized Owner checks
+  (`access_owner_missing`) before the lifecycle filter excludes other signals;
 - an active asset whose manual health has never been assessed remains
   `unknown`; this is distinct from disabled monitoring and from an observed
   incident;
@@ -189,14 +194,20 @@ An intentional state must never be published as a problem:
   `standard`, and no name, prose, tag, health, or monitoring state is used to
   infer criticality;
 - a service without a monitoring document, or with `enabled=false`, is exactly
-  "not monitored" and produces no monitoring or endpoint signal; its category
-  reports `not_applicable` when nothing else is monitored either;
+  "not monitored" and produces no monitoring or endpoint signal;
+- when the [application poller is off](service-monitoring.md#configuration-and-compatibility)
+  (the default), a valid enabled service still gets endpoint diagnostics, but
+  its observations do not count toward `monitoring`. Even a previous **Down**
+  result is historical. No down, check-error, stale or missing-observation
+  reminders appear. Invalid configurations still count and produce
+  `monitoring_config_invalid`; without any evaluated service, `monitoring`
+  is `not_applicable`;
 - declared `maintenance` is authoritative and silences the observed incident
   without deleting or hiding the observation;
 - an explicitly declared unassigned placement is a reviewed decision, not a
   gap; only a missing parent without that declaration is reported;
-- stale or missing evidence is reported as `stale` or `unknown` and is never
-  re-interpreted as healthy;
+- when evaluated, stale or missing evidence is reported as `stale` or
+  `unknown`, never as healthy;
 - when no coverage snapshot exists at all, or the current snapshot contains no
   authorized mapped evidence, the summary reports
   `coverage_snapshot_state="not_collected"` and one `coverage_not_collected`

@@ -34,15 +34,17 @@ existing policy rules, never from walking this projection.
   has changed. A documentation link is not evidence; an evidence binding carries
   its own requirement revision and criterion IDs. Neither the binding nor an
   explicit evidence link is an acceptance decision. The project service still
-  evaluates validity and reuse. No cross-project record citations are enabled.
+  evaluates validity and reuse. [Cross-project research citations](project-research-links.md)
+  pin both record versions in `project_research_links`, outside the operational
+  graph. They grant no access and do not imply operational dependencies.
 - No generic graph writes, protected locator fields, document bodies or
   relationship payloads are returned. Existing commands own authorization,
   validation, conflicts, revision checks and audit.
 
 This full snapshot is an internal correctness reference, **not** an endpoint
-or a per-hop search implementation. Bounded expansion, ranking, pagination
-and query budgets belong to #430. Compare that implementation against the
-same visible edge set before exposing it through clients.
+or a per-hop search implementation. The [bounded graph query](graph-queries.md#rest-agent-and-mcp-reads)
+uses the same visibility rules for REST, agent and MCP reads. Check
+`truncated` before treating an absent path as a negative result.
 
 ## History
 
@@ -57,4 +59,4 @@ network and project record events require matching instance evidence.
 Comment and credential operation events require matching receipts from
 the same live object instance. The migration report uses these same rules. Unattributed events stay in the audit table, not
 in the activity of a later owner of the same public ID. No change to the
-0.2 source schema is required.
+[supported 0034 source schema](graph-migration.md#check-the-legacy-source-revision) is required.

@@ -97,10 +97,14 @@ BLOCKWART_RELEASE_MONITORING_ENABLED=false
 BLOCKWART_RELEASE_MONITORING_POLLER_ENABLED=false
 ```
 
-The master switch is required for every outbound release request. The poller
-switch additionally starts the periodic due loop. Enabling either variable
-does not opt in any service. This repository ships both switches false and does
-not change a production allowlist or catalog.
+Set the master switch to `true` for authorized manual checks. Set **both**
+switches to `true` for periodic checks. Enabling only the poller prevents
+application startup (`startup_error=invalid_settings`). To disable all release
+checks, set **both** to `false` as shown. Neither switch opts in a service
+or changes a production allowlist. For Compose,
+[pass both settings to the container](config.md#compose-overrides).
+For `blockwart-release`, check the [managed environment](release-workflow.md#changing-a-managed-environment)
+before changing either switch.
 
 Every observation and lease is bound to the immutable catalog object instance.
 Readers select only the current instance's observations, even if an earlier
@@ -142,8 +146,9 @@ Stable acquisition codes distinguish DNS, connect, TLS, timeout, policy,
 redirect, not-found, rate-limit, client/server, size, JSON and release-contract
 failures. Diagnose a problem in this order:
 
-1. leave both runtime switches false while inspecting configuration and stored
-   status;
+1. keep both runtime switches off while inspecting configuration and stored
+   status; if the managed environment cannot change in place, disable the
+   affected service's release monitor instead;
 2. verify the canonical public repository and documented running version;
 3. inspect the stable error code and the next due time; do not copy upstream
    response text into logs or catalog data;

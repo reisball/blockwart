@@ -11,6 +11,23 @@ Notable product changes are recorded here. Versions follow the
   inventory is selected by default. Update import scripts before use.
   `--summary-only` still works without a seed file.
 
+- **Existing 0.3 graphs:** before using research links, pause writers, verify
+  a backup and run [`blockwart-db upgrade`](docs/graph-migration.md#upgrading-an-existing-03-graph).
+  The revision stays at `20261223_0034`; readiness alone does not confirm
+  that the research-link extension is installed.
+
+### Added
+
+- Explore authorized connections in the [graph explorer](docs/graph-explorer.md)
+  as a diagram or text (#444).
+- [Compare research findings](docs/project-research.md) with pinned citations
+  and [reassess answers against experiment evidence](docs/project-experiments.md)
+  (#445, #446).
+
+### Changed
+
+- Edit asset lifecycle and manual health separately in the UI (#466).
+
 ## [0.3.0] - 2026-12-27
 
 ### Breaking changes
@@ -27,6 +44,13 @@ Notable product changes are recorded here. Versions follow the
   for PostgreSQL backup and restore requirements.
 
 ### Added
+
+- [Workspace search](docs/project-workspace.md#cross-project-workspace-search)
+  across readable projects (#311).
+- Owner grants can cover operational responsibility for hosts, systems and
+  services, including their operations runbooks (migration `20261028_0032`,
+  #320). The UI preselects `subtree` for new Owner grants on hosts and
+  systems (#352). Check the [scope](docs/auth-rbac.md) before saving.
 
 - [Typed graph](docs/graph-contract.md) traversal over catalog and project
   data with permission-filtered paths via REST, the agent API and MCP

@@ -29,6 +29,14 @@ plan. A mismatch or `apply_ready=false` stops before backup or mutation.
 
 ## Apply contract
 
+Apply accepts at most **1,000 manifest entries** (including skipped entries),
+**500 distinct planned targets** and **1,000 distinct planned relationships**
+(including unchanged ones). The planner does not enforce these limits:
+`apply_ready=true` can still lead to `apply_batch_too_large`. Split oversized
+inventories into separate, complete manifests with disjoint source entries.
+Keep dependent changes together or apply prerequisites first. Review each
+batch with an up-to-date target snapshot and its own plan digests.
+
 The read-only preflight compares every declared object kind, revision, and
 sanitized canonical field with the live catalog and verifies every declared
 relationship presence and metadata value. This includes objects referenced
@@ -62,12 +70,13 @@ but not physical ordering or sequence counters. The current audit's own
 digest field is normalized to avoid a circular reference and checked
 separately. Never share the archive: it contains sensitive authentication data.
 
-Select an owner-controlled directory (prefer mode `0700`) on a filesystem
-supporting hard links and fsync. Both the archive and its JSON receipt are
-synced, published without overwriting existing files and protected with
-mode `0400`. Keep the pair together, and retain the result digests separately.
-If a failed attempt left files behind, preserve them for inspection and
-choose a new path for the retry.
+Use an existing directory owned by the user running Apply, not writable by
+group or others (prefer mode `0700`), on a filesystem supporting hard links
+and fsync. Both the archive and its JSON receipt are synced, published without
+overwriting existing files and protected with mode `0400`. Keep the pair
+together, and retain the result digests separately.
+Preserve files left by a failed attempt. Choose a new backup path for a fresh
+attempt only after confirming the first did not commit.
 
 Apply validates all reviewed targets under lock, but skips object writes for
 canonically unchanged payloads. Differences in JSON formatting alone never
@@ -114,6 +123,22 @@ blockwart-knowledge-apply apply \
   --backup /protected/backups/knowledge-before.zip
 ```
 
+### If the Apply result is missing
+
+Keep writers stopped. For `apply`, `database_replaced=false` does **not** rule
+out a commit: `apply_evidence_drift` can occur before commit or during readback
+afterwards. Check the database for a single `knowledge_apply` audit with the
+reviewed `plan_digest` and verify the affected objects and relationships.
+Backup files alone do not prove a commit.
+
+If that audit exists and the post-state is intact, repeat the **identical**
+Apply command with the original inputs and backup path. Expect `changed=false`
+and `replayed=true`. Retain the returned `backup_receipt_digest`,
+`post_state_digest` and `database_state_digest` with the plan digest for
+rollback. Replay does not prove that the entire database still matches. If the
+outcome remains unclear or replay reports drift, investigate before retrying
+or resuming writes.
+
 ## Explicit paired rollback
 
 Rollback is a different subcommand. It requires the protected receipt, its
@@ -139,8 +164,8 @@ The complete pre-Apply logical state must match before a bounded rollback
 audit is added. Only then can a single commit publish the result. A fresh
 read-only connection checks the final digest and audit. No post-Apply rows
 are merged or overwritten. A second rollback fails because the restored
-state no longer contains the Apply evidence. The legacy CLI field
-`database_replaced=false` indicates a pre-commit rollback failure;
+state no longer contains the Apply evidence. For `rollback` only, the legacy
+CLI field `database_replaced=false` indicates a pre-commit failure;
 `true` means the recovery committed or the commit acknowledgement was lost.
 For `true` or `unknown`, keep writers stopped and inspect the database and
 audit before any retry. No database or filesystem swap is performed.

@@ -82,9 +82,9 @@ Seed and workspace Markdown imports set `source_type=import`,
 respectively; a missing source timestamp remains null. Re-running an import
 updates records it owns while preserving a manual override.
 
-Discovery is a reserved source type only. Active discovery, monitoring,
-automatic deletion, and automatic freshness scheduling are outside the
-current contract.
+Discovery is a reserved source type only. The provenance contract does not
+run discovery or monitoring, delete objects automatically, or schedule freshness
+checks. [Service monitoring](service-monitoring.md) is a separate workflow.
 
 ## Legacy migration
 
@@ -121,8 +121,11 @@ checks whether the target still exists, and uses the object's canonical
 provenance only for `mapped_stale`. Deletion, rename/missing entry, duplicate or
 ambiguous edges, and source changes therefore remain distinct states.
 
-The explicit Markdown dry run is the trust boundary that reads source files
-and records a sanitized snapshot. REST and MCP never collect, follow, or store
-the underlying source content. Inventory coverage says the configured entry is
-mapped or intentionally excluded; it does not say its reference prose is stored
-as a Blockwart object.
+Both offline collectors read their declared inputs without recording anything
+on a dry run. Only
+[`blockwart-import-markdown --record-coverage`](markdown-import.md#record-coverage)
+or [`blockwart-source-coverage record`](source-coverage-manifest.md#explicit-record-gates)
+records a sanitized [coverage snapshot](source-coverage.md). REST and MCP
+never collect, follow, or store the underlying source content. Inventory
+coverage says the configured entry is mapped or intentionally excluded; it
+does not say its reference prose is stored as a Blockwart object.

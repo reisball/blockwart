@@ -12,7 +12,7 @@ No LLM is required on the Blockwart server. Transport and protocol lifecycle are
 implemented by the official Python MCP SDK.
 
 This page is the detailed reference: [configuration](#configuration),
-[tool selection](#agent-intent-guide), and
+[tool map](#tool-map), [tool selection](#agent-intent-guide), and
 [wrapper/API compatibility](#wrapperapi-contract-evidence-and-controlled-refresh).
 
 See the [tool-by-tool assessment and workflow checks](mcp-tool-assessment.md)
@@ -88,10 +88,11 @@ listed the same tools and read a host, the project list and a workspace page
 as a catalog viewer. Both used ephemeral loopback HTTP and fixture data,
 not a public HTTPS deployment.
 
-Run `pytest -q tests/test_mcp_http.py` to repeat the [SDK socket smoke and
-authorization checks](../tests/test_mcp_http.py). The HTTP tool tests also
-check that a viewer sees an owner's change to a host's operating environment
-but cannot overwrite it, even with the current ETag.
+Set up [disposable PostgreSQL](ci.md#disposable-postgresql-prerequisite) and
+keep `BLOCKWART_TEST_PG_URL` exported. Run `pytest -q tests/test_mcp_http.py` to
+repeat the [SDK socket smoke and authorization checks](../tests/test_mcp_http.py).
+The HTTP tool tests also check that a viewer sees an owner's change to a
+host's operating environment but cannot overwrite it, even with the current ETag.
 
 ## Wrapper/API contract evidence and controlled refresh
 
@@ -106,9 +107,16 @@ supply-chain proof.
 
 The authenticated `GET /api/v1/mcp-contract` read returns the API build
 revision, contract version, manifest digest, and tool count. The local wrapper
-publishes the same four non-secret fields without extending MCP itself:
+publishes the same four non-secret fields without extending MCP itself.
+
+For stdio, set `BLOCKWART_BUILD_REVISION` in the [client environment](agent-quickstart.md#configure-a-stdio-mcp-client)
+and in the shell running diagnostics. Use the full commit ID recorded with
+`git rev-parse HEAD` in the clean checkout used to install **that wrapper**.
+`pip install` does not set it. Replace the placeholder below and use the same
+API URL and protected token source as the client:
 
 ```bash
+export BLOCKWART_BUILD_REVISION=FULL_COMMIT_ID_HERE
 blockwart-mcp --metadata
 blockwart-mcp --doctor
 ```
@@ -120,6 +128,12 @@ contract version, and manifest digest; tool count is evidence only. An
 unavailable or malformed API metadata response is `unknown`, and does not
 affect API readiness or normal MCP tool use.
 
+If `manifest_digest` and `contract_version` agree but `build_revision` differs,
+`--doctor` still reports `incompatible` / `wrapper_drift`. Check both builds:
+an unset wrapper revision defaults to `unknown`, while the
+[container quickstart](quickstart.md) supplies a commit ID. Verify the actual
+installed revisions rather than copying the API's value to force a match.
+
 To verify a separately materialized runtime tool list without exposing its
 contents in the output, save its MCP `tools/list` result or its `tools` array
 to a protected local file and run:
@@ -129,17 +143,19 @@ blockwart-mcp --validate-runtime-catalog /protected/path/mcp-tools.json
 blockwart-mcp --doctor --runtime-catalog /protected/path/mcp-tools.json
 ```
 
-The verifier outputs only the runtime manifest digest/count. It labels an API
-versus local mismatch as `wrapper_drift`; if the local wrapper agrees with the
-API but the materialized list differs, it labels `stale_runtime_catalog`.
-This catches a reduced catalog before normal tool use and does not infer
-compatibility from matching counts.
+The verifier exposes only the digest and count of the supplied list. Read
+`runtime_catalog_status` for its comparison with the wrapper.
+`--validate-runtime-catalog` makes no API call: a match gives
+`runtime_catalog_status: compatible` but overall `status: unknown`. A mismatch
+gives `incompatible` / `stale_runtime_catalog`. With `--doctor --runtime-catalog`,
+`wrapper_drift` takes precedence over `stale_runtime_catalog`; check
+`runtime_catalog_status` even when the API and wrapper disagree.
 
 Controlled rollout is intentionally narrow:
 
 1. Build/install the approved API and wrapper from the same revision, then
-   run `blockwart-mcp --doctor` using the affected wrapper's existing protected
-   token source.
+   run `blockwart-mcp --doctor` with the wrapper's updated build revision and
+   existing protected token source.
 2. If the wrapper is compatible but its materialized runtime list is stale,
    invalidate and refresh only that affected agent-scoped tool catalog. Keep
    the Telegram/OpenClaw conversation; `/new` and `/reset` are not required.
@@ -163,7 +179,10 @@ reduced catalog is rejected against a same-commit API; a genuinely stale
 wrapper against a newer API is covered by the unit tests in
 `tests/test_mcp_manifest_contract.py`, not by the installed smoke.
 
-It wraps the object-authorized v1 API:
+## Tool map
+
+Both transports expose the same tools. The following list maps each tool to
+its v1 API route or local implementation:
 
 - blockwart.describe_schema -> local projection of the canonical domain object and
   relationship contracts (no API call)
@@ -193,6 +212,8 @@ It wraps the object-authorized v1 API:
 - blockwart.get_attention -> GET /api/v1/attention
 - blockwart.get_activity -> GET /api/v1/activity
 - blockwart.get_source_coverage -> GET /api/v1/source-coverage
+- blockwart.query_graph -> GET /api/v1/graph
+- blockwart.credential_safe -> POST /api/v1/objects/{object_id}/safe
 - blockwart.create_child -> POST /api/v1/objects/{parent_id}/children
 - blockwart.create_root -> POST /api/v1/roots
 - blockwart.update_object -> PUT /api/v1/objects/{object_id}
@@ -273,7 +294,7 @@ Choose the smallest tool that directly answers the intent:
   published contract cannot drift from server-side validation. The optional
   `kind` argument narrows both the kind contract and the relationship types
   that accept that kind as an endpoint; the published relationship vocabulary
-  stays complete. For one small write, request exactly one `kind`, one
+  stays complete. For object creation or replacement, request one `kind`, one
   `write_intent`, and `sections: ["object_fields", "write_intents", "minimal_example"]`; add
   `relationships` or `errors` only when that write needs them. Every write
   intent also publishes its `creation_path` (`placement_child`,
@@ -283,6 +304,9 @@ Choose the smallest tool that directly answers the intent:
   that carry it, or — for root creation — the root kinds each catalog authority
   covers. Compare it with the target object's `capabilities` before writing
   instead of discovering a missing capability through denials.
+  For relationship changes omit `write_intent`; neither relationship tool is
+  an object write intent. For example, use
+  `{"relation_type":"depends_on","sections":["relationships","errors"]}`.
   The optional `relation_type` (enum generated from the relationship registry)
   narrows only the `relationships` section to that one type: its `types` entry
   plus just the endpoint predicate and graph rules it uses; the closed
@@ -321,8 +345,15 @@ Choose the smallest tool that directly answers the intent:
 - Use `blockwart.get_source_coverage` to inspect the latest recorded inventory
   coverage/drift snapshot. Its default mapped scope follows object visibility;
   the full source-only scope requires platform-admin authority.
-- Use `blockwart.get_device_graph` or `blockwart.get_network_topology` when
-  relationship metadata or resolved paths are the requested detail.
+- Use `blockwart.query_graph` with a typed `start_ref` for [paths and
+  backlinks](graph-queries.md), or open the [Graph explorer](graph-explorer.md)
+  in the browser. Set `direction="impact"` to trace possible
+  effects across documented dependencies and Project links, not observed
+  failures. Check `truncated` before reporting coverage; a truncated result
+  is incomplete.
+- Use `blockwart.get_device_graph` for attachments, `blockwart.get_network_topology`
+  for network memberships and uplinks, and `blockwart.get_network_path` for a
+  documented route to a destination. None tests live reachability.
 - Use `blockwart.get_object_access` only for grants and effective permissions;
   access data is deliberately separate from catalog details.
 - Before any Owner-grant change, read `owner_coverage` from
@@ -350,9 +381,9 @@ are intentionally not added.
 
 Every readable full detail contains `revision` and its current strong `etag`
 (`"rev-N"`). Pass that `etag` byte-for-byte as `if_match` to `update_object`,
-`delete_object`, `create_service_credential_reference`, relationship tools, or
-access-management writes. A fresh read
-after a successful non-delete mutation supplies the next current value;
+`delete_object`, `create_service_credential_reference` or relationship tools.
+Use the access-resource ETag for access-management writes. A fresh read after
+a successful non-delete mutation supplies the next current value;
 deletion leaves no object or successor ETag to read. Discover-only stubs
 contain neither field, so they cannot be used to infer or attempt a write
 precondition.
@@ -364,14 +395,20 @@ effective `health`. Do not send `manual_health` itself. For a summary-only edit
 check that the preview changes neither `/health` nor `/status`. To place the
 service in maintenance instead, explicitly set `object.health` to `maintenance`.
 
-Before a reviewed full-object update, `blockwart.preview_object_update` accepts
-the exact `object_id`, `if_match`, and complete `object` arguments of
-`blockwart.update_object`. It requires the same effective metadata/content
-update authority as the update but is annotated read-only and directly returns REST's bounded redacted diff, canonical no-op
-answer, base and expected result revision/ETag, complete safe-diff digest, and
-versioned preview digest. It creates no lock or reservation; clients still pass
-the original ETag to the real update and receive the ordinary precondition
-failure if anything changed in between.
+For Project, Decision and Runbook replacements, also pass `links_tag` from
+the **same full read** as `if_links_match` on both `preview_object_update`
+and `update_object`. This [link condition](security.md) is required to remove
+or replace visible links. A missing or stale condition can cause `412` even
+with an unchanged object ETag: re-read, reconcile the links and preview again.
+
+`blockwart.preview_object_update` takes the same arguments as
+`blockwart.update_object`: `object_id`, `if_match`, the complete `object` and,
+when applicable, `if_links_match`. It requires the same effective metadata or
+content update authority but is annotated read-only. It returns REST's bounded
+redacted diff, canonical no-op answer, base and expected result revision/ETag,
+complete safe-diff digest and versioned preview digest. A preview creates no
+lock or reservation. Use the original conditions for the real update; if they
+no longer match, the update fails.
 
 For `credential_reference`, `data.reference` is protected separately from
 metadata. `read_reference_content` controls its values in direct, batch and
@@ -446,10 +483,10 @@ monitoring, or update operation.
 
 ## Tool assessment
 
-The current surface is intentionally small. `directly sufficient` means the
-tool already performs one bounded intent. `response improved` means the tool
-keeps its operation but now returns a complete result proof. `intent tool`
-means it deliberately bundles lower-level API concerns behind one agent call.
+This table assesses **selected tools**, not the complete [tool map](#tool-map).
+`directly sufficient` means the tool already performs one bounded intent.
+`response improved` means the operation now returns a complete result proof.
+An `intent tool` bundles lower-level API concerns behind one agent call.
 
 | Tool | Primary agent intent | Assessment | Rationale |
 |---|---|---|---|
@@ -465,7 +502,7 @@ means it deliberately bundles lower-level API concerns behind one agent call.
 | `get_source_coverage` | Inspect source inventory coverage and drift | `directly sufficient` | Projects the authorized REST snapshot with identical filters, state vocabulary, digest-bound cursor, and no workspace access. |
 | `create_child` | Create a placed child | `intent tool`, `response improved` | Resolves the parent internally and proves placement, ownership, revision, and idempotency. |
 | `create_root` | Create a disconnected catalog root | `intent tool`, `response improved` | Requires an already active principal whose catalog role covers the kind: `catalog_owner` for every kind, `project_creator` for `project` only. Proves ownership, revision, idempotency, and the absence of a placement parent at creation. Never mutates any catalog role. |
-| `update_object` | Update one known object | `directly sufficient` | The explicit current ETag preserves visible optimistic concurrency. |
+| `update_object` | Update one known object | `directly sufficient` | Uses the current object ETag plus `if_links_match` for visible link removals or replacements. |
 | `preview_object_update` | Review one proposed full-object update | `directly sufficient` | Uses the exact update arguments and shared plan, but returns only the bounded redacted diff and digest without mutating catalog or authentication state. |
 | `rename_object` | Change only one object's display name | `directly sufficient` | Carries the resource, the proposed label, and the precondition only, so a display-name change needs neither a reconstructed object document nor general write authority. |
 | `preview_object_rename` | Review one proposed rename | `directly sufficient` | Uses the exact rename arguments and shared plan, and its single `/label` diff entry is also the published evidence that no other path changes. |
@@ -474,6 +511,7 @@ means it deliberately bundles lower-level API concerns behind one agent call.
 | `delete_relationship` | Unlink existing objects | `directly sufficient` | The exact edge and current ETag remain explicit; the same closed vocabulary applies. |
 | `create_attached_device` | Create and attach one device | `intent tool`, `response improved` | Resolves the parent internally and proves the attachment, metadata, ownership, revision, and idempotency. |
 | `create_service_credential_reference` | Record where one service access method's credential is kept | `intent tool`, `response improved` | Bundles metadata creation, the single access-method link, and the caller's Owner/self assignment into one atomic, idempotent, ETag-bound call that needs only the service-scoped `create_credential_reference` capability, never `catalog_owner` or `write` on the service. |
+| `query_graph` | Trace dependencies and possible impact | `directly sufficient` | Returns bounded paths through visible catalog and Project links; check `truncated`. |
 | `get_device_graph` | Inspect device attachments | `directly sufficient` | Returns the authorized `attached_to` graph with link metadata. |
 | `get_network_path` | Explain a documented destination | `directly sufficient` | Visible memberships, longest prefix and routing dependencies; no probes. |
 | `get_network_topology` | Inspect network paths | `directly sufficient` | Returns bounded direct or inherited paths with metadata and truncation state. |
@@ -597,9 +635,11 @@ tracebacks, headers, cookies, tokens, and payloads are excluded.
 
 Write tools use the same command, validation, policy, ETag, idempotency, audit,
 and rollback implementation as REST and the browser UI. Update and delete
-arguments carry the last full-read body `etag` unchanged as `if_match`. Child creation carries an
-`idempotency_key`; credentials remain runtime configuration and are never tool
-arguments. Delete tools publish MCP's destructive annotation.
+arguments carry the last full-read body `etag` unchanged as `if_match`.
+To remove or replace visible Project, Decision or Runbook links, also pass that
+read's `links_tag` as `if_links_match` on preview and update. Child creation
+carries an `idempotency_key`; the API bearer token remains runtime configuration,
+never a tool argument. Delete tools publish MCP's destructive annotation.
 
 The preview tool uses the planning half of that update command and the same
 field-accurate failures, but performs no write, token-use timestamp update, or
@@ -745,10 +785,15 @@ fields. It additionally returns v1 `next_cursor`, `total`, `sort`, and
 
 ## Local Usage
 
-Start Blockwart separately, then run:
+Start Blockwart separately. With the installed wrapper on `PATH`, substitute
+its [actual build revision](#wrapperapi-contract-evidence-and-controlled-refresh)
+and protected token-file path, then run:
 
 ```bash
-BLOCKWART_API_BASE_URL=http://127.0.0.1:8000 blockwart-mcp
+BLOCKWART_API_BASE_URL=http://127.0.0.1:8000 \
+BLOCKWART_API_TOKEN_FILE=/absolute/path/to/protected/blockwart-mcp-token \
+BLOCKWART_BUILD_REVISION=FULL_COMMIT_ID_HERE \
+blockwart-mcp
 ```
 
 The local wrapper speaks MCP over stdio. Each compact JSON-RPC message occupies exactly one UTF-8 line;
@@ -772,6 +817,9 @@ notification and ping request through the SDK protocol implementation.
   embedded user credentials, invalid hosts/ports and control characters are
   rejected before network access.
 - default: http://127.0.0.1:8000
+- BLOCKWART_BUILD_REVISION: full commit ID of the installed wrapper for
+  [contract checks](#wrapperapi-contract-evidence-and-controlled-refresh);
+  defaults to `unknown`
 - BLOCKWART_API_TOKEN_FILE: protected file containing one service-account
   bearer token; preferred for deployed runtimes and re-read on every request
 - BLOCKWART_API_TOKEN: direct bearer-token environment fallback for runtimes
@@ -788,7 +836,9 @@ comments, Project chronology and Project-workspace mutations/actions. It does
 not add permissions. Revision `20260804_0014` conservatively marks all
 pre-existing tokens as `api`; rotate the exact deployed MCP token with
 `--audience mcp` under the normal credential/deployment approval before
-enabling those writes. A caller-controlled header cannot change a
+enabling those writes. For a time-limited replacement, also pass
+`--expires-in-seconds`. [CLI rotation without a lifetime](auth-rbac.md#service-account-credentials)
+removes any expiration. A caller-controlled header cannot change a
 token's audience.
 
 Bearer credentials may use plain HTTP only for trusted loopback targets.
@@ -846,18 +896,25 @@ carries this warning; the default and explicit previews do not commit.
 metadata object, including when a successful response contains non-object
 JSON. Local and runtime catalog evidence remain available.
 
-Object-write and relationship tool validation failures (`blockwart.create_root`,
+Local validation failures for these tools return field-accurate, sanitized
+`details` on the `invalid_arguments` error: `blockwart.create_root`,
 `blockwart.create_child`, `blockwart.update_object`, `blockwart.preview_object_update`,
 `blockwart.rename_object`, `blockwart.preview_object_rename`,
 `blockwart.create_attached_device`, `blockwart.create_service_credential_reference`,
-`blockwart.create_relationship`, and `blockwart.delete_relationship`) return field-accurate,
-sanitized `details` on the `invalid_arguments` error. Each detail carries exactly the canonical
-fields the schema projection publishes: `code` (stable violation type), `location` (rejected
-argument path), `message` (published description), `path` (canonical catalog data path such as
-`data.network.category` or canonical relationship path such as `relation_type` or
-`metadata.link_kind`, or `null`), and `rule` (published schema-rule name, or `null`). Rejected
-argument values and jsonschema messages are never copied into a detail. Read tools keep their
-opaque `invalid_arguments` shape except for the narrowly published search
+`blockwart.create_relationship`, `blockwart.delete_relationship` and
+`blockwart.save_project_record`.
+
+Each detail carries `code` (stable violation type), `location` (rejected argument
+path), `message` (published description), `path` (canonical object, relationship
+or record path, or `null`) and `rule` (published schema-rule name, or `null`).
+Examples of `path` are `data.network.category`, `relation_type` and
+`metadata.link_kind`. Rejected values and jsonschema messages are not returned.
+
+For `blockwart.save_project_record`, `location` can be `record.body` while
+`path` is `body`. A local `maxLength` violation also returns `maximum` from the
+schema, not the submitted length. See [Project-record argument diagnostics](api-boundary-contract.md#project-record-mcp-argument-diagnostics).
+
+Read tools keep their opaque `invalid_arguments` shape except for the search
 `limit` details on `blockwart.search`/`blockwart.get_context` and schema
 `relation_type` details on `blockwart.describe_schema` (`value_not_allowed` or
 `field_not_allowed`); see the [boundary contract](api-boundary-contract.md).
@@ -877,21 +934,22 @@ compatibility are specified in [Project workspace](project-workspace.md).
 
 ## SDK 1.30 compatibility (Refs #284, PR #266)
 
-The runtime/dev locks select MCP SDK 1.30.0. Blockwart uses the low-level
-`mcp.server.Server` over stdio; its HTTP calls to Blockwart's REST API are its own
-client, not the SDK's Streamable HTTP/SSE client. The canonical registry, manifest
-digest, tool schemas and version handshake remain the integration contract,
-not a claim based only on dependency installation. Historical baseline counts
-are not a substitute for the installed revision's `tools/list` and manifest.
+The runtime/dev locks select MCP SDK 1.30.0. Both transports use the low-level
+`mcp.server.Server` and the same tool registry, schemas and version handshake.
+Check the installed revision's `tools/list` and manifest, not just the SDK
+version or a historical tool count.
 
-SDK 1.30's same-origin HTTP redirect policy does not change this stdio transport.
-Its FastMCP Streamable HTTP idle-session expiry/cap defaults likewise do not apply
-to the low-level stdio server. Blockwart does not instantiate SDK OAuth client
-providers or `AuthSettings`, so issuer discovery/resource-validation defaults and
-related deprecations are not new Blockwart auth settings. Do not disable those
-SDK protections or invent deployment overrides for an unused transport. If a
-future transport uses these APIs, explicitly review redirect origin, session
-reinitialization/limits and issuer/resource verification at that time.
+- **stdio:** The wrapper calls REST through its own HTTP client, not the SDK's
+  Streamable HTTP/SSE client. It rejects redirects, including same-origin ones.
+- **[Streamable HTTP](#streamable-http):** The optional `/mcp` route uses the SDK's
+  `StreamableHTTPSessionManager` in stateless mode. No session ID is issued or
+  accepted; FastMCP idle-session expiry and session caps do not apply. The
+  endpoint checks the configured Host, rejects Origin headers and limits
+  request bodies to 1 MiB.
+
+Blockwart does not instantiate SDK OAuth client providers or `AuthSettings`.
+SDK issuer discovery and resource-validation defaults are not Blockwart
+authentication settings.
 
 The upgrade is checked against the current main integration, locked runtime/dev
 parity, actual MCP tests/handshake, Project workspace tools and package version
