@@ -52,7 +52,7 @@ INPUT_RULES = MappingProxyType(
         "unique_relations": ("rule_violation", "Relation and target pairs must be unique."),
         "github_status_authority": (
             "rule_violation",
-            "GitHub status authority requires a linked leading issue.",
+            "GitHub status authority requires a task with a linked leading issue.",
         ),
         "one_credential_reference": (
             "rule_violation",

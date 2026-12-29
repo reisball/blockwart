@@ -15,9 +15,10 @@ WORK = "/projects/sample/work"
 
 class EditorForm(BrowserForm):
     def __init__(self, response, action=OBJECT):
-        self.action = action
         # Controls in a template are inert until a row is added.
-        super().__init__(re.sub(r"<template\b.*?</template>", "", response.text, flags=re.S))
+        super().__init__(
+            re.sub(r"<template\b.*?</template>", "", response.text, flags=re.S), action=action
+        )
         assert self.values["if_match"] and self.values["csrf_token"]
 
     def handle_starttag(self, tag, attrs):

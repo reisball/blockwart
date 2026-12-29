@@ -36,8 +36,9 @@ outside the current list instead of pretending the tree is complete. All records
 workspace have the project's rights; no per-record access grants or hidden-record count channel
 is introduced.
 
-Priority is low/normal/high/urgent. Responsibility labels remain descriptive; an optional active
-principal ID grants no permission and sends no notification. Deferred work, blocked work and
+Priority is low/normal/high/urgent. Filters and quick edits treat a missing priority on older
+records as normal. Responsibility labels remain descriptive; an optional active principal ID
+grants no permission and sends no notification. Deferred work, blocked work and
 ordering are distinct. Archived records preserve UUID/code, status, history, comments and links.
 An archived unfinished predecessor is still unfinished; archiving is not completion or acceptance.
 
@@ -50,7 +51,9 @@ Requirements have stable criterion IDs, descriptions, and an explicit mandatory 
 original requirement text is immutable once recorded. Current wording, disposition and change
 reason are separate. A title/description/criterion/requirement-content change increments the
 requirement revision and requires a reason; status/comments/assignment do not change that
-revision. Superseded, deferred and waived requirements are not represented as fulfilled.
+revision. The browser editor preserves stored line endings in unchanged requirement text and
+criteria. An LF/CRLF round trip neither changes the baseline nor creates a revision.
+Superseded, deferred and waived requirements are not represented as fulfilled.
 
 An evidence record identifies exactly one requirement and revision, criterion IDs, outcome
 (pass/fail/inconclusive), subject/build/run, scope, limitation, source URL and observed time.
@@ -71,10 +74,12 @@ An `assess` command records accepted/exception/rejected/reopened with authentica
 server time, reason, exact evidence snapshots and the dependency/revision basis. Accepted
 requirements need all mandatory criteria proven and mandatory relevant work finished; a use
 case also needs its relevant requirements accepted. An explicit, reasoned exception is a
-separately counted alternative and retains the missing scope. Excepted child scope is current
-at the moment of that explicit decision; later child assessments, requirement changes and
-changes to selected child proof versions require renewed review. No universal zero-error criterion
-or artificial detection criterion is invented. Informative/background criteria may be optional.
+separately counted alternative and retains the missing scope. Exceptions, rejections and
+reopenings stay current against their recorded unaccepted child scope. Later child assessments,
+requirement changes and changes to selected child proof versions require renewed review.
+A current rejection or reopening counts as neither acceptance nor an exception. No universal
+zero-error criterion or artificial detection criterion is invented. Informative/background
+criteria may be optional.
 
 Reopening work, changing relevant requirement content, or editing selected proof marks a prior
 assessment stale without deleting it. Reopening acceptance appends a new event. New conclusions
@@ -98,11 +103,30 @@ Comments render through the existing safe Markdown sanitizer. Every event has pr
 record, author ID/display snapshot, server origin/time. Discussion and assessments are not
 project chronology or technical audit. Event/history pagination has project/access/filter-bound
 cursors. Deleting/recreating a catalog project ID cannot expose former-instance discussions.
+Workspace lists and details read records and their events in one database statement, so an
+assessment cannot appear alongside a record version that predates it. Nested reviews share
+completed checks only within that snapshot and evaluation time. When assessing a record, one
+ordered event list supplies reuse decisions, effective work status and child assessments.
+
+Standalone history and event reads count all filtered matches and fetch at most one page plus
+a lookahead row in the same SQL statement. Only returned rows undergo reference projection.
+History runs newest version first; events run oldest first, breaking timestamp ties by event ID.
+An event cursor is bound to the selected kind. An explicit historical version selects that
+version, not the current contents of the record.
 
 Legacy POST/PUT require project `If-Match: "rev-N"` and retain full-replacement semantics for
 original fields. A legacy client omitting newly introduced PM fields preserves those fields.
 A new client may explicitly clear valid nullable fields or submit empty lists/text; `null` on a
 nonnullable field is invalid. Omitted patch keys never change other fields. Full PUT is not PATCH.
+On PUT, omitting a field that can be preserved and sending its default are different requests.
+For example, retrying an omitted `priority` as `"normal"`, `relations` as `[]`, or a structured
+research page's `body` as `""` with the same key returns 409. Use a fresh key and the current
+project ETag for a deliberate change; normal validation still applies.
+
+Comments and unrelated patches leave concealed references intact without returning them.
+Explicitly submitted links require readable targets. Item and page edits must fit the limit of
+50 related objects after deduplication and preservation of concealed links. An overflow rejects
+the entire edit rather than truncating the list.
 
 Targeted actions use the exact `record_etag` returned by record reads, not the project revision.
 Two updates of one record have one CAS winner; independent records do not fail merely because
@@ -111,6 +135,11 @@ the project revision, reauthorizes the actor, and commits record/history/event/a
 atomically. Project-wide graph invariants remain serialized. Every action needs an idempotency
 key; exact retries do not duplicate events/versions, changed retries conflict. Audience/origin
 checks happen before replay or mutation. No locks or preconditions were removed.
+
+After a lost response, retry with the **original key, ETag and payload**. An unexpired receipt
+returns the original result, not the current record. A patch is not merged again against later
+edits. GitHub sync resolves a short code to the same UUID as the completed action and checks
+for replay before contacting GitHub. Read the current record before making further changes.
 
 ## Canonical homes and explicit legacy adoption
 
@@ -135,7 +164,10 @@ Each reference is explicit. Linking does not duplicate, convert, accept or synch
 decision. Completing the project item does not change the catalog Decision's status.
 
 `import-legacy` requires field, occurrence index, exact original text and project revision.
-The source is preserved. Adoption provenance is server-controlled: generic record creation
+Only strings in a list are eligible, at their original indices even in mixed historical
+lists. The browser encodes the selection to preserve LF, CRLF and lone CR exactly. A missing
+or changed entry, including a non-list source, fails the precondition (412) without adopting
+anything. The source is preserved. Adoption provenance is server-controlled: generic record creation
 cannot supply `legacy_origin`; it must use the dedicated import action, which also reconciles
 occurrence identity under the shared project lock. Mapping is project-instance/field/index/text-bound, deduplicated beyond
 idempotency-key expiry and across different request keys. A server event retains source revision,
@@ -143,7 +175,9 @@ list fingerprint, author/time and authority transition. Identical text in two po
 two explicit occurrences. A stale selection cannot import another entry. Non-adopting projects
 stay usable, and no automatic interpretation of titles or chronology occurs.
 
-A `documents`/`informed_by` link captures the referenced record version. Later changes make the
+A `documents`/`informed_by` link captures the referenced record version. Under the project
+write lock, validation checks distinct (target ID, version) pairs in batches of up to 500.
+An unchanged link retains its original pin. Later changes make the
 claim *possibly stale*; they do not rewrite a task/page or assume semantic contradiction.
 Different component/E2E scopes can remain valid simultaneously. Refresh the link version only
 following an explicit text/result review. Pages have current/historical/superseded lifecycle and
@@ -157,12 +191,17 @@ pull and full-SHA commit references. Duplicate repository identities/references 
 Existing source links and `issue_url` are preserved; adoption into structured references is
 explicit. Linking alone performs no network request or external write.
 
-Status authority is explicit: `local` keeps the stored work status; `github` requires exactly
-one leading linked **issue**. Other links never randomly select the status. A closed leading
-issue derives effective done only while fresh, never requirement/use-case acceptance. The local
+Status authority is explicit: `local` keeps the stored work status; only tasks can use
+`github`, with exactly one leading linked **issue**. When converting a GitHub-led task to a
+different item type, explicitly choose `local` in the same edit. Links can be retained.
+Other links do not determine the status. A closed leading issue derives effective done only
+while fresh, never requirement/use-case acceptance. The local
 status and its completion timestamp are preserved. Effective status is shared by filters,
 overdue calculations, summaries and UI/API/MCP. A stale/failed GitHub-led status is unknown,
-not successful completion; prior successful observations stay visible separately.
+not successful completion; prior successful observations stay visible separately. For
+GitHub-led tasks, `last_success` retains the most recent attempt that observed the leading
+issue successfully, including any secondary failures. For local authority it requires all
+links to succeed. Only `last_attempt` can supply current GitHub status.
 
 A successful leading observation is fresh through **900 seconds** (inclusive). Each
 workspace snapshot uses one instant for status and assessment checks. Once the observation
@@ -183,8 +222,13 @@ write, credential provisioning or automatic integration activation is included.
 
 The observer uses fixed api.github.com:443, public-address policy, all-answer DNS admission,
 a pinned socket, hostname-verified TLS, GET only, no redirects/proxies/retries, bounded headers/
-body/deadline and a total manual action budget. Sync uses short current-authority/source
-preflight and completion transactions;
+body/deadline and an eight-second acquisition budget per manual sync. Each GET has at most
+three seconds or the remaining budget, whichever is shorter. After expiry, completed results
+are kept and unattempted links report `budget_exhausted`. Repository metadata is requested
+at most once per sync, even on failure. Other repositories remain eligible within the budget;
+a new sync with a fresh idempotency key can retry the failed lookup.
+
+Sync uses short current-authority/source preflight and completion transactions;
 no database transaction spans external acquisition. Completion rechecks Project
 instance/revision, record ETag and repository configuration before committing;
 concurrent edits reject stale completion rather than being overwritten. No
@@ -256,6 +300,9 @@ separately while the source fingerprint is unchanged. If their source changes
 and occurrence identity is ambiguous, overview returns
 `authority: reconciliation_required` and import refuses with a conflict. Resolve
 the source provenance explicitly before importing; no duplicate is guessed.
+An exact retry within the receipt lifetime and the same project instance returns the recorded
+import even if the entry has moved, disappeared or become ambiguous. A fresh request still
+checks the current selection and provenance.
 Older provenance without an occurrence count remains valid at its exact source
 fingerprint but requires reconciliation after an ambiguous source change.
 

@@ -151,6 +151,28 @@ def test_bad_partition_fails(suite: Path, fault: str, error: str) -> None:
     assert result.returncode and error in result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("command", ["plan", "run", "evidence"])
+def test_collection_skip_cannot_shrink_proof(suite: Path, command: str) -> None:
+    digest = plan(suite)
+    module = "tests/new/test_optional.py"
+    (suite / module).write_text("import pytest\npytest.importorskip('absent_ci_test_dependency')\n")
+    output = suite / "output"
+    if command == "plan":
+        result = invoke(suite, "plan", GITHUB_OUTPUT=str(output))
+        assert output.read_text().count("inventory=") == 1
+        assert "inventory=" not in result.stdout
+    elif command == "run":
+        result = run(suite, digest)
+        assert not (suite / "observed").exists()
+        assert "Partition proof" not in result.stdout
+    else:
+        result = subprocess.run(
+            [sys.executable, str(CI / "check_evidence.py")],
+            cwd=suite, text=True, capture_output=True, timeout=60,
+        )
+    assert result.returncode and f"Skipped collection: {module}" in result.stderr
+
+
 def test_inventory_binds_other_groups_and_export_policy(suite: Path) -> None:
     digest = plan(suite)
     assert "EXPECTED_INVENTORY" in run(suite, digest, RUN_EXPORT="false").stderr

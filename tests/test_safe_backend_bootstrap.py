@@ -71,6 +71,71 @@ def test_pending_auth_is_published_without_exposing_bootstrap_root(tmp_path, mon
     assert ("auth/token/revoke-self", "synthetic-root") in called
 
 
+@pytest.mark.parametrize("boundary", ["published", "root-removed"])
+def test_restart_completes_interrupted_publication(tmp_path, monkeypatch, boundary):
+    def prepare(root):
+        monkeypatch.setattr(backend, "ROOT", root)
+        (root / "runtime").mkdir(parents=True)
+        backend.save("stage.json", "sentinel")
+        backend.save("audit.json", {"version": 1})
+        backend.save("root.json", "synthetic-root")
+        backend.save("recovery.json", {"recovery_keys": ["synthetic-share"]})
+        backend.save("pending.json", {"role_id": "original", "secret_id": "synthetic"})
+
+    def snapshot():
+        return {p.relative_to(backend.ROOT): p.read_bytes()
+                for p in backend.ROOT.rglob("*") if p.is_file()}
+
+    revoked = []
+
+    def request(method, path, body=None, token=None):
+        if path == "auth/approle/login":
+            return {"auth": {"client_token": "runtime"}}
+        if path == "blockwart/data/bootstrap":
+            return {"data": {"data": backend.SENTINEL}}
+        assert path == "auth/token/revoke-self"
+        revoked.append(token)
+        return {}
+
+    monkeypatch.setattr(backend, "wait_ready", lambda _: {"initialized": True, "sealed": False})
+    monkeypatch.setattr(backend, "call", request)
+    prepare(tmp_path / "baseline")
+    assert backend.bootstrap(None) is False
+    expected = snapshot()
+    prepare(tmp_path / "interrupted")
+    sync = backend.sync_directory
+    save = backend.save
+
+    def interrupt_sync(path):
+        if path == backend.ROOT / "runtime":
+            raise RuntimeError("interrupted")
+        sync(path)
+
+    def interrupt_save(name, value):
+        if name == "stage.json" and value == "ready":
+            raise RuntimeError("interrupted")
+        save(name, value)
+
+    with monkeypatch.context() as patch:
+        if boundary == "published":
+            patch.setattr(backend, "sync_directory", interrupt_sync)
+        else:
+            patch.setattr(backend, "save", interrupt_save)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            backend.bootstrap(None)
+    assert (backend.ROOT / "runtime/broker.json").exists()
+    assert (backend.ROOT / "root.json").exists() == (boundary == "published")
+    assert backend.load("stage.json") == "sentinel"
+    revoked.clear()
+    assert backend.bootstrap(None) is False
+    assert snapshot() == expected
+    assert backend.load("stage.json") == "ready"
+    monkeypatch.setattr(backend, "save", lambda *_: pytest.fail("rewrote initialized state"))
+    assert backend.bootstrap(None) is False
+    assert snapshot() == expected
+    assert revoked == ["runtime", "runtime"]
+
+
 def test_initialization_preserves_operator_recovery_before_root_revocation(tmp_path, monkeypatch):
     monkeypatch.setattr(backend, "ROOT", tmp_path)
     (tmp_path / "runtime").mkdir(mode=0o700)

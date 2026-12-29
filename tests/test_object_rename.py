@@ -11,12 +11,15 @@ fails here rather than in production.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Queue
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect, select, text
+from sqlalchemy import event, inspect, select, text
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
@@ -845,6 +848,59 @@ def test_concurrent_renames_from_one_base_etag_let_exactly_one_win(
         row = session.get(CatalogObject, object_id)
         assert row.label == "Winner"
         assert row.revision == base + 1
+
+
+def test_overlapping_rename_rechecks_cached_revision_at_write(rename_state):
+    sessions = rename_state["session_factory"]
+    principal_id = rename_state["principals"]["renamer"]
+    object_id = _kind_object_id("service")
+    base = _revision(sessions, object_id)
+    backend = Queue()
+    claims = []
+
+    def competing_rename():
+        with sessions() as session, transaction(session):
+            session.execute(text("SET LOCAL statement_timeout = '15s'"))
+            context = _write_context(session, principal_id)
+            # Retain this ORM instance across the authorization lock wait so
+            # planning sees the original revision, not the winner's new one.
+            cached = session.get(CatalogObject, object_id)
+            assert cached.revision == base
+            backend.put(session.scalar(text("SELECT pg_backend_pid()")))
+
+            @event.listens_for(session, "do_orm_execute")
+            def observe_claim(state):
+                if state.is_update and state.statement.table.name == "catalog_objects":
+                    claims.append(cached.revision)
+
+            rename_catalog_object(
+                session, context, object_id=object_id, new_label="Loser", expected_revision=base,
+            )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sessions() as session, transaction(session):
+            winner = rename_catalog_object(
+                session, _write_context(session, principal_id),
+                object_id=object_id, new_label="Winner", expected_revision=base,
+            )
+            pending = pool.submit(competing_rename)
+            pid = backend.get(timeout=10)
+            blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+            deadline = time.monotonic() + 10
+            while not session.scalar(blocked, {"pid": pid}):
+                assert not pending.done(), "competing rename did not wait for the winner"
+                assert time.monotonic() < deadline, "rename lock interleaving was not reached"
+                time.sleep(0.01)
+        with pytest.raises(CommandPreconditionFailed):
+            pending.result(timeout=10)
+
+    assert claims == [base], "the loser must reach the late atomic revision claim"
+    assert winner.changed and winner.revision == base + 1
+    with sessions() as session:
+        row = session.get(CatalogObject, object_id)
+        assert (row.label, row.revision) == ("Winner", base + 1)
+    audit, = _audit_events(sessions, object_id)
+    assert json.loads(audit.details_json)["new_label"] == "Winner"
 
 
 def test_a_write_between_preview_and_apply_fails_the_ordinary_precondition(

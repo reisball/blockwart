@@ -45,6 +45,8 @@ def verify_source(
         result = runner.run(
             ("git", "-C", str(repository_root), "--no-pager", *arguments),
             timeout_seconds=timeout_seconds,
+            # In particular, status must not refresh the checkout's index.
+            context={"GIT_OPTIONAL_LOCKS": "0"},
         )
         if result.timed_out:
             raise ReleaseError("source_command_timeout", gate=SOURCE_GATE)

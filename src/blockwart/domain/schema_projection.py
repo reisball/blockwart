@@ -7,7 +7,7 @@ server-side validation, and the registry stays the single source of truth.
 
 The projection describes catalog data only. It never contains stored records,
 credential values, tokens, or internal paths: the secret section publishes the
-globally forbidden *key names* and nothing else.
+forbidden *key names* and their scope.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from blockwart.domain.interfaces import INTERFACE_TYPE_RULES, interface_type_con
 from blockwart.domain.monitoring import service_monitoring_contract_projection
 from blockwart.domain.object_schema import (
     BUILTIN_SCHEMAS,
+    FORBIDDEN_DATA_VALUE_KEY_KINDS,
     FORBIDDEN_DATA_VALUE_KEYS,
     GENERIC_SCHEMA_VIOLATION,
     PUBLIC_SCHEMA_RULE_CONTRACTS,
@@ -57,6 +58,7 @@ from blockwart.domain.runbooks import runbook_contract_projection
 from blockwart.domain.security import FORBIDDEN_ACL_DATA_KEYS, FORBIDDEN_SECRET_KEYS
 from blockwart.domain.service_components import service_component_contract_projection
 
+# Version 12 distinguishes global key restrictions from kind-specific ones.
 # Version 11 publishes per-target operating environments and their read default.
 # Version 10 publishes the runtime interface-type vocabularies and safe rule ids.
 # Version 9 additively publishes the service-bound credential-reference write
@@ -66,7 +68,7 @@ from blockwart.domain.service_components import service_component_contract_proje
 # observation vocabulary, and integer value bounds. Version 6 additively
 # published bounded service-local components and their directed dependency
 # graph.
-SCHEMA_PROJECTION_VERSION = 11
+SCHEMA_PROJECTION_VERSION = 12
 SCHEMA_DATA_VERSION = 1
 OBJECT_STATUS_VALUES: tuple[str, ...] = get_args(LegacyObjectStatus)
 DEFAULT_OBJECT_STATUS = "active"
@@ -188,20 +190,24 @@ def violation_policy_projection() -> dict[str, Any]:
 
 
 def secret_policy_projection() -> dict[str, Any]:
-    """Publish the global fail-closed secret rules without any value."""
+    """Publish global and kind-specific secret rules without any value."""
     return {
         "mode": "global_enforced",
         "enforced_before_kind_schema": True,
         "can_be_disabled_by_a_kind_schema": False,
         "forbidden_key_names": sorted(FORBIDDEN_SECRET_KEYS),
         "forbidden_value_key_names": sorted(FORBIDDEN_DATA_VALUE_KEYS),
+        "forbidden_value_key_kinds": sorted(FORBIDDEN_DATA_VALUE_KEY_KINDS),
         "forbidden_access_control_key_names": sorted(FORBIDDEN_ACL_DATA_KEYS),
-        "applies_to": "every key below data, at any nesting depth, for every kind",
+        "applies_to": (
+            "every key below data, at any nesting depth; forbidden_value_key_names "
+            "applies only to forbidden_value_key_kinds"
+        ),
         "raw_secret_values_rejected": True,
         "description": (
-            "Writes are rejected when any nested key uses a secret-like or raw "
-            "credential-value name, when a string looks like a raw secret, or when "
-            "a key describes access control. Credential-reference metadata such as "
+            "All kinds reject secret-shaped keys, raw secret values and access "
+            "control keys. The listed kinds also reject raw credential-value "
+            "key names. Credential-reference metadata such as "
             "a provider, a protected storage path, or a credential-reference id "
             "stays allowed. Blockwart never stores or returns credential values."
         ),

@@ -77,12 +77,14 @@ PYTHONPATH=src python -c 'from alembic.script import ScriptDirectory; from block
 The example's `20261223_0034` is the head at this documentation revision, not a
 permanent default. A packaged mismatch fails with `packaged_schema_mismatch`.
 
-The source commit is exactly 40 lowercase
-hexadecimal characters; abbreviated SHAs, symbolic refs, ambiguous SHA-shaped
-refs, missing objects, non-commit objects, and commits unreachable from every
-ref are rejected. The repository must be at that exact `HEAD` with a clean
-index and worktree. Source evidence is checked again after image resolution so
-a concurrent ref or tree change cannot reach backup or cutover.
+The printed spec schema and the parser both require exactly 40 lowercase
+hexadecimal characters for `source.commit`. Source verification also rejects
+ambiguous SHA-shaped refs, missing objects, non-commit objects and commits
+unreachable from every ref. The repository must be at that exact `HEAD` with
+a clean index and worktree. Verification disables optional Git writes, so
+checking staged, unstaged and untracked changes does not refresh the index.
+Source evidence is checked again after image resolution so a concurrent ref
+or tree change cannot reach backup or cutover.
 Build mode never passes the host checkout to Docker/Podman. It materializes a
 temporary archive of the accepted commit, rejects archive links, devices, and
 traversal, and builds with the container file from that tracked-tree context.
@@ -108,7 +110,9 @@ Do not start an apply to probe compatibility. During apply, a mismatched
 managed container fails at `current_pointer_verified` with
 `current_runtime_layout_drift` before backup or cutover. Without a managed
 pointer, the controller checks **only the exact** `service.container_name`.
-A container found under that name causes `unmanaged_service_state`. A Compose
+A container found under that name causes `unmanaged_service_state`. Only
+confirmed absence permits a first installation. Inspection timeouts, daemon
+errors and incomplete identities stop the gate before build or backup. A Compose
 name such as `project-blockwart-1` instead of `blockwart` can go undetected,
 including when the stack has been stopped or removed for maintenance.
 In that case `--expect-current none` can pass this gate and proceed to backup
@@ -146,10 +150,12 @@ STATE_ROOT/
   lock
   pointers.json
   history.jsonl
+  image-tags.json
   releases/RELEASE_ID/
     manifest.json
     manifest.sha256
     artifacts/{build,contract,source}.json
+  releases/.deleting-<uuid>/  # only while bundle deletion is pending
   reports/
 ```
 
@@ -166,13 +172,25 @@ environment are compared to the image plus configured service overrides. Only
 an opaque digest is persisted; environment values and paths are never emitted.
 A same-name, same-image container with different wiring fails before backup.
 Missing evidence, a stopped/missing managed
-service, or drift fails before backup or cutover.
+service, or drift fails before backup or cutover. The controller normalizes
+bare 64-character lowercase hexadecimal image IDs from runtime inspection
+to `sha256:<id>`. Specs, pointers and manifests still require prefixed digests;
+a short ID is never expanded.
 
 Bundles are staged in the release store, fsynced, renamed atomically, and
 replayed only when all immutable bytes match. On failure before publication,
 the controller attempts to remove only its own incomplete staging directory
 so the release can be retried. Pre-existing staging blocks publication with
 `bundle_staging_exists` and is preserved for inspection.
+
+Retrying a release that already has a bundle but is not current verifies the
+bundle and reuses the recorded image by digest. In build mode, a missing
+image is rebuilt under a temporary tag. Only an exact digest and embedded
+build revision match can restore a missing release tag. A different rebuild
+or a conflicting release tag stops the retry before backup or cutover; the
+existing evidence and release tag are left intact. Existing-image mode never
+builds. Unlike replay of the current release, a retry still takes a fresh
+backup and repeats rehearsal and target verification.
 
 Canonical JSON uses sorted
 keys, compact separators, UTF-8, and no non-finite numbers. A manifest binds
@@ -186,12 +204,29 @@ The configured retention is bounded to `2..100`. Successful housekeeping
 keeps the newest managed bundles/backups plus every bundle named by both the
 committed and pre-transaction current/previous pairs until completion evidence
 is durable. Thus a late report failure can restore two pointers that still
-name complete bundles. Housekeeping also removes image tags associated with a
-pruned bundle and never deletes the current invocation's backup. Unrelated content
-in the backup root is never considered managed. A rollback failure does not
-run retention, so its backup, failed database, bundle, and report remain for
-diagnosis. Retention trouble is a recorded `retention_incomplete` diagnostic
-and never invalidates an otherwise verified cutover.
+name complete bundles. Housekeeping never deletes the current invocation's
+backup. Unrelated content in the backup root is never considered managed.
+A rollback failure does not run retention, so its backup, failed database,
+bundle, and report remain for diagnosis. Retention trouble is a recorded
+`retention_incomplete` diagnostic and never invalidates an otherwise verified
+cutover.
+
+The controller records verified rollback pins and, before pruning a bundle,
+its managed build tag in `image-tags.json` under the release lock. It atomically
+renames obsolete bundles to a reserved `.deleting-<uuid>` directory before
+unlinking files. Housekeeping resumes interrupted deletions there without
+treating partial contents as published evidence.
+
+The controller captures a temporary `retry-<uuid>` build tag's digest before
+checking its revision. If cleanup cannot inspect or remove that binding, the
+controller records the original digest, runtime and reference in the same
+registry without replacing the release error. It never removes a temporary
+tag without a matching observed digest. A successful cutover retries unfinished
+cleanup even if the bundle is gone or the configured repository changed.
+Only recorded references in the same
+runtime still pointing to the recorded digest are removed. A tag reassigned
+to another image, a spec's pre-existing image, and older rollback tags with
+no ownership record are not inferred from the current repository or deleted.
 
 ## Backup and candidate gates
 
@@ -259,9 +294,9 @@ exact name and never enumerates or cleans unrelated containers.
 
 Readiness and container health are different gates. A readiness success can
 arrive before Docker/Podman records its next health probe. A `healthy` value is
-therefore accepted only when its newest probe ended strictly after readiness
-was observed; a stale healthy result is polled until the health timeout and
-then fails before cutover.
+therefore accepted only when the newest probe has exit code zero and ended
+strictly after readiness was observed. A stale, failed or incomplete probe is
+polled until the health timeout. This applies to rehearsal, cutover and rollback.
 
 ## Target compatibility and explicit upgrade
 
@@ -304,8 +339,10 @@ resume, use [forward recovery](deployment.md#backup-and-forward-recovery).
 
 The current image is pinned under a release-specific rollback tag before
 rehearsal. Only after candidate and target checks pass does cutover begin.
-It stops and removes only the configured managed container,
-then takes and verifies a final PostgreSQL archive (`cutover.dump`). Its logical
+It rechecks the full container ID recorded at preflight (or confirmed absence).
+A changed ID, even on the same image, aborts cutover. Stop and removal use
+the verified ID, not the reusable name. After confirming the name is free,
+the controller takes and verifies a final PostgreSQL archive (`cutover.dump`). Its logical
 digest, not its timestamp-dependent archive SHA-256, must match
 the snapshot proved by the candidate. A concurrent write between candidate
 proof and service stop produces `stale_live_database`; rollback uses the final
@@ -317,6 +354,21 @@ integrity gates. For both cutover and rollback the controller probes
 `http://127.0.0.1:HOST_PORT/api/health/ready` directly from the host and
 checks the expected schema and build revisions. Only the unpublished
 candidate uses an in-container readiness probe.
+
+Cutover and rollback capture the full ID returned by `create` and use it to
+`start` the service within the same timeout budget. This lets rollback identify
+the instance even if the start fails or times out after creation. Start,
+readiness and health results received at or after their deadlines cannot
+authorize success. Readiness and health each use their own monotonic budget:
+each probe and sleep is capped at the remaining time, and polling stops
+at expiry even if the configured interval is longer than the timeout.
+If the new instance was renamed, containment can still stop and remove its
+confirmed ID. A name conflict blocks database restoration.
+A different occupant is never adopted for removal. After hooks, the published
+instance must still be running with that ID, the resolved image and the expected
+layout before success is recorded. If rollback cannot verify the stopped state,
+database restoration does not proceed. Failed containment checks are reported
+as unverified (`service_contained: false`), not as successful removal.
 
 Every command, poll, stop, start, cutover, rollback, and hook
 has a finite configured timeout.
@@ -356,10 +408,24 @@ Rollback never invokes Alembic downgrade. If no managed predecessor exists,
 the database is restored and the service stays stopped rather than selecting
 an image by guess. A rollback failure returns exit `4`, keeps all evidence,
 and reports both the original and rollback errors. If the restored service
-fails runtime-layout, readiness, health, schema, or integrity verification, its
-exact managed container is stopped and force-removed so an unverified
-published/restart-enabled service cannot remain running; containment status is
-part of the rollback evidence.
+fails runtime-layout, readiness, health, schema, or integrity verification, the
+controller attempts to stop and force-remove that exact container. Check
+`rollback.service_contained`: if containment fails or cannot be verified,
+`rollback.containment_error` records a separate failure. The original and
+rollback errors and exit code `4` still apply.
+
+`rollback.failed_database_preserved` means this attempt completed and synced
+`failed.dump`. It can be true even with `database_restored: false` if replay
+or the subsequent data comparison failed. A pre-existing file or an
+incomplete archive is not proof of preservation.
+
+If rollback fails, `pointers.current` and `pointers.previous` describe the
+pair read under the release lock, not the intended rollback target. For
+example, after a failed completion-report write and failed predecessor
+restart, the new release can still be current. If the pair cannot be read,
+both summaries are null and diagnostics include `pointer_state_unknown`.
+Do not interpret that diagnostic as an empty installation or a successful
+restoration. Inspect the durable state before recovery.
 
 ## Reports and hooks
 

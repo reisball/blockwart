@@ -33,6 +33,19 @@ INSTRUCTIONS = (
 ).strip()
 
 
+def _contains_instructions(value):
+    if isinstance(value, dict):
+        return any(_contains_instructions(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_instructions(item) for item in value)
+    return isinstance(value, str) and INSTRUCTIONS in value
+
+
+def test_nested_instruction_marker():
+    nested = {"other": [{"description": INSTRUCTIONS}]}
+    assert _contains_instructions(json.loads(json.dumps(nested)))
+
+
 def test_optional_bounded_common_instructions():
     for category in (
         "implementation",
@@ -125,7 +138,7 @@ def test_rest_mcp_read_surfaces_masks_and_no_search_index(root_client, root_stat
                 requester=request,
             )
             assert "agent_instructions" not in masked[key][0]
-            assert INSTRUCTIONS not in json.dumps(masked)
+            assert not _contains_instructions(masked)
     detail = invoke("blockwart.get_object_context", {"object_id": "instructions"}, fetcher=fetch)
     assert detail["objects"][0]["data"]["agent_instructions"] == INSTRUCTIONS
     assert detail["objects"][0]["agent_instructions"] == INSTRUCTIONS
@@ -174,7 +187,7 @@ def test_instruction_authorization_stubs_and_concealment(root_client, root_state
         assert objects[0]["visibility"] == "stub"
         assert "agent_instructions" not in json.dumps(objects)
         assert objects[1]["visibility"] == objects[2]["visibility"] == "concealed"
-        assert INSTRUCTIONS not in response.text
+        assert not _contains_instructions(response.json())
     page = root_client.get("/api/v1/projects", headers=_auth(token))
     assert page.json()["items"] == []
     overview = root_client.get(

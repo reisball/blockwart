@@ -216,6 +216,11 @@ Inspect without writes or network traffic:
 blockwart-db monitoring
 ```
 
+The plan shows `due_at` only when the stored lease matches the current service
+instance, provider and effective target. After a target change or recreation
+under the same service ID, `due_at` is `null` until the scheduler reconciles
+the lease. The dry run does not reschedule checks.
+
 Run one bounded due pass under the same opt-in configuration:
 
 ```bash

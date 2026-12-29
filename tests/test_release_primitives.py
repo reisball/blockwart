@@ -3,9 +3,10 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
-from release_support import connect, restored_archive
+from release_support import FakeClock, build_installation, build_spec, connect, restored_archive
 
 from blockwart.release.backup import (
     create_online_backup,
@@ -14,8 +15,9 @@ from blockwart.release.backup import (
 )
 from blockwart.release.canonical import require_secret_free
 from blockwart.release.errors import ReleaseError
-from blockwart.release.runtime import SubprocessCommandRunner
+from blockwart.release.runtime import CommandResult, ContainerEngine, SubprocessCommandRunner
 from blockwart.release.source import verify_source
+from blockwart.release.workflow import OUTCOME_PLANNED, ReleaseWorkflow
 
 
 def test_secret_shaped_output_is_rejected_without_echoing_the_value() -> None:
@@ -36,10 +38,51 @@ def _git(repository: Path, *argv: str) -> str:
     return completed.stdout.strip()
 
 
+@pytest.mark.parametrize("caller_suppresses_locks", [True, False])
+def test_real_git_plan_leaves_index_untouched_and_rejects_dirty_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller_suppresses_locks: bool
+) -> None:
+    layout = build_installation(tmp_path, "postgresql://db.example.invalid/catalog")
+    repo = layout["repository"]
+    _git(repo, "init", "--quiet")
+    _git(repo, "add", "Dockerfile")
+    _git(
+        repo, "-c", "user.name=Release Test", "-c", "user.email=release@example.invalid",
+        "commit", "--quiet", "--no-gpg-sign", "-m", "source",
+    )
+    commit = _git(repo, "rev-parse", "HEAD")
+    workflow = ReleaseWorkflow(
+        build_spec(layout, source={"commit": commit}),
+        runner=SubprocessCommandRunner(),
+        clock=FakeClock(),
+    )
+    if caller_suppresses_locks:
+        monkeypatch.setenv("GIT_OPTIONAL_LOCKS", "0")
+    else:
+        monkeypatch.delenv("GIT_OPTIONAL_LOCKS", raising=False)
+    tracked = repo / "Dockerfile"
+    old = tracked.stat()
+    os.utime(tracked, ns=(old.st_atime_ns, old.st_mtime_ns - 5_000_000_000))
+    index = repo / ".git/index"
+    before = index.read_bytes(), index.stat().st_mtime_ns
+    assert workflow.plan().outcome == OUTCOME_PLANNED
+    assert (index.read_bytes(), index.stat().st_mtime_ns) == before
+
+    extra = repo / "extra"
+    extra.touch()
+    assert workflow.plan().report["error"] == "source_tree_dirty"
+    extra.unlink()
+    tracked.write_text("changed\n", encoding="utf-8")
+    assert workflow.plan().report["error"] == "source_tree_dirty"
+    _git(repo, "add", "Dockerfile")
+    assert workflow.plan().report["error"] == "source_tree_dirty"
+
+
 def test_real_git_source_requires_exact_reachable_clean_commit(tmp_path: Path) -> None:
     repository = tmp_path / "source"
     repository.mkdir(mode=0o750)
     _git(repository, "init", "--quiet")
+    _git(repository, "config", "commit.gpgsign", "false")
     _git(repository, "config", "user.name", "Release Test")
     _git(repository, "config", "user.email", "release@example.invalid")
     tracked = repository / "tracked.txt"
@@ -83,6 +126,7 @@ def test_real_git_rejects_an_unreachable_commit_object(tmp_path: Path) -> None:
     repository = tmp_path / "source"
     repository.mkdir(mode=0o750)
     _git(repository, "init", "--quiet")
+    _git(repository, "config", "commit.gpgsign", "false")
     _git(repository, "config", "user.name", "Release Test")
     _git(repository, "config", "user.email", "release@example.invalid")
     tracked = repository / "tracked.txt"
@@ -171,3 +215,41 @@ def test_backup_retention_removes_only_old_managed_attempts(tmp_path: Path, pg_u
     assert attempts[1].is_dir()
     assert attempts[2].is_dir()
     assert unrelated.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("runtime", "rc", "message", "absent"),
+    [
+        ("docker", 1, "Error: No such container: demo", True),
+        ("docker", 1, "Error response from daemon: No such container: demo", True),
+        ("docker", 1, "Error: No such container: other", False),
+        ("docker", 1, "daemon unavailable", False),
+        ("docker", 0, "", False),
+        ("podman", 1, "", True),
+        ("podman", 125, "storage error", False),
+    ],
+)
+def test_container_inspection_requires_positive_evidence(runtime, rc, message, absent) -> None:
+    runner = Mock()
+    runner.run.return_value = CommandResult((), rc, "", message)
+    engine = ContainerEngine(runtime, runner)
+    if absent:
+        assert engine.container_id("demo", gate="preflight") is None
+    else:
+        with pytest.raises(ReleaseError, match="container_inspect_failed"):
+            engine.container_id("demo", gate="preflight")
+    if runtime == "podman":
+        assert runner.run.call_args.args[0] == ("podman", "container", "exists", "demo")
+
+
+@pytest.mark.parametrize("runtime", ["docker", "podman"])
+def test_managed_tag_inspection_needs_positive_absence(runtime: str) -> None:
+    runner = Mock()
+    engine = ContainerEngine(runtime, runner)
+    runner.run.return_value = CommandResult((), 125, "", "storage unavailable")
+    with pytest.raises(ReleaseError, match="image_inspect_failed"):
+        engine.image_id("demo:tag", gate="retention_applied")
+    runner.run.return_value = CommandResult((), 1, "", "Error: No such image: demo:tag")
+    assert engine.image_id("demo:tag", gate="retention_applied") is None
+    if runtime == "podman":
+        assert runner.run.call_args.args[0] == ("podman", "image", "exists", "demo:tag")

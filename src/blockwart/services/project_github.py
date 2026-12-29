@@ -91,8 +91,15 @@ def _github_get(path, token, *, timeout):
         raise ObservationError("invalid_response") from None
 
 
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ObservationError("budget_exhausted")
+    return remaining
+
+
 def _credential(
-    settings, session, context, repository, *, project_instance_id, repository_record_id
+    settings, session, context, repository, *, project_instance_id, repository_record_id, deadline
 ):
     ref = repository.get("credential_reference")
     if not ref:
@@ -110,7 +117,7 @@ def _credential(
     # must remain outside it; the next GET has its own current-authority gate.
     session.commit()
     try:
-        token = _read_credential(filename, timeout=0.5)
+        token = _read_credential(filename, timeout=min(0.5, _remaining(deadline)))
     except TimeoutError:
         raise ObservationError("credential_unavailable") from None
     if token is _CREDENTIAL_UNREADABLE or not token:
@@ -146,11 +153,17 @@ def sync_record(session, context, project, row):
     deadline = time.monotonic() + 8.0
     observations = []
     metadata = {}
+    repository_errors = {}
     for ref in refs:
         observed = {"reference": ref, "ok": False}
+        identity = ref["repository_id"]
         try:
+            _remaining(deadline)
+            if identity in repository_errors:
+                raise ObservationError(repository_errors[identity])
             context = _current_sync_authority(session, context, project, row)
-            repo_row = _record(session, project, ref["repository_id"])
+            _remaining(deadline)
+            repo_row = _record(session, project, identity)
             repository = json.loads(repo_row.data_json)
             repository_version = repo_row.version
             repository_id = repo_row.id
@@ -159,13 +172,12 @@ def sync_record(session, context, project, row):
                 raise ObservationError("sync_disabled")
             if not repository.get("github_id"):
                 raise ObservationError("stable_repository_id_required")
-            if time.monotonic() >= deadline:
-                raise ObservationError("budget_exhausted")
-            identity = ref["repository_id"]
             if identity not in metadata:
+                _remaining(deadline)
                 context = _current_sync_authority(
                     session, context, project, row, repository.get("credential_reference"),
                 )
+                _remaining(deadline)
                 token = _credential(
                     settings,
                     session,
@@ -173,15 +185,17 @@ def sync_record(session, context, project, row):
                     repository,
                     project_instance_id=project.instance_id,
                     repository_record_id=repository_id,
+                    deadline=deadline,
                 )
                 session.commit()
+                _remaining(deadline)
                 context = _current_sync_authority(
                     session, context, project, row, repository.get("credential_reference"),
                 )
                 meta = _github_get(
                     f"/repositories/{repository['github_id']}",
                     token,
-                    timeout=max(0.1, min(3.0, deadline - time.monotonic())),
+                    timeout=min(3.0, _remaining(deadline)),
                 )
                 full_name = meta.get("full_name", "")
                 if (
@@ -192,8 +206,7 @@ def sync_record(session, context, project, row):
                     raise ObservationError("repository_identity_mismatch")
                 metadata[identity] = (meta, token)
             meta, token = metadata[identity]
-            if time.monotonic() >= deadline:
-                raise ObservationError("budget_exhausted")
+            _remaining(deadline)
             suffix = {"issue": "issues", "pull": "pulls", "commit": "commits"}[ref["kind"]]
             object_key = ref.get("number") or ref.get("sha")
             context = _current_sync_authority(
@@ -202,7 +215,7 @@ def sync_record(session, context, project, row):
             result = _github_get(
                 f"/repos/{meta['full_name']}/{suffix}/{object_key}",
                 token,
-                timeout=max(0.1, min(3.0, deadline - time.monotonic())),
+                timeout=min(3.0, _remaining(deadline)),
             )
             if ref["kind"] in {"issue", "pull"} and (
                 result.get("number") != ref["number"]
@@ -226,6 +239,9 @@ def sync_record(session, context, project, row):
         except ObservationError as exc:
             session.rollback()
             observed["error"] = str(exc)
+            # Reuse only source failures, not errors on individual linked objects.
+            if identity not in metadata:
+                repository_errors[identity] = observed["error"]
         observations.append(observed)
     return {
         "observed_at": format_rfc3339_utc(datetime.now(UTC)),
@@ -240,20 +256,19 @@ def external_state(events, data, *, now=None):
     observations = [json.loads(e.data_json) for e in events if e.kind == "sync_github"]
     last = observations[-1] if observations else None
     leading = data.get("leading_reference")
-    last_success = next(
-        (o for o in reversed(observations) if all(item["ok"] for item in o["observations"])), None
-    )
+
+    def successful(attempt):
+        if data.get("status_authority") == "github":
+            return any(
+                item["reference"] == leading and item["ok"] for item in attempt["observations"]
+            )
+        return all(item["ok"] for item in attempt["observations"])
+
+    last_success = next((o for o in reversed(observations) if successful(o)), None)
     current = next(
         (o for o in (last or {}).get("observations", []) if o["reference"] == leading), None
     )
-    fresh = bool(
-        last
-        and (
-            current and current["ok"]
-            if data.get("status_authority") == "github"
-            else all(o["ok"] for o in last["observations"])
-        )
-    )
+    fresh = bool(last and successful(last))
     if last and [o["reference"] for o in last["observations"]] != data.get("github_references", []):
         fresh = False
     if fresh:

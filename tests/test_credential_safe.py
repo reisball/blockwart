@@ -106,6 +106,47 @@ def test_history_restore_cas_and_write_only(safe_client, alembic_session_factory
     assert invoke(client, actors, "reader", action="read", version=1).status_code in {403, 404}
 
 
+@pytest.mark.parametrize("action", ["read", "restore", "undelete"])
+@pytest.mark.parametrize("metadata", [{}, {"version": 2}, {"version": True}])
+def test_historical_source_must_match_requested_version(
+    safe_client, monkeypatch, action, metadata,
+):
+    client, actors, versions = safe_client
+    source = {"fields": {"key": VALUE}, "preset": "other", "deleted": False}
+    versions.extend([source, {"deleted": True}])
+    request = Bao.request
+    methods = []
+
+    def respond(backend, method, path, body=None):
+        methods.append(method)
+        result = request(backend, method, path, body)
+        if method == "GET":
+            assert path.endswith("?version=1")
+            result["data"]["metadata"] = metadata
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Bao, "request", respond)
+        if action == "read":
+            response = invoke(client, actors, "reader", action=action, version=1)
+        else:
+            response = invoke(client, actors, "writer", action=action, version=1, cas=2)
+    assert response.status_code == 503
+    assert VALUE not in response.text
+    assert methods == ["GET"]
+    assert versions == [source, {"deleted": True}]
+
+    # Correct metadata permits the same request; no mutation was dispatched.
+    if action == "read":
+        assert invoke(client, actors, "reader", action=action, version=1).json() == {
+            "version": 1, **source,
+        }
+    else:
+        retry = invoke(client, actors, "writer", action=action, version=1, cas=2)
+        assert retry.json() == {"version": 3}
+        assert versions[2]["fields"] == source["fields"]
+
+
 def test_no_prefetch_validation_leak_and_no_get(safe_client):
     client, actors, versions = safe_client
     response = invoke(client, actors, "writer", action="write", cas=0,

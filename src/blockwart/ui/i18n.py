@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from functools import cache, lru_cache
 from importlib.resources import files
@@ -75,7 +76,9 @@ def resolve_locale(request: Request) -> str:
     return DEFAULT_LOCALE
 
 
-def translation_context(request: Request, *, edit_section: str | None = None) -> dict[str, Any]:
+def translation_context(
+    request: Request, *, edit_section: str | None = None, language_path: str | None = None
+) -> dict[str, Any]:
     locale = resolve_locale(request)
     catalog = load_catalog(locale)
     fallback = load_catalog(DEFAULT_LOCALE)
@@ -88,7 +91,9 @@ def translation_context(request: Request, *, edit_section: str | None = None) ->
     return {
         "locale": locale,
         "supported_locales": supported_locales(),
-        "language_url": lambda selected: _language_url(request, selected, edit_section),
+        "language_url": lambda selected: _language_url(
+            request, selected, edit_section, path=language_path
+        ),
         "t": translator,
     }
 
@@ -111,17 +116,18 @@ async def persist_locale_cookie(request: Request, call_next: Any) -> Response:
 def _accepted_languages(value: str) -> list[str]:
     weighted: list[tuple[float, str]] = []
     for item in value.split(","):
-        language, *parameters = item.strip().split(";")
+        language, separator, weight = item.strip().partition(";")
         if not language or language == "*":
             continue
         quality = 1.0
-        for parameter in parameters:
-            key, separator, raw_quality = parameter.strip().partition("=")
-            if key == "q" and separator:
-                try:
-                    quality = float(raw_quality)
-                except ValueError:
-                    quality = 0.0
+        if separator:
+            # RFC 9110 §12.4.2: a qvalue is 0..1 with at most three fractional digits.
+            match = re.fullmatch(r"[qQ]=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)", weight.strip())
+            if not match:
+                continue
+            quality = float(match[1])
+            if quality == 0:
+                continue
         weighted.append((quality, language))
     return [
         language
@@ -142,7 +148,9 @@ def _normalized_supported_locale(value: str) -> str | None:
     return base if base in supported else None
 
 
-def _language_url(request: Request, locale: str, edit_section: str | None = None) -> str:
+def _language_url(
+    request: Request, locale: str, edit_section: str | None = None, *, path: str | None = None
+) -> str:
     selected = _normalized_supported_locale(locale) or DEFAULT_LOCALE
     items = [
         (key, value)
@@ -154,4 +162,4 @@ def _language_url(request: Request, locale: str, edit_section: str | None = None
         items.append(("edit", edit_section))
     items.append(("lang", selected))
     query = urlencode(items)
-    return f"{request.url.path}?{query}"
+    return f"{path or request.url.path}?{query}"

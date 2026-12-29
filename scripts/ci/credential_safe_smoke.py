@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,34 +23,67 @@ def docker(*args):
                           text=True, timeout=180).stdout.strip()
 
 
+def check_audit_reload(name, backend, path, ready):
+    child_signal = ("import os,signal; "
+        "p=next(int(x) for x in os.listdir('/proc') if x.isdigit() and "
+        "open('/proc/'+x+'/comm').read().strip()=='bao'); os.kill(p,signal.SIGHUP)")
+    assert backend.request("GET", path)["data"]["data"]["deleted"] is False
+    # A directory at the native audit path forces reopen/append failure.
+    # No second sink can mask the failure; restoring it recovers safely.
+    fault_script = ("from pathlib import Path; p=Path('/openbao/audit/audit.json'); "
+                    "p.rename(p.with_name('saved')); p.mkdir()")
+    docker("exec", name, "python", "-c", fault_script)
+    docker("exec", name, "python", "-c", child_signal)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            backend.request("GET", path)
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("audit reload timeout: expected HTTP 503")
+    docker("exec", name, "python", "-c",
+           "from pathlib import Path; p=Path('/openbao/audit/audit.json'); "
+           "p.rmdir(); p.with_name('saved').rename(p)")
+    docker("exec", name, "python", "-c", child_signal)
+    ready()
+    assert backend.request("GET", path)["data"]["data"]["deleted"] is False
+
+
 def main():
+    from credential_safe_supervisor_smoke import prove, remove_after, started_container
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export-bao", type=Path,
                         help="copy the image's checksum-verified executable for native tests")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     image = "blockwart-safe-smoke:" + uuid4().hex
-    name = "blockwart-safe-smoke-" + uuid4().hex
-    created = False
     docker("build", "-f", str(repo / "Dockerfile.safe"), "-t", image, str(repo))
-    try:
-        from credential_safe_supervisor_smoke import prove
+    with remove_after(docker, "image", "rm", image):
         prove(docker, image, repo)
-        with tempfile.TemporaryDirectory(prefix="blockwart-safe-smoke-") as directory:
+        with (
+            tempfile.TemporaryDirectory(prefix="blockwart-safe-smoke-") as directory,
+            ExitStack() as stack,
+        ):
             root = Path(directory)
             for part in ("data", "control", "secrets", "audit"):
                 (root / part).mkdir(mode=0o700)
             key = root / "secrets/unseal.key"
             key.write_bytes(os.urandom(32))
             key.chmod(0o600)
-            docker("run", "-d", "--name", name, "--user", f"{os.getuid()}:{os.getgid()}",
-                   "-p", "127.0.0.1::8200",
-                   "-v", f"{root / 'data'}:/openbao/data",
-                   "-v", f"{root / 'audit'}:/openbao/audit",
-                   "-v", f"{root / 'control'}:/control",
-                   "-v", f"{root / 'secrets'}:/openbao/secrets:ro",
-                   "-v", f"{repo / 'docs/credential-safe.hcl'}:/etc/openbao/config.hcl:ro", image)
-            created = True
+            name = stack.enter_context(started_container(
+                docker, "--user", f"{os.getuid()}:{os.getgid()}",
+                "-p", "127.0.0.1::8200",
+                "-v", f"{root / 'data'}:/openbao/data",
+                "-v", f"{root / 'audit'}:/openbao/audit",
+                "-v", f"{root / 'control'}:/control",
+                "-v", f"{root / 'secrets'}:/openbao/secrets:ro",
+                "-v", f"{repo / 'docs/credential-safe.hcl'}:/etc/openbao/config.hcl:ro", image,
+            ))
             if args.export_bao:
                 docker("cp", f"{name}:/bin/bao", str(args.export_bao))
             ports = json.loads(docker("inspect", name))[0]["NetworkSettings"]["Ports"]
@@ -163,38 +197,12 @@ def main():
             assert not (root / "control/root.json").exists()
             # Root mainloop proof above already verified rotation and pruning.
             # This separate nonroot scenario covers native sink failure/recovery.
-            child_signal = ("import os,signal; "
-                "p=next(int(x) for x in os.listdir('/proc') if x.isdigit() and "
-                "open('/proc/'+x+'/comm').read().strip()=='bao'); os.kill(p,signal.SIGHUP)")
-            assert backend.request("GET", path)["data"]["data"]["deleted"] is False
-            # A directory at the native audit path forces reopen/append failure.
-            # No second sink can mask the failure; restoring it recovers safely.
-            fault_script = ("from pathlib import Path; p=Path('/openbao/audit/audit.json'); "
-                            "p.rename(p.with_name('saved')); p.mkdir()")
-            docker("exec", name, "python", "-c", fault_script)
-            docker("exec", name, "python", "-c", child_signal)
-            time.sleep(0.2)
-            try:
-                backend.request("GET", path)
-                raise AssertionError("audit sink fault did not fail closed")
-            except HTTPException as exc:
-                assert exc.status_code == 503
-            docker("exec", name, "python", "-c",
-                   "from pathlib import Path; p=Path('/openbao/audit/audit.json'); "
-                   "p.rmdir(); p.with_name('saved').rename(p)")
-            docker("exec", name, "python", "-c", child_signal)
-            ready()
+            check_audit_reload(name, backend, path, ready)
             logs = docker("logs", name)
             assert "synthetic-key" not in logs
-            docker("rm", "-f", name)
-            created = False
-        print("credential_safe_smoke=passed bootstrap=restart_verified cas=concurrent "
-              "history=preserved soft_delete=cas_tombstone recover=passed "
-              "missing_key=fail_closed restored_key=auto_unsealed broker=nonroot_policy")
-    finally:
-        if created:
-            docker("rm", "-f", name)
-        docker("image", "rm", image)
+    print("credential_safe_smoke=passed bootstrap=restart_verified cas=concurrent "
+          "history=preserved soft_delete=cas_tombstone recover=passed "
+          "missing_key=fail_closed restored_key=auto_unsealed broker=nonroot_policy")
 
 
 if __name__ == "__main__":

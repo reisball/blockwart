@@ -27,14 +27,15 @@ from test_project_records import (
 from test_project_workspace import _create_project
 
 from blockwart.db.session import transaction
-from blockwart.models import CatalogObject, ProjectRecordEvent
+from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordEvent
 from blockwart.ui.i18n import validate_locale_catalogs
 
 
 class BrowserForm(HTMLParser):
     """Submit the actual rendered controls, including repeated structured rows."""
 
-    def __init__(self, source):
+    def __init__(self, source, *, action="/projects/work/workspace"):
+        self.action = action
         super().__init__()
         self.values = {}
         self.selected = False
@@ -45,7 +46,7 @@ class BrowserForm(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "form":
-            self.selected = attrs.get("action") == "/projects/work/workspace"
+            self.selected = attrs.get("action") == self.action
         if not self.selected:
             return
         name = attrs.get("name")
@@ -417,6 +418,32 @@ def test_detail_authorization_csrf_concealment_and_german(project, root_client, 
     )
     assert denied.status_code == 403, denied.text
     validate_locale_catalogs()
+
+
+def test_retry_first_edit_of_legacy_task(project, root_client, root_state):
+    client, state = root_client, root_state
+    task = _record(client, state, {"kind": "item", "title": "Original", "item_type": "task"})
+    with state["session_factory"]() as session, transaction(session):
+        row = session.get(ProjectRecord, task["id"])
+        data = json.loads(row.data_json)
+        # Older tasks predate the optional provenance field.
+        assert data.pop("legacy_origin") is None
+        row.data_json = json.dumps(data)
+
+    _browser(client, state)
+    editor = client.get(f"/projects/work/workspace?edit_id={task['id']}")
+    form = BrowserForm(editor.text).data()
+    assert "legacy_origin" not in form
+    form["title"] = "Updated"
+    for _ in range(2):
+        response = client.post("/projects/work/workspace", data=form, follow_redirects=False)
+        assert response.status_code == 303, response.text
+        with state["session_factory"]() as session:
+            row = session.get(ProjectRecord, task["id"])
+            assert row.version == task["version"] + 1
+            saved = json.loads(row.data_json)
+            assert saved["title"] == "Updated"
+            assert saved["legacy_origin"] is None
 
 
 def test_noop_browser_save_preserves_absent_requirement_baseline(project, root_client, root_state):

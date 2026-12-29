@@ -16,11 +16,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from pg_template import database
 from sqlalchemy import create_engine
 
+from blockwart.config import Settings
 from blockwart.db.migrations import DatabaseMigrationError, upgrade_database
+from blockwart.db.readiness import DatabaseReadinessError, check_database_readiness
 from blockwart.release.postgres import CANDIDATE_URL, run
 from blockwart.release.runtime import (
     PACKAGED_SCHEMA_PROBE,
@@ -93,10 +96,11 @@ class FakeImage:
     def readiness_payload(self, *, candidate: bool, database_url: str) -> Any:
         value = self.candidate_readiness if candidate else self.service_readiness
         if value == "ok":
-            with connect(database_url) as db:
-                revision = db.exec_driver_sql(
-                    "SELECT version_num FROM alembic_version"
-                ).scalar_one()
+            try:
+                revision = check_database_readiness(Settings(database_url=database_url)).revision
+            except DatabaseReadinessError:
+                # The packaged probe exits nonzero for a non-200 readiness response.
+                return "never"
             return {
                 "ok": True,
                 "revision": revision,
@@ -110,6 +114,8 @@ class FakeImage:
 class FakeContainer:
     name: str
     image: str
+    container_id: str = field(default_factory=lambda: uuid4().hex + uuid4().hex)
+    status: str = "running"
     health_index: int = 0
     mounts: tuple[tuple[str, str, str, bool], ...] = ()
     published_ports: tuple[tuple[str, str, str], ...] = ()
@@ -188,7 +194,7 @@ class FakeHost:
         self,
         argv: Sequence[str],
         *,
-        timeout_seconds: int,
+        timeout_seconds: float,
         context: Mapping[str, str] | None = None,
     ) -> CommandResult:
         command = tuple(str(item) for item in argv)
@@ -261,12 +267,41 @@ class FakeHost:
         if verb == "image" and arguments[1] == "rm":
             self.images.pop(arguments[2], None)
             return _ok(command, "")
-        if verb == "container" and arguments[1] == "inspect":
-            return self._container_inspect(command, arguments)
+        if verb == "create":
+            name = arguments[arguments.index("--name") + 1]
+            if name in self.containers:
+                return _result(command, 1, "", "name already in use")
+            self._start_from_argv(name, _image_reference(arguments, self.images), arguments)
+            self.containers[name].status = "created"
+            return _ok(command, self.containers[name].container_id)
+        if verb == "start":
+            for instance in self.containers.values():
+                if instance.container_id != arguments[-1]:
+                    continue
+                image = self.images[instance.image]
+                if image.service_start_timeout:
+                    return CommandResult(command, 124, "", "", timed_out=True)
+                if not image.service_start_ok:
+                    return _result(command, 1, "", "start failed")
+                instance.status = "running"
+                if self.service_start_side_effect is not None:
+                    self.service_start_side_effect(instance.image)
+                return _ok(command, instance.container_id)
+            return _result(command, 1, "", "no such container")
         if verb == "run":
             return self._run_container(command, arguments)
         if verb == "exec":
             return self._exec(command, arguments)
+        if verb in {"stop", "rm", "container", "exec"}:
+            position = 1 if verb == "exec" else -1
+            for instance in self.containers.values():
+                if instance.container_id == arguments[position]:
+                    arguments[position] = instance.name
+                    break
+        if command[0] == "podman" and arguments[:2] == ["container", "exists"]:
+            return _result(command, 0 if arguments[-1] in self.containers else 1, "", "")
+        if verb == "container" and arguments[1] == "inspect":
+            return self._container_inspect(command, arguments)
         if verb == "stop":
             if self.stop_timeout:
                 self.stop_timeout = False
@@ -294,14 +329,20 @@ class FakeHost:
             self.head = "f" * 40
         return _ok(command, "")
 
+    def _inspected_image(self, command: tuple[str, ...], digest: str) -> str:
+        # Podman fixtures alternate between bare and prefixed IDs for each query.
+        if command[0] == "podman" and self.calls.count(command) % 2:
+            return digest.removeprefix("sha256:")
+        return digest
+
     def _image_inspect(self, command: tuple[str, ...], arguments: list[str]) -> CommandResult:
         reference = arguments[-1]
         image = self.images.get(reference)
         if image is None:
-            return _result(command, 1, "", "no such image")
+            return _result(command, 1, "", f"Error: No such image: {reference}")
         template = arguments[arguments.index("--format") + 1]
         if template == "{{.Id}}":
-            return _ok(command, image.digest)
+            return _ok(command, self._inspected_image(command, image.digest))
         if template == "{{json .Config.Env}}":
             return _ok(command, json.dumps(image.environment()))
         return _result(command, 1, "", "unsupported format")
@@ -310,14 +351,14 @@ class FakeHost:
         name = arguments[-1]
         container = self.containers.get(name)
         if container is None:
-            return _result(command, 1, "", "no such container")
+            return _result(command, 1, "", f"Error: No such container: {name}")
         template = arguments[arguments.index("--format") + 1]
         if template == "{{.Id}}":
-            return _ok(command, f"container-{name}")
+            return _ok(command, container.container_id)
         if template == "{{.Image}}":
             return _ok(command, container.image)
         if template == "{{.State.Status}}":
-            return _ok(command, "running")
+            return _ok(command, container.status)
         if template == "{{json .State.Health}}":
             return _ok(command, json.dumps(self._health_payload(container)))
         if template == "{{json .}}":
@@ -330,11 +371,19 @@ class FakeHost:
                 command,
                 json.dumps(
                     {
+                        "Id": container.container_id,
+                        "Name": "/" + container.name,
+                        "Image": self._inspected_image(command, container.image),
+                        "State": {"Status": container.status},
                         "Config": {"Env": list(container.environment)},
                         "HostConfig": {
                             "RestartPolicy": {"Name": container.restart_policy},
                             "PortBindings": port_bindings,
-                            "NetworkMode": container.network_mode,
+                            "NetworkMode": (
+                                "bridge"
+                                if command[0] == "podman" and container.network_mode == "default"
+                                else container.network_mode
+                            ),
                         },
                         "Mounts": [
                             {
@@ -386,11 +435,12 @@ class FakeHost:
             if not started:
                 return _result(command, 1, "", "start failed")
             self._start_from_argv(name, reference, arguments)
+            started_id = self.containers[name].container_id
             if candidate and self.candidate_start_side_effect is not None:
                 self.candidate_start_side_effect(reference)
             if not candidate and self.service_start_side_effect is not None:
                 self.service_start_side_effect(reference)
-            return _ok(command, f"container-{name}")
+            return _ok(command, started_id)
         if name:
             self._start_from_argv(name, reference, arguments)
         if trailing[:2] == ["blockwart-db", "upgrade"] and image.migration_timeout:
@@ -566,11 +616,22 @@ def restored_archive(archive: Path):
             yield connection
 
 
-def insert_object(url: str, key: str) -> None:
+def insert_object(url: str, key: str, *, catalog_owner: bool = True) -> None:
     with connect(url) as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO principals(id, principal_type, login, display_name, catalog_role) "
+            "VALUES ('release-owner', 'human', 'release.owner', 'Release Owner', %s) "
+            "ON CONFLICT (id) DO NOTHING",
+            ("catalog_owner" if catalog_owner else None,),
+        )
         connection.exec_driver_sql(
             "INSERT INTO catalog_objects(id, kind, label, status, lifecycle, health, data_json) "
             "VALUES (%s, 'host', 'Synthetic', 'active', 'active', 'healthy', '{}')",
+            (key,),
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO object_grants(principal_id, object_id, role, scope) "
+            "VALUES ('release-owner', %s, 'owner', 'self')",
             (key,),
         )
 

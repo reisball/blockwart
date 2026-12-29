@@ -2,7 +2,10 @@ import json
 from pathlib import Path
 
 from blockwart.config import Settings
+from blockwart.domain.network_routes import MAX_LINK_ENTRIES
+from blockwart.domain.relationships import LINK_KINDS, UPLINK_MODES
 from blockwart.main import create_app
+from blockwart.schemas.v1 import V1RelationshipMetadata
 
 CONTRACT_PATH = Path(__file__).resolve().parent / "contracts" / "openapi.json"
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
@@ -87,6 +90,60 @@ def test_openapi_matches_reviewed_contract() -> None:
     assert actual == expected
 
 
+def test_openapi_replay_success_models() -> None:
+    operations = {
+        "/api/v1/objects/{object_id}/comments": "CommentCommandOut",
+        "/api/v1/projects/{object_id}/chronology": "ProjectChronologyCommandOut",
+        "/api/v1/projects/{object_id}/workspace/{kind}": "ProjectRecordCommandOut",
+    }
+    for contract in (
+        create_app(settings=Settings()).openapi(),
+        json.loads(CONTRACT_PATH.read_text()),
+    ):
+        for path, model in operations.items():
+            responses = contract["paths"][path]["post"]["responses"]
+            for status in ("201", "200"):
+                schema = responses[status]["content"]["application/json"]["schema"]
+                assert schema == {"$ref": f"#/components/schemas/{model}"}
+            assert "replay" in responses["200"]["description"].lower()
+        root = contract["paths"]["/api/v1/roots"]["post"]["responses"]
+        assert "201" in root and "200" not in root
+
+
+def test_relationship_response_metadata_is_typed() -> None:
+    schemas = create_app(settings=Settings()).openapi()["components"]["schemas"]
+    for model in ("V1RelationshipOut", "V1RelationshipCommandOut"):
+        ref = schemas[model]["properties"]["metadata"]["$ref"]
+        assert ref == "#/components/schemas/V1RelationshipMetadata"
+    metadata = schemas["V1RelationshipMetadata"]
+    assert metadata["additionalProperties"] is False
+    fields = metadata["properties"]
+    assert set(fields) == set(V1RelationshipMetadata.model_fields)
+    types = {name: field["anyOf"][0] for name, field in fields.items()}
+    assert set(types["link_kind"]["enum"]) == LINK_KINDS
+    assert set(types["mode"]["enum"]) == UPLINK_MODES
+    assert types["primary"]["type"] == "boolean"
+    for name in ("source_interface", "target_interface_or_port", "note"):
+        assert types[name]["minLength"] == 1
+        assert types[name]["maxLength"] == (512 if name == "note" else 128)
+    for name, entry, required in (
+        ("memberships", "Membership", ["interface", "kind"]),
+        ("routes", "Route", ["destination"]),
+    ):
+        array = types[name]
+        assert array["type"] == "array"
+        assert array["minItems"] == 1 and array["maxItems"] == MAX_LINK_ENTRIES
+        assert array["items"] == {"$ref": f"#/components/schemas/{entry}"}
+        assert schemas[entry]["required"] == required
+        assert schemas[entry]["additionalProperties"] is False
+
+
+def test_relationship_response_still_omits_nulls_not_false() -> None:
+    assert V1RelationshipMetadata().model_dump(mode="json") == {}
+    data = {"primary": False, "routes": [{"destination": "192.0.2.0/24", "snat": False}]}
+    assert V1RelationshipMetadata.model_validate(data).model_dump(mode="json") == data
+
+
 def test_openapi_exposes_only_reviewed_machine_operations() -> None:
     contract = json.loads(CONTRACT_PATH.read_text())
     operations = {
@@ -166,3 +223,19 @@ def test_workspace_overview_and_legacy_import_publish_typed_schemas():
     assert fields["requirements"]["items"]["$ref"].endswith("/ProjectRequirementOverviewOut")
     assert fields["legacy"]["items"]["$ref"].endswith("/ProjectLegacyEntryOut")
     assert fields["coverage"]["$ref"].endswith("/ProjectCoverageOut")
+
+
+def test_search_limit_detail_is_published_alongside_standard_details():
+    schemas = create_app(settings=Settings()).openapi()["components"]["schemas"]
+    array = schemas["ApiError"]["properties"]["details"]["anyOf"][0]
+    assert array["items"]["anyOf"] == [
+        {"$ref": "#/components/schemas/SearchLimitErrorDetail"},
+        {"$ref": "#/components/schemas/ApiErrorDetail"},
+    ]
+    detail = schemas["SearchLimitErrorDetail"]
+    assert {"field", "minimum", "maximum", "received"} <= set(detail["required"])
+    assert detail["properties"]["field"]["const"] == "limit"
+    assert detail["properties"]["received"]["anyOf"] == [
+        {"type": "integer", "minimum": -1_000_000, "maximum": 1_000_000},
+        {"type": "null"},
+    ]
