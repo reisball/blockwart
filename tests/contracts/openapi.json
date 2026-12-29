@@ -38151,7 +38151,7 @@
           "violation": "rule_violation"
         },
         {
-          "description": "GitHub status authority requires a linked leading issue.",
+          "description": "GitHub status authority requires a task with a linked leading issue.",
           "rule": "github_status_authority",
           "violation": "rule_violation"
         },

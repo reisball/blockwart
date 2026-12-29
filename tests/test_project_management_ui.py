@@ -34,7 +34,8 @@ from blockwart.ui.i18n import validate_locale_catalogs
 class BrowserForm(HTMLParser):
     """Submit the actual rendered controls, including repeated structured rows."""
 
-    def __init__(self, source):
+    def __init__(self, source, *, action="/projects/work/workspace"):
+        self.action = action
         super().__init__()
         self.values = {}
         self.selected = False
@@ -45,7 +46,7 @@ class BrowserForm(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "form":
-            self.selected = attrs.get("action") == "/projects/work/workspace"
+            self.selected = attrs.get("action") == self.action
         if not self.selected:
             return
         name = attrs.get("name")

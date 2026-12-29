@@ -10,10 +10,12 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
+from blockwart.domain.provenance import parse_rfc3339_utc
 from blockwart.domain.timestamps import format_rfc3339_utc
 from blockwart.models import (
     IdempotencyRecord,
@@ -34,11 +36,12 @@ from blockwart.services.commands import (
     CommandPreconditionFailed,
     CommandValidationFailed,
 )
-from blockwart.services.pagination import paginate_items
+from blockwart.services.pagination import InvalidCursor, decode_page_cursor, paginate_items
 from blockwart.services.project_research import research_context, validate_research
 from blockwart.services.project_snapshot import ProjectSnapshot, workspace_events
 from blockwart.services.project_workspace import (
     _record,
+    _record_window,
     _visible_ref,
     read_project,
     record_out,
@@ -154,6 +157,7 @@ def validate_record(session, context, project, identity, data, previous, *, lega
             ev["requirement_id"] not in graph or _type(graph[ev["requirement_id"]]) != "requirement"
         ):
             raise CommandValidationFailed("Existing evidence requires a requirement target")
+    pins = set()
     for value in graph.values():
         for edge in value.get("relations", []):
             target = graph[edge["target_id"]]
@@ -163,8 +167,13 @@ def validate_record(session, context, project, identity, data, previous, *, lega
             if version is not None:
                 if edge["relation"] not in {"documents", "informed_by"}:
                     raise CommandValidationFailed("Only narrative references carry target versions")
-                if session.get(ProjectRecordVersion, (edge["target_id"], version)) is None:
-                    raise CommandValidationFailed("Referenced record version does not exist")
+                pins.add((edge["target_id"], version))
+    # Endpoints are authorized above. Check exact pairs, without loading historical payloads.
+    for batch in batched(pins, 500):
+        columns = (ProjectRecordVersion.entry_id, ProjectRecordVersion.version)
+        found = session.execute(select(*columns).where(tuple_(*columns).in_(batch)))
+        if set(found) != set(batch):
+            raise CommandValidationFailed("Referenced record version does not exist")
     validate_research(session, identity, data, old if previous else None, graph, rows)
     # Dependency, ordering and supersession are separate DAGs. Hierarchy is
     # checked independently; reference-only links need not be acyclic.
@@ -281,15 +290,40 @@ def record_events(
 ):
     project = read_project(session, access, object_id)
     record = _record(session, project, record_id, snapshot)
+    scope = {
+        "resource": f"projects/{object_id}/workspace/events/{record.id}",
+        "sort": "created_at",
+        "direction": "asc",
+        "query": {"access": access.cursor_scope, "instance": project.instance_id, "kind": kind},
+    }
     if snapshot is not None:
-        rows = snapshot.by_record[record.id]
+        rows = [r for r in snapshot.by_record[record.id] if kind is None or r.kind == kind]
+        total = len(rows)
     else:
-        rows = session.scalars(
-            workspace_events().where(
-                ProjectRecordEvent.project_instance_id == project.instance_id,
-                ProjectRecordEvent.record_id == record.id,
-            )
-        ).all()
+        query = workspace_events().where(
+            ProjectRecordEvent.project_instance_id == project.instance_id,
+            ProjectRecordEvent.record_id == record.id,
+        )
+        if kind is not None:
+            query = query.where(ProjectRecordEvent.kind == kind)
+        position = decode_page_cursor(cursor, **scope)
+        keys = (ProjectRecordEvent.created_at, ProjectRecordEvent.id)
+        ordered = query.order_by(*keys)
+        if position is not None:
+            try:
+                created_at = parse_rfc3339_utc(position[0]).replace(tzinfo=None)
+            except ValueError as exc:
+                raise InvalidCursor("Invalid event timestamp") from exc
+            ordered = ordered.where(tuple_(*keys) > (created_at, position[1]))
+        rows, total = _record_window(session, ProjectRecordEvent, query, ordered, limit)
+    page = paginate_items(
+        rows,
+        key=lambda r: (format_rfc3339_utc(r.created_at), r.id),
+        limit=limit,
+        cursor=cursor if snapshot is not None else None,
+        include_total=False,
+        **scope,
+    )
     items = [
         ProjectEventOut(
             id=r.id,
@@ -301,21 +335,9 @@ def record_events(
             origin=r.origin,
             created_at=format_rfc3339_utc(r.created_at),
         )
-        for r in rows
-        if kind is None or r.kind == kind
+        for r in page.items
     ]
-    page = paginate_items(
-        items,
-        key=lambda r: (r.created_at, r.id),
-        limit=limit,
-        resource=f"projects/{object_id}/workspace/events/{record.id}",
-        sort="created_at",
-        direction="asc",
-        query={"access": access.cursor_scope, "instance": project.instance_id, "kind": kind},
-        cursor=cursor,
-        include_total=True,
-    )
-    return ProjectEventPageOut(items=page.items, total=page.total, next_cursor=page.next_cursor)
+    return ProjectEventPageOut(items=items, total=total, next_cursor=page.next_cursor)
 
 
 def _event(session, project, row, context, kind, data):
@@ -371,18 +393,8 @@ def _assessment(session, project, row, action):
         evidence = json.loads(evidence_row.data_json).get("evidence")
         if not evidence or evidence["requirement_id"] != row.id:
             raise CommandValidationFailed("Evidence belongs to another requirement")
-        if evidence["requirement_revision"] != row.requirement_revision:
-            reused = any(
-                e.kind == "reuse_evidence"
-                and e.record_id == row.id
-                and (entry := json.loads(e.data_json)).get("requirement_revision")
-                == row.requirement_revision
-                and {"id": evidence_row.id, "version": evidence_row.version}
-                in entry.get("evidence", [])
-                for e in _all_events(session, project)
-            )
-            if not reused:
-                raise CommandValidationFailed("Historical evidence needs explicit reuse review")
+        if not evidence_applies_to_revision(row, evidence_row, evidence, events):
+            raise CommandValidationFailed("Historical evidence needs explicit reuse review")
         if evidence["outcome"] == "pass":
             covered.update(evidence["criteria"])
         snapshots.append(
@@ -398,7 +410,7 @@ def _assessment(session, project, row, action):
         and effective_record_status(by_id[key], rows, events, now=now) != "done"
         and graph[key].get("item_type") in {"task", "question", "blocker", "decision"}
     )
-    events = _all_events(session, project)
+    review_checks = {}
     unaccepted = sorted(
         r.id
         for r in rows
@@ -408,7 +420,7 @@ def _assessment(session, project, row, action):
         and (
             not (latest := _last_assessment(events, r.id, r.requirement_revision))
             or latest["result"] not in {"accepted", "exception"}
-            or not _review_current(latest, r, rows, events, now=now)
+            or not _review_current(latest, r, rows, events, now=now, checked=review_checks)
         )
     )
     if action.result == "accepted":
@@ -634,7 +646,7 @@ def project_overview(session, access, *, object_id, snapshot=None):
         record = record_out(session, access, row, snapshot)
         fulfillment = record.context["fulfillment"]
         assessment = _last_assessment(snapshot.by_record[row.id], row.id, row.requirement_revision)
-        if assessment and not _review_current(assessment, row, rows, events, now=snapshot.now):
+        if assessment and record.context["assessment"]["stale"]:
             assessment = {**assessment, "stale": True}
         requirements.append(
             {
@@ -902,11 +914,14 @@ def _review_basis(row, rows, events, *, now):
     return basis
 
 
-def _review_current(assessment, row, rows, events, *, now, seen=None):
-    seen = set() if seen is None else seen
-    if row.id in seen or assessment.get("basis") != _review_basis(row, rows, events, now=now):
+def _review_current(assessment, row, rows, events, *, now, checked):
+    # Only the latest assessment per record is checked in one fixed snapshot.
+    # An in-progress entry fails closed on cycles; only completed checks can pass.
+    if row.id in checked:
+        return checked[row.id]
+    checked[row.id] = False
+    if assessment.get("basis") != _review_basis(row, rows, events, now=now):
         return False
-    seen = seen | {row.id}
     by_id = {r.id: r for r in rows}
     if not all(
         item["id"] in by_id and by_id[item["id"]].version == item["version"]
@@ -921,10 +936,9 @@ def _review_current(assessment, row, rows, events, *, now, seen=None):
         ):
             continue
         child = by_id[key]
-        # Exceptions permit the recorded unaccepted child scope. Its assessment,
-        # revision and proof versions remain in the basis, so subsequent changes
-        # still require renewed review.
-        if assessment["result"] == "exception" and key in assessment.get(
+        # A non-acceptance can record an unaccepted child. Its revision,
+        # assessment and proof versions still have to match the review basis.
+        if assessment["result"] in {"exception", "rejected", "reopened"} and key in assessment.get(
             "unaccepted_requirements", []
         ):
             continue
@@ -932,9 +946,10 @@ def _review_current(assessment, row, rows, events, *, now, seen=None):
         if (
             not latest
             or latest["result"] not in {"accepted", "exception"}
-            or not _review_current(latest, child, rows, events, now=now, seen=seen)
+            or not _review_current(latest, child, rows, events, now=now, checked=checked)
         ):
             return False
+    checked[row.id] = True
     return True
 
 
@@ -972,7 +987,9 @@ def record_context(session, row, snapshot=None):
     if assessment:
         assessment = {
             **assessment,
-            "stale": not _review_current(assessment, row, rows, events, now=snapshot.now),
+            "stale": not _review_current(
+                assessment, row, rows, events, now=snapshot.now, checked=snapshot.review_checks
+            ),
         }
     blockers = []
     stale_links = []
