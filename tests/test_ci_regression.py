@@ -12,13 +12,11 @@ import pytest
 
 CI = Path(__file__).resolve().parents[1] / "scripts/ci"
 REQUIRED = runpy.run_path(str(CI / "check_evidence.py"))["REQUIRED"]
-EXPORTER = "tests/test_gitea_migration_export.py"
 SELECTED = [f"tests/test_selected_{i}.py" for i in range(4)]
 
 
 @pytest.fixture
 def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("RUN_EXPORT", "true")
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k no_such_case")
     for key in ("BLOCKWART_TEST_PG_URL", "BLOCKWART_TEST_BAO_BINARY", "GITHUB_OUTPUT"):
@@ -28,7 +26,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     scripts.mkdir(parents=True)
     (scripts / "parallel-tests.txt").write_text("\n".join(SELECTED))
     (tmp_path / "tests/new").mkdir(parents=True)
-    for path in [*SELECTED, EXPORTER]:
+    for path in SELECTED:
         (tmp_path / path).write_text("def test_case(): pass\n")
     (tmp_path / "tests/new/feature_test.py").write_text(
         "import pytest\nclass TestFeature:\n"
@@ -109,9 +107,7 @@ def run(root: Path, digest: str, group: int = 0, **env: str) -> subprocess.Compl
     )
 
 
-@pytest.mark.parametrize("export", ["true", "false"])
-def test_disjoint_complete_proof(suite: Path, monkeypatch: pytest.MonkeyPatch, export: str) -> None:
-    monkeypatch.setenv("RUN_EXPORT", export)
+def test_disjoint_complete_proof(suite: Path) -> None:
     digest = plan(suite)
     observed = suite / "observed"
     seen = []
@@ -130,8 +126,6 @@ def test_disjoint_complete_proof(suite: Path, monkeypatch: pytest.MonkeyPatch, e
     expected = [f"{module.replace('.', '/')}.py::{name}" for module, name in REQUIRED]
     expected.extend(f"{path}::test_case" for path in SELECTED)
     expected.append("tests/new/feature_test.py::TestFeature::test_feature[a::b]")
-    if export == "true":
-        expected.append(f"{EXPORTER}::test_case")
     assert sorted(seen) == sorted(expected)
 
 
@@ -173,9 +167,8 @@ def test_collection_skip_cannot_shrink_proof(suite: Path, command: str) -> None:
     assert result.returncode and f"Skipped collection: {module}" in result.stderr
 
 
-def test_inventory_binds_other_groups_and_export_policy(suite: Path) -> None:
+def test_inventory_binds_other_groups(suite: Path) -> None:
     digest = plan(suite)
-    assert "EXPECTED_INVENTORY" in run(suite, digest, RUN_EXPORT="false").stderr
     (suite / SELECTED[-1]).write_text("def test_renamed(): pass\n")
     result = run(suite, digest)
     assert result.returncode and "EXPECTED_INVENTORY" in result.stderr
@@ -185,7 +178,7 @@ def test_inventory_binds_other_groups_and_export_policy(suite: Path) -> None:
 @pytest.mark.parametrize(
     ("module", "error"),
     [
-        (EXPORTER, "Gitea exporter"),
+        ("tests/test_graph_recovery.py", "Missing collection"),
         ("tests/test_safe_native_audit.py", "Missing collection"),
     ],
 )
@@ -196,7 +189,6 @@ def test_missing_mandatory_module_fails(suite: Path, module: str, error: str) ->
 
 
 def test_invalid_inputs_fail_closed(suite: Path) -> None:
-    assert "RUN_EXPORT" in invoke(suite, "plan", RUN_EXPORT="False").stderr
     assert run(suite, plan(suite), 4).returncode
     assert "EXPECTED_INVENTORY" in run(suite, "").stderr
     assert not (suite / "observed").exists()

@@ -16,7 +16,6 @@ dist/
 *.sqlite3-wal
 *.sqlite3-shm
 exports/*
-!exports/.gitkeep
 
 # CI: local test venvs
 .venv*

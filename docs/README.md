@@ -40,8 +40,7 @@ permission grants, and a historical test result is not evidence for your build.
 - [Optional credential safe](credential-safe.md) and [Safe operations and recovery](credential-safe-operations.md)
 - [Container trust](container-trust.md) and the [PostgreSQL graph upgrade contract](graph-upgrade-contract.md)
   ([Deutsch](graph-upgrade-contract.de.md))
-- [Reproducible builds and CI](ci.md), including the host-neutral parity
-  contract for `.gitea/workflows/ci.yml` and `.github/workflows/ci.yml`
+- [Reproducible builds and CI](ci.md), including the [GitHub Actions workflow](../.github/workflows/ci.yml)
 - [Release workflow](release-workflow.md): operator procedure and release boundaries
 - [Markdown import](markdown-import.md) and [canonical English/UI
   localization](internationalization.md)
@@ -129,12 +128,8 @@ Current behavior is documented in the active references above.
 
 ### Migration evidence
 
-[Gitea to GitHub migration runbook](github-migration.md) records the completed
-cutover and preserves the pre-cutover procedure as evidence. Keep
-`scripts/migration/export_gitea.py` and its tests, especially
-`tests/test_gitea_migration_export.py`, as reproducible migration evidence.
-The Gitea workflow remains part of the documented host-neutral CI parity
-contract, rather than an obsolete workflow to remove.
+The [GitHub migration record](github-migration.md) links the original procedure,
+exporter and tests at a fixed revision. They are not part of current CI.
 
 ## Raw And Reference Material
 

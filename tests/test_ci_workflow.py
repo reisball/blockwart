@@ -19,10 +19,7 @@ def workflow() -> dict:
     return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 
 
-def test_workflow_parity_and_proof_wiring() -> None:
-    assert (ROOT / ".github/workflows/ci.yml").read_bytes() == (
-        ROOT / ".gitea/workflows/ci.yml"
-    ).read_bytes()
+def test_workflow_proof_wiring() -> None:
     config = workflow()
     # PyYAML's YAML 1.1 loader treats the Actions "on" key as boolean True.
     triggers = config.get("on", config.get(True))
@@ -47,12 +44,10 @@ def test_workflow_parity_and_proof_wiring() -> None:
         "mode": "${{ steps.changes.outputs.mode }}",
         "profile": "${{ steps.changes.outputs.profile }}",
         "inventory": "${{ steps.plan.outputs.inventory }}",
-        "run_export": "${{ steps.changes.outputs.run_export }}",
     }
     plan = jobs["classify"]["steps"][-1]
     assert plan["id"] == "plan"
     assert plan["if"] == "steps.changes.outputs.mode == 'full'"
-    assert plan["env"]["RUN_EXPORT"] == "${{ steps.changes.outputs.run_export }}"
     assert "python scripts/ci/regression.py plan" in plan["run"]
     for name in ("docs", "full"):
         assert jobs[name]["needs"] == "classify"
@@ -64,9 +59,9 @@ def test_workflow_parity_and_proof_wiring() -> None:
         "&& github.ref == 'refs/heads/main'"
     )
     assert "services" not in merge
-    export = merge["steps"][-1]
-    assert export["if"] == "needs.classify.outputs.run_export != 'false'"
-    assert "check_evidence.py --exporter-only" in export["run"]
+    confirm = merge["steps"][-1]["run"]
+    assert 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"' in confirm
+    assert "unittest discover -s tests/ci" in confirm
     assert "services" not in jobs["docs"]
     service = jobs["full"]["services"]["postgres"]
     assert service["image"] == "postgres:17"
@@ -78,7 +73,6 @@ def test_workflow_parity_and_proof_wiring() -> None:
     commands = "\n".join(step.get("run", "") for step in jobs["docs"]["steps"])
     assert "check_docs.py" in commands
     assert "unittest discover -s tests/ci" in commands
-    assert "cmp .gitea/workflows/ci.yml .github/workflows/ci.yml" in commands
     for heavyweight in ("pip install", "pytest", "docker", "package-smoke", "container-smoke"):
         assert heavyweight not in commands
     steps = jobs["full"]["steps"]
@@ -109,7 +103,6 @@ def test_workflow_parity_and_proof_wiring() -> None:
     proof = regression["steps"][-1]
     assert proof["id"] == "proof"
     assert proof["env"] == {
-        "RUN_EXPORT": "${{ needs.classify.outputs.run_export }}",
         "EXPECTED_INVENTORY": "${{ needs.classify.outputs.inventory }}",
         "PART": "${{ matrix.part }}",
     }
@@ -125,20 +118,17 @@ def test_workflow_parity_and_proof_wiring() -> None:
     assert launch < script.index('echo "part$PART=passed" >> "$GITHUB_OUTPUT"')
     full = "\n".join(step.get("run", "") for step in steps)
     assert "BLOCKWART_CI_PG_WORKDIR" not in full + script
+    assert "actionlint .github/workflows/ci.yml" in full
     package = full.index("./scripts/ci/package-smoke.sh")
     assert full.index("update_openapi_contract.py --check") < package
     assert full.index("node tests/test_create_field_order.js") < package
     assert package < full.index("docker build") < full.index("./scripts/ci/container-smoke.sh")
     marker = steps[-1]
     assert marker["if"] == "github.event_name == 'pull_request'"
-    assert marker["name"] == (
-        "PR proof #${{ github.event.number }} ${{ github.sha }} "
-        "export=${{ needs.classify.outputs.run_export }}"
-    )
+    assert marker["name"] == "PR proof #${{ github.event.number }} ${{ github.sha }}"
     assert 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"' in marker["run"]
     runner = (ROOT / "scripts/ci/run-tests.sh").read_text()
     assert "check_evidence.py" in runner
-    assert 'if [[ "${RUN_EXPORT:-}" == false ]]; then' in runner
     gate = jobs["verify"]
     assert gate["if"] == "always()"
     assert set(gate["needs"]) == {"classify", "docs", "full", "merge", "focused", "regression"}
@@ -234,10 +224,7 @@ def test_required_verify_fails_closed_for_every_job_outcome() -> None:
 def test_real_prose_only_push_runs_the_actual_lightweight_commands(tmp_path: Path) -> None:
     # Execute the workflow's real shell in a disposable repository. Neither an
     # application install, PostgreSQL nor Docker is needed for this proof.
-    inputs = [
-        ".github/workflows/ci.yml",
-        ".gitea/workflows/ci.yml",
-    ]
+    inputs = [".github/workflows/ci.yml"]
     inputs += [
         str(path.relative_to(ROOT))
         for directory in ("scripts/ci", "tests/ci")
@@ -288,7 +275,6 @@ def test_real_prose_only_push_runs_the_actual_lightweight_commands(tmp_path: Pat
         },
     )
     assert classifier.returncode == 0, classifier.stderr
-    assert output.read_text() == "mode=docs\nrun_export=true\n"
     docs_command = workflow()["jobs"]["docs"]["steps"][-1]["run"]
     # Make the workflow's `python` resolve to this test's known Python 3.12.
     bin_directory = tmp_path / "bin"

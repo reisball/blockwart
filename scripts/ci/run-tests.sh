@@ -11,10 +11,6 @@ for file in "${selected[@]}"; do
   [[ "$file" == tests/test_*.py && -f "$file" ]] || exit 1
   exclude+=("--ignore=$file")
 done
-if [[ "${RUN_EXPORT:-}" == false ]]; then
-  echo "Historical Gitea exporter: unrelated PR, intentionally excluded"
-  exclude+=(--ignore=tests/test_gitea_migration_export.py)
-fi
 
 # As in independent collection, never inherit a subset or a no-execution mode.
 unset PYTEST_ADDOPTS

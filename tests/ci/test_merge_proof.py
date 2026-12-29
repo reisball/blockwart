@@ -70,7 +70,7 @@ class MergeProofTests(unittest.TestCase):
             run_attempt=1,
             **ok,
         )
-        self.marker = dict(name=f"PR proof #7 {tested} export=true", **ok)
+        self.marker = dict(name=f"PR proof #7 {tested}", **ok)
         self.full = dict(name="full", steps=[self.marker], **ok)
         self.jobs = [dict(name="classify", **ok), self.full, dict(name="verify", **ok)]
         self.tested = dict(
@@ -91,14 +91,10 @@ class MergeProofTests(unittest.TestCase):
     def result(self):
         return classify(self.repo, "push", self.event, env=self.env)
 
-    def test_exact_merge_and_missing_exporter(self):
+    def test_exact_merge(self):
         result = self.result()
         self.assertEqual(result.mode, "merge")
         self.assertEqual(result.reason, "https://github.com/owner/project/actions/runs/19")
-        self.assertFalse(result.run_export)
-        self.marker["name"] = self.marker["name"].replace("true", "false")
-        self.assertTrue(self.result().run_export)
-        self.assertEqual(self.result().mode, "merge")
 
     def test_actual_classifier_outputs_and_summary(self):
         event, summary, output = (self.repo / name for name in ("event", "summary", "output"))
@@ -115,7 +111,7 @@ class MergeProofTests(unittest.TestCase):
             patch.object(Path, "cwd", return_value=self.repo),
         ):
             main()
-        self.assertEqual(output.read_text(), "mode=merge\nrun_export=false\n")
+        self.assertEqual(output.read_text(), "mode=merge\n")
         self.assertIn("https://github.com/owner/project/actions/runs/19", summary.read_text())
 
     def test_mismatched_or_incomplete_proof(self):
@@ -139,6 +135,7 @@ class MergeProofTests(unittest.TestCase):
             (self.full, "steps", []),
             (self.full, "steps", [self.marker] * 2),
             (self.marker, "name", "PR proof malformed"),
+            (self.marker, "name", self.marker["name"] + " extra"),
             (self.marker, "conclusion", "skipped"),
         ]:
             with self.subTest(key=key, value=value), patch.dict(data, {key: value}):

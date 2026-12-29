@@ -29,7 +29,7 @@ if initdb=$(command -v initdb) && check_tools "${initdb%/*}"; then
   echo "${initdb%/*}"
 elif check_tools "$packaged"; then
   echo "$packaged"
-elif [[ ${1:-} == --provision && ( ${GITHUB_ACTIONS:-} == true || ${GITEA_ACTIONS:-} == true ) ]]; then
+elif [[ ${1:-} == --provision && ${GITHUB_ACTIONS:-} == true ]]; then
   # Only on disposable Ubuntu runners. Do not start a second server on port 5432.
   (
     apt=(sudo -n env DEBIAN_FRONTEND=noninteractive apt-get)

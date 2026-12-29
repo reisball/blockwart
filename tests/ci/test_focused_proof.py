@@ -217,10 +217,10 @@ class FocusedProof(unittest.TestCase):
 
         accepted = result()
         self.assertEqual(
-            (accepted.mode, accepted.profile, accepted.run_export), ("merge", "graph", False)
+            (accepted.mode, accepted.profile), ("merge", "graph")
         )
         for obj, change in (
-            (marker, dict(name=f"PR proof #9 {tested} export=true")),
+            (marker, dict(name=f"PR proof #9 {tested}")),
             (marker, dict(name=f"Focused proof #9 {tested} profile=client")),
             (job, dict(conclusion="cancelled")),
             (job, dict(steps=[])),

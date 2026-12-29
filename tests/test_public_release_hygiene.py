@@ -13,7 +13,6 @@ from blockwart.cli.import_markdown import DEFAULT_REFERENCES_ROOT, DEFAULT_TOOLS
 ROOT = Path(__file__).resolve().parents[1]
 SEED_PATH = ROOT / "seeds" / "pilot_objects.yaml"
 GITHUB_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
-GITEA_WORKFLOW = ROOT / ".gitea" / "workflows" / "ci.yml"
 
 
 def test_project_declares_apache_license() -> None:
@@ -23,11 +22,9 @@ def test_project_declares_apache_license() -> None:
     assert "Apache License" in (ROOT / "LICENSE").read_text(encoding="utf-8")
 
 
-def test_ci_is_host_neutral_least_privilege_and_immutably_pinned() -> None:
+def test_ci_is_least_privilege_and_immutably_pinned() -> None:
     github = GITHUB_WORKFLOW.read_text(encoding="utf-8")
-    gitea = GITEA_WORKFLOW.read_text(encoding="utf-8")
 
-    assert github == gitea
     assert "permissions:\n  contents: read\n" in github
     uses = re.findall(r"^\s*uses:\s*[^@\s]+@([^\s#]+)", github, flags=re.MULTILINE)
     assert uses

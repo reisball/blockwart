@@ -58,7 +58,7 @@ class RepositoryCase(unittest.TestCase):
     def pr(self, head: str, base: str | None = None) -> str:
         return self.pr_result(head, base).mode
 
-    def test_exporter_skip_is_pr_only_and_does_not_expand_docs_mode(self) -> None:
+    def test_mixed_ui_and_prose_do_not_expand_docs_mode(self) -> None:
         for name in (
             "SECURITY.md",
             "docs/quickstart.md",
@@ -70,20 +70,14 @@ class RepositoryCase(unittest.TestCase):
             head = self.commit()
             result = self.pr_result(head)
             self.assertEqual(result.mode, "docs" if name == "SECURITY.md" else "full")
-            self.assertFalse(result.run_export)
-            push = classify(self.repo, "push", {"before": self.initial, "after": head})
-            self.assertTrue(push.run_export)
-            self.assertTrue(classify(self.repo, "workflow_dispatch", {}).run_export)
+            self.assertEqual(self.push(head), result.mode)
 
-    def test_exporter_runs_for_mixed_or_unknown_pr_paths(self) -> None:
+    def test_mixed_or_unknown_pr_paths_require_full_proof(self) -> None:
         for name in (
-            "scripts/migration/export_gitea.py",
-            "tests/test_gitea_migration_export.py",
             "tests/conftest.py",
             "tests/fixtures/example.json",
             "scripts/ci/classify_changes.py",
             ".github/workflows/ci.yml",
-            ".gitea/workflows/ci.yml",
             "requirements/dev.txt",
             "pyproject.toml",
             ".python-version",
@@ -97,37 +91,38 @@ class RepositoryCase(unittest.TestCase):
                 self.write(name, "Requires proof\n")
                 self.commit()
                 self.write("src/blockwart/ui/static/app.css", "Unrelated last commit\n")
-                self.assertTrue(self.pr_result(self.commit()).run_export)
+                self.assertEqual(self.pr(self.commit()), "full")
 
-    def test_exporter_checks_both_rename_paths_and_modes(self) -> None:
-        source = "scripts/migration/export_gitea.py"
-        target = "src/blockwart/ui/static/app.css"
-        self.write(source, "Exporter\n")
+    def test_pr_checks_both_rename_paths_and_modes(self) -> None:
+        source = "scripts/example.py"
+        target = "CONTRIBUTING.md"
+        self.write(source, "Synthetic fixture\n")
+        (self.repo / target).unlink(missing_ok=True)
         base = self.commit()
-        (self.repo / target).parent.mkdir(parents=True)
         self.git("mv", source, target)
         moved = self.commit()
-        self.assertTrue(self.pr_result(moved, base).run_export)
+        self.assertEqual(self.pr(moved, base), "full")
         self.git("mv", target, source)
-        self.assertTrue(self.pr_result(self.commit(), moved).run_export)
+        self.assertEqual(self.pr(self.commit(), moved), "full")
         self.git("reset", "--hard", moved)
         path = self.repo / target
         path.chmod(0o755)
-        self.assertTrue(self.pr_result(self.commit(), moved).run_export)
+        self.assertEqual(self.pr(self.commit(), moved), "full")
         path.unlink()
         path.symlink_to("README.md")
-        self.assertTrue(self.pr_result(self.commit(), moved).run_export)
+        self.assertEqual(self.pr(self.commit(), moved), "full")
 
-    def test_exporter_requires_complete_pr_history_even_with_visible_base(self) -> None:
-        self.write("src/blockwart/ui/static/app.css", "Unrelated change\n")
+    def test_pr_requires_complete_history_even_with_visible_base(self) -> None:
+        self.write("SECURITY.md", "Prose change\n")
         head = self.commit()
         clone = self.repo / "shallow"
         self.git("clone", "--depth=2", self.repo.as_uri(), str(clone))
         event = {"pull_request": {"base": {"sha": self.initial}, "head": {"sha": head}}}
-        self.assertTrue(classify(clone, "pull_request", event).run_export)
-        self.assertTrue(self.pr_result(head, head).run_export)
-        self.assertTrue(self.pr_result("a" * 40).run_export)
-        self.assertTrue(classify(self.repo, "pull_request", {}).run_export)
+        self.assertEqual(self.pr(head), "docs")
+        self.assertEqual(classify(clone, "pull_request", event).mode, "full")
+        self.assertEqual(self.pr(head, head), "full")
+        self.assertEqual(self.pr("a" * 40), "full")
+        self.assertEqual(classify(self.repo, "pull_request", {}).mode, "full")
 
     def test_push_allowlist_is_exact_not_extension_or_directory_based(self) -> None:
         for name in (
@@ -143,7 +138,6 @@ class RepositoryCase(unittest.TestCase):
             "Dockerfile",
             ".dockerignore",
             ".github/workflows/ci.yml",
-            ".gitea/workflows/ci.yml",
             "scripts/ci/classify_changes.py",
             "src/migrations/versions/change.py",
             "tests/contracts/openapi.json",
@@ -203,11 +197,9 @@ class RepositoryCase(unittest.TestCase):
         base = self.commit()
         self.git("checkout", "prose")
         self.assertEqual(self.pr(head, base), "docs")
-        self.assertFalse(self.pr_result(head, base).run_export)
         self.git("checkout", "main")
         self.git("merge", "--no-ff", "prose", "-m", "Synthetic PR merge")
         self.assertEqual(self.pr(head, base), "docs")
-        self.assertFalse(self.pr_result(head, base).run_export)
 
     def test_ambiguous_criss_cross_merge_bases_fall_back(self) -> None:
         self.write("CONTRIBUTING.md", "First side\n")
@@ -238,7 +230,6 @@ class RepositoryCase(unittest.TestCase):
         )
         self.git("checkout", "--detach", second_merge)
         self.assertEqual(self.pr(second_merge, first_merge), "full")
-        self.assertTrue(self.pr_result(second_merge, first_merge).run_export)
 
     def test_pr_also_checks_the_actual_merge_tree(self) -> None:
         self.git("checkout", "-b", "prose")
@@ -249,7 +240,6 @@ class RepositoryCase(unittest.TestCase):
         self.write("src/runtime.py", "Unexpected merge-resolution change\n")
         self.commit()
         self.assertEqual(self.pr(head), "full")
-        self.assertTrue(self.pr_result(head).run_export)
 
     def test_missing_history_new_branch_empty_or_unknown_events_fall_back(self) -> None:
         self.write("SECURITY.md", "Prose change\n")
@@ -287,12 +277,10 @@ class RepositoryCase(unittest.TestCase):
         head = self.commit()
         self.assertEqual(self.push(head, old_head), "full")
         self.assertEqual(self.pr(old_head), "full")
-        self.assertTrue(self.pr_result(old_head).run_export)
         self.git("checkout", "--orphan", "unrelated")
         self.write("CONTRIBUTING.md", "Unrelated history\n")
         unrelated = self.commit()
         self.assertEqual(self.pr(unrelated, head), "full")
-        self.assertTrue(self.pr_result(unrelated, head).run_export)
 
     def test_cli_writes_validated_outputs_and_handles_malformed_json(self) -> None:
         self.write("SECURITY.md", "Prose change\n")
@@ -300,11 +288,11 @@ class RepositoryCase(unittest.TestCase):
         event_path = self.repo / "event.json"
         output_path = self.repo / "output"
         pr = {"pull_request": {"base": {"sha": self.initial}, "head": {"sha": head}}}
-        for event_name, payload, expected, run_export in (
-            ("push", json.dumps({"before": self.initial, "after": head}), "docs", "true"),
-            ("pull_request", json.dumps(pr), "docs", "false"),
-            ("push", "malformed JSON", "full", "true"),
-            ("pull_request", "malformed JSON", "full", "true"),
+        for event_name, payload, expected in (
+            ("push", json.dumps({"before": self.initial, "after": head}), "docs"),
+            ("pull_request", json.dumps(pr), "docs"),
+            ("push", "malformed JSON", "full"),
+            ("pull_request", "malformed JSON", "full"),
         ):
             with self.subTest(payload=payload):
                 event_path.write_text(payload)
@@ -323,7 +311,7 @@ class RepositoryCase(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
-                    output_path.read_text(), f"mode={expected}\nrun_export={run_export}\n"
+                    output_path.read_text(), f"mode={expected}\n"
                 )
 
 
