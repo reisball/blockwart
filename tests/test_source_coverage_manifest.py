@@ -23,7 +23,8 @@ from blockwart.models import (
 from blockwart.models.source_coverage import SourceEntry as SourceEntryRow
 from blockwart.models.source_coverage import SourceEntryMapping
 from blockwart.models.source_coverage import SourceSnapshot as SourceSnapshotRow
-from blockwart.services.source_coverage import load_current_snapshot
+from blockwart.services.markdown_import import build_tools_import_plan
+from blockwart.services.source_coverage import load_current_snapshot, record_source_snapshot
 from blockwart.services.source_coverage_manifest import (
     SourceCoverageManifestError,
     TargetEvidence,
@@ -261,32 +262,45 @@ def test_manifest_rejects_unknown_secret_private_path_and_acl_fields(
     assert raised.value.code == code
 
 
-def test_manifest_rejects_duplicate_keys_identities_and_partial_counts(tmp_path: Path) -> None:
-    manifest_path, _source_root, payload = _write_manifest(tmp_path, [_entry("one")])
-    manifest_path.write_text('{"schema_version":1,"schema_version":1}', encoding="utf-8")
+def test_manifest_rejects_duplicate_json_key(tmp_path: Path) -> None:
+    path, _, _ = _write_manifest(tmp_path, [_entry("one")])
+    valid = load_manifest(path)
+    original = path.read_text(encoding="utf-8")
+    path.write_text('{"schema_version":1,' + original[1:], encoding="utf-8")
     with pytest.raises(SourceCoverageManifestError, match="invalid_manifest"):
-        load_manifest(manifest_path)
+        load_manifest(path)
+    path.write_text(original, encoding="utf-8")
+    assert load_manifest(path) == valid
 
-    payload = deepcopy(payload)
-    payload["expected_entry_count"] = 1
-    payload["sources"][0]["expected_entry_count"] = 1  # type: ignore[index]
-    duplicate_mapping = deepcopy(payload["sources"][0]["entries"][0]["mappings"][0])  # type: ignore[index]
-    payload["sources"][0]["entries"][0]["mappings"].append(duplicate_mapping)  # type: ignore[index]
-    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(SourceCoverageManifestError, match="invalid_manifest"):
-        load_manifest(manifest_path)
 
-    payload["sources"][0]["entries"].append(deepcopy(payload["sources"][0]["entries"][0]))  # type: ignore[index]
-    payload["expected_entry_count"] = 2
-    payload["sources"][0]["expected_entry_count"] = 2  # type: ignore[index]
-    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(SourceCoverageManifestError, match="invalid_manifest"):
-        load_manifest(manifest_path)
+@pytest.mark.parametrize(
+    "violation",
+    ["duplicate_mapping", "duplicate_entry", "source_entry_count", "entry_count", "source_count"],
+)
+def test_manifest_rejects_isolated_identity_and_count_errors(
+    tmp_path: Path, violation: str,
+) -> None:
+    path, _, _ = _write_manifest(tmp_path, [_entry("one"), _entry("two")])
+    valid = load_manifest(path)
+    changed = valid.model_copy(deep=True)
+    source = changed.sources[0]
+    if violation == "duplicate_mapping":
+        mappings = source.entries[0].mappings
+        mappings.append(mappings[0])
+    elif violation == "duplicate_entry":
+        source.entries[1].entry_id = source.entries[0].entry_id
+    elif violation == "source_entry_count":
+        source.expected_entry_count += 1
+    elif violation == "entry_count":
+        changed.expected_entry_count += 1
+    else:
+        changed.expected_source_count += 1
 
-    payload["sources"][0]["entries"].pop()  # type: ignore[index]
-    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    path.write_text(changed.model_dump_json(), encoding="utf-8")
     with pytest.raises(SourceCoverageManifestError, match="invalid_manifest"):
-        load_manifest(manifest_path)
+        load_manifest(path)
+    path.write_text(valid.model_dump_json(), encoding="utf-8")
+    assert load_manifest(path) == valid
 
 
 def test_closed_source_set_and_declared_file_hash_are_exact(
@@ -710,6 +724,46 @@ def test_record_requires_current_complete_evidence_and_is_a_semantic_noop(
             expected_snapshot_digest=snapshot["digest"],
             expected_target_digest=evidence_payload["target_snapshot_digest"],
         )
+
+
+def test_markdown_keeps_reviewed_manifest_evidence_without_rewriting_history(
+    tmp_path: Path, alembic_database,
+) -> None:
+    path, root, _ = _write_manifest(tmp_path, [_entry("one")])
+    with alembic_database.sessions() as session, transaction(session):
+        principal = _install_catalog(session, {"target-one"})
+    result = dry_run(
+        database_url=alembic_database.database_url,
+        manifest_path=path,
+        source_root=root,
+        principal_id=principal,
+    )
+    _record_from_result(tmp_path, alembic_database.database_url, path, root, principal, result)
+    tools = tmp_path / "TOOLS.md"
+    tools.write_text("|Name|Type|\n|---|---|\n|One|Service|\n", encoding="utf-8")
+    with alembic_database.sessions() as session, transaction(session):
+        reviewed = load_current_snapshot(session)
+        assert reviewed is not None
+        (original,) = reviewed.entries
+        assert original.mappings[0].object_id == "target-one"
+        old_id = session.scalar(select(SourceSnapshotRow.id))
+        plan = build_tools_import_plan(tools, observed_at=LATER, previous_snapshot=reviewed)
+        record_source_snapshot(session, plan.coverage_snapshot)
+
+    with alembic_database.sessions() as session:
+        latest = load_current_snapshot(session)
+        assert latest is not None
+        entries = {entry.key: entry for entry in latest.entries}
+        assert set(entries) == {original.key, ("workspace://TOOLS.md", "one")}
+        retained = entries[original.key]
+        assert retained.presence == "absent"
+        assert retained.mappings == original.mappings
+        assert retained.entry_fingerprint == original.entry_fingerprint
+        assert retained.observed_at == original.observed_at
+        old = session.scalar(select(SourceEntryRow).where(SourceEntryRow.snapshot_id == old_id))
+        assert old.presence == "present"
+        assert old.source_fingerprint == original.source_fingerprint
+        assert session.get(SourceSnapshotRow, old_id).digest == reviewed.digest
 
 
 def test_record_changes_only_coverage_tables_and_rolls_back_on_failure(

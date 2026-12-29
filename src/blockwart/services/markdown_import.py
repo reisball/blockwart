@@ -148,6 +148,7 @@ def build_tools_import_plan(
     observed_at: str | None = None,
     previous_snapshot: SourceSnapshot | None = None,
     mapped_object_ids: frozenset[str] = frozenset(),
+    imported_objects: Mapping[str, CatalogObject] | None = None,
 ) -> MarkdownImportPlan:
     path = Path(tools_path)
     references_base = Path(references_root) if references_root else path.parent
@@ -353,9 +354,14 @@ def build_tools_import_plan(
         managed_by="Blockwart Markdown Import",
         manual_override=False,
     ).model_dump()
+    verified_ids: set[str] = set()
     for obj in objects:
         obj["provenance"] = provenance
         validated = CatalogObjectIn.model_validate(obj)
+        if imported_objects is not None:
+            stored = imported_objects.get(validated.id)
+            if stored is not None and _matches_imported_object(stored, validated):
+                verified_ids.add(validated.id)
         # Catalog validation and reference collectors traverse nested notes too.
         if any(
             ref.startswith("credential_reference:")
@@ -374,7 +380,9 @@ def build_tools_import_plan(
         source_uri=source_uri,
         observed_at=observed_at,
         previous_snapshot=previous_snapshot,
-        mapped_object_ids=mapped_object_ids,
+        mapped_object_ids=(
+            frozenset(verified_ids) if imported_objects is not None else mapped_object_ids
+        ),
     )
     return MarkdownImportPlan(
         payload=payload,
@@ -429,7 +437,6 @@ def _build_coverage_snapshot(
     previous_by_key = {
         entry.key: entry
         for entry in (previous_snapshot.entries if previous_snapshot is not None else ())
-        if entry.source_uri == stable_uri
     }
 
     normalized_rows: list[
@@ -485,14 +492,12 @@ def _build_coverage_snapshot(
             raise ValueError("duplicate indistinguishable Markdown source entries")
         current_keys.add(key)
         previous = previous_by_key.get(key)
-        if previous is not None:
+        # Recheck gaps after apply, but never refresh an existing import baseline.
+        if previous is not None and previous.mappings:
             mappings = previous.mappings
         else:
-            existing_candidates = tuple(
-                object_id
-                for object_id in candidates
-                if object_id in mapped_object_ids
-            )
+            # Never freeze a partial runtime/service pair as the import baseline.
+            existing_candidates = candidates if mapped_object_ids.issuperset(candidates) else ()
             mappings = tuple(
                 SourceMapping(
                     object_id=object_id,
@@ -524,14 +529,18 @@ def _build_coverage_snapshot(
         replace(entry, source_fingerprint=aggregate_fingerprint)
         for entry in current_entries
     ]
-    for key, previous in sorted(previous_by_key.items()):
+    empty_fingerprint = source_fingerprint(())
+    for key, previous in previous_by_key.items():
         if key in current_keys:
             continue
+        # The latest snapshot is global. Other sources have no present entries
+        # in this collection and were not observed again.
+        collected = previous.source_uri == stable_uri
         entries.append(
             replace(
                 previous,
-                source_fingerprint=aggregate_fingerprint,
-                observed_at=timestamp,
+                source_fingerprint=aggregate_fingerprint if collected else empty_fingerprint,
+                observed_at=timestamp if collected else previous.observed_at,
                 presence="absent",
             )
         )
@@ -686,7 +695,7 @@ def import_tools_markdown(
         existing = session.get(CatalogObject, payload.id)
         if existing is not None:
             planned_ref = f"{payload.kind}:{payload.id}"
-            if not _same_import_source(existing, payload, for_update=True):
+            if not _same_import_source(existing, payload.provenance.source_ref, for_update=True):
                 protected_refs.add(planned_ref)
                 continue
             if (
@@ -734,7 +743,9 @@ def import_tools_markdown(
                 raise MarkdownPlacementError
             continue
         if not explicit:
-            _remove_stale_workspace_host_relationships(session, relationship)
+            _remove_stale_workspace_host_relationships(
+                session, relationship, source_ref=plan.payload["source"],
+            )
         create_relationship(
             session,
             from_ref=relationship["from_ref"],
@@ -779,9 +790,7 @@ def _remove_stale_workspace_services(
         # from another TOOLS.md or a split sibling with the same display label.
         if not matches or row.id in planned or row.id != _slugify(row.label):
             continue
-        if not _is_workspace_import(row) or not _same_import_source(
-            row, matches[0], for_update=True,
-        ):
+        if not _same_import_source(row, matches[0].provenance.source_ref, for_update=True):
             continue
         if len(matches) != 1:
             raise MarkdownPlacementError
@@ -802,7 +811,9 @@ def _remove_stale_workspace_services(
             if (
                 runtime is None
                 or runtime.kind != "system"
-                or not _same_import_source(runtime, replacement, for_update=True)
+                or not _same_import_source(
+                    runtime, replacement.provenance.source_ref, for_update=True,
+                )
                 or (
                     provenance.source_ref != "workspace_markdown_import"
                     and data.get("system_id") != edge.from_ref
@@ -855,6 +866,8 @@ def _retire_service_owner(
 def _remove_stale_workspace_host_relationships(
     session: Session,
     relationship: dict[str, str],
+    *,
+    source_ref: str,
 ) -> None:
     if relationship["relation_type"] != "hosts" or not relationship["to_ref"].startswith(
         "service:"
@@ -872,7 +885,7 @@ def _remove_stale_workspace_host_relationships(
         stale_object = session.get(CatalogObject, stale_object_id)
         if stale_object is None:
             continue
-        if not _is_workspace_import(stale_object):
+        if not _same_import_source(stale_object, source_ref, for_update=True):
             continue
         delete_relationship(
             session,
@@ -892,29 +905,30 @@ def _remove_stale_workspace_host_relationships(
     session.flush()
 
 
-def _is_workspace_import(row: CatalogObject) -> bool:
-    provenance, valid = load_provenance(row.provenance_json)
-    if (
-        not valid
-        or provenance.manual_override
-        or provenance.source_type != "import"
-        or provenance.source_ref is None
-    ):
-        return False
-    source_ref = provenance.source_ref.replace("\\", "/")
+def workspace_import_objects(session: Session, tools_path: Path) -> dict[str, CatalogObject]:
+    """Return eligible imports of this input without reading any source file."""
+    source_ref = str(tools_path)
+    return {
+        row.id: row
+        for row in session.scalars(select(CatalogObject))
+        if _same_import_source(row, source_ref, for_update=True)
+    }
+
+
+def _matches_imported_object(stored: CatalogObject, planned: CatalogObjectIn) -> bool:
+    """A matching path and ID alone do not prove this row was applied."""
+    data = load_catalog_data(stored.id, stored.data_json)
+    # Placement can be independently assigned after import.
     return (
-        source_ref == "workspace_markdown_import"
-        or source_ref == "TOOLS.md"
-        or source_ref.endswith("/TOOLS.md")
-    )
-
-
-def workspace_import_object_ids(session: Session) -> frozenset[str]:
-    """Return existing Markdown-import targets without reading any source file."""
-    return frozenset(
-        row.id
-        for row in session.scalars(select(CatalogObject).order_by(CatalogObject.id))
-        if _is_workspace_import(row)
+        data.record_state == "valid"
+        and stored.kind == planned.kind
+        and stored.label == planned.label
+        and stored.summary == planned.summary
+        and stored.status == planned.status
+        and stored.lifecycle == planned.lifecycle
+        and stored.health == planned.health
+        and {k: v for k, v in data.data.items() if k != "placement"}
+        == {k: v for k, v in planned.data.items() if k != "placement"}
     )
 
 
@@ -951,7 +965,9 @@ def _check_service_identities(
     if siblings:
         for row in session.scalars(select(CatalogObject).where(CatalogObject.id.in_(siblings))):
             group = siblings[row.id]
-            if not _same_import_source(row, planned[group[0]], for_update=False):
+            if not _same_import_source(
+                row, planned[group[0]].provenance.source_ref, for_update=False,
+            ):
                 continue
             for target in group:
                 # A new pair could duplicate an already displaced survivor.
@@ -1075,7 +1091,7 @@ def _same_service_entry(
 
 
 def _same_import_source(
-    existing: CatalogObject, imported: CatalogObjectIn, *, for_update: bool
+    existing: CatalogObject, source_ref: str | None, *, for_update: bool
 ) -> bool:
     # Manually confirmed rows are still identity evidence but never writable.
     existing_provenance, valid = load_provenance(existing.provenance_json)
@@ -1093,8 +1109,10 @@ def _same_import_source(
         valid
         and (not for_update or not existing_provenance.manual_override)
         and existing_provenance.source_type == "import"
-        and existing_provenance.source_ref
-        in {"workspace_markdown_import", imported.provenance.source_ref}
+        # Legacy imports stored the marker instead of a path. A shared
+        # filename is not evidence that two paths identify the same source.
+        and existing_provenance.source_ref is not None
+        and existing_provenance.source_ref in {"workspace_markdown_import", source_ref}
     )
 
 

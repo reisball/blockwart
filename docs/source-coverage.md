@@ -31,13 +31,21 @@ project it rather than maintaining separate rules.
 An identical normalized inventory has the same digest regardless of collector
 row order, database row order, mapping order, or collection timestamp. A new
 semantic snapshot becomes current by `collected_at`, with digest as the stable
-tie-breaker. Prior entries absent from a later Markdown collection are retained
-as `missing_source`; source content itself is not retained.
+tie-breaker. A Markdown collection retains prior entries missing from its input
+as `missing_source`, including entries from other Markdown inventories and
+reviewed manifests. They keep their entry fingerprints and mapping evidence.
+A source not observed in this collection also keeps its last observation time;
+its aggregate fingerprint represents an empty set of present entries. Earlier
+snapshots are unchanged. Source content itself is not retained.
+
+The recorder batches entry inserts, then writes the mappings against the
+generated entry IDs in the same transaction. A failure rolls back the entire
+snapshot. Replaying the current digest inserts no rows.
 
 ## Trust and authorization boundary
 
 Only the explicit offline collectors open declared source files:
-`blockwart-import-markdown` opens `TOOLS.md`, and
+`blockwart-import-markdown` opens the selected inventory (default `TOOLS.md`), and
 `blockwart-source-coverage` hashes the exact closed source set declared by a
 reviewed manifest. Their record operations are separate from catalog apply.
 API, MCP, UI, and other runtime requests read only the recorded snapshot and

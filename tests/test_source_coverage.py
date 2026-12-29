@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from ownership_support import SEED_OWNER_LOGIN, ensure_seed_owner
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from blockwart.api.deps import get_session
 from blockwart.api.security import require_api_read_access
@@ -27,6 +28,7 @@ from blockwart.domain.source_coverage import (
 from blockwart.main import create_app
 from blockwart.models import CatalogObject
 from blockwart.models.source_coverage import SourceEntry as SourceEntryRow
+from blockwart.models.source_coverage import SourceEntryMapping
 from blockwart.models.source_coverage import SourceSnapshot as SourceSnapshotRow
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import upsert_object
@@ -309,6 +311,73 @@ def test_snapshot_persistence_is_sanitized_deterministic_and_bounded(
             record_source_snapshot(session, secret_collector)
 
 
+def test_snapshot_batches_5000_entries_and_mappings_and_replay_inserts_nothing(
+    alembic_database,
+) -> None:
+    entries = []
+    for index in reversed(range(5000)):
+        key = f"entry-{index:04}"
+        fp = _fingerprint(key)
+        mappings = (
+            _mapping(f"host-{index}", fp),
+            _mapping(f"service-{index}", fp, role="derived"),
+        ) if index % 2 else ()
+        entries.append(_entry(key, fingerprint=fp, mappings=mappings))
+    snapshot = _snapshot(*entries)
+    inserts: Counter[str] = Counter()
+
+    def count_inserts(conn, cursor, statement, params, context, executemany):
+        if context.isinsert:
+            inserts[context.compiled.statement.table.name] += 1
+
+    with alembic_database.sessions() as session, transaction(session):
+        event.listen(session.connection(), "before_cursor_execute", count_inserts)
+        info = record_source_snapshot(session, snapshot)
+    assert info.entry_count == info.mapping_count == 5000
+    assert 0 < inserts["source_entries"] <= 50, inserts
+    assert 0 < inserts["source_entry_mappings"] <= 50, inserts
+
+    with alembic_database.sessions() as session, transaction(session):
+        loaded = load_current_snapshot(session)
+        assert loaded is not None
+        assert loaded.digest == snapshot.digest == loaded.with_digest().digest
+        assert [e.key for e in loaded.entries] == sorted(e.key for e in snapshot.entries)
+        assert {
+            e.key: [(m.object_id, m.role, m.imported_entry_fingerprint) for m in e.mappings]
+            for e in loaded.entries
+        } == {
+            e.key: [(m.object_id, m.role, m.imported_entry_fingerprint) for m in e.mappings]
+            for e in snapshot.entries
+        }
+        inserts.clear()
+        event.listen(session.connection(), "before_cursor_execute", count_inserts)
+        assert record_source_snapshot(session, replace(snapshot, collected_at=LATER)) == info
+    assert not inserts
+
+
+def test_mapping_insert_failure_rolls_back_snapshot_and_entries(alembic_database) -> None:
+    original = _entry("old", mappings=(_mapping("old", _fingerprint("old")),))
+    with alembic_database.sessions() as session, transaction(session):
+        record_source_snapshot(session, _snapshot(original))
+    with alembic_database.sessions() as session:
+        previous = load_current_snapshot(session)
+
+    def fail_on_mapping(conn, cursor, statement, params, context, executemany):
+        if context.isinsert and context.compiled.statement.table.name == "source_entry_mappings":
+            raise RuntimeError("interrupted mapping insert")
+
+    new = _entry("new", mappings=(_mapping("new", _fingerprint("new")),))
+    with pytest.raises(RuntimeError, match="interrupted mapping insert"):
+        with alembic_database.sessions() as session, transaction(session):
+            event.listen(session.connection(), "before_cursor_execute", fail_on_mapping)
+            record_source_snapshot(session, _snapshot(original, new, collected_at=LATER))
+
+    with alembic_database.sessions() as session:
+        assert load_current_snapshot(session) == previous
+        for model in (SourceSnapshotRow, SourceEntryRow, SourceEntryMapping):
+            assert session.scalar(select(func.count()).select_from(model)) == 1
+
+
 def test_markdown_duplicate_maximum_entry_ids_remain_bounded(tmp_path: Path) -> None:
     tools = tmp_path / "TOOLS.md"
     maximum_id = "a" * 256
@@ -387,6 +456,51 @@ def test_markdown_snapshot_accounts_for_inventory_and_tracks_renamed_entries(
         "original-entry": "missing_source",
         "renamed-entry": "mapped_current",
     }
+
+
+def test_markdown_retains_other_sources_as_missing_across_recollections(
+    tmp_path: Path, alembic_database,
+) -> None:
+    targets = _targets(("alpha", "service", False), ("beta", "service", False))
+
+    def record(name: str, timestamp: str):
+        path = tmp_path / f"{name}.md"
+        path.write_text(
+            f"|Entry ID|Name|Type|\n|---|---|---|\n|shared|{name}|Service|\n",
+            encoding="utf-8",
+        )
+        with alembic_database.sessions() as session, transaction(session):
+            plan = build_tools_import_plan(
+                path,
+                source_uri=f"workspace://{name}.md",
+                observed_at=timestamp,
+                previous_snapshot=load_current_snapshot(session),
+                mapped_object_ids=frozenset({name}),
+            )
+            record_source_snapshot(session, plan.coverage_snapshot)
+        with alembic_database.sessions() as session:
+            latest = load_current_snapshot(session)
+            assert latest is not None
+            assert latest.digest == plan.coverage_snapshot.digest
+            return {d.source_uri: d for d in resolve_coverage(latest, targets)}
+
+    a, b = "workspace://alpha.md", "workspace://beta.md"
+    first = record("alpha", NOW)
+    assert {uri: d.state for uri, d in first.items()} == {a: "mapped_current"}
+    second = record("beta", LATER)
+    assert {uri: d.state for uri, d in second.items()} == {
+        a: "missing_source", b: "mapped_current",
+    }
+    assert second[a].observed_at == first[a].observed_at
+    assert second[a].source_fingerprint == source_fingerprint(())
+    assert second[a].mappings == first[a].mappings
+    third = record("alpha", "2026-08-11T12:00:00Z")
+    assert {uri: d.state for uri, d in third.items()} == {
+        a: "mapped_current", b: "missing_source",
+    }
+    assert third[a].mappings == first[a].mappings
+    assert third[b].mappings == second[b].mappings
+    assert third[b].observed_at == second[b].observed_at
 
 
 def test_authorization_precedes_details_counts_and_cursor_binding(
