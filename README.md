@@ -1,170 +1,77 @@
-# Blockwart
+<h1 align="center">Blockwart</h1>
 
-**Infrastructure knowledge for humans and AI agents.**
+<p align="center">
+  <strong>Know what runs where, what depends on it, and how to keep it running.</strong><br>
+  A self-hosted infrastructure knowledge base for people and AI agents.
+</p>
 
-Blockwart is a self-hosted infrastructure knowledge base that connects your
-systems, services, networks, and devices with the knowledge needed to operate
-them. Keep dependencies, runbooks, decisions, and project documentation in one
-connected catalog — accessible through a web interface, a REST API, and the
-Model Context Protocol (MCP).
+<div align="center">
 
-[Documentation](docs/README.md) ·
-[Try it locally](docs/quickstart.md) ·
-[Installation](docs/deployment.md) ·
-[MCP integration](docs/mcp.md) ·
-[Releases](https://github.com/reisball/blockwart/releases)
+[![CI on main](https://github.com/reisball/blockwart/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/reisball/blockwart/actions/workflows/ci.yml)
+[![Apache License 2.0](https://img.shields.io/badge/license-Apache%202.0-0969da)](LICENSE)
 
-**0.3.0 is in preparation, not released.** This README describes the
-[development version](CHANGELOG.md#unreleased). For the latest published
-version, use [v0.2.0](https://github.com/reisball/blockwart/releases/tag/v0.2.0)
-and its [matching documentation](https://github.com/reisball/blockwart/blob/v0.2.0/docs/README.md).
+[Features](#features) · [Screenshots](#screenshots) · [Quickstart](docs/quickstart.md) · [Documentation](docs/README.md)
 
-## Why Blockwart?
+</div>
 
-Infrastructure documentation is most useful when it explains both what exists
-and how it fits together. Blockwart links operational knowledge directly to the
-systems and services it describes, giving people and agents a shared source of
-context.
+## 💡 Why Blockwart?
 
-- **Understand your infrastructure.** Catalog hosts, systems, services, networks,
-  and devices. Explore their placement, dependencies, and network topology.
-- **Keep knowledge connected.** Link runbooks and decisions to the infrastructure
-  they describe, with lifecycle and review information.
-- **Organize project work.** Track tasks, questions, and blockers alongside
-  versioned knowledge pages, external access references, and project history.
-- **Give agents scoped access.** Let AI tools search and maintain authorized
-  catalog data through MCP or REST, using object-level permissions.
-- **Spot what needs attention.** Review documentation and catalog issues, with
-  optional service-health checks and GitHub release observations.
-- **Keep changes accountable.** Manage human and service accounts with
-  role-based access, object grants, and an audit trail.
+**What could go offline if I reboot this server?**
 
-By default, Blockwart stores **credential references, not secrets**. Passwords,
-tokens, and private keys stay in your existing secret store unless you enable the
-[optional credential safe](#optional-credential-safe).
+Start with the physical machine. Follow its virtual machines and containers to the
+services they host, then see which other services depend on them. Open the linked
+runbook to find out what to check after the reboot.
 
-## Is it for you?
+Whether you run a home lab or share operations with a team, Blockwart keeps that
+knowledge with the systems it describes. You can explore the connections in the
+browser or ask an AI assistant to look them up in the same catalog.
 
-For self-hosters, infrastructure operators and teams maintaining **curated**
-operational knowledge. Start with a question such as: “Where does this service
-run, what depends on it, and which operating instruction applies?”
+<a name="features"></a>
 
-- **Not automatic inventory discovery.** You or your integrations maintain the
-  catalog; optional health observations do not discover your infrastructure.
-- **Not an executor.** Runbooks are inert instructions, not jobs; catalog
-  credential references identify secrets held outside the catalog.
-- **Not a general document/RAG engine.** Catalog and workspace search use
-  defined fields, not an index of arbitrary documents. The reviewed import
-  accepts documented structured Markdown/YAML shapes, not arbitrary folders.
-- **Not a replacement for an issue tracker or monitoring stack.** Project work
-  complements external tracking. HTTP/Gatus service observations and public
-  GitHub stable-release checks are opt-in; release checks do not install updates.
+## ✨ Features
 
-## Which search should I use?
+### Understand your infrastructure
 
-- **Find a physical host.** In the [catalog](docs/api-v1.md#search-projection-matching-and-relevance),
-  select **Hardware** (`kind=host`) and search for `Büro` (for example, in the
-  location). The **Hosts** filter lists runtimes (`kind=system`) instead. Use
-  `GET /api/v1/objects?kind=host&q=B%C3%BCro` or MCP `blockwart.search`
-  with `kind=host` and `q=Büro`. Discovery alone permits identity matches,
-  not matches on location or other details.
-- **Find a task across projects.** Open [Workspace search](docs/project-workspace.md#cross-project-workspace-search)
-  at `/workspace/search?q=Renewal&kind=item`. Use the same query on
-  `GET /api/v1/workspace/search` or MCP `blockwart.search_workspaces`.
-  Items include tasks. Only projects you can read in detail contribute
-  results. Add `project_id` to narrow this search to one project.
-- **Search within a project.** The project's own workspace search also
-  covers its curated project fields and access metadata. Use
-  `GET /api/v1/projects/{id}/workspace/search?q=Renewal` or MCP
-  `blockwart.search_project_workspace` with `object_id` and `q`. Filtering
-  cross-project results by project does not expand their searchable fields.
+- **[Infrastructure catalog](docs/domain-model.md)** — Find a service by name, address or port and trace it back to the hardware it runs on. Keep track of attached devices, from sensors to power supplies.
+- **[Network paths](docs/network-paths.md)** — See which networks a system belongs to and which documented route matches a destination IP.
+- **[Dependencies and impact](docs/graph-explorer.md)** — Explore connections in a diagram or a text list. Follow each link to see why a change might affect another service.
+- **[Monitoring](docs/service-monitoring.md) and [release tracking](docs/release-monitoring.md)** — Track service health with HTTP or Gatus and spot new releases on GitHub. Find failed checks and overdue reviews in [Needs attention](docs/attention.md).
 
-## Getting started
+### Document decisions and manage projects
 
-**Human evaluation:** follow [First useful catalog](docs/quickstart.md), from
-checkout and local HTTPS to a signed-in browser, a host → runtime → service
-chain, a linked runbook, and your first saved catalog edit. The guide includes
-an optional four-object fictional seed and screenshots of the actual UI.
+- **[Runbooks](docs/runbooks.md) and [decisions](docs/decisions.md)** — Attach recovery steps and verification checks to a service. Record why you chose a particular design and which decision replaced it.
+- **[Projects and tasks](docs/project-management.md)** — Track requirements, blockers and evidence alongside the systems a project changes. [Search across projects](docs/project-workspace.md#cross-project-workspace-search) to find a task or a project milestone.
+- **[Research](docs/project-research.md) and [experiments](docs/project-experiments.md)** — Connect a question to its sources, test runs and observations so others can see how you reached an answer.
 
-**Agent integration:** use the [Agent quickstart](docs/agent-quickstart.md) for
-client configuration, scoped access, and a first read-only result. The stdio
-wrapper runs beside your MCP client and connects to the separately running API. Alternatively, enable the [native HTTP endpoint](docs/mcp.md#streamable-http)
-for remote clients without a local wrapper. Blockwart itself requires no model, GPU or paid service.
+### Work with people, agents and tools
 
-**Installation effort:** choose Python **3.12+** or a source-built container.
-You need PostgreSQL, an initial owner and owned catalog data, and HTTPS for
-browser login. Docker alone provides neither the database nor browser HTTPS.
-The local guide uses PostgreSQL and Caddy; Linux is the CI target. Setup time and minimum
-hardware have not been benchmarked. See [prerequisites](docs/quickstart.md#before-downloading)
-before choosing a path.
+- **[Permissions](docs/auth-rbac.md) and [credentials](docs/credential-safe.md)** — Grant access to individual objects or a whole branch of the catalog. Reference credentials in your existing store or use the optional OpenBao safe.
+- **[AI assistants](docs/mcp.md)** — Let an assistant find a runbook, explain dependencies or update a task through the Model Context Protocol (MCP), within its own permissions.
+- **[REST API](docs/api-v1.md) and [imports](docs/markdown-import.md)** — Connect your own tools, preview catalog edits and bring in structured Markdown and YAML records.
+- **[Activity](docs/activity-feed.md) and [audit history](docs/audit-event-parts.md)** — See what changed across the catalog, then open a record’s history to find out who edited it and when.
 
-For an operated instance, start with [Installation and operation](docs/deployment.md)
-and choose the path for the database you have:
+<a name="screenshots"></a>
 
-- **New installation:** use a dedicated empty PostgreSQL database. Follow the
-  [package](docs/deployment.md#local-package-run) or
-  [container](docs/deployment.md#container-example) instructions, create an
-  owner and check [readiness](docs/deployment.md#liveness-and-readiness).
-- **Graph from an earlier 0.3 development build:** pause writers, [verify a backup and rehearse recovery](docs/deployment.md#backup-and-forward-recovery).
-  Follow the [graph upgrade and capability checks](docs/graph-migration.md#upgrading-an-existing-03-graph).
-  Readiness alone does not confirm research-link support. Do not reseed.
-- **Pre-graph catalog?** [Check the source revision](docs/graph-migration.md#check-the-legacy-source-revision)
-  before planning an offline migration. For v0.2.0 (0030) or 0031–0033, run
-  [`blockwart-db prepare-legacy`](docs/graph-migration.md#prepare-a-0034-working-copy)
-  on a separate restore first. Only frozen 0034 catalogs can enter the graph
-  importer. See [cutover checks](docs/deployment.md#offline-cutover-from-02).
+## 📸 Screenshots
 
-Keep [PostgreSQL recovery](docs/deployment.md#backup-and-forward-recovery) handy
-for all three paths.
+**Where does the service run?** The topology view shows a fictional service,
+its runtime and the physical machine underneath.
 
-### See the connected catalog
+![Topology connecting Example host to Example runtime and Example service](docs/images/quickstart-topology.png)
 
-![Fictional host, runtime and service in the Blockwart UI](docs/images/quickstart-topology.png)
+<details>
+<summary><strong>How do I check it?</strong> View the linked inspection runbook</summary>
 
-*Where does the service run? Follow placement, then open the service and its
-linked operating knowledge. [Take the complete tour](docs/quickstart.md#4-take-the-tour).*
+The draft runbook lists the access needed, what to inspect and how to verify the result.
+Blockwart shows the instructions without executing them.
 
-## Connect your tools
+![Inspect Example service runbook with prerequisites, inspection steps and verification](docs/images/quickstart-runbook.png)
 
-Use the web interface for interactive catalog and project work. Use the
-[REST API](docs/api-v1.md) for integrations and automation, or the
-[MCP server](docs/mcp.md) to connect compatible AI assistants.
+</details>
 
-All three interfaces use the same authorization model. Agent access is assigned
-to service accounts and limited by their granted permissions; connecting an
-agent does not give it unrestricted access to the catalog.
+## 📚 Documentation
 
-Existing documentation can be brought into the catalog through the
-[reviewed Markdown/YAML import workflow](docs/markdown-import.md).
-
-## Documentation
-
-- [Documentation index](docs/README.md)
-- [Installation and operation](docs/deployment.md)
-- [Configuration](docs/config.md)
-- [Authentication and permissions](docs/auth-rbac.md)
-- [REST API](docs/api-v1.md) and [MCP integration](docs/mcp.md)
-- [Project workspace](docs/project-workspace.md)
-
-For changes between versions, see the [changelog](CHANGELOG.md) and
-[GitHub releases](https://github.com/reisball/blockwart/releases).
-
-## Contributing and support
-
-Found a bug or have an idea? Search the existing
-[issues](https://github.com/reisball/blockwart/issues) or open a new one.
-For development setup, checks, and the contribution workflow, see
-[Contributing](CONTRIBUTING.md).
-
-Please report vulnerabilities through the process described in the
-[security policy](SECURITY.md), rather than a public issue.
-
-## License
-
-Blockwart is licensed under the [Apache License 2.0](LICENSE).
-
-## Optional credential safe
-
-An opt-in internal OpenBao backend supports explicit credential value actions over
-the UI, REST and MCP. Existing deployments and references are unchanged. See
-[Credential safe](docs/credential-safe.md) for the bundle, rights and limits.
+[Take the guided tour](docs/quickstart.md#4-take-the-tour) ·
+[Install and operate Blockwart](docs/deployment.md) ·
+[Connect an AI agent](docs/agent-quickstart.md) ·
+[Browse all guides](docs/README.md)
