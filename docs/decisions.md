@@ -146,7 +146,9 @@ or converts ambiguous source values. A mapping may explicitly replace `docs` aft
 the dry run reports invalid canonical source values as blockers and never discards them.
 
 `blockwart-db decisions` is a read-only dry run by default. It reports every canonical row and an
-explicit blocker for each legacy or invalid row. A reviewed version-1 YAML mapping may supply a
+explicit blocker for each legacy or invalid row. The planner indexes stored supersession links
+once, checks each candidate against its unchanged peers, then checks the combined changes for
+cycles. A reviewed version-1 YAML mapping may supply a
 shallow `data_patch` and the SHA-256 of the exact canonical JSON representation of the old data.
 The patch is merged over the old document, so unmentioned legacy fields are preserved:
 
@@ -173,6 +175,14 @@ Only the separately explicit apply command mutates storage:
 ```bash
 blockwart-db --mapping decisions.yaml --apply decisions
 ```
+
+Both modes reject duplicate YAML keys at any depth. Before writing, apply locks
+all Decisions and the batch's typed data references together in ID order.
+If the set of Decisions changes while apply waits for the locks, it aborts
+rather than checking an incomplete graph. Otherwise it rechecks the combined
+supersession graph against the refreshed rows.
+A missing or wrong-kind target or a cycle involving a proposed change aborts
+the batch. The locks last until the transaction ends.
 
 Apply fails if any blocker remains or any row changed after planning. Successful changes increment
 the existing revision and add a `decision_normalize` audit event. The implementation changes no

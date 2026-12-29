@@ -247,7 +247,9 @@ canonical contract. `blockwart-db runbooks` is deterministic and read-only by
 default. It reports missing/invalid fields, unsafe content, invalid stored JSON,
 unknown mapping IDs, stale fingerprints, invalid mappings, canonical-row
 conflicts, and projected supersession cycles; it never guesses status, risk,
-approval, provenance, commands, rollback, or recovery.
+approval, provenance, commands, rollback, or recovery. The planner indexes
+stored supersession links once, checks individual patches against unchanged
+peers, then checks the combined changes for cycles.
 
 A reviewed version-1 mapping binds each change to the SHA-256 of the exact old
 canonical JSON data. `data_patch` is a shallow patch, so every unmentioned
@@ -268,11 +270,20 @@ blockwart-db --mapping runbooks.yaml runbooks
 blockwart-db --mapping runbooks.yaml --apply runbooks
 ```
 
+Both modes reject duplicate YAML keys at any depth. Before writing, apply locks
+all Runbooks and the batch's typed data references together in ID order.
+It rechecks the combined supersession graph against the refreshed rows after
+verifying the complete Runbook state under those locks. This includes checking
+for Runbooks inserted while apply was waiting for the locks.
+A missing or wrong-kind target or a cycle involving a proposed change aborts
+the batch. The locks last until the transaction ends.
+
 The dry run prints a stable digest bound to the whole Runbook set and proposed
 changes. Apply rechecks that exact state before writing, rejects any diagnostic,
 and commits atomically. Successful changes increment only changed revisions and
-write `runbook_normalize` audit events carrying the plan digest. Reapplying an
-already materialized mapping is an audit-free no-op.
+write one `runbook_normalize` audit event per changed Runbook. Apply computes
+the approved plan digest once and includes it in every event for that batch.
+Reapplying an already materialized mapping is an audit-free no-op.
 
 ## Deutscher Vertrag
 

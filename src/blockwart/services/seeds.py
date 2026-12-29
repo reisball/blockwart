@@ -21,6 +21,8 @@ from blockwart.domain.relationships import (
     canonical_relationship_metadata_json,
     dependency_relationships_from_data,
     endpoint_descriptor_map,
+    object_kind_map,
+    parse_reference,
     validate_data_references,
     validate_relationship,
     validate_relationship_collection,
@@ -33,6 +35,7 @@ from blockwart.services.catalog import (
     create_relationship,
     ensure_kind_change_allowed,
     ensure_projected_relationship_endpoints_valid,
+    validate_batch_supersession,
 )
 from blockwart.services.ownership import (
     assign_initial_owner,
@@ -102,18 +105,65 @@ def import_seed_payload(
     object_ids = [obj.id for obj in objects]
     if len(object_ids) != len(set(object_ids)):
         raise ValueError("Seed object ids must be globally unique across kinds")
-    object_kinds = {obj.id: obj.kind for obj in objects}
-    endpoints = endpoint_descriptor_map(objects)
-    _validate_typed_references(objects, object_kinds)
-
     raw_relationships = payload.get("relationships", [])
     if not isinstance(raw_relationships, list):
         raise ValueError("Seed relationships must be a list")
-    relationships = [
-        _validate_relationship(item, endpoints)
-        for item in [*raw_relationships, *_deduplicate_relationships(dependency_relationships)]
-    ]
-    validate_relationship_collection(relationships, endpoints)
+
+    # A late relationship conflict must roll back this batch even when the
+    # caller catches the error and continues its surrounding transaction.
+    with session.begin_nested():
+        return _apply_seed(
+            session,
+            objects,
+            [*raw_relationships, *_deduplicate_relationships(dependency_relationships)],
+            owner_id=owner.id,
+        )
+
+
+def _apply_seed(
+    session: Session,
+    objects: list[CatalogObjectIn],
+    raw_relationships: list[Any],
+    *,
+    owner_id: str,
+) -> SeedImportResult:
+    requested = {obj.id: obj for obj in objects}
+    # Wait for normalizations in the same ID order before checking preservation
+    # or reference holders: a new incoming reference need not bump this row's revision.
+    existing = {
+        row.id: row
+        for row in session.scalars(
+            select(CatalogObject)
+            .where(CatalogObject.id.in_(requested))
+            .order_by(CatalogObject.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    preserved = {key: row for key, row in existing.items() if _preserve_row(row)}
+    writes = {key: obj for key, obj in requested.items() if key not in preserved}
+    effective = writes | preserved
+    kinds = object_kind_map(effective.values())
+    for obj in writes.values():
+        validate_data_references(obj.data, kinds, object_id=obj.id)
+    validate_batch_supersession(session, writes)
+    if raw_relationships:
+        # Preserved legacy objects outside these edges need not meet today's
+        # write schema. Validate the effective rows for both ends of each edge.
+        endpoint_ids = {
+            parse_reference(ref, location=field).object_id
+            for item in raw_relationships
+            if isinstance(item, dict)
+            for field in ("from_ref", "to_ref")
+            if isinstance(ref := item.get(field), str) and ref
+        }
+        endpoints = endpoint_descriptor_map(
+            effective[key] for key in sorted(endpoint_ids) if key in effective
+        )
+        relationships = [_validate_relationship(item, endpoints) for item in raw_relationships]
+        validate_relationship_collection(relationships, endpoints)
+    else:
+        relationships = []
 
     # YAML extension values (e.g. unquoted dates) can pass schema validation
     # but not JSON encoding. Prepare every row before writing the first one.
@@ -127,16 +177,11 @@ def import_seed_payload(
     imported_objects = 0
     created_ids: list[str] = []
     for obj in objects:
-        row = session.get(CatalogObject, obj.id)
+        row = existing.get(obj.id)
         data_json = data_by_id[obj.id]
         provenance_json = dump_provenance(obj.provenance)
         if row is not None:
-            existing_provenance, valid = load_provenance(row.provenance_json)
-            if (
-                not valid
-                or existing_provenance.manual_override
-                or existing_provenance.source_type != "import"
-            ):
+            if obj.id in preserved:
                 _write_seed_audit(
                     session,
                     obj.id,
@@ -184,8 +229,8 @@ def import_seed_payload(
             assign_initial_owner(
                 session,
                 object_id=obj.id,
-                owner_principal_id=owner.id,
-                created_by_principal_id=owner.id,
+                owner_principal_id=owner_id,
+                created_by_principal_id=owner_id,
             )
             _write_seed_audit(
                 session,
@@ -193,7 +238,7 @@ def import_seed_payload(
                 "seed_create",
                 {
                     "object_ref": f"{obj.kind}:{obj.id}",
-                    "initial_owner_principal_id": owner.id,
+                    "initial_owner_principal_id": owner_id,
                 },
             )
             created_ids.append(obj.id)
@@ -258,16 +303,17 @@ def import_seed_payload(
                 Relationship.to_ref == relationship["to_ref"],
             )
         )
+        # Reconcile the canonical metadata and placement even on replay.
+        create_relationship(
+            session,
+            from_ref=relationship["from_ref"],
+            relation_type=relationship["relation_type"],
+            to_ref=relationship["to_ref"],
+            metadata=relationship["metadata"],
+            audit_action="seed_relationship_create",
+            audit_actor="seed-import",
+        )
         if exists is None:
-            create_relationship(
-                session,
-                from_ref=relationship["from_ref"],
-                relation_type=relationship["relation_type"],
-                to_ref=relationship["to_ref"],
-                metadata=relationship["metadata"],
-                audit_action="seed_relationship_create",
-                audit_actor="seed-import",
-            )
             inserted_relationships += 1
 
     session.flush()
@@ -360,12 +406,9 @@ def _validate_relationship(
     }
 
 
-def _validate_typed_references(
-    objects: list[CatalogObjectIn],
-    object_kinds: dict[str, str],
-) -> None:
-    for obj in objects:
-        validate_data_references(obj.data, object_kinds, object_id=obj.id)
+def _preserve_row(row: CatalogObject) -> bool:
+    provenance, valid = load_provenance(row.provenance_json)
+    return not valid or provenance.manual_override or provenance.source_type != "import"
 
 
 def _normalize_legacy_dependencies(

@@ -39,7 +39,8 @@ def add_audit_event(
     actor: str,
     details: Mapping[str, Any] | None = None,
     binding_changes: list[dict[str, object]] | None = None,
-) -> None:
+) -> int | None:
+    """Return the inserted graph audit ID; offline ORM inserts remain pending."""
     payload = {
         "event": action,
         "version": AUDIT_DETAILS_VERSION,
@@ -64,12 +65,13 @@ def add_audit_event(
         ),
     }
     if graph:
-        session.connection().execute(
+        result = session.connection().execute(
             GRAPH_AUDIT.insert(),
             dict(fields, object_instance_id=anchor, peer_instance_ids=peers),
         )
-    else:
-        session.add(AuditEvent(**fields))
+        return result.inserted_primary_key[0]
+    session.add(AuditEvent(**fields))
+    return None
 
 
 def _bind_participants(

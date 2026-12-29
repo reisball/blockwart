@@ -637,6 +637,45 @@ def test_removed_source_and_deleted_target_do_not_block_later_runs(
         record(blocked)
 
 
+def test_record_accepts_reordered_but_not_changed_or_duplicate_targets(
+    tmp_path: Path, alembic_database
+) -> None:
+    db = alembic_database
+    manifest, root, _ = _write_manifest(tmp_path, [_entry("one"), _entry("two")])
+    with db.sessions() as session, transaction(session):
+        principal = _install_catalog(session, {"target-one", "target-two"})
+    result = dry_run(
+        database_url=db.database_url,
+        manifest_path=manifest,
+        source_root=root,
+        principal_id=principal,
+    )
+    evidence = result["target_evidence"]
+    targets = evidence["targets"]
+    assert [item["object_id"] for item in targets] == ["target-one", "target-two"]
+    targets.reverse()
+    # A self-consistent digest must not excuse duplicate identities or stale content.
+    for mutation, code in (
+        ("duplicate", "invalid_target_evidence"),
+        ("revision", "stale_target_evidence"),
+    ):
+        changed = deepcopy(result)
+        provisional = TargetEvidence.model_validate(changed["target_evidence"])
+        if mutation == "duplicate":
+            provisional.targets.append(provisional.targets[0])
+        else:
+            provisional.targets[0].revision += 1
+        provisional.target_snapshot_digest = target_evidence_digest(provisional)
+        changed["target_evidence"] = provisional.model_dump(mode="json")
+        with pytest.raises(SourceCoverageManifestError, match=code):
+            _record_from_result(tmp_path, db.database_url, manifest, root, principal, changed)
+
+    recorded = _record_from_result(tmp_path, db.database_url, manifest, root, principal, result)
+    assert recorded["mode"] == "record"
+    digest = evidence["target_snapshot_digest"]
+    assert recorded["target_evidence"]["target_snapshot_digest"] == digest
+
+
 def test_record_requires_current_complete_evidence_and_is_a_semantic_noop(
     tmp_path: Path,
     alembic_database,

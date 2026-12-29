@@ -20,14 +20,24 @@ from sqlalchemy.orm import Session
 from blockwart.db.migrations import check_database_revision
 from blockwart.db.session import build_engine, build_read_only_engine
 from blockwart.domain.auth import CatalogRole, Permission
+from blockwart.domain.decisions import DecisionIntegrityError
 from blockwart.domain.provenance import load_provenance
-from blockwart.domain.relationships import canonical_relationship_metadata_json
+from blockwart.domain.relationships import (
+    canonical_relationship_metadata_json,
+    iter_typed_reference_strings,
+)
+from blockwart.domain.runbooks import RunbookIntegrityError
 from blockwart.domain.security import find_acl_data_violations, find_secret_violations
 from blockwart.models import AuditEvent, CatalogObject, ObjectComment, Principal, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.access import owner_grant_covered_object_ids
 from blockwart.services.audit import add_audit_event, load_audit_details
-from blockwart.services.catalog import create_relationship, relationship_diagnostics, upsert_object
+from blockwart.services.catalog import (
+    create_relationship,
+    relationship_diagnostics,
+    upsert_object,
+    validate_batch_supersession,
+)
 from blockwart.services.knowledge_planning import (
     ASSET_KINDS,
     KnowledgeManifest,
@@ -232,6 +242,10 @@ def apply_knowledge(
                 changed_relation_keys: list[str] = []
                 known_kinds = {target.object_id: target.kind for target in contract.targets}
                 for target in contract.targets:
+                    # Preflight already checked every revision and canonical payload under lock.
+                    # Re-serializing an unchanged row can turn formatting into a revision.
+                    if target.action == "unchanged":
+                        continue
                     result = upsert_object(
                         session,
                         target.candidate,
@@ -252,7 +266,7 @@ def apply_knowledge(
                             )
                         except InitialOwnerError as exc:
                             raise KnowledgeApplyError("integrity_failure") from exc
-                    if target.action != "unchanged":
+                    if result.revision != target.expected_revision:
                         changed_object_ids.append(result.id)
                 for relation in contract.relations:
                     if relation.action == "new":
@@ -298,7 +312,7 @@ def apply_knowledge(
                 if find_secret_violations(audit_details) or find_acl_data_violations(audit_details):
                     raise KnowledgeApplyError("unsafe_audit_evidence")
                 actor = _principal_login(session, principal_id)
-                add_audit_event(
+                audit_id = add_audit_event(
                     session,
                     object_id=None,
                     action=_APPLY_ACTION,
@@ -306,11 +320,8 @@ def apply_knowledge(
                     details=audit_details,
                 )
                 session.flush()
-                audit_id = int(
-                    session.scalar(
-                        select(func.max(AuditEvent.id)).where(AuditEvent.action == _APPLY_ACTION)
-                    )
-                )
+                if audit_id is None:
+                    raise KnowledgeApplyError("apply_audit_missing")
                 evidence = {**evidence, "audits": {"delta": 1, "ids": [audit_id]}}
                 evidence_digest = domain_digest("apply-evidence", evidence)
                 audit_details = _audit_details(
@@ -479,8 +490,8 @@ def rollback_knowledge(
         "post_state_digest": expected_post_state_digest,
         "database_state_digest": restored_digest,
         "summary": {
-            "objects_changed": len(apply_details["object_ids"]),
-            "relationships_changed": len(apply_details["relationship_keys"]),
+            "objects_changed": apply_details["summary"]["objects_changed"],
+            "relationships_changed": apply_details["summary"]["relationships_changed"],
             "comments_changed": 0,
             "audits_written": 1,
         },
@@ -628,13 +639,18 @@ def _transaction_preflight(
             or not set(target_ids).issubset(owner_grant_covered_object_ids(session, lock=False))
         ):
             raise KnowledgeApplyError("idempotent_replay_drift")
-        if relationship_diagnostics(session):
-            raise KnowledgeApplyError("relationship_integrity_failure")
-        return prior
-    _validate_target_state(session, target_snapshot)
+    else:
+        _validate_target_state(session, target_snapshot)
     if relationship_diagnostics(session):
         raise KnowledgeApplyError("relationship_integrity_failure")
-    return None
+    # Include unchanged candidates: they intentionally bypass the upsert validator.
+    try:
+        validate_batch_supersession(
+            session, {target.object_id: target.candidate for target in contract.targets}
+        )
+    except (DecisionIntegrityError, RunbookIntegrityError) as exc:
+        raise KnowledgeApplyError("integrity_failure") from exc
+    return prior
 
 
 def _require_authorization(
@@ -646,22 +662,18 @@ def _require_authorization(
     if principal is None or not principal.active:
         raise KnowledgeApplyError("authorization_failed")
     policy = policy_for_principal(session, principal_id)
-    new_object = any(target.expected_revision is None for target in contract.targets)
-    if new_object and principal.catalog_role != CatalogRole.CATALOG_OWNER:
-        raise KnowledgeApplyError("authorization_failed")
     new_ids = {target.object_id for target in contract.targets if target.expected_revision is None}
-    required_ids = {
-        target.object_id for target in contract.targets if target.expected_revision is not None
-    }
-    for relation in contract.relations:
+    if new_ids and principal.catalog_role != CatalogRole.CATALOG_OWNER:
+        raise KnowledgeApplyError("authorization_failed")
+    required_ids = {target.object_id for target in contract.targets}
+    for target in contract.targets:
+        # Match the planner's evidence set, including references without an edge.
         required_ids.update(
-            {
-                relation.from_ref.split(":", 1)[1],
-                relation.to_ref.split(":", 1)[1],
-            }
-            - new_ids
+            ref.split(":", 1)[1] for ref in iter_typed_reference_strings(target.candidate.data)
         )
-    for object_id in required_ids:
+    for relation in contract.relations:
+        required_ids.update((relation.from_ref.split(":", 1)[1], relation.to_ref.split(":", 1)[1]))
+    for object_id in required_ids - new_ids:
         if not policy.can(Permission.DISCOVER, object_id) or not policy.can(
             Permission.WRITE, object_id
         ):
@@ -679,7 +691,7 @@ def _validate_target_state(session: Session, snapshot: TargetSnapshot) -> None:
             raise KnowledgeApplyError("stale_target_revision")
         if row.revision != state.revision:
             raise KnowledgeApplyError("stale_target_revision")
-        if _catalog_payload(row) != state.object:
+        if canonical_json_bytes(_catalog_payload(row)) != canonical_json_bytes(state.object):
             raise KnowledgeApplyError("target_state_drift")
     for evidence in snapshot.relationships:
         row = session.scalar(
@@ -1267,6 +1279,7 @@ def _validated_apply_audit(details: Mapping[str, Any]) -> dict[str, Any]:
         or len(relationship_keys) > _MAX_RELATIONSHIPS
         or not all(_valid_relationship_audit_key(value) for value in relationship_keys)
         or not isinstance(summary, Mapping)
+        or not {"objects_changed", "relationships_changed"} <= summary.keys()
         or any(type(count) is not int for count in summary.values())
         or isinstance(source_count, bool)
         or not isinstance(source_count, int)

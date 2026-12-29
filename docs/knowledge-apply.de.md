@@ -33,7 +33,9 @@ Assets dürfen ausschließlich ausdrücklich zugeordnete `data.*`-Felder bei
 unveränderter Provenienz aktualisiert werden. Geheimnisse, ACL-Daten, Autoren,
 Quell-Zeitstempel und Kommentare werden niemals importiert. Die normalen
 kanonischen Objekt-, Provenienz-, Referenz- und Relationship-Prüfungen bleiben
-vollständig aktiv.
+vollständig aktiv. Apply prüft die geplanten Ersetzungen zusammen mit den
+gespeicherten Verweisen, auch für unveränderte Decisions und Runbooks.
+Selbstverweise und Zyklen über ein geprüftes Ziel stoppen Apply vor dem Backup.
 
 Apply sperrt die Tabellen vor der Änderung und schreibt ein geschütztes
 COPY-Archiv. Es liest das Archiv in temporäre Tabellen zurück und vergleicht
