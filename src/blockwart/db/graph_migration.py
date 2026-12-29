@@ -26,6 +26,7 @@ from blockwart.db.graph_transfer import (
     sqlite_value,
     unsafe_sequences,
 )
+from blockwart.db.legacy_endpoints import project_legacy_endpoints
 from blockwart.db.session import build_engine, build_read_only_engine
 from blockwart.db.sqlite_import import open_snapshot, sqlite_database_path
 
@@ -185,6 +186,10 @@ def _run(source, backup, target, *, apply):
     _layout(source)
     _layout(backup)
     counts = _compare(source, backup, "backup_mismatch", check_json=True)
+    if backend == "sqlite":
+        restored = project_legacy_endpoints(source)
+        if restored:
+            counts["restored_access_endpoints"] = restored
     try:
         validate_input(source)
     except PreflightError as exc:
