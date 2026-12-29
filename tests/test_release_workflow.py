@@ -1034,6 +1034,53 @@ def test_failed_retry_tag_cleanup_preserves_error_and_retries_original_binding(
     assert host.images[later.report["image"]["tag"]].digest == NEW_IMAGE
 
 
+@pytest.mark.parametrize("reassigned", [False, True])
+def test_retry_retains_observed_binding_when_revision_inspection_fails(
+    tmp_path: Path, release_db, monkeypatch: pytest.MonkeyPatch, reassigned: bool,
+) -> None:
+    installation = Installation(tmp_path, release_db, image={"candidate_check_ok": False})
+    workflow, host = installation.workflow, installation.host
+    failed = workflow.apply(expect_current="none")
+    assert gate(failed.report, "candidate_db_check")["status"] == "failed"
+    published = failed.report["image"]["tag"]
+    del host.images[NEW_IMAGE], host.images[published]
+    proposed = "sha256:" + "3" * 64
+    host.images[proposed] = FakeImage(proposed)
+    host.built_digest = proposed
+    inspect = host._image_inspect
+    observed = []
+
+    def fail_revision(command, arguments):
+        if arguments[-2:] == ["{{json .Config.Env}}", proposed]:
+            (temporary,) = (key for key in host.images if key.startswith("blockwart:retry-"))
+            observed.append(temporary)
+            if reassigned:
+                host.images[temporary] = installation.old_image
+            return CommandResult(command, 1, "", "revision inspection unavailable")
+        if not reassigned and arguments[-1] in observed:
+            return CommandResult(command, 1, "", "runtime unavailable")
+        return inspect(command, arguments)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(host, "_image_inspect", fail_revision)
+        retry = workflow.apply(expect_current="none")
+    assert retry.report["error"] == "image_inspect_failed"
+    assert "database_backup" not in gate_names(retry.report)
+    assert published not in host.images
+    (temporary,) = observed
+    pending = workflow.store.read_image_tags()
+    if reassigned:
+        assert host.images.get(temporary) is installation.old_image
+        assert not pending
+    else:
+        assert [(tag.runtime, tag.reference, tag.digest) for tag in pending] == [
+            ("docker", temporary, proposed)
+        ]
+        workflow._prune_image_references(())
+        assert temporary not in host.images
+        assert not workflow.store.read_image_tags()
+
+
 def test_invalid_retry_bundle_stops_before_build_or_tagging(tmp_path: Path) -> None:
     installation = Installation(tmp_path, "postgresql://db.example.invalid/catalog")
     workflow = installation.workflow

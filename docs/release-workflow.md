@@ -217,9 +217,11 @@ renames obsolete bundles to a reserved `.deleting-<uuid>` directory before
 unlinking files. Housekeeping resumes interrupted deletions there without
 treating partial contents as published evidence.
 
-If removing a temporary `retry-<uuid>` build tag fails, the controller records
-its observed digest, runtime and reference in the same registry without
-replacing the original release error. A successful cutover retries unfinished
+The controller captures a temporary `retry-<uuid>` build tag's digest before
+checking its revision. If cleanup cannot inspect or remove that binding, the
+controller records the original digest, runtime and reference in the same
+registry without replacing the release error. It never removes a temporary
+tag without a matching observed digest. A successful cutover retries unfinished
 cleanup even if the bundle is gone or the configured repository changed.
 Only recorded references in the same
 runtime still pointing to the recorded digest are removed. A tag reassigned

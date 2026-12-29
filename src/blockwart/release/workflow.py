@@ -1482,7 +1482,9 @@ class ReleaseWorkflow:
                 raise ReleaseError("image_digest_mismatch", gate="image_resolved")
         if self.spec.image.mode == "existing":
             return self._resolve_existing_image(source)
-        return self._build_image(source, self._image_tag())
+        digest = self._build_image_digest(source, self._image_tag())
+        self._require_image_build_revision(digest, source.commit)
+        return digest
 
     def _resolve_bundled_build(self, source: SourceEvidence, digest: str) -> str:
         observed = self.engine.image_id(digest, gate="image_resolved")
@@ -1490,7 +1492,9 @@ class ReleaseWorkflow:
         try:
             if observed is None:
                 temporary = f"{self.spec.image.repository}:retry-{uuid4().hex}"
-                observed = self._build_image(source, temporary)
+                # Retain the observed binding even if revision inspection fails.
+                observed = self._build_image_digest(source, temporary)
+                self._require_image_build_revision(observed, source.commit)
             elif observed == digest:
                 self._require_image_build_revision(digest, source.commit)
             if observed != digest:
@@ -1507,29 +1511,24 @@ class ReleaseWorkflow:
                 raise ReleaseError("image_digest_mismatch", gate="image_resolved")
             return digest
         finally:
-            if temporary is not None:
+            if temporary is not None and observed is not None:
                 self._cleanup_retry_tag(temporary, observed)
 
-    def _cleanup_retry_tag(self, reference: str, digest: str | None) -> None:
+    def _cleanup_retry_tag(self, reference: str, digest: str) -> None:
         """Keep failed cleanup retryable without masking the release error."""
         try:
-            # A build can create the tag but fail revision validation before
-            # returning its digest. Never substitute the bundled digest.
-            current = self.engine.image_id(reference, gate="image_resolved")
-            if current is None or (digest is not None and current != digest):
+            if self.engine.image_id(reference, gate="image_resolved") != digest:
                 return
-            digest = current
             if self.engine.remove_image_reference(reference).ok:
                 return
         except (ReleaseError, OSError, UnicodeError):
             pass
-        if digest is not None:
-            with suppress(ReleaseError, OSError, ValueError):
-                self.store.remember_image_tag(ManagedImageTag(
-                    runtime=self.spec.image.runtime, reference=reference, digest=digest
-                ))
+        with suppress(ReleaseError, OSError, ValueError):
+            self.store.remember_image_tag(ManagedImageTag(
+                runtime=self.spec.image.runtime, reference=reference, digest=digest
+            ))
 
-    def _build_image(self, source: SourceEvidence, tag: str) -> str:
+    def _build_image_digest(self, source: SourceEvidence, tag: str) -> str:
         with self._exact_build_context(source) as context:
             result = self.engine.build_image(
                 context=str(context),
@@ -1545,7 +1544,6 @@ class ReleaseWorkflow:
         digest = self.engine.image_id(tag)
         if digest is None or not is_image_digest(digest):
             raise ReleaseError("image_digest_unresolved", gate="image_resolved")
-        self._require_image_build_revision(digest, source.commit)
         return digest
 
     @contextmanager
