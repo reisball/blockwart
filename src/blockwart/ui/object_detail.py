@@ -47,6 +47,7 @@ from blockwart.schemas.catalog import (
     CatalogObjectIn,
     CatalogObjectOut,
 )
+from blockwart.services.audit import UNKNOWN_AUDIT_SUMMARY
 from blockwart.services.command_support import form_links_tag
 from blockwart.services.commands import (
     revision_etag,
@@ -234,6 +235,10 @@ def _localized_audit_lines(
         "placement_state_normalize": "audit.placement_state_normalize",
     }.get(action)
     if template_key is None:
+        # Keep the stored action visible on the object timeline without
+        # displaying an unknown name or text supplied by the details payload.
+        if event.get("summary") == UNKNOWN_AUDIT_SUMMARY:
+            return [str(event.get("action") or UNKNOWN_AUDIT_SUMMARY)]
         return [str(event.get("summary") or action)]
     values = {key: value for key, value in details.items() if isinstance(value, str | int | float)}
     if action in {"grant_create", "grant_update", "grant_revoke"}:

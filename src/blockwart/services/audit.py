@@ -16,6 +16,7 @@ from blockwart.models import AuditEvent, CatalogObject, SafeOperation
 from blockwart.services.policy import PolicySnapshot
 
 AUDIT_DETAILS_VERSION = 1
+UNKNOWN_AUDIT_SUMMARY = "Recorded audit event"
 
 
 def path_endpoint_instances(session: Session, refs: set[str]) -> dict[str, str]:
@@ -433,7 +434,7 @@ def render_audit_summary_english(
             else "Cleared unassigned state"
         )
         return f"{verb} for {_text(details.get('object_ref'))}".strip()
-    return _ACTION_SUMMARIES.get(event, "Recorded audit event")
+    return _ACTION_SUMMARIES.get(event, UNKNOWN_AUDIT_SUMMARY)
 
 
 def _render_change(change: Mapping[str, Any]) -> str:

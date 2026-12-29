@@ -93,6 +93,20 @@ def test_all_emitted_actions_have_a_safe_summary():
     )
 
 
+def test_unknown_detail_action_uses_the_stored_name_not_the_payload():
+    from blockwart.ui.object_detail import _localized_audit_lines
+
+    details = {"event": "unrecognized_payload", "body": "private-payload"}
+    event = {
+        "action": "future_action",
+        "details": details,
+        "summary": render_audit_summary_english(
+            "future_action", details, legacy_summary="unstructured text",
+        ),
+    }
+    assert _localized_audit_lines(event, str) == ["future_action"]
+
+
 def _assert_summaries(client, headers, object_id, expected):
     audit = client.get(f"/api/v1/objects/{object_id}/audit-events", headers=headers)
     feed = client.get("/api/v1/activity", params={"object_id": object_id}, headers=headers)

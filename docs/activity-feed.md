@@ -42,6 +42,7 @@ use the same descriptions as the object audit timeline. Project record
 contents and relationship metadata stay out of these summaries. Network
 paths keep the neutral “Network documentation changed” description. Unknown
 structured actions use “Recorded audit event” rather than dumping the payload.
+The object detail view retains the stored action name for these events.
 Comment bodies, audit diffs, and project state never enter the envelope.
 
 REST and MCP keep the API paths for comments and audit events. In the browser,
