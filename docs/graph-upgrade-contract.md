@@ -25,6 +25,7 @@ application. A data-only archive is not a substitute.
 | Starting state | Explicit action today | Required result today |
 | --- | --- | --- |
 | New, confirmed empty target | `blockwart-db upgrade`; no prior catalog to back up | 0034, graph and links in one commit |
+| 0.2.0 SQLite or PostgreSQL source at `20261023_0030` | [Stop before import](graph-migration.md#check-the-legacy-source-revision). This package has no supported 0030 → 0034 upgrade for either backend | Keep the original, verified backup and matching application; do not change the marker |
 | Frozen 0.2 SQLite source at 0034 | Verify an independent SQLite backup. On an empty PostgreSQL target run `blockwart-db prepare-import` once | 0034 staging only, **no graph**; continue with import |
 | Staged SQLite transfer or frozen 0.2 PostgreSQL source at 0034 | For PostgreSQL use two distinct full restores as backup and target. For either path run `blockwart-db migrate-graph`, review the report, then `blockwart-db migrate-graph --apply` | New conversion: 0034, graph and empty links. Recheck with the same frozen inputs before any further changes |
 | Installed 0034 graph without links | `blockwart-db upgrade` | Still 0034; validate registry, add empty links with indexes and triggers |

@@ -57,22 +57,33 @@ Freeze the target resources, operations, references and expected results within
 the user's authorization. Read current full writable state for object changes,
 access state for grants, and record state for targeted Project actions.
 
-Call `blockwart.describe_schema` once per distinct kind and fully qualified
-write intent, requesting `object_fields`, `write_intents`, `minimal_example` and
-only the additional `relationships`/`errors` sections needed. Reuse the unchanged
-contract across matching payloads. Inspect its creation path and authorization;
-root creation, placement-child creation, device attachment and service-bound
-credential-reference creation are not interchangeable alternatives after denial.
+For object creation or replacement, call `blockwart.describe_schema` once per
+distinct `kind` and fully qualified `write_intent`. Request `object_fields`,
+`write_intents`, `minimal_example` and only the additional `relationships`/`errors`
+sections needed. Reuse the unchanged contract across matching payloads.
+Inspect its creation path and authorization. Root creation, placement-child
+creation, device attachment and service-bound credential-reference creation
+are not interchangeable alternatives after denial.
+For relationship changes, omit `write_intent` and request the type instead,
+e.g. `{"relation_type":"depends_on","sections":["relationships","errors"]}`.
 For Project records/actions, use the published tool input schemas instead.
 
 Prefer a narrow command, such as `rename_object` for a label or
 `act_on_project_record` for a targeted record action. An ordinary `update_object`
 is replacement, not PATCH: preserve unrelated writable fields, summary, data and
 provenance, not the entire read-response envelope. Never submit a compact result
-as replacement data. For `credential_reference`, protected `data.reference` has
-separate read/write permissions: omitted content is preserved, explicit `{}`
-clears it. Do not reconstruct hidden content or request extra rights just to
-preserve it. Read permission on metadata does not expose locator content.
+as replacement data. For assets, preserve `object.health` from `manual_health`,
+not `health`, which may reflect monitoring. Do not submit `manual_health`
+itself. Check that `/health` stays unchanged in a summary-only preview.
+
+For Project, Decision and Runbook replacements, send the same full read's
+`links_tag` as `if_links_match` on **both** preview and update. It is required
+to remove or replace visible links, even when the object ETag has not changed.
+
+For `credential_reference`, protected `data.reference` has separate read/write
+permissions: omitted content is preserved, explicit `{}` clears it. Do not
+reconstruct hidden content or request extra rights just to preserve it.
+Read permission on metadata does not expose locator content.
 
 Use an available update/rename preview when its reviewed diff is useful; it
 neither reserves a revision nor grants authority. For operational access routing,
@@ -86,6 +97,7 @@ procedure for the target; do not infer provider commands or secret-store access.
 | Operation | Required write basis |
 | --- | --- |
 | Object update/rename/delete; relationship change | Target object's current strong `etag` as `if_match` |
+| Removing or replacing visible Project, Decision or Runbook links | Also send `links_tag` from that full read as `if_links_match` on preview and update |
 | Grant create/update/revoke; ownerless adoption | Current access-resource ETag; inspect Owner coverage and exact authority |
 | Root, child or attached-device creation | Intent-specific authority and idempotency key; these tools have no `if_match` |
 | Service-bound credential-reference creation | Service ETag, revision-bound zero-based `access_method_index`, idempotency key and `create_credential_reference` on that service |
@@ -119,8 +131,9 @@ convert legacy lists into records or remove adopted source text. Keep task
 completion, requirement verification and use-case acceptance distinct. Chronology
 is history, not a substitute for current canonical fields or repository evidence.
 
-On `412`/stale ETag, stop dependent writes, re-read affected facts and reconcile
-before preparing a new request; never just replace the ETag on an old payload.
+On `412`, check for a stale ETag or a [missing or stale link condition](https://github.com/reisball/blockwart/blob/main/docs/security.md)
+(`if_links_match`). Stop dependent writes, re-read and reconcile before preparing
+a new request; never just replace the tokens on an old payload.
 On ambiguous timeout, establish the original outcome or retry the retained exact
 idempotent request/key; do not duplicate creation/appends with a fresh key.
 Handle validation errors using the published contract and sanitized field details.

@@ -5,6 +5,10 @@ opaque and echo the current token for PUT, DELETE, rename, relationships and
 project workspace writes. A newly created ID starts at revision 1, but a reused
 ID no longer restarts at 1. No client should assume that creation means `rev-1`.
 
+For Projects, Decisions and Runbooks, the set of visible links can change
+without a revision change. See the [additional link precondition](api-v1.md#put-apiv1objectsobject_id)
+for preview and PUT.
+
 ## Revision continuity (Refs #272)
 
 Migration `20261022_0028` introduces `object_revision_clocks`, a durable per-ID

@@ -1,5 +1,10 @@
 # Owner operational responsibility — #320
 
+> Historical implementation/review evidence. For current usage, UI defaults and
+> contracts, see [Explicit operational responsibility](../auth-rbac.md#explicit-operational-responsibility-revision-0032).
+> Past task ownership, commands and verification results below do not authorize
+> new operations or prove another build.
+
 Approved scope: extend the existing role/grant/relationship/policy model, not a
 parallel authorization system. Delivery includes review, merge and verified deployment.
 

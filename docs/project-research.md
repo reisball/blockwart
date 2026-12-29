@@ -115,7 +115,9 @@ scope. JSON escapes and field names do not become searchable prose. Neither
 search follows links to other pages or searches their historical versions.
 
 Use up to eight distinct `informed_by` page citations per research page (24 for
-a comparison). Links stay in one project instance. Select existing revisions,
+a comparison). These `informed_by` links stay in one project instance.
+For citations or idea promotion across projects, use
+[research links](project-research-links.md). Select existing revisions,
 not a mutable alias. The workspace pins a new citation to the current revision
 when omitted and preserves existing pins until explicitly changed. No recursive
 graph expansion: detail loads direct pins and, for comparisons, their findings'
@@ -144,6 +146,5 @@ before a new attempt. There is no bulk import or second editable copy.
   limitations. Its actor vocabulary, review gate and extension policies are not
   Blockwart's permissions or requirement assessments. Neither implementation was copied.
 - Existing workspace pages supply IDs, codes, authorization, history, lifecycle and
-  retry/CAS behavior. Only the structured body convention, validation and bounded
-  comparison projection are new. No experiment runs, automated reassessment,
-  cross-project citation or promotion are part of this slice.
+  retry/CAS behavior. For experiment runs and evidence-based reassessment,
+  see [Project experiments](project-experiments.md).

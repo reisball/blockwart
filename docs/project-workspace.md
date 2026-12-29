@@ -78,7 +78,7 @@ rejected during argument validation, before any REST request or mutation.
 - **Item (original compatibility fields):** title, Markdown description, `item_type`
   (originally `task`, `question`, `blocker`; current additional types are in
   [Project management](project-management.md)), `status`
-  (`open`, `in_progress`, `blocked`, `done`), responsibility label, optional timezone-aware
+  (`open`, `in_progress`, `blocked`, `done`, `deferred`), responsibility label, optional timezone-aware
   `due_at`, parent item UUID, safe issue URL and typed object references. Responsibility is
   descriptive metadata, not an ACL or an automatic assignment notification. Any state can be
   explicitly selected. Marking done records completion time; reopening clears current completion
@@ -92,6 +92,10 @@ rejected during argument validation, before any REST request or mutation.
   metadata may be created and linked atomically in the same command when permitted. The browser
   exposes a Vaultwarden item hint; REST/MCP accept the existing complete credential-reference
   model, including its other providers. This is not a new secret store. Never paste secret values.
+
+- **Repository:** title, GitHub owner and repository name, optional numeric
+  `github_id`, sync opt-in, credential reference and archive state.
+  See [Project management](project-management.md) for private access and sync.
 
 Each record exposes creation/update times, version number, current completion time and overdue
 state. Every version retains its safe payload, author ID/display-name snapshot, origin and
@@ -135,7 +139,7 @@ again to references in an idempotent response.
 
 | REST v1 resource | Operation |
 | --- | --- |
-| `GET /projects/{id}/workspace/{kind}` | `kind=item|page|access`; optional status, item_type, overdue, limit, cursor; includes Project ETag |
+| `GET /projects/{id}/workspace/{kind}` | Choose `item`, `page`, `access` or `repository`; supports `limit` and `cursor`; includes Project ETag |
 | `POST /projects/{id}/workspace/{kind}` | Create one record; JSON `kind` must match path |
 | `PUT /projects/{id}/workspace/{kind}/{record_id}` | Fully replace one record of that kind |
 | `GET /projects/{id}/workspace/history/{record_id}` | Immutable versions, newest first; paginated |
@@ -145,6 +149,16 @@ Paths above are relative to `/api/v1`. List/history/search page size is 1–100 
 Responses contain `items`, `total`, `next_cursor`; cursors bind principal/policy, Project instance,
 resource and filters. Record-list ordering is stable `(created_at, id)`; version ordering is
 stable numeric version descending. Writes return `record`, Project `revision`, `etag`, `replayed`.
+
+For items, filter by `status`, `item_type`, `overdue`, `priority`, `archived`,
+`depends_on` (direct dependency) or `blocked` (effective blockers).
+For example, to register a repository **without** enabling sync, send
+`POST /api/v1/projects/{id}/workspace/repository` with the current Project
+`If-Match`, a fresh `Idempotency-Key` and this JSON body:
+
+```json
+{"kind":"repository","title":"Example service","owner":"example","name":"service","sync_enabled":false}
+```
 
 MCP registers `blockwart.list_project_records`, `blockwart.save_project_record`,
 `blockwart.list_project_record_history` and `blockwart.search_project_workspace`. `save` selects

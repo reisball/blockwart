@@ -1,6 +1,10 @@
 # Config
 
-Blockwart configuration uses environment variables prefixed with `BLOCKWART_`.
+Blockwart's server settings use the `BLOCKWART_` prefix. They also load
+`.env` from the process's **current working directory**, if present. Process
+environment variables take precedence over `.env`, then defaults apply.
+Check the working directory and the effective database target before running
+a command, even when you have not exported `BLOCKWART_DATABASE_URL`.
 
 ## Application database lifetime
 
@@ -71,7 +75,7 @@ The MCP wrapper has separate [client settings](mcp.md#configuration).
 | `BLOCKWART_MONITORING_ALLOWED_TARGET_HOSTS` | `""` | max_length=4096 | Comma-separated exact ASCII DNS `hostname:port` pairs for built-in HTTP(S) checks to public addresses only. |
 | `BLOCKWART_MONITORING_CONNECT_TIMEOUT_MS` | `2000` | ge=100, le=15000 | Maximum time one health check may spend connecting. |
 | `BLOCKWART_MONITORING_TOTAL_TIMEOUT_MS` | `5000` | ge=200, le=30000 | Maximum total time one health check may take. |
-| `BLOCKWART_MONITORING_MAX_RESPONSE_BYTES` | `65536` | ge=1024, le=1048576 | Response size bound: builtin_http reads no body; Gatus may parse a bounded body but never stores the raw response. |
+| `BLOCKWART_MONITORING_MAX_RESPONSE_BYTES` | `65536` | ge=1024, le=1048576 | `builtin_http` rejects a declared `Content-Length` above this limit (`response_too_large`) without reading the body. Gatus may parse a bounded body but never stores the raw response. |
 | `BLOCKWART_MONITORING_MAX_CHECKS_PER_RUN` | `20` | ge=1, le=1000 | Maximum due checks one scheduler run may claim. |
 | `BLOCKWART_MONITORING_MAX_CONCURRENT_CHECKS` | `4` | ge=1, le=32 | Maximum health checks executed in parallel by one process. |
 | `BLOCKWART_MONITORING_LEASE_SECONDS` | `60` | ge=10, le=3600 | Lifetime of one database-backed check lease. |
@@ -80,7 +84,7 @@ The MCP wrapper has separate [client settings](mcp.md#configuration).
 | `BLOCKWART_MONITORING_GATUS_SOURCES` | `""` | max_length=4096 | Comma-separated name=status-url bindings for Gatus pull sources. Catalog data may only name one of these identities; it can never choose a URL. Empty denies every Gatus check. |
 | `BLOCKWART_MONITORING_GATUS_CREDENTIAL_FILES` | `""` | max_length=4096 | Comma-separated name=file bindings. The file holds one API token for exactly that Gatus source and is read at check time; the value is never stored, projected, or logged. Never a token value. |
 | `BLOCKWART_RELEASE_MONITORING_ENABLED` | `false` | — | Master switch for outbound public GitHub release checks, including authorized manual checks. Disabled by default. |
-| `BLOCKWART_RELEASE_MONITORING_POLLER_ENABLED` | `false` | — | Whether this deployment schedules periodic release checks. |
+| `BLOCKWART_RELEASE_MONITORING_POLLER_ENABLED` | `false` | — | Schedule periodic checks. Requires `BLOCKWART_RELEASE_MONITORING_ENABLED=true` when enabled. |
 | `BLOCKWART_RELEASE_MONITORING_DEFAULT_INTERVAL_SECONDS` | `86400` | ge=3600, le=604800 | Daily-by-default release check interval without a service override. |
 | `BLOCKWART_RELEASE_MONITORING_CONNECT_TIMEOUT_MS` | `2000` | ge=100, le=15000 | Maximum connection time for a release request. |
 | `BLOCKWART_RELEASE_MONITORING_TOTAL_TIMEOUT_MS` | `5000` | ge=200, le=30000 | Maximum total release-request deadline. |
@@ -100,18 +104,24 @@ setting controls the server-side absolute expiry and the matching persistent
 cookie-security input from the login form. Values outside the declared bounds
 fail settings validation and stop startup rather than falling back.
 
-Monitoring configuration is deny-by-default at both levels: the process poller
-must be enabled and the concrete target must fall within the explicit network
-and port allowlists. Gatus additionally requires an exact runtime source
-binding; a missing, duplicate, malformed, or unmatched binding fails closed.
-Credential values are not settings values and must never be placed in `.env`.
-A service's optional interval overrides only the server
-default; it never changes timeout, concurrency, or target policy. See
+Service monitoring requires the poller and explicit target authorization.
+Allow the port and every resolved address via the port and CIDR lists, or,
+for `builtin_http` only, allow the exact `hostname:port` when **all** answers
+are public unicast. The hostname rule needs no CIDR or separate port entry.
+[Gatus](gatus-pull.md#runtime-source-registration) requires the CIDR and port
+lists and an exact runtime source binding; a missing, duplicate, malformed,
+or unmatched binding fails closed. Keep credential values out of `.env`;
+configure only the file bindings. A service's optional interval overrides
+only the server default; it never changes timeout, concurrency, or target
+policy. See
 [Service monitoring](service-monitoring.md).
 
 Release monitoring has separate disabled-by-default runtime switches and a
 fixed public GitHub target; it does not reuse the health target allowlist or
-health observations. See [Public GitHub release monitoring](release-monitoring.md).
+health observations. Enabling the release poller without the master switch
+prevents application startup. Set **both** switches to `false` to disable
+release monitoring, or only the poller to `false` to keep manual checks
+available. See [Public GitHub release monitoring](release-monitoring.md).
 
 Service-token audience is credential metadata, not environment configuration.
 `blockwart-auth issue-token --audience api|mcp` and the equivalent protected
@@ -119,6 +129,39 @@ admin operations select it server-side. Existing tokens migrate as `api`; a
 writer using channel-sensitive MCP commands needs an `mcp`-audience token;
 see the [audience contract](auth-rbac.md). The MCP
 wrapper still receives only that opaque value through its protected token file.
+
+## Compose overrides
+
+Neither [compose.yaml](../compose.yaml) nor [compose.example.yaml](../compose.example.yaml)
+passes `BLOCKWART_MONITORING_*`, `BLOCKWART_RELEASE_MONITORING_*` or
+`BLOCKWART_PROJECT_GITHUB_*` to the container. A host `.env` can supply
+Compose interpolation values but does not by itself set the container's
+environment. Add each required variable under `services.blockwart.environment`
+and mount each protected credential file read-only at its **container** path.
+
+For example, save this override as `compose.monitoring.yaml` alongside the
+base file for the [authenticated Gatus example](gatus-pull.md#runtime-source-registration):
+
+```yaml
+services:
+  blockwart:
+    environment:
+      BLOCKWART_MONITORING_POLLER_ENABLED: "${BLOCKWART_MONITORING_POLLER_ENABLED:-false}"
+      BLOCKWART_MONITORING_ALLOWED_TARGET_NETWORKS: "${BLOCKWART_MONITORING_ALLOWED_TARGET_NETWORKS:?Set Gatus CIDRs}"
+      BLOCKWART_MONITORING_ALLOWED_TARGET_PORTS: "${BLOCKWART_MONITORING_ALLOWED_TARGET_PORTS:?Set Gatus ports}"
+      BLOCKWART_MONITORING_GATUS_SOURCES: "${BLOCKWART_MONITORING_GATUS_SOURCES:?Set Gatus sources}"
+      BLOCKWART_MONITORING_GATUS_CREDENTIAL_FILES: "${BLOCKWART_MONITORING_GATUS_CREDENTIAL_FILES:?Set Gatus token paths}"
+    volumes:
+      - /etc/blockwart/gatus-prod-token:/run/secrets/gatus-prod-token:ro
+```
+
+Provision the host token file first. The path in the credential binding must
+match the readable mount destination, not the host path. Use the same base
+and override together for the [container commands](deployment.md#container-example),
+for example `docker compose -f compose.example.yaml -f compose.monitoring.yaml up`.
+Recreate the container to apply environment changes; a restart alone keeps
+the old environment. For `blockwart-release`, see the separate
+[managed layout restrictions](release-workflow.md#changing-a-managed-environment).
 
 ## Timeouts and leases
 

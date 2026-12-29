@@ -28,6 +28,7 @@ Ein reines Datenarchiv reicht nicht aus.
 | Ausgangszustand | Heutiges Vorgehen | Erwartetes Ergebnis heute |
 | --- | --- | --- |
 | Neues, nachweislich leeres Ziel | `blockwart-db upgrade`; kein vorhandener Katalog zu sichern | 0034, Graph und Erweiterung in einer Transaktion |
+| SQLite- oder PostgreSQL-Quelle aus 0.2.0 auf `20261023_0030` | [Vor dem Import anhalten](graph-migration.md#check-the-legacy-source-revision). Das Paket unterstützt für keines der beiden Systeme ein Upgrade von 0030 auf 0034 | Original, geprüfte Sicherung und passende Anwendung aufbewahren; Revisionsmarkierung nicht ändern |
 | Unveränderte SQLite-Quelle aus 0.2 auf 0034 | Unabhängige SQLite-Sicherung prüfen. Auf einem leeren PostgreSQL-Ziel einmal `blockwart-db prepare-import` ausführen | Nur Importvorbereitung auf 0034, **kein Graph**; weiter mit dem Import |
 | Vorbereiteter SQLite-Transfer oder unveränderte PostgreSQL-Quelle aus 0.2 auf 0034 | Für PostgreSQL zwei getrennte vollständige Wiederherstellungen als Sicherung und Ziel nutzen. In beiden Fällen `blockwart-db migrate-graph` ausführen, Bericht prüfen, dann `blockwart-db migrate-graph --apply` | Bei Erstkonvertierung: 0034, Graph und leere Erweiterung. Vor weiteren Änderungen mit denselben unveränderten Eingaben nachprüfen |
 | Installierter Graph auf 0034 ohne Erweiterung | `blockwart-db upgrade` | Weiterhin 0034; Typregister prüfen, leere Erweiterung mit Indizes und Triggern ergänzen |

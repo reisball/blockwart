@@ -164,7 +164,7 @@ automatic during application startup.
 
 ## Discovering type constraints and rejected writes
 
-`blockwart.describe_schema` (projection version 10) publishes a `type_contract`
+`blockwart.describe_schema` publishes a `type_contract`
 next to each `endpoints[].type` and `access_methods[].type` field. It includes
 canonical values, supported aliases, normalization and the omission-only default.
 Public writes reject explicit `null` type values; only the domain normalizer

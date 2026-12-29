@@ -10,7 +10,7 @@ listed separately from historical plans and verification evidence.
 | Understand Blockwart and try the catalog | [Project overview](../README.md) | [First useful catalog, local HTTPS and UI tour](quickstart.md) |
 | Install or operate an instance | [Deployment](deployment.md) | [Configuration](config.md), [security model](security.md), [readiness](deployment.md#liveness-and-readiness) |
 | Upgrade an existing PostgreSQL graph | [Backup and recovery](deployment.md#backup-and-forward-recovery) | [Graph upgrade and checks](graph-migration.md#upgrading-an-existing-03-graph), [container release workflow](release-workflow.md#target-compatibility-and-explicit-upgrade) |
-| Bring forward a 0.2 catalog | [Offline migration](graph-migration.md) | [Cutover](deployment.md#offline-cutover-from-02), [recovery](deployment.md#backup-and-forward-recovery) |
+| Check a 0.2 catalog for migration | [Required source revision](graph-migration.md#check-the-legacy-source-revision) | [Cutover](deployment.md#offline-cutover-from-02), [recovery](deployment.md#backup-and-forward-recovery) |
 | Connect an AI agent or automate catalog work | [Agent quickstart](agent-quickstart.md) | [Optional agent-skill template](agent-skill.md), [MCP](mcp.md), [REST v1](api-v1.md), [permissions](auth-rbac.md) |
 | Contribute code or documentation | [Contributing](../CONTRIBUTING.md) | [Development and CI checks](ci.md), [versioning](versioning.md) |
 
@@ -30,8 +30,10 @@ permission grants, and a historical test result is not evidence for your build.
 
 - [Product versioning, changelog and GitHub releases](versioning.md)
 - [Configuration](config.md) and [deployment readiness](deployment.md)
-- [Offline migration from 0.2](graph-migration.md) and [PostgreSQL backup and forward recovery](deployment.md#backup-and-forward-recovery)
-- [Optional credential safe](credential-safe.md): internal OpenBao setup and operation
+- [Offline migration from eligible 0.2 catalogs](graph-migration.md) and [PostgreSQL backup and forward recovery](deployment.md#backup-and-forward-recovery)
+- [Optional credential safe](credential-safe.md) and [Safe operations and recovery](credential-safe-operations.md)
+- [Container trust](container-trust.md) and the [PostgreSQL graph upgrade contract](graph-upgrade-contract.md)
+  ([Deutsch](graph-upgrade-contract.de.md))
 - [Reproducible builds and CI](ci.md), including the host-neutral parity
   contract for `.gitea/workflows/ci.yml` and `.github/workflows/ci.yml`
 - [Release workflow](release-workflow.md): operator procedure and release boundaries
@@ -46,11 +48,12 @@ permission grants, and a historical test result is not evidence for your build.
 - [Agent quickstart](agent-quickstart.md) and [optional reusable skill / quick-reference workflow](agent-skill.md)
 - [Agent API](agent-api.md), [API v1](api-v1.md), and the [API boundary
   contract](api-boundary-contract.md)
-- [MCP server](mcp.md)
+- [MCP server](mcp.md), [tool selection](mcp-tool-assessment.md) and
+  [client workflow comparison](mcp-workflow-comparison.md)
 - [Agent read projections](agent-read-projections.md), including the versioned
   compact/context/full profiles, the closed field mask, capability
   deduplication, scoped schema reads, and the synthetic context budgets
-- [Object comments](object-comments.md)
+- [Object comments](object-comments.md) and [concurrent updates](object-concurrency.md)
 
 ## Active Security Documentation
 
@@ -71,6 +74,9 @@ to customize a schema to install the application.
 
 - [Asset domain model](domain-model.md) and [relationship
   integrity](relationship-integrity.md)
+- [Graph explorer](graph-explorer.md), [queries](graph-queries.md),
+  [relationships](graph-relationships.md) and [graph contract](graph-contract.md)
+- [Network paths](network-paths.md) and [catalog scale measurements](catalog-scale.md)
 - [Service-local components](service-components.md), including local identity,
   directed dependencies, bounds, cycle semantics, and the global-service boundary
 - [Service monitoring](service-monitoring.md) and the [Gatus pull
@@ -85,8 +91,10 @@ to customize a schema to install the application.
   evidence, typed links, and reviewed migration
 - [Typed project management](project-management.md): requirements, evidence,
   record-scoped actions, acceptance and opt-in GitHub observations
-- [Project workspace](project-workspace.md): items (tasks, questions, blockers),
-  versioned knowledge pages and external accesses, with shared UI/REST/MCP
+- [Research workflows](research-journeys.md): [findings and answers](project-research.md),
+  [cross-project links](project-research-links.md) and [experiments](project-experiments.md)
+- [Project workspace](project-workspace.md): items, versioned knowledge
+  pages, external accesses and repositories, with shared UI/REST/MCP
   authorization and append-only history
 - [Canonical Runbook contracts / Kanonische Runbook-Verträge](runbooks.md), including
   operating, rollback, recovery, authorization, and reviewed legacy migration
@@ -107,6 +115,9 @@ These documents explain past implementation and cutover work; they are not
 current installation instructions or an authorization to repeat operations.
 Current behavior is documented in the active references above.
 
+- [Onboarding verification](planning/onboarding-verification.md)
+- [Agent skill verification](planning/agent-skill-verification.md)
+- [Owner responsibility plan](planning/320-owner-responsibility.md)
 - [Project-management implementation plan](planning/project-management-287.md)
 - [Project-management review evidence](planning/project-management-287-review.md)
 

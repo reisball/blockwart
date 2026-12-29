@@ -120,17 +120,25 @@ code with `path` and `rule` set to `null`.
 > that read `type` must switch to `code` (the stable violation type) and
 > optionally `path`/`rule`.
 
-Stable codes currently include:
+Default REST error codes by HTTP status:
 
-- `validation_error`
-- `not_found`
-- `conflict`
-- `forbidden`
-- `method_not_allowed`
-- `db_unavailable`
-- `service_unavailable`
-- `internal_error`
-- `http_error`
+- 400: `invalid_request`
+- 401: `unauthorized`
+- 403: `forbidden`
+- 404: `not_found`
+- 405: `method_not_allowed`
+- 409: `conflict`
+- 412: `precondition_failed`
+- 413: `payload_too_large`
+- 422: `validation_error`
+- 428: `precondition_required`
+- 500: `internal_error` for unexpected failures
+- 503: `service_unavailable` or `db_unavailable` for database failures
+- Other HTTP exceptions: `http_error`
+
+Commands can return more specific stable codes instead of these defaults.
+For example, see `403 create_credential_reference_required` and the conflicts
+listed under [service-bound credential-reference creation](api-v1.md#post-apiv1objectsservice_idcredential-references).
 
 Every UI and API request has one context ID, and every response carries the same ID in
 `X-Correlation-ID`. A caller-supplied ID is
@@ -175,7 +183,7 @@ Valid records use
 ## MCP Errors
 
 The MCP wrapper keeps its local `invalid_arguments`, `tool_not_found`, and
-`internal_error` contract. When the Agent API returns a structured REST error, MCP
+`internal_error` contract. When REST API v1 returns a structured error, MCP
 copies only its public code, message, and validated correlation ID into the MCP tool
 error. For object-write and relationship tools (`blockwart.create_root`,
 `blockwart.create_child`, `blockwart.update_object`, `blockwart.preview_object_update`,

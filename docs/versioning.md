@@ -70,6 +70,12 @@ After the PR is merged, bind publication to a **full commit SHA** on canonical
 the package/changelog version agrees, and neither the intended tag nor release
 already exists. If either exists, inspect it instead of overwriting it.
 
+**Before tagging**, manually dispatch `build-and-contracts` on the intended
+`main` revision. Check the run's full commit SHA against the recorded release
+SHA and require a passing [full CI run](ci.md#choosing-a-ci-proof), including
+`verify`. A green `main` push in `docs` or `merge` mode is not sufficient. If
+`main` moved and the run tested another SHA, do not tag on that evidence.
+
 Build the wheel and source distribution from a clean checkout of that commit:
 
 ```bash
@@ -102,9 +108,10 @@ not a deployment, a production-readiness claim or permission to close other issu
 
 ## Deployment stays separate
 
-Tag pushes do not trigger the current CI workflow (which runs on PRs and main
-pushes), and no release event deploys the application. The
-[atomic container release workflow](release-workflow.md) remains the explicit,
-separately authorized instance operation with its own migration, backup and
-rollback gates. In particular, data-bearing Project workspace tables cannot be
-silently downgraded; follow their documented recovery contract.
+CI runs on pull requests, pushes to `main`, the nightly schedule and manual
+dispatch (`workflow_dispatch`), not on tag pushes. No release event deploys
+the application. The [atomic container release workflow](release-workflow.md)
+remains the explicit, separately authorized instance operation with its own
+migration, backup and rollback gates. In particular, data-bearing Project
+workspace tables cannot be silently downgraded; follow their documented
+recovery contract.

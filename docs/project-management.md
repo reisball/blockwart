@@ -20,6 +20,7 @@ implicit claim of fulfillment. Typed directed relations carry independent meanin
 | Relation | Source → target | Meaning |
 |---|---|---|
 | `implements` | task/decision → requirement | Descriptive traceability; a decision does not prove implementation |
+| `evidence_for` | evidence → requirement | Descriptive only. Coverage uses `evidence.requirement_id`, not this relation. |
 | `applies_to` | requirement → use case | Shared requirement without copying its contents |
 | `depends_on` | work item → work item | Unfinished predecessor is an explicit dependency |
 | `blocked_by` | task/question/requirement/use case → blocker | Scoped blocker, not a project-wide automatic status change |
@@ -81,9 +82,13 @@ A current rejection or reopening counts as neither acceptance nor an exception. 
 zero-error criterion or artificial detection criterion is invented. Informative/background
 criteria may be optional.
 
-Reopening work, changing relevant requirement content, or editing selected proof marks a prior
-assessment stale without deleting it. Reopening acceptance appends a new event. New conclusions
-never overwrite history. Both old and current assertions remain inspectable.
+Changing requirement content starts a new requirement revision **without**
+an assessment. The previous decision remains in the event history
+(`GET /api/v1/projects/{id}/workspace/events/{record_id}?kind=assess`).
+By contrast, a parent whose selected child or proof changes can still have
+an assessment for its own revision, now marked `stale`. Check for a missing
+assessment as well as a stale one. Reopening acceptance appends an event;
+it never overwrites history.
 
 ### Scoped change example
 
@@ -237,7 +242,25 @@ asynchronous lease/scheduler is introduced. Search/list/detail reads never conta
 Public anonymous access is explicit when no credential reference is configured. Private access
 uses an operator-managed JSON mapping `BLOCKWART_PROJECT_GITHUB_CREDENTIAL_FILES`, from exact
 `PROJECT_INSTANCE_ID/REPOSITORY_RECORD_UUID/GITHUB_NUMERIC_ID/credential_reference:<id>`
-to a protected runtime token file. There is no global-reference fallback. A new project instance,
+to a protected runtime token file. There is no global-reference fallback.
+
+To build this key:
+
+1. As an authorized database operator, query the **current instance** using
+   the exact Project ID. Do not substitute the human-readable ID or parse an ETag.
+
+   ```sql
+   SELECT instance_id FROM catalog_objects
+   WHERE kind = 'project' AND id = 'example-project';
+   ```
+
+2. List `GET /api/v1/projects/{id}/workspace/repository`. Use the selected
+   record's UUID (`id`), not its short code. Check its owner and name.
+3. Match its `github_id` to the numeric repository `id` returned by GitHub
+   for `GET /repos/{owner}/{repo}`. Append the record's exact typed
+   `credential_reference`, not a token or a storage path.
+
+A new project instance,
 other repository record, upstream repository retarget or credential change needs a new explicit
 operator binding; catalog-reference readability alone never enables credential use. Catalog metadata never supplies a
 file path or secret value. Reading a reference is not permission to fetch its value: the operator
@@ -262,7 +285,8 @@ All REST paths below start `/api/v1/projects/{id}/workspace`.
 OpenAPI describes the overview response as `ProjectWorkspaceOverviewOut` (including
 coverage, requirements and legacy authority) and the import body as `LegacyOriginIn`.
 An overview assessment includes `stale` only when true; the record context always
-reports the flag for an existing assessment.
+reports the flag for an existing assessment. Neither flag substitutes for
+checking whether the current requirement revision has an assessment.
 
 Action payloads use `action=patch|comment|assess|reuse_evidence|sync_github`, validated by
 `ProjectActionIn`. Patch uses `changes`; comment uses `body`; assessment uses `result`, `reason`,

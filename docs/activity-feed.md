@@ -25,9 +25,15 @@ The feed classifies existing `audit_events` rows into a closed vocabulary:
 | Event type | Audit actions |
 |------------|---------------|
 | `object_revision` | `create`, `update`, `documentation_verified`, `delete`, `seed_create`, `seed_update` |
-| `relationship_mutation` | `relationship_create`, `relationship_metadata_replace`, `relationship_delete`, `placement_move` (command path rows, which attribute their audit row to the readable target object) |
+| `relationship_mutation` | `relationship_create`, `relationship_metadata_replace`, `relationship_delete`, `placement_move` |
 | `comment_create` | `comment_create` |
-| `audit` | every other recorded action (grants, normalizers, ...) |
+| `audit` | every other recorded action, including `create_root`, `create_attached_device`, `object_renamed`, `project_record_save`, grants and normalizers |
+
+Filtering on `object_revision` alone misses root creation, device attachment
+and renames. For `POST` or `DELETE` on
+`/api/v1/objects/{object_id}/relationships`, the event belongs to the object
+in the command path, not necessarily `to_ref`. The peer's revision also
+advances on a change, without a separate event for that peer.
 
 Observation/coverage event types from #135/#174 are deliberately **not** part
 of this vocabulary yet. They are an additive, reviewed contract change later —
@@ -54,17 +60,24 @@ the current browser session and recheck access.
 
 - The visibility decision runs before items, counts, ordering, and cursors.
   Only objects with full detail visibility contribute events; discover-only
-  stubs do not.
+  stubs do not. On the [installed graph](graph-relationships.md#history), the
+  original object and every participating peer must still exist and be
+  readable. A missing or unreadable peer hides the whole event, even if the
+  object itself is readable. Reusing an ID does not restore the event.
 - Events without an object attribution (for example system-level relationship
   deletes written by internal paths) are dropped fail-closed.
 - Deleted objects lose readability, so their past events leave the feed. A
   deletion therefore cannot leak through the feed to principals who must not
   know about the object.
-- Cursors bind to the principal/policy fingerprint and the exact query
-  parameters. A role or grant change invalidates the cursor (fail-closed).
+- Cursors bind to the principal/policy fingerprint, filters, direction and
+  `limit`. Changing the page size returns `400 invalid_request`; start a new
+  query without a cursor. A role or grant change also invalidates the cursor.
   Catalog additions and deletions do not change a catalog-wide role's
   fingerprint: the next page still applies current visibility and the keyset
   predicate. Deleted objects simply leave the result set.
+
+An empty feed does not prove that an object is unchanged. Compare its
+`revision` or strong `etag` on a fresh [object read](api-v1.md#get-apiv1objectsobject_id).
 
 ## Filters, Ordering, Pagination
 
@@ -76,7 +89,7 @@ the current browser session and recheck access.
   parent itself, resolved by a parent-anchored recursive CTE that only follows
   readable targets. Unknown or concealed parents yield an empty page that is
   indistinguishable from a quiet parent.
-- `object_id`: exact object attribution filter.
+- `object_id`: exact object attribution filter, not a search for peer references.
 - Order: newest-first by default (`direction=desc`); ties break on the
   zero-padded event id, so equal timestamps keep one stable order in both
   directions.
@@ -90,8 +103,7 @@ the current browser session and recheck access.
 `ACTIVITY_MAX_SCAN_EVENTS = 5000` is a hard result-scan budget per operation:
 
 - Page retrieval reads at most `limit + 1` authorized, filtered rows (and at
-  most the budget). Cursor walking can reach every matching event; a full
-  terminal page may have a continuation cursor leading to an empty page.
+  most the budget). Follow `next_cursor` until it is `null`.
 - `include_total=true` reads at most 5001 authorized, filtered event IDs: 5000
   for the count and one probe. It returns `total_status: "exact"` and an integer
   `total` only when the entire result fits. If the probe finds another row, it

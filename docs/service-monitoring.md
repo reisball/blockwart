@@ -97,7 +97,10 @@ measurement, and a successful retry clears the collection error without
 refreshing old evidence or causing a tight poll loop. See the
 [Gatus interval example](gatus-pull.md#choosing-intervals).
 
-States are normalized as follows:
+For `builtin_http`, a declared `Content-Length` above the configured
+[response limit](#outbound-security-boundary) produces `check_error` with
+`response_too_large` before status classification, even for HTTP 200.
+Otherwise the built-in probe normalizes results as follows:
 
 - 2xx: `healthy`;
 - 5xx, timeout, connection failure, DNS failure, or TLS validation failure:
@@ -133,9 +136,10 @@ instead of becoming a healthy claim. See `attention.md`.
 
 ## Outbound security boundary
 
-The target allowlists are empty by default. A check is possible only when the
-deployment explicitly enables the poller and permits the destination. HTTP and
-HTTPS are the only schemes.
+No target is allowed by default. Set `BLOCKWART_MONITORING_POLLER_ENABLED=true`
+and permit the destination. With Compose,
+[pass the settings explicitly](config.md#compose-overrides). HTTP and HTTPS
+are the only schemes.
 
 Use `BLOCKWART_MONITORING_ALLOWED_TARGET_NETWORKS` with
 `BLOCKWART_MONITORING_ALLOWED_TARGET_PORTS` for CIDR-based authorization. For
@@ -174,9 +178,11 @@ special-purpose range or a narrower subnet. Use the smallest required CIDR and
 port set.
 
 The built-in adapter attaches no authorization, credential, cookie, or caller
-header and reads no response body. The Gatus boundary may attach only the
-credential file bound to its exact runtime source identity and reads only a
-bounded status body. Both use no environment proxy, send `Connection: close`,
+header and reads no response body. It still checks the final response's
+`Content-Length` against `BLOCKWART_MONITORING_MAX_RESPONSE_BYTES` (default
+65536 bytes). The Gatus boundary may attach only the credential file bound
+to its exact runtime source identity and reads only a bounded status body.
+Both use no environment proxy, send `Connection: close`,
 enforce bounded connect and total deadlines plus response-header limits, and
 store no header, body, resolver text, socket text, TLS text, exception text, or
 upstream error string. Public and operator results use only controlled codes.
@@ -231,10 +237,16 @@ The apply command does not enable the poller, widen the allowlist, change a
 service configuration, or force a not-yet-due check. Use it only as an
 operations diagnostic while normal web polling is stopped or understood.
 
-For an incident, first set `BLOCKWART_MONITORING_POLLER_ENABLED=false` and
-restart only the affected Blockwart processes. Preserve the database and stable
-logs, inspect `blockwart-db monitoring`, then correct the exact service target
-or deployment allowlist. Do not widen networks to silence `policy_denied`.
+For an incident affecting one service, disable its monitoring through the
+ordinary conditional service write. **For `blockwart-release`, do not edit
+the environment file in place**: follow the
+[managed environment procedure](release-workflow.md#changing-a-managed-environment).
+On other deployments, pause all automatic service checks by setting
+`BLOCKWART_MONITORING_POLLER_ENABLED=false` and recreating the affected
+application processes with that setting.
+Preserve the database and stable logs, inspect `blockwart-db monitoring`,
+then correct the exact service target or deployment allowlist. Do not widen
+networks to silence `policy_denied`.
 Expired leases recover automatically; deleting lease or observation rows is not
 a normal recovery step.
 

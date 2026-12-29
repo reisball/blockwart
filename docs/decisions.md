@@ -126,9 +126,8 @@ Later, create the accepted successor Decision `deploy-progressive` and include
 `supersedes: ["decision:deploy-blue-green"]` on it. Finally, update the old
 `deploy-blue-green` record to `decision_status: "superseded"` with
 `superseded_by: "decision:deploy-progressive"`. Each object update retains its own ETag and audit
-event. This chronology writes the successor first and the original second; either side may be
-submitted first because graph integrity is enforced after every write, and the final reciprocal
-form is explicit and agent-readable.
+event. Create the successor first: each write checks graph integrity, so the original
+cannot name a successor that does not yet exist.
 
 ## Search and context
 
@@ -145,12 +144,36 @@ Any attempted rewrite must supply a complete canonical Decision; Blockwart never
 or converts ambiguous source values. A mapping may explicitly replace `docs` after human review;
 the dry run reports invalid canonical source values as blockers and never discards them.
 
-`blockwart-db decisions` is a read-only dry run by default. It reports every canonical row and an
-explicit blocker for each legacy or invalid row. The planner indexes stored supersession links
+`blockwart-db decisions` is a read-only dry run by default. It counts canonical rows and
+reports diagnostics by code and object ID. The planner indexes stored supersession links
 once, checks each candidate against its unchanged peers, then checks the combined changes for
-cycles. A reviewed version-1 YAML mapping may supply a
-shallow `data_patch` and the SHA-256 of the exact canonical JSON representation of the old data.
-The patch is merged over the old document, so unmentioned legacy fields are preserved:
+cycles.
+
+### Compute the migration fingerprint
+
+For Decision and Runbook mappings, use authorized read-only access to obtain the
+complete pre-change `data_json` text from the matching `catalog_objects` row.
+Do not use a filtered API response or the entire object.
+The dry run does not print `expected_data_sha256`. Parse the JSON, sort keys, use
+compact separators and escape non-ASCII characters, then hash the UTF-8 bytes with
+no trailing newline or prefix. For example, with the original field saved as
+`old-data.json`:
+
+```python
+import hashlib
+import json
+from pathlib import Path
+
+data = json.loads(Path("old-data.json").read_text(encoding="utf-8"))
+encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+print(hashlib.sha256(encoded.encode("utf-8")).hexdigest())
+```
+
+### Review and apply the mapping
+
+Replace the sample hash with that result. On `fingerprint_mismatch`, recheck the
+stored data and review the patch again. The version-1 YAML mapping merges a shallow
+`data_patch` over the old document, so unmentioned legacy fields are preserved:
 
 ```yaml
 version: 1

@@ -23,9 +23,9 @@ a graph-capable client does not guarantee structured research records.
    the [stdio setup and first read](agent-quickstart.md#configure-a-stdio-mcp-client)
    before adding workflow instructions.
 2. Copy the **whole** `examples/agent-skill/blockwart/` directory, preserving
-   `SKILL.md` and `references/quick-reference.md`, into a skill directory your
-   client supports. For a client that discovers workspace `.agents/skills`, a
-   copy from the reviewed checkout's root could be:
+   `SKILL.md`, `references/quick-reference.md` and `references/graph-and-research.md`,
+   into a skill directory your client supports. For a client that discovers
+   workspace `.agents/skills`, a copy from the reviewed checkout's root could be:
 
    ```bash
    mkdir -p /absolute/path/to/agent-workspace/.agents/skills
@@ -54,20 +54,20 @@ a graph-capable client does not guarantee structured research records.
    respect the host's shared-session visibility rules. Skip the index entirely
    if a direct catalog lookup already works well.
 6. Ask the client to discover/load the copied skill according to its own docs.
-   Check that its supporting reference is readable from the copied directory,
+   Check that both references are readable from the copied directory,
    then repeat the quickstart's **read-only** search/full-context exercise with
    the intended scoped account. Adoption requires no write or broad access grant.
 
 ## Check compatibility at installation and upgrades
 
-Use the installed wrapper's `blockwart-mcp --doctor` in its normal configured
-environment to check the wrapper/API contract. `tools/list` alone checks only
-local discovery; it does not prove reachability or grants. Read
-[MCP transport and compatibility](mcp.md) if the diagnostic fails.
+Run `blockwart-mcp --doctor` with the installed wrapper's usual URL, protected
+token source and `BLOCKWART_BUILD_REVISION` set to the full commit ID used for
+that installation. `tools/list` alone checks only local discovery; it does not
+prove reachability or grants. See [wrapper/API diagnostics](mcp.md#wrapperapi-contract-evidence-and-controlled-refresh).
 
-Compare template tool names, arguments and semantics with that installed
-`tools/list`, the generated `blockwart.describe_schema` for the intended kind
-and write intent, and the matching [REST/OpenAPI](api-v1.md) and
+Compare template tool names, arguments and semantics with the installed
+`tools/list`, the `blockwart.describe_schema` contract for the intended
+object write or relationship type, and the matching [REST/OpenAPI](api-v1.md) and
 [permission](auth-rbac.md) references. For record actions use their published
 input schemas. Adapt or omit unsupported branches rather than guessing payloads
 or treating a template from another revision as a contract. Never test

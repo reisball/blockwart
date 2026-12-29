@@ -57,8 +57,9 @@ run, what depends on it, and which operating instruction applies?”
 
 ## Which search should I use?
 
-- **Find a host.** In the [catalog](docs/api-v1.md#search-projection-matching-and-relevance),
-  select Host and search for `Büro` (for example, in the location). Use
+- **Find a physical host.** In the [catalog](docs/api-v1.md#search-projection-matching-and-relevance),
+  select **Hardware** (`kind=host`) and search for `Büro` (for example, in the
+  location). The **Hosts** filter lists runtimes (`kind=system`) instead. Use
   `GET /api/v1/objects?kind=host&q=B%C3%BCro` or MCP `blockwart.search`
   with `kind=host` and `q=Büro`. Discovery alone permits identity matches,
   not matches on location or other details.
@@ -102,9 +103,10 @@ and choose the path for the database you have:
 - **Existing 0.3 graph:** pause writers, [verify a backup and rehearse recovery](docs/deployment.md#backup-and-forward-recovery).
   Follow the [graph upgrade and capability checks](docs/graph-migration.md#upgrading-an-existing-03-graph).
   Readiness alone does not confirm research-link support. Do not reseed.
-- **Existing 0.2 catalog?** Follow the [offline migration](docs/graph-migration.md)
-  for SQLite or PostgreSQL before starting 0.3. There is no in-place conversion or
-  downgrade. See [cutover checks](docs/deployment.md#offline-cutover-from-02).
+- **Existing 0.2 catalog?** [Check the source revision](docs/graph-migration.md#check-the-legacy-source-revision)
+  before planning an offline migration. Only SQLite or PostgreSQL sources at
+  `20261223_0034` qualify. **Stop at 0030** (the v0.2.0 schema): this package
+  provides no upgrade to 0034. See [cutover checks](docs/deployment.md#offline-cutover-from-02).
 
 Keep [PostgreSQL recovery](docs/deployment.md#backup-and-forward-recovery) handy
 for all three paths.

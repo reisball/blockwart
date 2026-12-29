@@ -25,11 +25,12 @@ key and payload can return the receipt without `If-Match` (`200`, no token
 disclosure), so the header is conditional in OpenAPI for these two operations.
 The two browser-only role and capability changes require `X-CSRF-Token` (missing:
 `403`). These are not generic request-body validation errors.
-`If-Links-Match` remains conditional on the [link state](security.md).
+For Project, Decision and Runbook updates and previews, see the additional
+[`If-Links-Match` precondition](#put-apiv1objectsobject_id).
 
 ## Page contract
 
-List resources return the same envelope:
+List resources use this standard envelope unless noted otherwise:
 
 ```json
 {
@@ -45,7 +46,10 @@ List resources return the same envelope:
 with the same authenticated principal, effective object policy, resource,
 filters, sort field, and direction. A cursor from a different principal,
 policy, or query returns `400 invalid_request`; malformed cursors do not
-expose their decoded contents. `limit` may change between requests.
+expose their decoded contents. Object lists allow `limit` to change between
+requests. Keep `limit` fixed for `/api/v1/activity`, `/api/v1/attention`,
+`/api/v1/source-coverage` and `/api/v1/release-updates`: their cursors bind
+the page size. To change it, restart without a cursor.
 
 The cursor stores the last stable sort key and a unique tie-breaker. It does
 not represent a database snapshot: concurrent inserts or updates before the
@@ -61,11 +65,25 @@ ID are preserved; clients should not decode or shorten the cursor.
 count. Set `include_total=true` when an exact authorized matching count is
 needed.
 
-For [`/api/v1/activity`](activity-feed.md), an exact total is attempted within 5000 authorized
-filtered events plus one probe. Its `total_status` is `not_requested`, `exact`,
-or `budget_exhausted`. In the last case `total` is `null`; narrow the filters
-or continue paging. This status does not assert that the authorized total is
-5000 or provide an estimate.
+For [`GET /api/v1/activity`](activity-feed.md), an exact total is attempted
+within 5000 authorized filtered events plus one probe. Its `total_status` is
+`not_requested`, `exact`, or `budget_exhausted`. In the last case `total` is
+`null`; narrow the filters or continue paging. This status does not assert
+that the authorized total is 5000 or provide an estimate.
+
+## Current principal
+
+### `GET /api/v1/auth/me`
+
+Returns the [authenticated principal's identity](auth-rbac.md#principals-and-credentials)
+and revision, not an inventory of permissions.
+
+### `GET /api/v1/auth/me/direct-grants`
+
+Lists only the caller's [direct grants](auth-rbac.md#own-direct-grant-inventory),
+not inherited or effective access. Accepts optional `role`, `limit` (1..200,
+default 100) and `cursor`; returns `items` and `next_cursor`. Do not send
+`principal_id`.
 
 ## Agent read projections
 
@@ -387,6 +405,11 @@ IDs. Clients pass the returned body `etag` unchanged as `If-Match` on
 conditional object, relationship, and access-control mutations; comment
 appends and child creation use their separate contracts.
 
+Full reads of Projects, Decisions and Runbooks also include `links_tag` for
+the visible declared links. Keep it with the same read's `etag`: pass it
+unchanged as `If-Links-Match` (MCP: `if_links_match`) on both update preview
+and [PUT](#put-apiv1objectsobject_id), not in the object document.
+
 Full asset details include `manual_health`, the stored health used with
 `lifecycle` to derive `status`. Use it when preparing a replacement. A monitoring
 observation can change the effective `health` without changing `manual_health`,
@@ -419,9 +442,10 @@ changes effective health, and is absent from discover-only stubs.
 Returns only fully readable Services with release monitoring enabled. The
 optional exact `status` filter accepts `current`, `update_available`, `unknown`,
 or `error`; paging, opaque cursors, direction, and optional authorized total use
-the standard page contract. Authorization is applied before status evaluation,
-counts, ordering, and cursor creation, so concealed and discover-only Services
-cannot affect any returned metadata.
+the [standard page contract](#page-contract). Keep `limit` unchanged when
+following a cursor. Authorization is applied before status evaluation, counts,
+ordering, and cursor creation, so concealed and discover-only Services cannot
+affect any returned metadata.
 
 Each item contains the Service identity and the same closed
 `release_monitoring` projection used by object detail/context reads: running and
@@ -465,6 +489,11 @@ failures record no object audit. The complete storage, Markdown, UI, MCP, and
 migration contract is in `object-comments.md`.
 
 ### Project workspace resources
+
+[`GET /api/v1/workspace/search`](project-workspace.md#cross-project-workspace-search)
+requires a nonblank `q` (1..200 characters). It searches current items, pages
+and chronology across readable Projects. Narrow by `project_id` or
+`kind=item|page|chronology`, and page with `limit` and `cursor`.
 
 `GET /api/v1/projects` returns only detail-authorized Projects with canonical
 `project_status`, `category`, `current_summary`, first `next_action`, and the
@@ -522,6 +551,39 @@ current state, not the stored historical representation. Concealed, missing or
 replaced results fail closed. Original operation metadata remains unchanged.
 Reusing a key for another parent,
 operation, or payload returns `409 conflict`. Expired records may be replaced.
+
+### `POST /api/v1/objects/{parent_id}/attached-devices`
+
+Requires `create_child` on the existing host, system, device or
+[network device](domain-model.md#device-and-network-links) and an
+`Idempotency-Key` header (16..128 visible ASCII characters), not `If-Match`.
+Send a complete `device` object (`CatalogObjectIn` with `kind=device`) and
+optional [`attached_to` metadata](relationship-integrity.md#enforcement):
+
+```json
+{
+  "device": {
+    "id": "sensor-01",
+    "kind": "device",
+    "label": "Sensor 01",
+    "lifecycle": "active",
+    "health": "healthy",
+    "data": {
+      "schema_version": 1,
+      "device": {"category": "sensor", "manufacturer": "acme", "model": "x1"}
+    }
+  },
+  "metadata": {"source_interface": "eth0", "link_kind": "ethernet", "primary": true}
+}
+```
+
+The command creates the device, a direct Owner/self grant for the caller and
+an `attached_to` edge **from the device to the parent** atomically. It advances
+the parent's revision without creating a `hosts` placement. The `201` response
+includes the device's `Location` and `ETag` headers and `catalog_object`,
+`etag`, `changed` and `replayed` in the body. The
+[child creation replay rules](#post-apiv1objectsparent_idchildren) apply to
+the parent, device and metadata together.
 
 ### `POST /api/v1/roots`
 
@@ -642,6 +704,20 @@ are not part of the payload. Missing `If-Match` returns
 `428 precondition_required`; a stale or malformed value returns
 `412 precondition_failed`.
 
+**Confirm visible links.** For a Project, Decision or Runbook, send the full
+read's `links_tag` as `If-Links-Match` (MCP: `if_links_match`) alongside
+`If-Match`. This is required to remove or replace visible declared links;
+simply preserving or adding valid links does not require the extra header.
+Removing or replacing a visible link without the tag, or supplying a stale
+tag on any such object update, returns `412 precondition_failed` even with a
+current ETag: target visibility can change independently of the object.
+Reload, reconcile the edit against the current visible links and preview
+again. Do not retry the old body with fresh conditions.
+
+Also send both conditions when correcting [invalid reference text](security.md)
+or [replacing unreadable catalog data](security.md#repairing-unreadable-catalog-data)
+on these three kinds.
+
 **PUT is replacement, not PATCH.** Build the complete writable
 `CatalogObjectIn` document from a fresh full read: preserve the intended `id`,
 `kind`, label/status, summary, complete `data`, provenance and canonical
@@ -671,12 +747,15 @@ writable["provenance"] = {
 if full_read.get("lifecycle") is not None:
     writable["health"] = full_read["manual_health"]
 writable["summary"] = "Reviewed operational summary."
+headers = {"If-Match": full_read["etag"]}
+if "links_tag" in full_read:
+    headers["If-Links-Match"] = full_read["links_tag"]
 ```
 
-POST this document to `/api/v1/objects/{object_id}/update-preview` with
-`If-Match` set to the full read's `etag`. For this summary edit, verify the diff
-does not change `/health` or `/status`, then PUT the same document with the same
-`If-Match`.
+POST `writable` to `/api/v1/objects/{object_id}/update-preview` with these
+conditional headers. For this summary edit, verify the diff does not change
+`/health` or `/status`, then PUT the same document with the same conditions
+(MCP: `if_match` and, when present, `if_links_match`).
 
 Host and system payloads may include the ordered manual
 `data.installed_software` list documented in `object-validation.md`. REST uses
@@ -751,11 +830,15 @@ Previews exactly the safe full-object `PUT` above without applying it. The path
 ID, complete `CatalogObjectIn` JSON body, and current strong `If-Match` are the
 same inputs. Effective `write` on that exact object is required for metadata
 changes; `write_reference_content` independently permits content-only changes.
-Missing
-and concealed path IDs remain the same `404`; discover-only and read-only
-principals receive `403` without a preview. Missing `If-Match` is
+Missing and concealed path IDs remain the same `404`; discover-only and
+read-only principals receive `403` without a preview. Missing `If-Match` is
 `428 precondition_required`, while a malformed, weak, or stale value is
 `412 precondition_failed` with the same safe envelope as `PUT`.
+
+For Projects, Decisions and Runbooks, also pass `links_tag` as `If-Links-Match`
+(MCP: `if_links_match`). The [same link checks as PUT](#put-apiv1objectsobject_id)
+apply: removing or replacing visible links without the current tag returns
+`412`. Reload and reconcile before previewing again.
 
 The response is a closed `V1ObjectUpdatePreviewOut` document:
 
@@ -902,8 +985,9 @@ generated from the domain relationship registry: it publishes the closed
 condition per relationship type that binds the accepted metadata document to
 its type. `depends_on` and other types without metadata fields accept an empty metadata
 document only; `attached_to` publishes exactly its five link fields and
-`uplinks_to` those plus `mode`. `POST /attached-devices` publishes exactly the
-`attached_to` metadata contract.
+`uplinks_to` those plus `mode`.
+[`POST /api/v1/objects/{parent_id}/attached-devices`](#post-apiv1objectsparent_idattached-devices)
+publishes exactly the `attached_to` metadata contract.
 
 Read and command responses use the closed `V1RelationshipMetadata` schema
 including typed memberships and routes. They omit null fields (also inside
@@ -913,8 +997,10 @@ A rejection the payload alone decides — unknown type, invalid typed reference,
 self-reference, an endpoint-kind pair the type does not accept, an unsupported
 or invalid metadata field, or secret-shaped metadata — returns
 `422 validation_error` with the canonical `code` and `path` described in
-`api-boundary-contract.md`. Rejections that depend on stored endpoints or on
-the surrounding edge set (endpoint predicates, duplicates, second placement
+`api-boundary-contract.md`. If the peer cannot be resolved (missing,
+concealed or of a different kind), the command returns `404 not_found`
+without revealing which case applies. Rejections that depend on resolved
+endpoints or on the surrounding edge set (endpoint predicates, duplicates, second placement
 parent, second primary edge, cycles) remain `409 conflict` without a field.
 Creating an existing triplet replaces its canonical metadata; an identical
 canonical document returns `changed: false` without advancing a revision.
@@ -965,6 +1051,10 @@ Replaying the completed request proves completion but does not redisclose the
 secret. Existing password, token, session, and hash values are never readable.
 The last-active-admin and independent last-effective-owner invariants fail
 atomically.
+
+For a time-limited token, set `expires_in_seconds` on both issue and
+rotation. [Omitting the lifetime](auth-rbac.md#service-account-credentials)
+creates a token with no expiration, even if the previous one had a deadline.
 
 The dedicated catalog-role route accepts the closed nullable values
 `catalog_owner`, `catalog_viewer`, legacy `project_creator`, and `null`. It uses an active human
@@ -1019,10 +1109,13 @@ same minimized identity projection as the access resource.
 
 ### `GET /api/v1/objects/{object_id}/access/preview`
 
-Accepts `scope=self|subtree` and an optional `role`, and returns the safe object
-ID, kind, label, and direct-anchor marker for every affected object. With a role,
-it also validates the target and returns the role's proposed permission set. `subtree` follows canonical
-placement only; other relationship types do not affect the preview.
+Accepts `scope=self|subtree|responsibility` (default `subtree`) and an optional
+`role`. Returns the safe object ID, kind, label, and direct-anchor marker for
+every affected object. With a role, it also validates the target and returns
+the role's proposed permission set. `subtree` follows canonical placement only.
+[Responsibility](#owner-responsibility-scope) requires Owner authority on a
+host, system or service and includes assigned Operations Runbooks. It implies
+`role=owner` if omitted; no other role is valid for this scope.
 
 ### Grant commands
 
@@ -1149,6 +1242,26 @@ Returns audit events only when the object is readable, with their stable
 numeric ID and RFC3339 UTC timestamp. Discover-only and undiscoverable objects
 return `404 not_found`. The stable order is `created_at`, then ID; direction
 defaults to `desc`.
+
+On the [installed graph](graph-relationships.md#history), both audit history
+and the [activity feed](activity-feed.md) require the original object and all
+participating peers to still exist and be readable. An unreadable or deleted
+peer hides the whole event before pagination and counts. Even global read
+access cannot recover events for a deleted instance. To detect object changes,
+compare the `revision` or `etag` on a fresh object read, not the event count.
+
+### `GET /api/v1/graph`
+
+Supply a typed `start_ref` for a bounded [graph query](graph-queries.md#rest-agent-and-mcp-reads).
+Use `depth=1` for neighbors or `direction=impact` for possible documented
+impact. A nonempty `truncated` list means the result is incomplete.
+For the browser view, see [Graph explorer](graph-explorer.md).
+
+### `GET /api/v1/objects/{object_id}/network-path`
+
+Returns visible memberships and [documented routes](network-paths.md#reading-the-result).
+Omit `destination` for an inventory or supply one unscoped IPv4 or IPv6 address
+for a longest-prefix lookup. This is not a reachability check.
 
 ### `GET /api/v1/objects/{object_id}/topology`
 

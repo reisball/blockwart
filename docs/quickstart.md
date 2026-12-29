@@ -86,14 +86,21 @@ Use this **instead of** the Python steps, in a fresh evaluation checkout.
 [Compose](../compose.example.yaml) runs the app, not PostgreSQL. Before
 building, export `BLOCKWART_DATABASE_URL` in this terminal for the dedicated
 empty demo database. For example, replace the reserved host below with a
-database server reachable from the Compose network and supply authentication
-via your protected deployment configuration. Container `localhost` and the
-host's default Unix socket do not identify a separate PostgreSQL server.
-Use the same URL and project directory throughout. Stop on any error.
+database server reachable from the Compose network. Container `localhost` and
+the host's default Unix socket do not identify a separate PostgreSQL server.
+
+For password authentication, store the **complete** URL on one line in a
+private file outside the checkout (mode `0600`). Use the form
+`postgresql+psycopg2://blockwart:PASSWORD@db.example.invalid/blockwart_demo`,
+percent-encoding special characters in the password. Compose passes the URL
+to the container, **not** a host-side `PGPASSWORD`. Treat the container
+environment as sensitive; do not print the resolved configuration.
 
 ```bash
-export BLOCKWART_DATABASE_URL='postgresql+psycopg2://blockwart@db.example.invalid/blockwart_demo'
+export BLOCKWART_DATABASE_URL="$(cat "$HOME/.config/blockwart/demo-database-url")"
 ```
+
+Use the same URL and project directory throughout. Stop on any error.
 
 ```bash
 BLOCKWART_BUILD_REVISION="$(git rev-parse HEAD)" docker compose -f compose.example.yaml build &&
@@ -158,9 +165,9 @@ distinction explicit.
    links. Read its purpose, inspection step, expected effect and verification.
    It is deliberately a **draft**. Blockwart stores the instruction but does not
    execute it, request a secret, or inspect your actual service.
-4. Return to **Example service**, choose **Edit** in **Overview**, add a
-   short note, and save. Reload and confirm your note is present. This is your
-   first catalog write and readback; no infrastructure has changed.
+4. Return to **Example service**, choose **Edit** in **Overview**, change
+   **Summary** and save. Reload and check the new summary in the right sidebar.
+   This changes the catalog, not the service itself.
 
 ![Fictional host, runtime and service in the placement view](images/quickstart-topology.png)
 
@@ -202,8 +209,9 @@ Reopen those records and confirm placement and references. The bootstrap human
 has these rights; other accounts need explicit object grants/root authority.
 
 For Projects, start at [Project workspace](project-workspace.md). Catalog search
-finds catalog objects; project pages/tasks are searched **inside a selected
-project**, not globally. Search is bounded and deterministic, not semantic RAG.
+finds objects. Use **Workspace search** to find tasks, pages and chronology
+across projects you can read in detail. A project's own search also covers its
+curated fields and access metadata. See [Which search should I use?](../README.md#which-search-should-i-use).
 
 ## Troubleshooting and cleanup
 

@@ -45,7 +45,9 @@ are trimmed, nonempty, and at most 512 characters. The closed v1 role vocabulary
 is `application`, `api`, `database`, `worker`, `cache`, `queue`, and `other`;
 `other` is the explicit forward-compatible escape hatch.
 
-The document contains at most 100 components and 400 directed dependencies.
+When `data.components` is present, both `items` and `dependencies` are required.
+Use `"dependencies": []` if there are no dependencies. The document contains
+at most 100 components and 400 directed dependencies.
 Every dependency endpoint must name an item in the same document. Self-edges and
 duplicate `(component_id, depends_on)` pairs are rejected. An optional edge
 description is trimmed, nonempty when present, and at most 512 characters.

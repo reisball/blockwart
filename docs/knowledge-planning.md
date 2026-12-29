@@ -63,19 +63,48 @@ same batch, in any declaration order. Both endpoints of an existing relation
 must already be present. Each endpoint of a new relation must be present or
 created by the batch.
 
-The snapshot digest is recomputed with domain separation; a controller can provide an
+The planner recomputes the snapshot digest. A controller can also provide an
 independently retained digest with `--expected-target-digest`. Missing, extra,
-stale, or kind-mismatched evidence prevents a plan digest. Both endpoints may
-declare the same directed relation. The plan shows it under each target, but
-counts and applies it once by source, type, destination and canonical metadata.
+or kind-mismatched evidence can prevent a plan digest. Only Apply compares
+the supplied state with the live database. Both endpoints may declare the same
+directed relation. The plan shows it under each target, but counts it once by
+source, type, destination and canonical metadata. Apply writes it at most once.
 The allowed knowledge relations reject nonempty metadata before backup.
 
 ## Digests and output
 
-Canonical JSON is UTF-8, uses sorted object keys and compact separators, rejects
-non-finite numbers, and normalizes every semantically unordered collection by
-stable identity. Digests prepend `blockwart:knowledge:<domain>:v1` plus a line
-feed before hashing with SHA-256.
+Use lowercase SHA-256 hex digests. The two input digests use different recipes:
+
+- **`source_snapshot.bundle_digest`**: hash each document's exact bytes. Sort
+  by `relative_path` and concatenate one UTF-8 line per document:
+  `<sha256>  <relative_path>\n` (two spaces and a final LF on every line).
+  Hash those bytes **without** a prefix. A file or bundle mismatch gives
+  `source_drift`.
+- **`snapshot_digest`**: use the validated target snapshot with defaults
+  included and `snapshot_digest` itself omitted. Sort `objects` by `ref` and
+  `relationships` by (`from_ref`, `relation_type`, `to_ref`, canonical metadata
+  JSON). Hash `blockwart:knowledge:target-snapshot:v1\n` (ending in one LF)
+  followed by canonical JSON, with no trailing newline. A mismatch gives
+  `target_snapshot_drift`.
+
+The planner's canonical JSON uses UTF-8, sorted keys, compact separators
+(`,` and `:`), `ensure_ascii=False` and no non-finite numbers. To include all
+schema defaults and normalizations, use the matching Blockwart version's
+helper on a parsed JSON snapshot, for example:
+
+```python
+import json
+from pathlib import Path
+
+from blockwart.services.knowledge_planning import target_snapshot_digest
+
+path = Path("examples/knowledge-plan/target-snapshot.json")
+snapshot = json.loads(path.read_text(encoding="utf-8"))
+print(target_snapshot_digest(snapshot))
+```
+
+Set `snapshot_digest` to the result before planning. The planner computes the
+remaining digests with the prefix `blockwart:knowledge:<domain>:v1` plus LF.
 
 `classification_digest` binds the normalized complete manifest, including the
 exact source snapshot, reviewed mappings, schema/planner versions, and
@@ -85,20 +114,26 @@ present only when the target snapshot is complete. A source-only plan is always
 `apply_ready=false` with the exact `missing_target_snapshot` blocker; its
 classification digest must never be represented as an apply-ready plan digest.
 
-JSON output contains deterministic source, entry, disposition, target-action,
-relationship, coverage, unsafe, missing-evidence, conflict, and blocker counts.
-Comment and audit deltas are fixed at zero. The summary form contains counts and
-digests only:
+The default `summary` omits the target digest and individual blocker codes.
+Use `--format json` for all three digests, `blockers` and deterministic source,
+entry, disposition, target-action, relationship, coverage, unsafe,
+missing-evidence, conflict and blocker counts. Comment and audit deltas are
+fixed at zero. From the repository root, try the synthetic inputs:
 
 ```bash
 blockwart-knowledge-plan \
   --manifest examples/knowledge-plan/manifest.json \
   --source-root examples/knowledge-plan/sources \
+  --target-snapshot examples/knowledge-plan/target-snapshot.json \
+  --format json \
   --implementation-commit 1111111111111111111111111111111111111111 \
   --implementation-tree 2222222222222222222222222222222222222222
 ```
 
-Adding the synthetic `target-snapshot.json` demonstrates a complete digest, but
-the command remains a dry run and still has no apply path. Any productive
-catalog mutation, backup/rollback execution, comment, audit record, coverage
-snapshot, or routing change requires a separately reviewed later phase.
+Omit `--target-snapshot` for a source-only dry run. For a real import use the
+reviewed inputs and actual implementation commit and tree, not the synthetic
+values. Check the [Apply batch limits](knowledge-apply.md#apply-contract)
+and `apply_ready=true`. Retain `classification_digest`,
+`target_snapshot_digest` and `plan_digest` independently for
+[reviewed Knowledge apply](knowledge-apply.md). The planner never writes to
+the catalog or records [source coverage](source-coverage-manifest.md).

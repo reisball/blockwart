@@ -393,6 +393,7 @@ installed-package smoke.
 ./scripts/update-dependency-locks.sh --check
 cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
 actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
+python scripts/ci/check_docs.py
 ruff check --no-cache .
 python -m compileall -q src tests scripts
 BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" PYTHONPATH=src python scripts/update_openapi_contract.py --check
@@ -419,7 +420,7 @@ The package smoke builds a wheel, installs it into a clean virtual environment, 
 directory outside the repository, initializes a fresh PostgreSQL database
 with the installed `blockwart-db upgrade`, starts `blockwart-start`, loads packaged templates and static
 assets, runs the relationship-integrity diagnostic, and verifies the complete
-49-tool catalog. Its read/write, preview, Project-workspace, coverage, attention,
+MCP tool catalog. Its read/write, preview, Project-workspace, coverage, attention,
 activity, comment, audit, grant-management, and ownerless-adoption calls use the
 installed `blockwart-mcp` console command. The stdio client and `--doctor` both use
 the disposable API URL and fixture token, not inherited client settings.

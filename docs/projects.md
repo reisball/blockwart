@@ -13,8 +13,8 @@ normalization, conditional rules, and the Project-specific contract from that re
 
 ## Common contract
 
-Every canonical Project requires `schema_version: 1`, one closed `category`, and one closed
-`project_status`.
+Every canonical Project requires one closed `category` and one closed
+`project_status`. If supplied, `schema_version` must be `1`.
 
 | Field | Shape | Contract |
 |---|---|---|
@@ -124,8 +124,11 @@ do not appear or contribute a timestamp, count, relationship, or filter match.
 `/projects/{id}` is the focused work view for objective, in/out of scope, current summary, open
 questions, blockers, next actions, canonical typed object links, and safe external sources. Its
 editor changes those reviewed canonical fields plus lifecycle status, responsibility and dates and preserves category-specific and additive
-extension fields. Catalog owners can create an unplaced Project through the normal root-creation
-form or `POST /api/v1/roots`, then manage it here without adding a parent.
+extension fields. To create unplaced Projects, grant the narrower
+[`project_creator` capability](auth-rbac.md) rather than catalog-wide ownership.
+Project creators and catalog owners can use the root-creation form or
+`POST /api/v1/roots`. The creator receives Owner rights on the new Project,
+not on other Projects.
 
 The root-creation form is one form for every object kind, and several canonical paths belong to
 more than one kind: `review_after` and the typed `related_*` links are Decision, Project, and
@@ -375,7 +378,35 @@ projects:
       target_state: PostgreSQL 16 primary and replica
 ```
 
-Review without writes:
+Replace the example digest before review. Hash only the old `data` object,
+not the full record, the proposed patch or the stored JSON string. The
+migration sorts keys, escapes non-ASCII characters, uses compact separators
+(`,` and `:`) and hashes the UTF-8 bytes without a trailing newline.
+The dry run reports mismatches, not the expected digest.
+
+As an authorized operator, use the matching Blockwart installation and a
+read-only connection to the database being reviewed. This example prints
+only the digest; replace the example ID with the exact Project ID.
+
+```bash
+python - postgres-14-to-16 <<'PY'
+import json, os, sys
+from sqlalchemy import create_engine, text
+from blockwart.services.project_migration import project_data_sha256
+
+engine = create_engine(os.environ["BLOCKWART_DATABASE_URL"])
+with engine.connect() as conn:
+    conn.execute(text("SET TRANSACTION READ ONLY"))
+    data = conn.execute(
+        text("SELECT data_json FROM catalog_objects WHERE kind = 'project' AND id = :id"),
+        {"id": sys.argv[1]},
+    ).scalar_one()
+    print(project_data_sha256(json.loads(data)))
+PY
+```
+
+If the digest changes, review the changed data and patch together before
+updating the mapping. Review without writes:
 
 ```bash
 blockwart-db --mapping projects.yaml projects

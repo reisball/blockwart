@@ -32,12 +32,22 @@ three fields, including while another provider is selected.
 
 ## Runtime source registration
 
-An operator binds each source identity to one immutable, validated status URL:
+Enable the service poller, allow the **Gatus API** address and port, and bind
+the source identity to its status URL. For the service above, suppose the
+Gatus host resolves only to `192.0.2.10`. Replace the example hostname, CIDR
+and token path with the approved values for your deployment:
 
 ```dotenv
+BLOCKWART_MONITORING_POLLER_ENABLED=true
+BLOCKWART_MONITORING_ALLOWED_TARGET_NETWORKS=192.0.2.10/32
+BLOCKWART_MONITORING_ALLOWED_TARGET_PORTS=443
 BLOCKWART_MONITORING_GATUS_SOURCES=prod=https://gatus.example.invalid/api/v1/endpoints/statuses
-BLOCKWART_MONITORING_GATUS_CREDENTIAL_FILES=prod=/protected/runtime/gatus-prod-token
+BLOCKWART_MONITORING_GATUS_CREDENTIAL_FILES=prod=/run/secrets/gatus-prod-token
 ```
+
+Gatus ignores hostname rules. The port and **every** resolved address must
+pass the CIDR and port policy or the check reports `policy_denied`. For
+containers, use the [Compose override and read-only mount](config.md#compose-overrides).
 
 The registry accepts at most eight exact `name=value` bindings. Source names
 must be unique; credential-file names must match a declared source; paths must

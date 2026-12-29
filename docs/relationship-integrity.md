@@ -14,7 +14,7 @@ Blockwart stores every cross-object graph edge as one directed relationship. The
 | `documents` | runbook, decision, or project → any catalog kind |
 | `uses` | any catalog kind → any catalog kind |
 | `related_to` | any catalog kind → any catalog kind |
-| `attached_to` | `host|system → network-device`; `device → host|system|network-device|device` |
+| `attached_to` | host or system → network-device; device → host, system, network-device or device |
 | `uplinks_to` | network-device → network-device |
 | `member_of` | host, system, device or service → network segment |
 | `routes_via` | host, system, device or service → network gateway, router or service |
@@ -160,12 +160,14 @@ ordering but never discards a route.
 
 ## Rejection stages
 
-Every rejection publishes one stable code and the stage that decided it:
+If the peer is missing, concealed or not of the asserted kind, the command
+returns `404 not_found` without distinguishing these cases. This lookup
+failure is separate from the three relationship validation stages:
 
 | Stage | Decided by | Boundary result |
 |---|---|---|
 | `request` | the command payload alone | `422 validation_error` with `code` and `path` |
-| `catalog` | the stored endpoints | `409 conflict` without a field |
+| `catalog` | resolved endpoints fail the stored-data predicate | `409 conflict` without a field |
 | `graph` | the surrounding edge set | `409 conflict` without a field |
 
 Request-stage rejections are `unsupported_relation_type`,
@@ -181,20 +183,24 @@ Catalog- and graph-stage rejections deliberately publish no field and no
 detail. They depend on state the caller may not be able to read, so they are
 never turned into a probe for concealed objects or edges.
 
-The database independently enforces:
+## Database and service checks
 
-- one unique `from_ref + relation_type + to_ref` triplet;
-- `from_ref != to_ref`;
-- the registered relationship type set;
-- at most one `hosts` relationship for each child.
+In the [PostgreSQL graph](graph-contract.md#postgresql-storage-step-427),
+the database independently enforces:
 
-There is deliberately no database unique index for attachment primary state. Cycle and primary
-constraints depend on canonical metadata and endpoint categories and are enforced by the central
-collection validator. The existing hosts-only partial placement index is unchanged.
+- unique `from_ref + relation_type + to_ref` triplets and `from_ref != to_ref`;
+- at most one `hosts` parent per child and one `operations_runbook_for`
+  target per Runbook, each through a partial unique index;
+- at most one `primary=true` edge per source instance **per type** for
+  `attached_to` and `uplinks_to` (partial unique index `graph_one_primary`);
+- registered types and ordered endpoint kind pairs. The `graph_bind_edge`
+  trigger resolves both typed references and rejects stale instance IDs.
+  Composite foreign keys bind each reference to that instance, so reusing
+  a public ID cannot redirect an existing edge.
 
-Direction and typed-reference existence remain service-layer rules because the object kind and ID
-are encoded in one typed-reference column. The migration validates those rules before its first
-data or schema write.
+The service still validates category predicates, metadata and cycles. The
+[offline migration](graph-migration.md) checks the source before installation.
+Database constraints alone do not replace these checks.
 
 Object data may contain typed references in documented fields such as credential references,
 runbook targets, or related projects. All writers validate those references against the same

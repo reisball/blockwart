@@ -166,13 +166,14 @@ and is the case where the complete detail is what the caller wanted.
 ## Scoped schema reads
 
 `blockwart.describe_schema` is generated locally from the domain registry and
-reads no catalog data. It can now be scoped three ways, all of which only ever
-remove published material:
+reads no catalog data. Four filters narrow the published contract:
 
 - `kind` — one object kind and the relationship types that accept it;
 - `write_intent` — exactly one of five fully qualified values:
   `blockwart.create_child`, `blockwart.create_root`, `blockwart.update_object`,
   `blockwart.create_attached_device`, `blockwart.create_service_credential_reference`;
+- `relation_type` — one registered relationship type. The `relationships`
+  section must be included, and any supplied `kind` must be a valid endpoint;
 - `sections` — a closed selection of `object_fields`, `write_intents`,
   `minimal_example`, `relationships`, and `errors`.
 
@@ -200,15 +201,16 @@ without `write_intents` returns each intent reduced to its identity and its
 example.
 
 Sending no scope returns the complete historical contract exactly as before.
-Scoped reads echo `requested_write_intent` and the resolved `sections` fields.
+Scoped reads echo `requested_write_intent` and the resolved `sections` fields,
+plus `requested_relation_type` when filtering by relationship type.
 
 ## Measured before and after
 
-These numbers are measured against the deterministic synthetic catalog in
-`tests/synthetic_projection_catalog.py` and enforced by
-`tests/test_read_projection_budget.py`. **They describe a synthetic audit case
-only.** They are not a claim about the size of any real Blockwart instance, and
-concrete instance sizes are deliberately not a public product contract.
+Search and batch measurements use the deterministic synthetic catalog in
+`tests/synthetic_projection_catalog.py`. `tests/test_read_projection_budget.py`
+checks size ranges for `full` and `compact` search and all three batch profiles.
+The `context` search and generated schema sizes are illustrative. **These
+measurements are not a size guarantee for a real catalog.**
 
 Estimated agent tokens use a fixed, deterministic four-bytes-per-token
 approximation over the exact serialized response. It is an auditable stand-in,
@@ -253,13 +255,17 @@ worth it.
    `blockwart.get_object_contexts` with `projection=context` for a bounded set,
    or `blockwart.get_object_context` for one object when you want the complete
    detail.
-4. **Ask for comments explicitly.** Batch and discovery reads carry no comment
-   preview. Use `include_recent_comments` for a preview, or `list_comments` when
-   you need the actual history.
-5. **Prepare a write with a scoped schema read.** Call
-   `blockwart.describe_schema` with the one `kind`, the one `write_intent`, and
-   `sections: ["object_fields", "minimal_example"]`. Load `relationships` only
-   when you are actually writing a relationship.
+4. **Choose whether to load comments.** On `blockwart.get_context` and
+   `blockwart.get_object_contexts`, explicit `compact` and `context` reads omit
+   the preview by default; `full` (the default) includes it. Set
+   `include_recent_comments` to override that choice or use `list_comments`
+   for the complete history.
+5. **Prepare a write with a [scoped schema read](#scoped-schema-reads).**
+   For object creation or replacement, call `blockwart.describe_schema` with
+   `kind`, the qualified `write_intent`, and
+   `sections: ["object_fields", "write_intents", "minimal_example"]`.
+   For relationship creation or deletion, use `relation_type` and
+   `sections: ["relationships", "errors"]`.
 6. **Keep using full reads when you need them.** Nothing about the full
    contract changed, and a projection is never a substitute for an authorization
    decision, an audit record, or the complete comment history.

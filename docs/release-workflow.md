@@ -125,6 +125,36 @@ For an overlay, keep isolation intact and use a separately reviewed
 [Safe upgrade and recovery procedure](credential-safe-operations.md#existing-instance-configuration-and-rollback)
 for the entire stack. Do not remove mounts or relax validation to force a match.
 
+### Changing a managed environment
+
+Keep the effective settings in `service.environment_file` stable **between
+releases**, not just during a run. The pointer digest includes every parsed
+override, with `BLOCKWART_BUILD_REVISION` set by the controller. Even a
+password change in the database URL or a poller toggle can cause
+`current_runtime_layout_drift` before backup. Recreating the container with
+the new values does not update the pointer.
+
+Version 1 has **no in-place configuration change or adoption command**.
+Do not edit pointers, discard release state or use `--expect-current none`
+to bypass the check. An existing pointer causes `stale_current_pointer`;
+a fresh state root with the same container still present causes
+`unmanaged_service_state`.
+
+- If only the file changed accidentally, restore the verified settings from
+  protected configuration **only if still valid and approved**. Compare them
+  privately with the running layout and check the current release ID with
+  `status` before retrying. Never reinstate a revoked credential.
+- For an intentional change, plan a separate replacement in a maintenance
+  window. Pause writers, preserve the original installation and
+  [verify an independent backup and restore](deployment.md#backup-and-forward-recovery).
+  Rehearse the new settings in isolation. For a new managed installation,
+  use a separate prepared copy of the catalog, separate data, state and
+  backup directories, a free port and an unused container name. Follow the
+  [first-install requirements](#backup-and-candidate-gates); there is
+  **no managed predecessor** for automatic service rollback.
+  Verify readiness, integrity and the recovery plan before switching traffic.
+  The controller does not perform that migration or traffic switch.
+
 ## Host layout and trust boundary
 
 The repository, release state root, backup root, and live data directory must
@@ -247,8 +277,9 @@ Use an explicit host and database accessible as the same owner from both
 the release host and the service container. Do not use loopback to mean two
 different servers. Supported query parameters are host, port and the
 libpq TLS options `sslmode`, `sslcert`, `sslkey`, `sslrootcert`, `sslcrl`.
-Paths must resolve in both environments. Keep the environment and routing
-stable for the entire invocation. The controller checks for graph tables and
+Paths must resolve in both environments. Keep routing stable for the entire
+invocation and the [managed environment](#changing-a-managed-environment)
+stable across releases. The controller checks for graph tables and
 database ownership before backup. The database must be dedicated to Blockwart:
 only the standard public application schema, no extra extensions or large
 objects. Use a non-superuser owner. Keep global roles and their credentials

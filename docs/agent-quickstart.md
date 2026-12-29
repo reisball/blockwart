@@ -50,17 +50,23 @@ reference do not grant catalog writes or access to secret values.
 
 The remote application and the local stdio wrapper are separate processes.
 Install the Python package on the **MCP client machine**, even if the application
-runs in a remote container. Use **Python 3.12 or newer** and a reviewed checkout
-matching the application's installed revision. Replace the absolute paths here
-with your actual locations:
+runs in a remote container. Use **Python 3.12 or newer** and a clean, reviewed
+Git checkout matching the application's installed revision. Replace the absolute
+paths here with your actual locations:
 
 ```bash
 python3.12 -m venv /absolute/path/to/blockwart-client/.venv
 /absolute/path/to/blockwart-client/.venv/bin/python -m pip install /absolute/path/to/blockwart-checkout
+git -C /absolute/path/to/blockwart-checkout rev-parse HEAD
 ```
 
-This installs `blockwart-mcp`; it does not initialize a database or start the
-remote application. No database URL or database access is needed by the wrapper.
+Record the full commit ID printed by the last command for this installation.
+Replace `FULL_COMMIT_ID_HERE` below with that literal value and update it when
+you reinstall. `pip install` does not set `BLOCKWART_BUILD_REVISION` for the
+wrapper; without it the revision defaults to `unknown`.
+
+The package installs `blockwart-mcp` without initializing a database or starting
+the remote application. The wrapper needs no database URL or database access.
 For application installation, use the [human quickstart](quickstart.md).
 
 ## Configure a stdio MCP client
@@ -78,6 +84,7 @@ settings equivalent:
       "args": [],
       "env": {
         "BLOCKWART_API_BASE_URL": "https://blockwart.example.com",
+        "BLOCKWART_BUILD_REVISION": "FULL_COMMIT_ID_HERE",
         "BLOCKWART_API_TOKEN_FILE": "/absolute/path/to/protected/blockwart-mcp-token"
       }
     }
@@ -116,8 +123,10 @@ may prefix tool names; select the tool whose published name matches below.
    Confirm `blockwart.search` and `blockwart.get_object_context` are available.
    Listing tools proves the local MCP connection, **not** API connectivity or
    catalog permissions. At integration/upgrade time, also run the installed
-   `blockwart-mcp --doctor` with the same URL and protected token-file environment
-   to verify wrapper/API compatibility. Matching tool counts alone prove nothing.
+   `blockwart-mcp --doctor` with the same API URL, protected token file and
+   `BLOCKWART_BUILD_REVISION` as the client. If only `build_revision` differs,
+   check the [build metadata](mcp.md#wrapperapi-contract-evidence-and-controlled-refresh)
+   before refreshing tools. Matching tool counts alone prove nothing.
 
 2. **Find the service** with `blockwart.search`:
 
@@ -180,9 +189,11 @@ change that audience. The sequence above does not authorize a write.
    `capability_sets`/`capability_set` rather than inferring rights from labels.
    Use `get_attention` for known maintenance signals and `get_activity` for
    recent authorized changes; neither triggers a probe or source import.
-2. **Discover the exact writable contract.** Narrow schema discovery by kind
-   and fully qualified intent. Keep `write_intents` to retain authorization and
-   creation-path metadata; request `relationships` and `errors` when relevant.
+2. **Discover the exact writable contract.** For object creation or replacement,
+   narrow `blockwart.describe_schema` by `kind` and fully qualified `write_intent`.
+   Keep `write_intents` for authorization and creation-path metadata. For
+   relationship changes omit `write_intent` and request the relation instead,
+   e.g. `{"relation_type":"depends_on","sections":["relationships","errors"]}`.
 3. **Read the current writable basis and authority.** Use
    `get_object_context` for the full object and its strong body `etag`.
    Discover-only stubs have no writable ETag or full data. Compare the required
@@ -193,8 +204,14 @@ change that audience. The sequence above does not authorize a write.
    command for comments/chronology. Object PUT/update is replacement, not PATCH:
    preserve unrelated `data`, summary, provenance and intended canonical state.
    Never submit a compact/context response wholesale as a write document.
-   Use `preview_object_update` or `preview_object_rename` when available and
-   inspect the diff; a preview neither reserves a revision nor grants authority.
+   For assets, preserve `object.health` from `manual_health`, not `health`,
+   which may reflect monitoring. Do not send `manual_health` itself.
+   For Project, Decision or Runbook replacements, pass `links_tag` from the
+   same full read as `if_links_match` (REST: `If-Links-Match`) on **both**
+   preview and update. This is required to remove or replace visible links.
+   Inspect `preview_object_update` or `preview_object_rename` when available;
+   a summary-only edit must leave `/health` unchanged. A preview neither
+   reserves a revision nor grants authority.
 5. **Write within the approved scope.** Supply the correct current ETag unchanged
    as `if_match`/`If-Match`. For commands requiring idempotency, generate one
    unique key per intended operation (16–128 visible ASCII characters), retain
@@ -227,6 +244,7 @@ Project records/actions, use the published tool input schemas instead.
 | Operation | Read first | Conditional write basis |
 | --- | --- | --- |
 | Object update, rename, delete or relationship change | Full object context | That object's current strong `etag` |
+| Removing or replacing visible links in a Project, Decision or Runbook update | Same full object context | Also send `links_tag` as `if_links_match` on preview and update |
 | Grant change or ownerless adoption | Object access resource | Access resource ETag; inspect `owner_coverage` |
 | Legacy Project record create/replacement | Project/workspace read | Current **Project** ETag plus idempotency key |
 | Targeted Project record action | `get_project_record` | Exact **record** `record_etag` plus idempotency key |
@@ -259,7 +277,7 @@ problems before changing configuration:
 | Concealed/missing `404` | Treat as unavailable to this caller. Absence and concealment are intentionally indistinguishable; do not probe with broader credentials. |
 | `403` | Inspect current capabilities and audience requirements. Stop the unauthorized operation; a denial is not permission to grant yourself access. |
 | `428` | Obtain the required current full-read/access/record ETag for this command. |
-| `412` | Re-read, reconcile concurrent changes and preview again. Do not merely swap in a fresh ETag on the old replacement payload. A changed idempotent request needs a new key. |
+| `412` | Check for a stale ETag or a [missing or stale link condition](security.md) (`if_links_match`), even if the ETag is unchanged. Re-read, reconcile and preview again; do not just swap tokens on the old payload. A changed idempotent request needs a new key. |
 | `422` or MCP `invalid_arguments` | Use published sanitized `details` (`location`, `path`, `code`, `rule`) and schema discovery to correct the named field. Do not invent extra fields or echo rejected secret values. Some read errors are intentionally opaque. |
 | Idempotency `409` | Check the retained exact request/key. Reusing a key for changed content conflicts; first establish the original outcome, then use a new key only for a distinct intended operation. Other `409` codes require their documented domain remedy. |
 | Invalid/stale cursor | Restart the bounded query under current filters and authority; do not treat an old partial page as a complete inventory. |
