@@ -13,7 +13,7 @@ from blockwart.domain.ui_schema import (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="blockwart-schema-overrides",
-        description="Plan or apply the version 1 to version 2 UI schema override migration.",
+        description="Plan or apply the UI schema override format and field migration.",
     )
     parser.add_argument(
         "--apply",

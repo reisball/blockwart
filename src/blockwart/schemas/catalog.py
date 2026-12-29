@@ -18,6 +18,7 @@ from blockwart.domain.provenance import (
     CatalogProvenanceOut,
     manual_provenance,
 )
+from blockwart.domain.references import MAX_OBJECT_ID_LENGTH
 from blockwart.domain.security import input_security_violations
 
 ObjectKind = Literal[
@@ -46,7 +47,6 @@ PUBLIC_OBJECT_KINDS: tuple[PublicObjectKind, ...] = (
 OBJECT_STATUSES: tuple[ObjectStatus, ...] = ("active", "inactive", "deleted")
 
 # Stored character widths shared with narrow commands and the MCP schemas.
-MAX_OBJECT_ID_LENGTH = 128
 OBJECT_LABEL_MAX_LENGTH = 255
 
 ENDPOINT_TYPE_OPTIONS = ("Web", "REST API", "MCP", "HEC", "SSH")
@@ -218,6 +218,15 @@ class CatalogObjectOut(CatalogObjectIn):
     placement_state: PlacementState | None = None
     record_state: Literal["valid", "corrupt"] = "valid"
     diagnostics: list[CatalogRecordDiagnostic] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_catalog_data(self) -> "CatalogObjectOut":
+        # A diagnosed empty read fallback is not a proposed write. In particular
+        # it cannot satisfy the otherwise mandatory device.category contract.
+        if self.record_state == "corrupt" and self.diagnostics and not self.data:
+            return self
+        super().validate_catalog_data()
+        return self
 
 
 class CatalogObjectStubOut(BaseModel):

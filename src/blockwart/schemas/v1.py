@@ -26,6 +26,7 @@ from blockwart.domain.read_projection import (
     ProjectionProfile,
     ProjectionSection,
 )
+from blockwart.domain.references import MAX_OBJECT_ID_LENGTH, OBJECT_ID_PATTERN
 from blockwart.domain.relationship_projection import (
     metadata_json_schema,
     metadata_union_json_schema,
@@ -63,7 +64,6 @@ from blockwart.schemas.agent import (
     ReadProjectionOut,
 )
 from blockwart.schemas.catalog import (
-    MAX_OBJECT_ID_LENGTH,
     OBJECT_LABEL_MAX_LENGTH,
     CatalogObjectIn,
     CatalogObjectOut,
@@ -346,7 +346,6 @@ class V1ActivityPageOut(BaseModel):
 # any authorization lookup; concealed and missing ids stay indistinguishable
 # because the rejection is a whole-request validation error, not a per-item
 # status.
-OBJECT_ID_PATTERN = r"^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$"
 _OBJECT_ID_RE = re.compile(OBJECT_ID_PATTERN)
 MAX_BATCH_OBJECT_IDS = 20
 # A bounded whole-response size guard. When the serialized batch exceeds this

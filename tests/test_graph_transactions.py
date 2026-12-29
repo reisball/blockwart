@@ -24,13 +24,17 @@ from blockwart.models import (
     Relationship,
 )
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.access import create_object_grant
 from blockwart.services.audit import load_audit_details
-from blockwart.services.catalog import upsert_object
+from blockwart.services.catalog import get_object, upsert_object
 from blockwart.services.commands import (
+    CommandAuthorizationDenied,
+    CommandNotFound,
     CommandPreconditionFailed,
     WriteContext,
     create_child_object,
     create_object_relationship,
+    delete_object_relationship,
     revision_etag,
 )
 from blockwart.services.identity import create_service_account
@@ -188,3 +192,141 @@ def test_child_audit_failure_rolls_back_and_same_key_can_retry(graph_engine: Eng
         details = load_audit_details(audit)
         assert (details["old_revision"], details["new_revision"]) == (0, 1)
         assert details["affected_revisions"] == {"parent": 2}
+
+
+@pytest.mark.parametrize("anchor,unassigned", [("child", True), ("parent", True), ("child", False)])
+def test_assignment_advances_each_endpoint_once(graph_engine: Engine, anchor, unassigned):
+    child = _asset("child")
+    if unassigned:
+        child.data["placement"] = {"state": "unassigned", "reason": "Not yet placed"}
+    context = _seed(graph_engine, _asset("parent", "host"), child)
+    edge = dict(
+        object_id=anchor, from_ref="host:parent", relation_type="hosts", to_ref="service:child"
+    )
+    with Session(graph_engine) as session, transaction(session):
+        result = create_object_relationship(
+            session, context, **edge, expected_revision=revision_etag(1)
+        )
+    with Session(graph_engine) as session:
+        stored = get_object(session, anchor)
+        assert result.revision == stored.revision == 2
+        assert result.etag == revision_etag(stored.revision)
+        _assert_revisions(session, {"parent": 2, "child": 2})
+        assigned = get_object(session, "child")
+        assert assigned.placement_state == "assigned" and "placement" not in assigned.data
+        event = session.scalars(select(AuditEvent)).one()
+        assert event.action == "relationship_create" and event.object_id == anchor
+        details = load_audit_details(event)
+        assert (details["old_revision"], details["new_revision"]) == (1, 2)
+        assert details["affected_revisions"] == {"parent" if anchor == "child" else "child": 2}
+        if unassigned:
+            (change,) = details["changes"]
+            assert (change["field"], change["before"], change["after"]) == (
+                "placement.state",
+                "unassigned",
+                "assigned",
+            )
+        else:
+            assert details["changes"] == []
+    with Session(graph_engine) as session, pytest.raises(CommandPreconditionFailed):
+        create_object_relationship(session, context, **edge, expected_revision=revision_etag(1))
+    with Session(graph_engine) as session, pytest.raises(CommandPreconditionFailed):
+        delete_object_relationship(session, context, **edge, expected_revision=revision_etag(1))
+    with Session(graph_engine) as session, transaction(session):
+        deleted = delete_object_relationship(
+            session, context, **edge, expected_revision=result.etag
+        )
+        assert deleted.changed and deleted.etag == revision_etag(3)
+    with Session(graph_engine) as session:
+        _assert_revisions(session, {"parent": 3, "child": 3})
+        assert len(session.scalars(select(AuditEvent)).all()) == 2
+
+
+def test_new_child_with_explicit_unassigned_state_is_created_assigned(graph_engine: Engine):
+    context = _seed(graph_engine, _asset("parent", "host"))
+    child = _asset("child")
+    child.data["placement"] = {"state": "unassigned"}
+    kwargs = dict(
+        parent_id="parent",
+        payload=child,
+        idempotency_key="assign-on-creation",
+        idempotency_ttl_seconds=3600,
+    )
+    with Session(graph_engine) as session, transaction(session):
+        created = create_child_object(session, context, **kwargs)
+    with Session(graph_engine) as session, transaction(session):
+        _assert_revisions(session, {"parent": 2, "child": 1})
+        stored = get_object(session, "child")
+        assert created.etag == revision_etag(stored.revision)
+        assert created.catalog_object.placement_state == stored.placement_state == "assigned"
+        assert "placement" not in stored.data and "placement" not in created.catalog_object.data
+        replay = create_child_object(session, context, **kwargs)
+        assert replay.replayed and replay.etag == created.etag
+        details = load_audit_details(session.scalars(select(AuditEvent)).one())
+        assert (details["old_revision"], details["new_revision"]) == (0, 1)
+        assert details["affected_revisions"] == {"parent": 2}
+        assert "placement" not in details["after"]["data"]
+
+
+@pytest.mark.parametrize("raw", ['{"broken":"private-marker"', '{"unknown":"private-marker"}'])
+def test_delete_by_triplet_ignores_invalid_metadata(legacy_database, raw):
+    engine = legacy_database.engine
+    owner = _seed(engine, _asset("parent", "host"), _asset("child"), _asset("other"))
+    edge = dict(from_ref="host:parent", relation_type="hosts", to_ref="service:child")
+    with Session(engine) as session, transaction(session):
+        actor = create_service_account(session, login="editor", display_name="Editor")
+        for key in ("parent", "child"):
+            create_object_grant(
+                session,
+                principal_id=actor.id,
+                object_id=key,
+                role=Role.EDITOR,
+                scope=GrantScope.SELF,
+            )
+        session.add(Relationship(**edge, metadata_json=raw))
+        session.add(Relationship(**{**edge, "relation_type": "related_to"}))
+        editor = WriteContext(
+            principal=actor, policy=policy_for_principal(session, actor.id), channel="api"
+        )
+    with Session(engine) as session:
+        before = dict(session.execute(select(CatalogObject.id, CatalogObject.revision)).all())
+    args = dict(object_id="child", expected_revision=before["child"], **edge)
+    for context, changes, error in (
+        (
+            owner,
+            {
+                "to_ref": "service:other",
+                "object_id": "parent",
+                "expected_revision": before["parent"],
+            },
+            CommandNotFound,
+        ),
+        (owner, {"expected_revision": before["child"] + 1}, CommandPreconditionFailed),
+        (editor, {}, CommandAuthorizationDenied),
+    ):
+        with Session(engine) as session, pytest.raises(error):
+            delete_object_relationship(session, context, **{**args, **changes})
+    with Session(engine) as session, transaction(session):
+        _assert_revisions(session, before)
+        result = delete_object_relationship(session, owner, **args)
+        assert result.changed and result.metadata == {}
+        assert result.etag == revision_etag(before["child"] + 1)
+    with Session(engine) as session:
+        _assert_edge(session, "host:parent", "related_to", "service:child")
+        _assert_revisions(
+            session,
+            {
+                **before,
+                "parent": before["parent"] + 1,
+                "child": before["child"] + 1,
+            },
+        )
+        event = session.scalars(
+            select(AuditEvent).where(AuditEvent.action == "relationship_delete")
+        ).one()
+        assert "private-marker" not in event.details_json
+        details = load_audit_details(event)
+        assert details["before"]["metadata"] == details["metadata"] == {}
+        assert details["metadata_invalid"] is True
+        assert details["new_revision"] == before["child"] + 1
+        assert details["affected_revisions"] == {"parent": before["parent"] + 1}

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
+from catalog_root_support import _login, root_client, root_state  # noqa: F401
 
 from blockwart.domain import ui_schema
 from blockwart.domain.ui_schema import (
@@ -231,3 +232,95 @@ def test_schema_override_migration_refuses_to_overwrite_existing_backup(
 
     assert backup_path.read_text(encoding="utf-8") == "existing"
     assert json.loads(override_path.read_text(encoding="utf-8"))["version"] == 1
+
+
+def _historical_layout(kind: str, added: str, version: int):
+    order, fields = _editable_settings(kind)
+    order.remove(added)
+    fields.pop(added)
+    order.reverse()
+    if version == 1:
+        fields = {
+            key: {
+                "label": f"Custom {kind} {key}",
+                "placeholder": "Example",
+                "required": False,
+                "visible_in_detail": True,
+            }
+            for key in order
+        }
+    else:
+        fields["primary_name"]["labels"] = {"en": f"Custom {kind} primary_name"}
+    return {"field_order": order, "fields": fields}
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_historical_project_override_loads_and_migrates_with_other_kinds(
+    root_client,  # noqa: F811
+    root_state,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    version,
+):
+    path = tmp_path / "overrides.json"
+    monkeypatch.setenv("BLOCKWART_SCHEMA_OVERRIDES_PATH", str(path))
+    additions = {"project": "agent_instructions", "host": "environment"}
+    defaults = {kind: _editable_settings(kind)[1][key] for kind, key in additions.items()}
+    kinds = {kind: _historical_layout(kind, key, version) for kind, key in additions.items()}
+    original = json.dumps({"version": version, "kinds": kinds}).encode()
+    path.write_bytes(original)
+    _login(root_client, root_state["owner_session"])
+    for kind, key in additions.items():
+        order, fields = _editable_settings(kind)
+        assert order == [*kinds[kind]["field_order"], key]
+        assert fields[key] == defaults[kind]
+        response = root_client.get(f"/?create_root=1&kind={kind}&lang=en")
+        assert response.status_code == 200 and f"Custom {kind} primary_name" in response.text
+    plan = build_schema_overrides_migration_plan()
+    assert plan.changed and plan.kinds == ("host", "project")
+    assert path.read_bytes() == original
+    backup = apply_schema_overrides_migration()
+    assert backup is not None and backup.read_bytes() == original
+    assert backup.stat().st_mode & 0o777 == 0o600
+    migrated = path.read_bytes()
+    saved = json.loads(migrated)
+    assert saved["version"] == 2
+    for kind, key in additions.items():
+        layout = saved["kinds"][kind]
+        assert layout["field_order"] == [*kinds[kind]["field_order"], key]
+        assert layout["fields"][key] == defaults[kind]
+        if version == 2:
+            assert layout["fields"] == {**kinds[kind]["fields"], key: defaults[kind]}
+        assert _editable_settings(kind)[1]["primary_name"]["labels"]["en"] == (
+            f"Custom {kind} primary_name"
+        )
+    assert not build_schema_overrides_migration_plan().changed
+    assert apply_schema_overrides_migration() is None
+    assert path.read_bytes() == migrated
+
+
+@pytest.mark.parametrize("unexpected", ["unknown", "primary_name", "agent_instructions"])
+def test_historical_project_override_rejects_bad_order(tmp_path, monkeypatch, unexpected):
+    path = tmp_path / "overrides.json"
+    monkeypatch.setenv("BLOCKWART_SCHEMA_OVERRIDES_PATH", str(path))
+    layout = _historical_layout("project", "agent_instructions", 2)
+    layout["field_order"].append(unexpected)
+    original = json.dumps({"version": 2, "kinds": {"project": layout}}).encode()
+    path.write_bytes(original)
+    for check in (lambda: _editable_settings("host"), apply_schema_overrides_migration):
+        with pytest.raises(ui_schema.SchemaOverridesError):
+            check()
+    assert path.read_bytes() == original
+
+
+def test_historical_project_override_rejects_duplicate_setting_keys(tmp_path, monkeypatch):
+    path = tmp_path / "overrides.json"
+    monkeypatch.setenv("BLOCKWART_SCHEMA_OVERRIDES_PATH", str(path))
+    layout = _historical_layout("project", "agent_instructions", 2)
+    raw = json.dumps({"version": 2, "kinds": {"project": layout}})
+    duplicate = raw.replace('"fields": {', '"fields": {"summary": {}, ')
+    path.write_text(duplicate)
+    for check in (lambda: _editable_settings("host"), apply_schema_overrides_migration):
+        with pytest.raises(ui_schema.SchemaOverridesError):
+            check()
+    assert path.read_text() == duplicate
