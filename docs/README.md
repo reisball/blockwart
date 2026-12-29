@@ -1,7 +1,9 @@
 # Documentation Index
 
-Start with the guide for your task. Current usage and interface contracts are
-listed separately from historical plans and verification evidence.
+These guides describe [0.3.0 in development](../CHANGELOG.md#unreleased).
+For the latest published release, use the
+[v0.2.0 documentation](https://github.com/reisball/blockwart/blob/v0.2.0/docs/README.md).
+The operating guides below are separate from historical plans and verification evidence.
 
 ## Start here
 
@@ -9,8 +11,8 @@ listed separately from historical plans and verification evidence.
 | --- | --- | --- |
 | Understand Blockwart and try the catalog | [Project overview](../README.md) | [First useful catalog, local HTTPS and UI tour](quickstart.md) |
 | Install or operate an instance | [Deployment](deployment.md) | [Configuration](config.md), [security model](security.md), [readiness](deployment.md#liveness-and-readiness) |
-| Upgrade an existing PostgreSQL graph | [Backup and recovery](deployment.md#backup-and-forward-recovery) | [Graph upgrade and checks](graph-migration.md#upgrading-an-existing-03-graph), [container release workflow](release-workflow.md#target-compatibility-and-explicit-upgrade) |
-| Check a 0.2 catalog for migration | [Required source revision](graph-migration.md#check-the-legacy-source-revision) | [Cutover](deployment.md#offline-cutover-from-02), [recovery](deployment.md#backup-and-forward-recovery) |
+| Upgrade a PostgreSQL graph from an earlier development build | [Backup and recovery](deployment.md#backup-and-forward-recovery) | [Graph upgrade and checks](graph-migration.md#upgrading-an-existing-03-graph), [container release workflow](release-workflow.md#target-compatibility-and-explicit-upgrade) |
+| Check a pre-graph catalog for migration | [Required source revision](graph-migration.md#check-the-legacy-source-revision) | [Cutover](deployment.md#offline-cutover-from-02), [recovery](deployment.md#backup-and-forward-recovery) |
 | Connect an AI agent or automate catalog work | [Agent quickstart](agent-quickstart.md) | [Optional agent-skill template](agent-skill.md), [MCP](mcp.md), [REST v1](api-v1.md), [permissions](auth-rbac.md) |
 | Contribute code or documentation | [Contributing](../CONTRIBUTING.md) | [Development and CI checks](ci.md), [versioning](versioning.md) |
 
@@ -30,7 +32,7 @@ permission grants, and a historical test result is not evidence for your build.
 
 - [Product versioning, changelog and GitHub releases](versioning.md)
 - [Configuration](config.md) and [deployment readiness](deployment.md)
-- [Offline migration from eligible 0.2 catalogs](graph-migration.md) and [PostgreSQL backup and forward recovery](deployment.md#backup-and-forward-recovery)
+- [Offline migration from eligible pre-graph catalogs](graph-migration.md) and [PostgreSQL backup and forward recovery](deployment.md#backup-and-forward-recovery)
 - [Optional credential safe](credential-safe.md) and [Safe operations and recovery](credential-safe-operations.md)
 - [Container trust](container-trust.md) and the [PostgreSQL graph upgrade contract](graph-upgrade-contract.md)
   ([Deutsch](graph-upgrade-contract.de.md))

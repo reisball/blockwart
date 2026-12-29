@@ -5,112 +5,104 @@ Notable product changes are recorded here. Versions follow the
 
 ## [Unreleased]
 
-### Breaking changes
+**0.3.0 is in preparation.** These changes are on `main`, not in a published
+release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/releases/tag/v0.2.0).
 
-- `blockwart-seed` imports require an explicit `--seed FILE`; no demo
-  inventory is selected by default. Update import scripts before use.
-  `--summary-only` still works without a seed file.
+### Breaking changes and upgrade notes
 
-- **Existing 0.3 graphs:** before using research links, pause writers, verify
-  a backup and run [`blockwart-db upgrade`](docs/graph-migration.md#upgrading-an-existing-03-graph).
-  The revision stays at `20261223_0034`; readiness alone does not confirm
-  that the research-link extension is installed.
+- **No direct upgrade from v0.2.0.** That release stops at `20261023_0030`.
+  Only pre-graph SQLite or PostgreSQL catalogs already at `20261223_0034`
+  qualify for the [offline migration](docs/graph-migration.md#check-the-legacy-source-revision).
+  At 0030, stop and retain the original, a verified backup and the matching
+  application. Do not edit the revision marker. Migration requires a separate
+  PostgreSQL target and is forward-only. ([#435](https://github.com/reisball/blockwart/pull/435), [#439](https://github.com/reisball/blockwart/pull/439))
+- **PostgreSQL is the only runtime database.** For a [new installation](docs/deployment.md#choose-the-database-path-first),
+  set `BLOCKWART_DATABASE_URL`, run `blockwart-db upgrade` on an empty
+  database and create an owner. Startup checks readiness; it does not
+  initialize or convert a catalog. `blockwart-seed` imports now require `--seed FILE`;
+  `--summary-only` still works without a file. ([#508](https://github.com/reisball/blockwart/pull/508))
+- **Earlier development builds:** if a graph predates research links, pause
+  writers, verify a backup and rehearse the [explicit graph upgrade](docs/graph-migration.md#upgrading-an-existing-03-graph).
+  Run `blockwart-db upgrade` on the intended graph. The revision stays at
+  0034, so readiness alone cannot confirm link support. ([#504](https://github.com/reisball/blockwart/pull/504), [#721](https://github.com/reisball/blockwart/pull/721))
+- **Access:** credential-reference metadata permissions no longer expose or
+  change the locator. Owners retain control; delegate [content access](docs/auth-rbac.md)
+  separately. Check new Owner grants on hosts and systems: the UI now
+  preselects the placement subtree. ([#316](https://github.com/reisball/blockwart/pull/316), [#354](https://github.com/reisball/blockwart/pull/354))
+- **Clients:** removing or replacing visible links on Projects, Decisions or
+  Runbooks requires [both conditions](docs/api-v1.md#put-apiv1objectsobject_id)
+  on preview and update: the ETag and `If-Links-Match` (MCP: `if_links_match`).
+  When replacing assets, copy `manual_health` into `health` rather than
+  writing back an observed value.
+  The public `/docs`, `/redoc` and `/openapi.json` routes are disabled.
+  ([#328](https://github.com/reisball/blockwart/pull/328), [#712](https://github.com/reisball/blockwart/pull/712))
 
-### Added
+### New
 
-- Explore authorized connections in the [graph explorer](docs/graph-explorer.md)
-  as a diagram or text (#444).
-- [Compare research findings](docs/project-research.md) with pinned citations
-  and [reassess answers against experiment evidence](docs/project-experiments.md)
-  (#445, #446).
+- Explore [authorized paths](docs/graph-explorer.md) in diagrams or text,
+  check service prerequisites and distinguish possible maintenance impact
+  from references. Check [link coverage](docs/graph-queries.md#link-coverage-on-a-service-or-project)
+  or record independence explicitly. Query the graph via REST, the agent API or MCP
+  (`blockwart.query_graph`). ([#438](https://github.com/reisball/blockwart/pull/438), [#453](https://github.com/reisball/blockwart/pull/453), [#456](https://github.com/reisball/blockwart/pull/456), [#457](https://github.com/reisball/blockwart/pull/457))
+- Record interface memberships and source-specific [IPv4/IPv6 routes](docs/network-paths.md).
+  Classify hosts, systems and services by environment without changing
+  permissions. Edit lifecycle and manual health separately. ([#423](https://github.com/reisball/blockwart/pull/423), [#375](https://github.com/reisball/blockwart/pull/375), [#510](https://github.com/reisball/blockwart/pull/510))
+- Search [across project workspaces](docs/project-workspace.md#cross-project-workspace-search),
+  find overdue tasks in Needs attention and provide project instructions
+  to readers and agents. Instructions do not grant permissions. ([#326](https://github.com/reisball/blockwart/pull/326), [#334](https://github.com/reisball/blockwart/pull/334))
+- Compare [research findings](docs/project-research.md), reassess answers
+  against [experiment evidence](docs/project-experiments.md) and
+  [cite exact versions across projects](docs/project-research-links.md).
+  Turn an idea into a task explicitly. ([#455](https://github.com/reisball/blockwart/pull/455), [#458](https://github.com/reisball/blockwart/pull/458), [#460](https://github.com/reisball/blockwart/pull/460))
+- Preview placement and grant scope, change your own local password and
+  assign operational responsibility for hosts, systems and services,
+  including their operations runbooks. ([#323](https://github.com/reisball/blockwart/pull/323), [#511](https://github.com/reisball/blockwart/pull/511), [#515](https://github.com/reisball/blockwart/pull/515))
+- Optionally enable the [OpenBao credential safe](docs/credential-safe.md)
+  for versioned values with conditional writes and reversible deletion.
+  Existing references remain external by default. Keep the static auto-unseal
+  key and operator recovery shares separate from runtime credentials. ([#336](https://github.com/reisball/blockwart/pull/336))
+- Allow HTTP monitoring for an exact public DNS name and port. The catalog
+  explorer shows known addresses and models without guessing missing values.
+  ([#355](https://github.com/reisball/blockwart/pull/355), [#332](https://github.com/reisball/blockwart/pull/332))
+- Connect MCP clients over [Streamable HTTP](docs/mcp.md#streamable-http)
+  with per-request bearer authentication. The HTTP endpoint is off by default; local
+  stdio remains available. ([#375](https://github.com/reisball/blockwart/pull/375))
 
-### Changed
+### Fixes
 
-- Edit asset lifecycle and manual health separately in the UI (#466).
+- Browser, REST and MCP searches now agree on Unicode matches. Guided
+  creation and form retries preserve selections, revisions and endpoint
+  settings. Validation errors are localized without exposing internal
+  details. ([#507](https://github.com/reisball/blockwart/pull/507), [#513](https://github.com/reisball/blockwart/pull/513), [#720](https://github.com/reisball/blockwart/pull/720), [#733](https://github.com/reisball/blockwart/pull/733))
+- Runbook normalization has German and English audit summaries. The catalog
+  role form rejects unsupported roles with a localized message.
+  ([#422](https://github.com/reisball/blockwart/pull/422))
+- Safe clients reject redirects and ignore environment proxies. Access is
+  checked again after backend calls, and interrupted operations can be
+  reconciled against the audit trail. ([#336](https://github.com/reisball/blockwart/pull/336), [#338](https://github.com/reisball/blockwart/pull/338))
+- Browser token rotation keeps the audience and unexpired deadline by
+  default. [CLI and REST rotation](docs/auth-rbac.md#service-account-credentials)
+  still require an explicit lifetime to avoid removing the deadline. ([#505](https://github.com/reisball/blockwart/pull/505))
+- Project edits and retries preserve evidence revisions, citations and
+  work lists. History stays tied to the correct object instance.
+  ([#436](https://github.com/reisball/blockwart/pull/436), [#713](https://github.com/reisball/blockwart/pull/713), [#514](https://github.com/reisball/blockwart/pull/514), [#722](https://github.com/reisball/blockwart/pull/722), [#731](https://github.com/reisball/blockwart/pull/731))
+- Markdown imports reject ambiguous placement and malformed inventory
+  headers. Source coverage retains earlier evidence for unrelated sources.
+  ([#516](https://github.com/reisball/blockwart/pull/516), [#716](https://github.com/reisball/blockwart/pull/716), [#735](https://github.com/reisball/blockwart/pull/735))
+- Monitoring distinguishes paused checks from stale observations and binds
+  results to the current target. Container updates verify the target database
+  before cutover and require fresh health probes during cutover and rollback.
+  ([#509](https://github.com/reisball/blockwart/pull/509), [#715](https://github.com/reisball/blockwart/pull/715), [#718](https://github.com/reisball/blockwart/pull/718), [#726](https://github.com/reisball/blockwart/pull/726))
 
-## [0.3.0] - 2026-12-27
+### Maintenance and documentation
 
-### Breaking changes
-
-- PostgreSQL is now the only application database. Configure
-  `BLOCKWART_DATABASE_URL` explicitly. Startup checks readiness and never
-  initializes or converts an existing database. New installations require
-  an explicit `blockwart-db upgrade` and owner setup.
-- Existing PostgreSQL and SQLite catalogs require the
-  [offline graph migration](docs/graph-migration.md) with an independently
-  verified backup and a separate target. Keep the source unchanged. Recover
-  forward; there is no conversion back to SQLite. See the updated
-  [deployment](docs/deployment.md) and [release workflow](docs/release-workflow.md)
-  for PostgreSQL backup and restore requirements.
-
-### Added
-
-- [Workspace search](docs/project-workspace.md#cross-project-workspace-search)
-  across readable projects (#311).
-- Owner grants can cover operational responsibility for hosts, systems and
-  services, including their operations runbooks (migration `20261028_0032`,
-  #320). The UI preselects `subtree` for new Owner grants on hosts and
-  systems (#352). Check the [scope](docs/auth-rbac.md) before saving.
-
-- [Typed graph](docs/graph-contract.md) traversal over catalog and project
-  data with permission-filtered paths via REST, the agent API and MCP
-  (`blockwart.query_graph`). Impact describes possible dependencies, not outages.
-
-- [Documented network paths](docs/network-paths.md): per-interface logical
-  membership and source-specific IPv4/IPv6 routes in the UI, API and MCP.
-  Migration 20261223_0034 preserves existing attachment data (#419).
-
-- Optional [Streamable HTTP endpoint](docs/mcp.md#streamable-http) for MCP
-  clients with per-request bearer authentication. Disabled by default; local
-  stdio remains available (#371).
-
-- Hosts, systems and services can each be classified as production, test or
-  unclassified in the UI, REST API and MCP. Classifications do not propagate
-  or change permissions (#358).
-
-- Opt-in integrated credential safe with an internal, pinned OpenBao KV-v2 backend,
-  explicit UI/REST/MCP value actions, existing content rights, CAS version history,
-  reversible deletion and static-key auto-unseal (#335). Existing references and
-  deployments stay unchanged until explicitly configured.
-
-- Optional multiline Project Instructions in DE/EN create/edit and detail views,
-  with complete authorized REST/MCP context and Project overview exposure (#333).
-  Instructions are project-specific user context, not permission or policy overrides.
-
-- Portable agent-skill template and optional, scoped quick-reference workflow,
-  linked from the agent onboarding documentation (#317).
-
-- End-to-end local evaluation guide with HTTPS, a small fictional catalog and UI
-  tour; clearer product boundaries and agent connection/first-read instructions.
-
-- Independently delegated read/update permissions for existing credential-reference
-  locator content across the web UI, REST API and MCP (#315).
-
-### Changed
-
-- Credential-reference metadata grants no longer expose or modify `data.reference`.
-  Existing Viewer/Editor and Global Catalog Reader grants remain metadata-only;
-  Owners retain full control. Migration `20261026_0031` preserves existing grants
-  and supports explicit assignment of the new content roles. Omitted locator
-  content is preserved during metadata updates; see `docs/auth-rbac.md`.
-
-### Fixed
-
-- Catalog and principal forms now translate validation and conflict messages
-  without displaying internal exception text or raw validation details (#391).
-
-- Runbook normalization now has a German and English audit summary on object
-  detail pages. Technical event identifiers are unchanged (#413).
-
-- The catalog role form rejects unsupported roles with a localized validation
-  message instead of an internal error (#412).
-
-- Credential-safe traffic ignores environment proxies and redirects; backend login
-  failures fail closed. Safe operations release catalog locks during backend I/O
-  and reauthorize before returning results. Operator recovery shares remain in
-  private control storage, separate from application runtime credentials (#335).
-
-- Explorer shows explicit network addresses and known product models when no platform is recorded; missing values are not guessed.
+- Follow the [local catalog tour](docs/quickstart.md) or the
+  [agent quickstart](docs/agent-quickstart.md) with a reusable
+  [skill template](docs/agent-skill.md). Updated examples cover conditional
+  writes, backups, import recovery and migration limits. ([#319](https://github.com/reisball/blockwart/pull/319), [#738](https://github.com/reisball/blockwart/pull/738))
+- MCP results use more compact JSON. CI runs focused checks for eligible
+  changes and can reuse full verification for identical merge trees.
+  ([#452](https://github.com/reisball/blockwart/pull/452), [#451](https://github.com/reisball/blockwart/pull/451), [#506](https://github.com/reisball/blockwart/pull/506))
 
 ## [0.2.0] - 2026-10-26
 
@@ -178,7 +170,6 @@ Development/Staging pilot has become a production service.
   and [empty workspace source rows (#275)](https://github.com/reisball/blockwart/issues/275).
   They are not fixed by this versioning/documentation change.
 
-[Unreleased]: https://github.com/reisball/blockwart/compare/v0.3.0...HEAD
-[0.3.0]: https://github.com/reisball/blockwart/compare/v0.2.0...v0.3.0
+[Unreleased]: https://github.com/reisball/blockwart/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/reisball/blockwart/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/reisball/blockwart/releases/tag/v0.1.0

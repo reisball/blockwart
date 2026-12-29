@@ -1,5 +1,9 @@
 # Preparing the 0.3 graph database
 
+**Scope: [0.3.0 in development](../CHANGELOG.md#unreleased).** An existing
+0.3 graph here means a database created by an earlier development build.
+There is [no direct upgrade from v0.2.0](#check-the-legacy-source-revision).
+
 This offline operation prepares a dedicated PostgreSQL target. It is not
 called by server startup or a normal schema upgrade. It does **not** switch
 traffic, change the application configuration, move external data or provide
@@ -26,7 +30,7 @@ target is not a ready application database.
 
 ## Upgrading an existing 0.3 graph
 
-For a PostgreSQL graph installed before research links, pause writers, take
+For a graph created by a development build before research links, pause writers, take
 and [verify a full backup](deployment.md#backup-and-forward-recovery), and
 rehearse on an isolated restoration. With `BLOCKWART_DATABASE_URL` pointing
 at the intended graph, run **`blockwart-db upgrade`** as the schema owner.
@@ -256,13 +260,13 @@ read-only check with the same three inputs. A matching completed target reports
 `already_migrated`; applying again does not recopy it. A mismatch stops the
 operation. The new table is target-only and initially empty; even a new link
 alone invalidates a repeat comparison. An older matching graph without that
-table remains unchanged on retry; use the explicit 0.3 upgrade above.
+table remains unchanged on retry; use the explicit graph upgrade above.
 Investigate discrepancies rather than overwriting the target. For a new attempt
 after changing source data, make a new backup and prepare a fresh target.
 Never merge two installations by rerunning this command.
 
 Before reopening writes, independently reconcile counts, test reads, permissions,
-relationships and audit history with the 0.3 application, check backup and
+relationships and audit history with the target build, check backup and
 restore of the new target, and verify any external dependencies. Only then
 switch the application to that target. Retain the protected backup according
 to the installation's policy. After new writes, recover forward from PostgreSQL

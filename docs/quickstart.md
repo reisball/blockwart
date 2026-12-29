@@ -1,5 +1,9 @@
 # First useful catalog
 
+This guide tests the [unreleased 0.3.0 source](../CHANGELOG.md#unreleased).
+For the published version, follow the
+[v0.2.0 documentation](https://github.com/reisball/blockwart/blob/v0.2.0/docs/README.md) instead.
+
 Go from a source checkout to a signed-in browser, then answer: **Where does this
 service run, and how do I inspect it?** This is a local evaluation, not a production
 deployment. It uses four fictional objects and does not probe any catalog targets.
@@ -34,12 +38,9 @@ cd blockwart
 git rev-parse HEAD
 ```
 
-These instructions describe this checkout. `main` may contain changes for the
-**next** release, including this guide; it is not a released version claim.
-For a pinned published version, select its tag from
-[Releases](https://github.com/reisball/blockwart/releases) and use the docs shipped
-with that tag. Release assets include Python wheels/source archives; the container
-path below builds from source, not a promised prebuilt registry image.
+Keep the commit ID: different development builds can report the same
+product version. The container path below builds from this checkout, not
+from a published image.
 
 ## 1. Install and initialize (Python path)
 
