@@ -5,6 +5,27 @@ For the latest published release, use the
 [v0.2.0 documentation](https://github.com/reisball/blockwart/blob/v0.2.0/docs/README.md).
 The operating guides below are separate from historical plans and verification evidence.
 
+## Is it for you?
+
+Blockwart is for self-hosters and teams who maintain a catalog of their infrastructure.
+Start with a question such as “Where does this service run, what depends on it,
+and which operating instruction applies?”
+
+- **Inventory:** You or your integrations maintain the catalog. Optional health
+  checks do not discover infrastructure. [Network paths](network-paths.md)
+  describe recorded routes, not live reachability.
+- **Operations:** [Runbooks](runbooks.md) describe steps; Blockwart does not
+  execute them. By default the catalog stores credential references, not
+  passwords, tokens or private keys. An optional [OpenBao safe](credential-safe.md)
+  supports explicit credential operations with separate permissions.
+- **Search and import:** [Search](quickstart.md#which-search-should-i-use) covers
+  defined fields, not arbitrary documents. The [reviewed import](markdown-import.md)
+  accepts structured Markdown and YAML, not arbitrary folders.
+- **Existing tools:** [Project work](project-management.md) complements issue
+  trackers. Optional [HTTP and Gatus observations](service-monitoring.md)
+  complement your monitoring stack. [GitHub release checks](release-monitoring.md)
+  report available updates without installing them.
+
 ## Start here
 
 | You want to… | Read first | Then |
@@ -24,6 +45,11 @@ integrations use `/api/v1`.
 Generated discovery (`blockwart.describe_schema`, OpenAPI and MCP `tools/list`)
 provides the machine contract for the installed revision. Examples are not
 permission grants, and a historical test result is not evidence for your build.
+
+For bugs and feature requests, search or open a [GitHub issue](https://github.com/reisball/blockwart/issues).
+Report vulnerabilities through the [security policy](../SECURITY.md), not a public issue.
+See the [changelog](../CHANGELOG.md), [releases](https://github.com/reisball/blockwart/releases)
+and [Apache 2.0 license](../LICENSE).
 
 ## Active Operating Documentation
 

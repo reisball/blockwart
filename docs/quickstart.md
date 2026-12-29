@@ -209,10 +209,28 @@ source ID for a Runbook, or remove that row.
 Reopen those records and confirm placement and references. The bootstrap human
 has these rights; other accounts need explicit object grants/root authority.
 
-For Projects, start at [Project workspace](project-workspace.md). Catalog search
-finds objects. Use **Workspace search** to find tasks, pages and chronology
-across projects you can read in detail. A project's own search also covers its
-curated fields and access metadata. See [Which search should I use?](../README.md#which-search-should-i-use).
+### Which search should I use?
+
+Catalog search finds objects. [Workspace search](project-workspace.md#cross-project-workspace-search)
+finds tasks, pages and chronology across readable projects. The following examples
+use illustrative terms that are not in the four-object demo.
+
+- **Find a physical host.** In the [catalog](api-v1.md#search-projection-matching-and-relevance),
+  select **Hardware** (`kind=host`) and search for `Büro` (for example, in the
+  location). The **Hosts** filter lists runtimes (`kind=system`) instead. Use
+  `GET /api/v1/objects?kind=host&q=B%C3%BCro` or MCP `blockwart.search`
+  with `kind=host` and `q=Büro`. Discovery alone permits identity matches,
+  not matches on location or other details.
+- **Find a task across projects.** Open [Workspace search](project-workspace.md#cross-project-workspace-search)
+  at `/workspace/search?q=Renewal&kind=item`. Use the same query on
+  `GET /api/v1/workspace/search` or MCP `blockwart.search_workspaces`.
+  Items include tasks. Only projects you can read in detail contribute
+  results. Add `project_id` to narrow this search to one project.
+- **Search within a project.** The project's own workspace search also
+  covers its curated project fields and access metadata. Use
+  `GET /api/v1/projects/{id}/workspace/search?q=Renewal` or MCP
+  `blockwart.search_project_workspace` with `object_id` and `q`. Filtering
+  cross-project results by project does not expand their searchable fields.
 
 ## Troubleshooting and cleanup
 

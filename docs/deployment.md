@@ -8,7 +8,7 @@ This repository does not deploy or register a persistent service by itself.
 For a first local evaluation, start with [First useful catalog](quickstart.md):
 checkout, prerequisites, a four-object demo, executable local HTTPS and a browser
 tour. This reference covers operating decisions, existing databases and upgrades.
-The [README](../README.md#is-it-for-you) states the product boundaries.
+See [Is it for you?](README.md#is-it-for-you) for what Blockwart does and does not do.
 
 ## Choose the database path first
 
