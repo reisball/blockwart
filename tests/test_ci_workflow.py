@@ -154,6 +154,27 @@ def test_workflow_parity_and_proof_wiring() -> None:
     }
 
 
+def test_project_context_profile_collects_both_record_round_trips(monkeypatch) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/ci"))
+    from focus import TESTS, profile
+
+    selected = profile({"src/blockwart/ui/templates/project_context.html"}, added=set())
+    assert selected == "graph"
+    cases = subprocess.check_output(
+        [
+            sys.executable, "-m", "pytest", "--collect-only", "-q", "-o", "addopts=",
+            *(f"tests/test_{module}.py" for module in TESTS[selected]),
+        ],
+        cwd=ROOT,
+        env={**os.environ, "PYTEST_ADDOPTS": ""},
+        text=True,
+        timeout=60,
+    ).splitlines()
+    case = "tests/test_project_work_authority.py::test_same_project_round_trip_and_decisions"
+    for language in ("en", "de"):
+        assert any(node.startswith(f"{case}[{language}-") for node in cases)
+
+
 def test_required_verify_fails_closed_for_every_job_outcome() -> None:
     shell = workflow()["jobs"]["verify"]["steps"][0]["run"]
     outcomes = ("success", "failure", "cancelled", "skipped", "")

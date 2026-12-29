@@ -45,6 +45,8 @@ Each `docs` entry has this exact machine-readable shape:
 | `url` | Required absolute HTTP(S) URL, at most 2,048 characters, with no embedded username/password or secret-shaped query parameter |
 | `published_at` | Optional RFC 3339 timestamp with a timezone, normalized to UTC |
 
+Document query selectors such as `?raw=true` or `?value=guide` are allowed in
+source URLs. This does not allow `raw` or `value` as entry keys.
 No other entry keys are allowed. The global nested secret-key/value checks still apply. Schemes
 such as `javascript:` and `data:`, credential-bearing URLs, and executable payload fields are
 rejected. The UI renders a valid URL as an external link with `noopener noreferrer`; Blockwart

@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from blockwart.domain.catalog_data import load_catalog_data
 from blockwart.domain.network_routes import MAX_LINK_ENTRIES, Membership, Route
 from blockwart.domain.object_schema import (
     DEVICE_CATEGORIES,
@@ -30,7 +31,7 @@ from blockwart.domain.placement import (
     CANONICAL_PLACEMENT_RELATION_TYPE,
     SUPPORTED_PLACEMENT_PAIRS,
 )
-from blockwart.domain.references import VALID_REFERENCE_KINDS, TypedReference
+from blockwart.domain.references import VALID_REFERENCE_KINDS, TypedReference, is_object_id
 from blockwart.domain.security import find_secret_violations
 
 ASSET_KINDS = frozenset({"host", "system", "network", "device", "service"})
@@ -538,7 +539,9 @@ def endpoint_descriptor_map(
         if kind == "network":
             network = canonical_data.get("network")
             category = network.get("category") if isinstance(network, Mapping) else None
-            if category is not None and category not in NETWORK_CATEGORIES:
+            if category is not None and (
+                not isinstance(category, str) or category not in NETWORK_CATEGORIES
+            ):
                 raise RelationshipIntegrityError(
                     "invalid_endpoint_data",
                     f"catalog object {object_id} has an unknown network category",
@@ -546,7 +549,7 @@ def endpoint_descriptor_map(
         if kind == "device":
             device = canonical_data.get("device")
             category = device.get("category") if isinstance(device, Mapping) else None
-            if category not in DEVICE_CATEGORIES:
+            if not isinstance(category, str) or category not in DEVICE_CATEGORIES:
                 raise RelationshipIntegrityError(
                     "invalid_endpoint_data",
                     f"catalog object {object_id} has an invalid device category",
@@ -1039,8 +1042,8 @@ def iter_typed_reference_strings(value: Any) -> Iterable[str]:
         return
     if not isinstance(value, str) or ":" not in value:
         return
-    prefix = value.split(":", 1)[0]
-    if prefix in VALID_REFERENCE_KINDS:
+    prefix, _, object_id = value.partition(":")
+    if prefix in VALID_REFERENCE_KINDS and is_object_id(object_id):
         yield value
 
 
@@ -1104,21 +1107,42 @@ def diagnose_relationship_integrity(
     objects: Iterable[Any],
     relationships: Iterable[Any],
 ) -> list[RelationshipDiagnostic]:
-    object_rows = list(objects)
-    relationship_rows = list(relationships)
-    try:
-        endpoints = endpoint_descriptor_map(
-            object_rows,
-            validate_catalog_schema=False,
-        )
-    except RelationshipIntegrityError as exc:
-        return [RelationshipDiagnostic(exc.code, "catalog_objects", str(exc))]
     diagnostics: list[RelationshipDiagnostic] = []
+    endpoints: dict[str, EndpointDescriptor] = {}
+    unreadable: set[str] = set()
+    documents: dict[str, dict[str, Any]] = {}
+
+    # The write path requires every endpoint to be valid. A diagnostic pass
+    # instead isolates each bad row and keeps checking the independent graph.
+    for row in objects:
+        object_id = str(_record_value(row, "id"))
+        kind = str(_record_value(row, "kind"))
+        record = load_catalog_data(object_id, _record_value(row, "data_json"))
+        if record.record_state == "corrupt":
+            diagnostics.append(RelationshipDiagnostic(
+                "invalid_object_json", f"catalog_objects[{object_id}]",
+                record.diagnostics[0].message, (f"{kind}:{object_id}",),
+            ))
+            unreadable.add(object_id)
+            continue
+        try:
+            endpoints.update(endpoint_descriptor_map(
+                [{"id": object_id, "kind": kind, "data": record.data}],
+                validate_catalog_schema=False,
+            ))
+        except RelationshipIntegrityError as exc:
+            diagnostics.append(RelationshipDiagnostic(
+                exc.code, f"catalog_objects[{object_id}]", str(exc), (f"{kind}:{object_id}",),
+            ))
+            unreadable.add(object_id)
+            continue
+        documents[object_id] = record.data
+
     triplets: list[tuple[str, str, str]] = []
     placement_parents: dict[str, set[str]] = {}
     valid_relationships: list[Any] = []
 
-    for index, relationship in enumerate(relationship_rows):
+    for index, relationship in enumerate(relationships):
         relationship_id = _optional_record_value(relationship, "id")
         location = (
             f"relationships[{relationship_id}]"
@@ -1128,6 +1152,8 @@ def diagnose_relationship_integrity(
         from_ref = str(_record_value(relationship, "from_ref"))
         relation_type = str(_record_value(relationship, "relation_type"))
         to_ref = str(_record_value(relationship, "to_ref"))
+        if any(ref.partition(":")[2] in unreadable for ref in (from_ref, to_ref)):
+            continue
         try:
             validate_relationship(
                 from_ref=from_ref,
@@ -1185,41 +1211,20 @@ def diagnose_relationship_integrity(
                 )
             )
 
-    for row in object_rows:
-        object_id = str(_record_value(row, "id"))
-        raw_data = _record_value(row, "data_json")
-        try:
-            data = json.loads(str(raw_data))
-        except (TypeError, ValueError, RecursionError):
-            diagnostics.append(
-                RelationshipDiagnostic(
-                    "invalid_object_json",
-                    f"catalog_objects[{object_id}]",
-                    "data_json is not valid JSON",
-                    (f"{_record_value(row, 'kind')}:{object_id}",),
-                )
-            )
-            continue
-        if not isinstance(data, dict):
-            diagnostics.append(
-                RelationshipDiagnostic(
-                    "invalid_object_json",
-                    f"catalog_objects[{object_id}]",
-                    "data_json must contain an object",
-                    (f"{_record_value(row, 'kind')}:{object_id}",),
-                )
-            )
-            continue
+    for object_id, data in documents.items():
+        object_ref = f"{endpoints[object_id].kind}:{object_id}"
         if "dependencies" in data:
             diagnostics.append(
                 RelationshipDiagnostic(
                     "obsolete_data_dependencies",
                     f"catalog_objects[{object_id}]",
                     "data.dependencies must be stored as depends_on relationships",
-                    (f"{_record_value(row, 'kind')}:{object_id}",),
+                    (object_ref,),
                 )
             )
         for index, reference in enumerate(iter_typed_reference_strings(data)):
+            if reference.partition(":")[2] in unreadable:
+                continue
             try:
                 resolve_reference(
                     reference,
@@ -1232,7 +1237,7 @@ def diagnose_relationship_integrity(
                         exc.code,
                         f"catalog_objects[{object_id}]",
                         str(exc),
-                        (f"{_record_value(row, 'kind')}:{object_id}", reference),
+                        (object_ref, reference),
                     )
                 )
 

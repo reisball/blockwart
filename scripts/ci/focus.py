@@ -76,6 +76,7 @@ TESTS = {
         "graph_explorer",
         "impact_ui",
         "project_context",
+        "project_work_authority",
         "graph_walk",
         "graph_query_limits",
         "graph_clients",

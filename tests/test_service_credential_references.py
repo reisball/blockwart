@@ -44,6 +44,7 @@ from blockwart.domain.auth import (
     permissions_for_catalog_role,
     permissions_for_role,
 )
+from blockwart.domain.interfaces import normalize_interface_data
 from blockwart.main import create_app
 from blockwart.mcp.server import (
     GRANT_ROLE_SCHEMA,
@@ -548,6 +549,44 @@ def test_delegate_creates_and_links_one_reference_atomically(
     ]
     assert link["before"]["data"] == _service_data()
     assert link["after"]["data"] == expected_service_data
+
+
+@pytest.mark.parametrize("command", ["rename", "link"])
+def test_legacy_ipv6_alias_does_not_block_stored_service_commands(
+    link_client: TestClient, link_state, command: str
+) -> None:
+    data = normalize_interface_data(
+        {
+            "schema_version": 1,
+            "endpoints": [{"id": "shell", "type": "SSH", "host": "2001:db8::1", "port": 22}],
+            "access_methods": [{"type": "ssh", "endpoint_id": "shell"}],
+        },
+        kind="service",
+    ).data
+    # Simulate the row written by the previous interface migration.
+    data["access_methods"][0]["endpoint"] = "ssh://2001:db8::1:22"
+    with link_state["session_factory"]() as session, transaction(session):
+        session.get(CatalogObject, SERVICE_ID).data_json = json.dumps(data, sort_keys=True)
+
+    token = link_state["tokens"]["service_owner"]
+    etag = _etag(link_client, token)
+    if command == "rename":
+        response = link_client.post(
+            f"/api/v1/objects/{SERVICE_ID}/rename",
+            headers={**_authorization(token), "If-Match": etag},
+            json={"new_label": "Renamed service"},
+        )
+        assert response.status_code == 200, response.text
+    else:
+        response = _create(link_client, token, key="link-legacy-ipv6-0001", etag=etag)
+        assert response.status_code == 201, response.text
+        data["access_methods"][0]["credential_references"] = [
+            f"credential_reference:{NEW_REFERENCE_ID}"
+        ]
+
+    # Neither narrow command should silently migrate unrelated fields.
+    with link_state["session_factory"]() as session:
+        assert json.loads(session.get(CatalogObject, SERVICE_ID).data_json) == data
 
 
 def test_appending_keeps_existing_references_of_the_access_method(

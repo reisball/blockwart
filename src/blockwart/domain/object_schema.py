@@ -83,8 +83,8 @@ SchemaRule = Callable[[Mapping[str, Any]], None]
 
 SECRET_POLICY: SecretPolicy = "global_enforced"
 _UNSET = object()
-# Published as part of the machine-readable schema contract: these key names may
-# never appear anywhere below `data`, at any depth, for any object kind.
+# Reserved for schema declarations and rejected recursively in documents
+# whose kind registers _reject_credential_value_keys.
 FORBIDDEN_DATA_VALUE_KEYS = frozenset(
     FORBIDDEN_SECRET_KEYS
     | {
@@ -97,6 +97,9 @@ FORBIDDEN_DATA_VALUE_KEYS = frozenset(
         "value",
     }
 )
+
+# In document URLs these are ordinary selectors, not object fields.
+_FORBIDDEN_SOURCE_QUERY_KEYS = FORBIDDEN_DATA_VALUE_KEYS - {"raw", "value"}
 
 # Stable machine-readable violation types. Every ObjectSchemaError names exactly
 # one of them, and the schema projection publishes this catalog next to the field
@@ -144,7 +147,7 @@ SCHEMA_VIOLATION_CONTRACTS: Mapping[str, str] = MappingProxyType(
             "The reference at this path names an object kind this field does not accept."
         ),
         VIOLATION_FORBIDDEN_KEY: (
-            "A key or value at this path is globally forbidden as secret-shaped."
+            "A key or value at this path is forbidden as secret-shaped."
         ),
         VIOLATION_RULE_VIOLATION: (
             "A published schema rule for this object kind rejects this combination of fields."
@@ -655,7 +658,9 @@ def _validate_value(field: FieldSpec, path: str, value: Any) -> None:
         violation = VIOLATION_INVALID_FORMAT
     elif field_type == "url":
         valid = (
-            is_safe_external_http_url(value)
+            is_safe_external_http_url(
+                value, document=field.path in {"docs[].url", "sources[].url"}
+            )
             if field.forbid_url_credentials
             else is_absolute_http_url(value)
         )
@@ -796,7 +801,7 @@ def is_absolute_http_url(value: Any) -> bool:
         return False
 
 
-def is_safe_external_http_url(value: Any) -> bool:
+def is_safe_external_http_url(value: Any, *, document: bool = True) -> bool:
     if not is_absolute_http_url(value):
         return False
     try:
@@ -805,7 +810,7 @@ def is_safe_external_http_url(value: Any) -> bool:
         return False
     if parsed.username is not None or parsed.password is not None:
         return False
-    forbidden_query_keys = FORBIDDEN_DATA_VALUE_KEYS | FORBIDDEN_SECRET_KEYS
+    forbidden_query_keys = _FORBIDDEN_SOURCE_QUERY_KEYS if document else FORBIDDEN_DATA_VALUE_KEYS
     return all(
         key.casefold() not in forbidden_query_keys
         for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
@@ -2220,34 +2225,7 @@ def _reject_ambiguous_project_evidence(data: Mapping[str, Any]) -> None:
     source_ids = _unique_entry_ids(data.get("sources"), "data.sources", rule=rule)
     _unique_entry_ids(data.get("findings"), "data.findings", rule=rule)
 
-    findings = data.get("findings")
-    if isinstance(findings, list):
-        for index, finding in enumerate(findings):
-            if not isinstance(finding, Mapping):
-                continue
-            cited = finding.get("source_ids")
-            if not isinstance(cited, list):
-                continue
-            seen_citations: set[str] = set()
-            for cited_index, cited_id in enumerate(cited):
-                if not isinstance(cited_id, str):
-                    continue
-                path = f"data.findings[{index}].source_ids[{cited_index}]"
-                if cited_id not in source_ids:
-                    raise ObjectSchemaError(
-                        path,
-                        "must name an id declared in data.sources",
-                        violation=VIOLATION_VALUE_NOT_ALLOWED,
-                        rule=rule,
-                    )
-                if cited_id in seen_citations:
-                    raise ObjectSchemaError(
-                        path,
-                        "cites the same source twice",
-                        violation=VIOLATION_VALUE_NOT_ALLOWED,
-                        rule=rule,
-                    )
-                seen_citations.add(cited_id)
+    _validate_project_citations(data, source_ids)
 
     timeline = data.get("timeline_reference")
     if (
@@ -2278,6 +2256,59 @@ def _reject_ambiguous_project_evidence(data: Mapping[str, Any]) -> None:
                     rule=rule,
                 )
             seen_measurements.add(key)
+
+
+def _validate_project_citations(data: Mapping[str, Any], source_ids: set[str]) -> None:
+    rule = public_rule_name(_reject_ambiguous_project_evidence)
+    findings = data.get("findings")
+    if isinstance(findings, list):
+        for index, finding in enumerate(findings):
+            if not isinstance(finding, Mapping):
+                continue
+            cited = finding.get("source_ids")
+            if not isinstance(cited, list):
+                continue
+            seen_citations: set[str] = set()
+            for cited_index, cited_id in enumerate(cited):
+                if not isinstance(cited_id, str):
+                    continue
+                path = f"data.findings[{index}].source_ids[{cited_index}]"
+                if cited_id not in source_ids:
+                    raise ObjectSchemaError(
+                        path,
+                        "must name an id declared in data.sources",
+                        violation=VIOLATION_VALUE_NOT_ALLOWED,
+                        rule=rule,
+                    )
+                if cited_id in seen_citations:
+                    raise ObjectSchemaError(
+                        path,
+                        "cites the same source twice",
+                        violation=VIOLATION_VALUE_NOT_ALLOWED,
+                        rule=rule,
+                    )
+                seen_citations.add(cited_id)
+
+
+def project_citation_index(sources: list[dict[str, Any]]) -> set[str]:
+    """Apply collection limits and uniqueness once to individually validated source rows."""
+    validate_fields(
+        {"sources": sources},
+        tuple(field for field in PROJECT_COMMON_FIELDS if field.path == "sources"),
+    )
+    return _unique_entry_ids(
+        sources, "data.sources", rule=public_rule_name(_reject_ambiguous_project_evidence)
+    )
+
+
+def normalize_project_finding(raw: Any, source_ids: set[str]) -> dict[str, Any]:
+    """Validate a historical finding in isolation against a known source index."""
+    data = normalize_object_data("project", {"findings": [raw]})
+    validate_fields(data, PROJECT_RESEARCH_FIELDS)
+    _require_project_conditional_fields(data)
+    _validate_project_citations(data, source_ids)
+    _validate_project_timestamp_order(data)
+    return data["findings"][0]
 
 
 def _validate_project_timestamp_order(data: Mapping[str, Any]) -> None:
@@ -2822,4 +2853,12 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             ),
         ),
     }
+)
+
+
+# Derive the published scope from the same registry validate_object_data executes.
+FORBIDDEN_DATA_VALUE_KEY_KINDS = tuple(
+    kind
+    for kind, schema in BUILTIN_SCHEMAS.items()
+    if _reject_credential_value_keys in schema.rules
 )

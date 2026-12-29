@@ -24,11 +24,15 @@ from blockwart.domain.object_schema import (
     PROJECT_STATUS_VALUES,
     PROJECT_TIMELINE_REFERENCE_TYPE_VALUES,
     SOURCE_TYPE_VALUES,
+    ObjectSchemaError,
     is_safe_external_http_url,
+    normalize_project_finding,
+    project_citation_index,
 )
 from blockwart.domain.projects import project_category_fields
-from blockwart.domain.security import redact_secret_values
+from blockwart.domain.security import input_security_violations, redact_secret_values
 from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.ui.forms import line_field_text, normalize_newlines, unchanged_text_list
 
 PROJECT_KIND = "project"
 
@@ -214,7 +218,7 @@ class ProjectForm:
         # REST/MCP and the existing Project fields keep their text contracts.
         instructions = self.values["agent_instructions"]
         if instructions is not None:
-            self.values["agent_instructions"] = _normalize_newlines(instructions)
+            self.values["agent_instructions"] = normalize_newlines(instructions)
         self.groups: dict[str, dict[str, str | None]] = {
             group: {key: local[f"{group}_{key}"] for key in keys}
             for group, keys in PROJECT_GROUP_FIELDS.items()
@@ -270,16 +274,6 @@ def _submitted_rows(
     ]
 
 
-def _normalize_newlines(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
-
-
-def _line_field_text(raw: Any) -> str:
-    if not isinstance(raw, list):
-        return ""
-    return "\n".join(item for item in raw if isinstance(item, str))
-
-
 def _apply_work_lists(
     data: dict[str, Any], form: ProjectForm, submitted_controls: frozenset[str] | None
 ) -> None:
@@ -289,9 +283,7 @@ def _apply_work_lists(
         value = form.values[field]
         # An entry can itself contain newlines. Splitting an unchanged textarea
         # would change the source fingerprint used to identify duplicate imports.
-        if value and _normalize_newlines(value) == _normalize_newlines(
-            _line_field_text(data.get(field))
-        ):
+        if unchanged_text_list(value, data.get(field)):
             continue
         _assign(data, field, split_form_lines(value))
 
@@ -321,7 +313,12 @@ def apply_project_form_data(
     for field_name in PROJECT_LINE_FIELDS:
         if field_name in _WORK_LIST_FIELDS:
             continue
-        items = split_form_lines(form.values.get(field_name))
+        raw = form.values.get(field_name)
+        if field_name in PROJECT_TEXT_LIST_FIELDS and unchanged_text_list(
+            raw, data.get(field_name)
+        ):
+            continue
+        items = split_form_lines(raw)
         for reference in (concealed_references or {}).get(field_name, []):
             if reference not in items:
                 items.append(reference)
@@ -391,6 +388,10 @@ def apply_project_workspace_form_data(
     _apply_work_lists(data, form, submitted_controls)
     for field_name in ("in_scope", "out_of_scope", *PROJECT_REFERENCE_LIST_FIELDS):
         raw = form.values.get(field_name)
+        if field_name in PROJECT_TEXT_LIST_FIELDS and unchanged_text_list(
+            raw, data.get(field_name)
+        ):
+            continue
         # Keep existing multiplicity on an unchanged projected reference list.
         # New entries still use the workspace's normal deduplication rules.
         if field_name in PROJECT_REFERENCE_LIST_FIELDS and split_form_lines(raw) == data.get(
@@ -461,7 +462,7 @@ def project_form_values(data: Mapping[str, Any]) -> dict[str, str]:
     if not isinstance(data.get("agent_instructions"), str):
         values["agent_instructions"] = ""
     for field_name in PROJECT_LINE_FIELDS:
-        values[field_name] = _line_field_text(data.get(field_name))
+        values[field_name] = line_field_text(data.get(field_name))
     for group, keys in PROJECT_GROUP_FIELDS.items():
         entry = data.get(group)
         entry = entry if isinstance(entry, Mapping) else {}
@@ -507,6 +508,8 @@ def safe_project_form_rows(form: ProjectForm, table: str) -> list[dict[str, str]
 def canonical_project_rows(
     data: Mapping[str, Any],
     table: str,
+    *,
+    sources: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Return only the entries of one nested table that are canonically valid.
 
@@ -518,24 +521,29 @@ def canonical_project_rows(
     raw_entries = data.get(table)
     if not isinstance(raw_entries, list):
         return rows
-    declared_sources = _declared_sources(data) if table == "findings" else []
+    if table == "findings":
+        if sources is None:
+            sources = canonical_project_rows(data, "sources")
+        try:
+            source_ids = project_citation_index(sources)
+        except ObjectSchemaError:
+            # Duplicate IDs or too many valid sources invalidate the citation context.
+            return []
+        for raw in raw_entries:
+            if any(input_security_violations(raw)) or any(input_security_violations(raw, acl=True)):
+                continue
+            try:
+                finding = normalize_project_finding(raw, source_ids)
+            except ObjectSchemaError:
+                continue
+            finding["source_ids_text"] = "\n".join(finding.get("source_ids", []))
+            rows.append(finding)
+        return rows
     for raw in raw_entries:
-        normalized = _canonical_project_row(table, raw, declared_sources)
+        normalized = _canonical_project_row(table, raw)
         if normalized is not None:
             rows.append(normalized)
     return rows
-
-
-def _declared_sources(data: Mapping[str, Any]) -> list[Any]:
-    """The stored source entries a finding is allowed to cite."""
-    raw_sources = data.get("sources")
-    if not isinstance(raw_sources, list):
-        return []
-    return [
-        entry
-        for entry in raw_sources
-        if _canonical_project_row("sources", entry, []) is not None
-    ]
 
 
 def project_has_legacy_rows(data: Mapping[str, Any], table: str) -> bool:
@@ -545,19 +553,13 @@ def project_has_legacy_rows(data: Mapping[str, Any], table: str) -> bool:
     return len(canonical_project_rows(data, table)) != len(raw_entries)
 
 
-def _canonical_project_row(
-    table: str,
-    raw: Any,
-    declared_sources: list[Any],
-) -> dict[str, Any] | None:
+def _canonical_project_row(table: str, raw: Any) -> dict[str, Any] | None:
     probe: dict[str, Any] = {
         "schema_version": 1,
         "category": "experiment" if table == "measurements" else "research",
         "project_status": "planned",
         table: [raw],
     }
-    if table == "findings" and declared_sources:
-        probe["sources"] = declared_sources
     try:
         candidate = CatalogObjectIn(
             id="project-section-validation",
@@ -571,11 +573,6 @@ def _canonical_project_row(
     if table == "sources":
         url = str(normalized.get("url") or "")
         normalized["safe_url"] = url if is_safe_external_http_url(url) else ""
-    if table == "findings":
-        cited = normalized.get("source_ids")
-        normalized["source_ids_text"] = "\n".join(
-            str(item) for item in cited if isinstance(item, str)
-        ) if isinstance(cited, list) else ""
     return normalized
 
 

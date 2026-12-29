@@ -11,9 +11,29 @@ MIGRATED_CONTAINER="$RUN_ID-migrated"
 LEGACY_CONTAINER="$RUN_ID-legacy"
 
 cleanup() {
-  docker rm -fv "$EMPTY_CONTAINER" "$MIGRATED_CONTAINER" "$LEGACY_CONTAINER" \
-    "$PG_CONTAINER" >/dev/null 2>&1 || true
-  docker network rm "$RUN_ID" >/dev/null 2>&1 || true
+  local status=$? failed=0 name remaining
+  # A previous check can already have removed a container. A failed
+  # removal is safe only when a successful listing confirms absence.
+  for name in "$EMPTY_CONTAINER" "$MIGRATED_CONTAINER" "$LEGACY_CONTAINER" "$PG_CONTAINER"; do
+    if ! docker rm -fv "$name" >/dev/null 2>&1; then
+      if ! remaining=$(docker container ls --all --format '{{.Names}}') || \
+         grep -Fxq "$name" <<<"$remaining"; then
+        echo "container_smoke_cleanup_error=container name=$name" >&2
+        failed=1
+      fi
+    fi
+  done
+  if ! docker network rm "$RUN_ID" >/dev/null 2>&1; then
+    if ! remaining=$(docker network ls --format '{{.Name}}') || \
+       grep -Fxq "$RUN_ID" <<<"$remaining"; then
+      echo "container_smoke_cleanup_error=network name=$RUN_ID" >&2
+      failed=1
+    fi
+  fi
+  if (( status != 0 )); then
+    exit "$status"
+  fi
+  return "$failed"
 }
 trap cleanup EXIT
 
@@ -220,19 +240,17 @@ docker run --rm \
   "${candidate[@]}" \
   --entrypoint blockwart-auth \
   "$IMAGE" bootstrap-catalog-owner --login container.owner
-if legacy_log=$(
+legacy_status=0
+legacy_log=$(
   timeout 90 docker run \
     --name "$LEGACY_CONTAINER" \
     -e BLOCKWART_ENV=production \
     "${candidate[@]}" \
     "$IMAGE" 2>&1
-); then
-  printf '%s\n' "$legacy_log" >&2
-  printf 'ownerless legacy catalog unexpectedly started\n' >&2
-  exit 1
-fi
-docker rm -fv "$LEGACY_CONTAINER" >/dev/null 2>&1 || true
-if [[ "$legacy_log" != *"startup_error=owner_coverage_incomplete"* ]]; then
+) || legacy_status=$?
+if [[ "$legacy_status" != 1 ]] || \
+   ! grep -Fxq 'startup_error=owner_coverage_incomplete' <<<"$legacy_log"; then
+  printf 'unexpected legacy startup refusal: status=%s\n' "$legacy_status" >&2
   printf '%s\n' "$legacy_log" >&2
   exit 1
 fi
@@ -299,4 +317,6 @@ PY
 pg pg_amcheck -U blockwart --install-missing migrated
 echo "container_migration=preserved integrity=ok"
 
+trap - EXIT
+cleanup
 echo "container_smoke=passed empty_catalog=fail_closed legacy_adoption=ok migrated_database=ok"

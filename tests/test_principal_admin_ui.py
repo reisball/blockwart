@@ -518,6 +518,10 @@ def test_admin_ui_updates_principal_without_platform_role_across_full_lifecycle(
         follow_redirects=False,
     )
     assert rename.status_code == 303
+    assert rename.headers["location"] == f"/admin/principals/{principal_id}"
+    detail = principal_admin_ui_client.get(rename.headers["location"])
+    assert detail.status_code == 200
+    assert renamed in detail.text
     with sessions() as session:
         principal = session.get(Principal, principal_id)
         credential = session.get(credential_model, credential_id)
@@ -632,6 +636,12 @@ def test_admin_ui_demotes_admin_when_another_active_admin_exists(
     )
 
     assert response.status_code == 303
+    landing = principal_admin_ui_client.get(response.headers["location"])
+    assert landing.status_code == 200
+    assert landing.url.path == "/settings"
+    assert landing.headers["content-type"].startswith("text/html")
+    assert 'id="main-content"' in landing.text
+    assert 'href="/admin/principals"' not in landing.text
     with sessions() as session:
         demoted = session.get(Principal, admin_id)
         remaining = session.get(Principal, second_admin_id)

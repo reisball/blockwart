@@ -232,15 +232,14 @@ def check_root_project_creator(token: str) -> None:
     assert [item["id"] for item in visible["items"]] == ["package-smoke-delegated-project"]
 
 
+def mcp_environment(token: str, base_url: str = BASE_URL) -> dict[str, str]:
+    # Do not inherit a developer's endpoint, token file, proxy or source tree.
+    return {"BLOCKWART_API_BASE_URL": base_url, "BLOCKWART_API_TOKEN": token}
+
+
 def mcp_parameters(token: str, base_url: str = BASE_URL) -> StdioServerParameters:
-    scripts_dir = Path(sysconfig.get_path("scripts"))
-    entrypoint = scripts_dir / "blockwart-mcp"
-    env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
-    env.pop("BLOCKWART_TEST_PG_URL", None)
-    env["BLOCKWART_API_BASE_URL"] = base_url
-    env["BLOCKWART_API_TOKEN"] = token
-    return StdioServerParameters(command=str(entrypoint), env=env)
+    entrypoint = Path(sysconfig.get_path("scripts")) / "blockwart-mcp"
+    return StdioServerParameters(command=str(entrypoint), env=mcp_environment(token, base_url))
 
 
 async def check_mcp(
@@ -1068,7 +1067,7 @@ def prove_contract_drift_fail_fast(mcp_entrypoint: Path, api_token: str) -> None
         doctor_payload = json.loads(
             subprocess.check_output(
                 [str(mcp_entrypoint), "--doctor", "--runtime-catalog", str(catalog_path)],
-                env={**os.environ, "BLOCKWART_API_TOKEN": api_token},
+                env=mcp_environment(api_token),
                 text=True,
             )
         )

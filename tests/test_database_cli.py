@@ -434,6 +434,37 @@ def test_import_clis_redact_migration_failure(
     assert "sensitive" not in captured.err
 
 
+@pytest.mark.parametrize("settings, expected", [
+    ({"MONITORING_CONNECT_TIMEOUT_MS": "6000", "MONITORING_TOTAL_TIMEOUT_MS": "5000"},
+     "invalid_settings"),
+    ({"MONITORING_TOTAL_TIMEOUT_MS": "9001", "MONITORING_LEASE_SECONDS": "10"},
+     "invalid_settings"),
+    ({"MONITORING_LEASE_SECONDS": "invalid-input"}, "invalid_settings"),
+    ({"DATABASE_URL": ""}, "configure_postgresql"),
+    ({"DATABASE_URL": "sqlite:///unsupported.db"}, "configure_postgresql"),
+    ({"DATABASE_URL": "postgresql://db.invalid:invalid-input/app"}, "configure_postgresql"),
+    ({"SQLITE_WAL_ENABLED": "1"}, "configure_postgresql"),
+])
+def test_startup_rejects_bad_settings_before_readiness(monkeypatch, capsys, settings, expected):
+    monkeypatch.setenv("BLOCKWART_DATABASE_URL", "postgresql:///example")
+    for key, value in settings.items():
+        monkeypatch.setenv("BLOCKWART_" + key, value)
+    monkeypatch.setattr(start_cli, "check_database_readiness", lambda *_: pytest.fail("readiness"))
+    monkeypatch.setattr(os, "execv", lambda *_: pytest.fail("server launch"))
+    assert start_cli.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(f"startup_error={expected} ")
+    assert "invalid-input" not in captured.err
+    if expected == "invalid_settings":
+        assert "migrate-graph" not in captured.err
+        assert "SQLITE" not in captured.err
+        if "MONITORING_TOTAL_TIMEOUT_MS" in settings:
+            assert "monitoring" in captured.err
+    else:
+        assert "BLOCKWART_DATABASE_URL" in captured.err
+
+
 def test_startup_checks_readiness_before_exec(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, object]] = []
 

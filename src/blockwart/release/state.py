@@ -3,17 +3,22 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import shutil
 import stat
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from uuid import uuid4
 
 from jsonschema import ValidationError, validate
+from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import ValidationError as ModelValidationError
 
 from blockwart.release.canonical import (
+    IMAGE_DIGEST_PATTERN,
     atomic_write_json,
     canonical_json_bytes,
     create_exclusive_bytes,
@@ -25,6 +30,7 @@ from blockwart.release.canonical import (
     is_image_digest,
     read_json_document,
     require_protected_directory,
+    require_protected_file,
     require_secret_free,
 )
 from blockwart.release.errors import ReleaseError
@@ -91,6 +97,24 @@ class BundleRecord:
     release_id: str
     manifest_digest: str
     created: bool
+
+
+class ManagedImageTag(BaseModel, frozen=True, extra="forbid"):
+    """Exact runtime binding; only controller tag names are eligible for removal."""
+
+    runtime: Literal["docker", "podman"]
+    reference: str = Field(
+        pattern=r"^[a-z0-9][a-z0-9._/-]*:((rollback-)?[0-9a-f]{12}-[0-9a-f]{12}|retry-[0-9a-f]{32})$"
+    )
+    digest: str = Field(pattern=IMAGE_DIGEST_PATTERN)
+
+    @property
+    def release_id(self) -> str | None:
+        tag = self.reference.split(":")[1]
+        return None if tag.startswith("retry-") else tag.removeprefix("rollback-")
+
+
+_IMAGE_TAGS = TypeAdapter(list[ManagedImageTag])
 
 
 class ReleaseStore:
@@ -366,6 +390,27 @@ class ReleaseStore:
             entries.append(document)
         return entries
 
+    def read_image_tags(self) -> list[ManagedImageTag]:
+        path = self.root / "image-tags.json"
+        if not path.exists() and not path.is_symlink():
+            return []
+        require_protected_file(path, code="invalid_image_tags")
+        document = read_json_document(path, code="invalid_image_tags")
+        try:
+            return _IMAGE_TAGS.validate_python(document)
+        except ModelValidationError as exc:
+            raise ReleaseError("invalid_image_tags") from exc
+
+    def write_image_tags(self, tags: list[ManagedImageTag]) -> None:
+        payload = _IMAGE_TAGS.dump_python(tags, mode="json")
+        require_secret_free(payload, code="unsafe_image_tags")
+        atomic_write_json(self.root / "image-tags.json", payload, mode=0o640)
+
+    def remember_image_tag(self, tag: ManagedImageTag) -> None:
+        tags = self.read_image_tags()
+        if tag not in tags:
+            self.write_image_tags([*tags, tag])
+
     def prune(self, *, retention: int, protected: Sequence[str]) -> tuple[str, ...]:
         """Remove old bundles, never the active or rollback release.
 
@@ -387,12 +432,32 @@ class ReleaseStore:
         for directory in sorted(self.releases_dir.iterdir()):
             if not directory.is_dir() or directory.is_symlink():
                 continue
+            # Interrupted deletions are no longer published bundles. Their
+            # contents may already be incomplete; never re-verify them.
+            if re.fullmatch(r"\.deleting-[0-9a-f]{32}", directory.name):
+                _finish_bundle_deletion(directory)
+                continue
             if directory.name in keep or directory.name.startswith("."):
                 continue
-            _remove_immutable_tree(directory)
+            # Persist build ownership before losing the only copy of the
+            # original repository. Existing-image mode never created a tag.
+            if (directory / "manifest.sha256").exists():
+                self.verify_bundle(directory.name)
+                image = self.read_manifest(directory.name)["image"]
+                if image["mode"] == "build":
+                    tag = ManagedImageTag(
+                        runtime=image["runtime"], reference=image["tag"], digest=image["digest"]
+                    )
+                    if (
+                        tag.release_id != directory.name
+                        or tag.reference != f"{image['repository']}:{directory.name}"
+                    ):
+                        raise ReleaseError("invalid_image_tags")
+                    self.remember_image_tag(tag)
+            pending = self.releases_dir / f".deleting-{uuid4().hex}"
+            directory.rename(pending)
+            _finish_bundle_deletion(pending)
             removed.append(directory.name)
-        if removed:
-            fsync_directory(self.releases_dir)
         return tuple(removed)
 
     def write_report(self, name: str, payload: Mapping[str, Any]) -> str:
@@ -520,12 +585,13 @@ def _bundle_staging(staging: Path) -> Iterator[None]:
             os.close(descriptor)
 
 
-def _remove_immutable_tree(directory: Path) -> None:
-    for path in sorted(directory.rglob("*"), reverse=True):
-        if path.is_dir() and not path.is_symlink():
-            continue
-        os.chmod(path, 0o600)
+def _finish_bundle_deletion(directory: Path) -> None:
+    require_protected_directory(directory, code="unsafe_release_bundle")
+    # Make the rename durable before unlinking anything. Only the parent
+    # directories need write permission, not the immutable evidence files.
+    fsync_directory(directory.parent)
     shutil.rmtree(directory)
+    fsync_directory(directory.parent)
 
 
 def _require_immutable_file(path: Path) -> None:

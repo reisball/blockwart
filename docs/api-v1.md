@@ -14,6 +14,19 @@ Platform admin, login, and token possession do not imply the role. Current
 database state is evaluated per request, and role changes invalidate
 policy-bound cursors.
 
+## Write headers
+
+The reviewed OpenAPI contract marks mandatory headers as required, non-null
+strings on each operation. For otherwise valid, authorized requests, omitting
+a required `Idempotency-Key` returns `400`; omitting a required `If-Match`
+returns `428`. Issuing or rotating a service token requires `If-Match` for
+a new operation. Repeating a completed operation with the same idempotency
+key and payload can return the receipt without `If-Match` (`200`, no token
+disclosure), so the header is conditional in OpenAPI for these two operations.
+The two browser-only role and capability changes require `X-CSRF-Token` (missing:
+`403`). These are not generic request-body validation errors.
+`If-Links-Match` remains conditional on the [link state](security.md).
+
 ## Page contract
 
 List resources return the same envelope:
@@ -39,6 +52,10 @@ not represent a database snapshot: concurrent inserts or updates before the
 cursor are not replayed, while matching rows after the cursor can appear on a
 later page. A static result set is enumerated without offsets, duplicates, or
 skipped equal-sort rows.
+
+Object, context and Project list cursors fit the 2,048-character input limit
+even for 255-character Unicode labels. The complete case-folded sort key and
+ID are preserved; clients should not decode or shorten the cursor.
 
 `total` is omitted as `null` by default so enumeration does not require a full
 count. Set `include_total=true` when an exact authorized matching count is
@@ -248,12 +265,24 @@ steps, commands, verification, sources, credential references, and relationships
 are absent from discover-only stubs.
 Objects without `discover` are absent.
 
+For legacy Projects, Decisions and Runbooks, an unsupported stored category,
+status or risk is null or omitted in the corresponding typed field, including
+the Project overview. Other supported fields remain usable. The authorized
+detail document retains the original value for repair; writes still require
+the canonical vocabulary.
+
 ### Search projection, matching, and relevance
 
 `q` is compared against a closed, server-defined projection, never against the
 serialized catalog document or the provenance header. Both the term and the
 compared value use one normalization: Unicode NFKC, whitespace runs collapsed
 to a single space, trimmed, and case-folded.
+
+With `match=exact_ref`, object and context lists resolve the normalized ID
+or `kind:id` against visible identities first. They load documents and links
+only for matching objects and their relevant neighborhood, and observations
+only for readable matching services. Structured filters and cursor binding
+still apply, even when there are no matches.
 
 The `relevance` order publishes this fixed precedence, best first:
 
@@ -453,6 +482,28 @@ channel, secret rejection, immutable attribution, Markdown source, atomic
 revision bump, minimal audit, and `Idempotency-Key` behavior as object
 comments. Existing untyped Project comments project as `note`; canonical
 Project fields are never changed from chronology text.
+
+Chronology appends and `POST /api/v1/projects/{object_id}/workspace/{kind}`
+record creation return `201` initially and `200` with `replayed=true` on an
+exact retry. Reuse the same body, idempotency key and, for workspace records,
+the original `If-Match`. Both statuses use the same command response model
+for that operation. Object creation (including roots) still returns `201`
+on replay.
+
+### Full object documents
+
+All creation, update preview and replacement requests using `CatalogObjectIn`
+limit `id` to 128 characters and `label` to 255 characters, not bytes.
+Longer values return `422 validation_error` with `value_too_long` and the
+field location before preview or persistence.
+
+The OpenAPI `x-blockwart-object-schema` extension and MCP
+`blockwart.describe_schema` share the same `secret_policy`. At every depth
+below `data`, including array entries, all kinds reject `forbidden_key_names`,
+`forbidden_access_control_key_names` and raw secret values. Projection version
+12 identifies the kinds with additional `forbidden_value_key_names` restrictions
+in `forbidden_value_key_kinds` (credential references and runbooks). For
+example, a custom metadata key named `value` is not globally reserved.
 
 ### `POST /api/v1/objects/{parent_id}/children`
 
@@ -730,7 +781,9 @@ exact normalized text and other values use canonical JSON, capped at 120
 characters. `text` is null for absent and redacted values. Canonical values are
 compared before this lossy rendering, so an unchanged concealed value remains a
 no-op while a material change still emits a redacted diff entry, except for
-explicit blind reference replacements described above. Stored
+explicit blind reference replacements described above. Comparisons distinguish
+`1`, `1.0`, and `true` even inside nested objects and arrays. Preview and audit
+report the changed field; arrays are compared as a whole. Stored
 secret-shaped values and typed identities the caller cannot read collapse
 before digest calculation. A distinct caller-supplied proposed concealed value
 binds the semantic diff digest without appearing in the response, so proposals
@@ -851,6 +904,10 @@ its type. `depends_on` and other types without metadata fields accept an empty m
 document only; `attached_to` publishes exactly its five link fields and
 `uplinks_to` those plus `mode`. `POST /attached-devices` publishes exactly the
 `attached_to` metadata contract.
+
+Read and command responses use the closed `V1RelationshipMetadata` schema
+including typed memberships and routes. They omit null fields (also inside
+routes) but preserve explicit `false`; absent metadata is represented by `{}`.
 
 A rejection the payload alone decides — unknown type, invalid typed reference,
 self-reference, an endpoint-kind pair the type does not accept, an unsupported
@@ -1067,9 +1124,10 @@ or metadata.
 
 Objects, relationships, and the five newest comments for every authorized
 detail object are loaded in bounded snapshots, so database access does not grow
-per requested ID. When the serialized response exceeds the maximum payload
-size, the request fails with one whole `413 payload_too_large` error rather
-than truncating an item, because every returned detail item must remain
+per requested ID. Both full and projected responses are limited to 262,144
+UTF-8 bytes of JSON, including any null fields. A larger response fails with
+one whole `413 payload_too_large` error rather than truncating an item,
+because every returned detail item must remain
 equivalent to a single read. Malformed, empty, over-limit, and over-length
 requests return `422 validation_error`. Missing and existing-but-concealed IDs
 receive equivalent bounded policy-shaped work before producing the exact same
@@ -1131,7 +1189,9 @@ A rejected search `limit` on `/api/v1/objects`, `/api/v1/context`,
 `/api/agent/search`, or `/api/agent/context` adds one narrowly scoped detail to
 the standard `validation_error` envelope. Beyond the canonical detail fields it
 carries `field` (`limit`), the server-declared `minimum` and `maximum`, and
-`received`, which is the sent value re-derived as a bounded integer or `null`.
+`received`, which is the sent value re-derived as an integer between
+−1,000,000 and 1,000,000 inclusive or `null`. OpenAPI represents this as
+`SearchLimitErrorDetail` alongside the ordinary `ApiErrorDetail`.
 No other parameter and no other resource is described this way, and no other
 rejected input is echoed; see
 [API boundary contract](api-boundary-contract.md).

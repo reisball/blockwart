@@ -378,6 +378,15 @@ def _authorize(session, context, object_id, command):
     return context, (row.instance_id, row.revision)
 
 
+def _read_source(backend, path, version):
+    suffix = "?version=" + str(version) if version is not None else ""
+    data = backend.request("GET", path + suffix)["data"]
+    actual = _version(data["metadata"]["version"])
+    if version is not None and actual != version:
+        raise ValueError("unexpected source version")
+    return actual, _value(data["data"])
+
+
 def _perform(backend, locator, command, *, operation_id=None):
     path = "blockwart/data/" + locator
     if command.action == "history":
@@ -394,12 +403,10 @@ def _perform(backend, locator, command, *, operation_id=None):
             raise ValueError("invalid history")
         return {"current_version": data["current_version"], "versions": data["versions"]}
     if command.action == "read":
-        suffix = "?version=" + str(command.version) if command.version else ""
-        data = backend.request("GET", path + suffix)["data"]
-        value = _value(data["data"])
+        version, value = _read_source(backend, path, command.version)
         if value.get("deleted"):
             raise HTTPException(404, "Safe entry is deleted")
-        result = {"version": _version(data["metadata"]["version"]), **value}
+        result = {"version": version, **value}
     else:
         if command.cas is None:
             raise HTTPException(428, "Safe CAS version required")
@@ -408,9 +415,7 @@ def _perform(backend, locator, command, *, operation_id=None):
         if command.action in {"restore", "undelete"}:
             if command.version is None:
                 raise HTTPException(422, "Source version required")
-            value = _value(backend.request(
-                "GET", path + "?version=" + str(command.version),
-            )["data"]["data"])
+            _, value = _read_source(backend, path, command.version)
             if value.get("deleted"):
                 raise HTTPException(409, "Source version is deleted")
             # Restore is broker-internal copying, never an implicit value read to a writer.

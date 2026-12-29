@@ -78,7 +78,17 @@ After a conflict, reload and inspect the current link before retrying.
 Placement has no standalone removal: the child would be left without its
 parent and could lose inherited access.
 
+The relationship delete command matches only the directed triplet. If legacy
+metadata cannot be read or validated, deletion returns empty metadata and the
+audit event marks `metadata_invalid: true` without copying the invalid content.
+The normal permission, revision and Owner-coverage checks still apply.
+
 ### Changing a recorded placement
+
+Assigning a previously unassigned child removes its explicit placement marker
+in the same revision as the new `hosts` edge. The relationship audit records
+the transition from unassigned to assigned. Creating a child with a parent
+stores it as assigned from its first revision.
 
 On the **system or service** that has already moved, open **Relationships →
 Change placement** under its incoming `hosts` link. Choose a new host (or, for
@@ -188,7 +198,10 @@ data or schema write.
 
 Object data may contain typed references in documented fields such as credential references,
 runbook targets, or related projects. All writers validate those references against the same
-catalog identity map.
+catalog identity map. In free text, only a complete `kind:id` string with a valid catalog ID
+is treated as a reference. For example, `host:missing` must resolve, while
+`service: maintenance window` and multiline YAML starting with `network:` remain text.
+Declared reference fields reject malformed IDs instead of treating them as prose.
 
 ## Kind changes and deletion
 
@@ -220,6 +233,10 @@ Success reports the current revision and zero diagnostics. Failures use stable c
 `invalid_relationship_direction`, `duplicate_relationship`,
 `multiple_placement_parents`, `invalid_relationship_metadata`,
 `multiple_primary_relationships`, `relationship_cycle`, and `obsolete_data_dependencies`.
+
+The check reports unreadable object documents individually at `catalog_objects[id]`
+and continues checking independent relationships. References to an unreadable
+row are not reported as missing; recheck dependent edges after repairing that row.
 
 Historical Alembic revision `20260801_0013` validates the complete existing
 catalog and relationship set and gives existing edges `{}` metadata. The

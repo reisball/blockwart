@@ -1,6 +1,7 @@
 """Browser grant previews must describe the selected role and actual reach."""
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from html import unescape
 
@@ -148,6 +149,34 @@ def test_new_host_owner_scope_preview_matches_saved_and_future_reach(
             assert not after.permissions_for("new-service")
 
 
+def test_permissions_get_forms_keep_network_explorer_context(alembic_session_factory):
+    candidates = []
+    filters = {
+        "view": "topology", "q": "A & B", "kind": "system", "topology_mode": "network",
+        "network_category": "switch", "services": "1", "return_state": "selection_1234",
+    }
+    with _client(alembic_session_factory, candidate_ids=candidates) as client:
+        page = client.get("/objects/lxc", params={**filters, "edit": "permissions"})
+        for marker, selection in [
+            ('name="principal_q"', {"principal_q": "candidate"}),
+            ("data-grant-preview-form", {
+                "preview_principal": candidates[1], "preview_role": "owner",
+                "preview_scope": "self",
+            }),
+        ]:
+            forms = re.findall(r"<form\b.*?</form>", page.text, re.DOTALL)
+            form = next(form for form in forms if marker in form)
+            assert 'method="get" action="/objects/lxc"' in form
+            params = dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]*)"', form))
+            params = {name: unescape(value) for name, value in params.items()}
+            assert params.items() >= filters.items()
+            page = client.get("/objects/lxc", params={**params, **selection})
+            assert page.status_code == 200
+        assert 'network_category=switch&amp;services=1&amp;restore=selection_1234"' in page.text
+        new_form = page.text.split("data-grant-new", 1)[1].split("</form>", 1)[0]
+        assert f'value="{candidates[1]}" selected' in new_form
+
+
 def test_separate_scope_preview_retains_selected_principal(alembic_session_factory):
     candidates = []
     with _client(alembic_session_factory, candidate_ids=candidates) as client:
@@ -268,11 +297,12 @@ const forms = [fresh, unpreviewedSelf, previewedSelf, old, service, otherKind, s
 let destination;
 const context = {
   URL,
-  window:{location:{href:'https://example.invalid/objects/lxc?edit=permissions&principal_q=agent',
-                   assign:value => {destination = value;}}},
+  window:{location:{href:'https://example.invalid/objects/lxc/permissions/grants/42?principal_q=agent',
+                   search:'?principal_q=agent', assign:value => {destination = value;}}},
   document:{querySelectorAll:query => query === '[data-grant-form]' ? forms : [],
             querySelector:query => query === "[data-grant-new] [name='principal_id']" ?
-              selectedPrincipal : null,
+              selectedPrincipal : query === "[data-grant-preview-form]" ?
+                {action:'https://example.invalid/objects/lxc'} : null,
             addEventListener:() => {}},
 };
 vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
@@ -296,6 +326,8 @@ assert.equal(fresh.option.disabled, false);
 assert.equal(fresh.save.disabled, true);
 assert.equal(fresh.hint.hidden, false);
 fresh.listeners.preview();
+assert.equal(new URL(destination).pathname, '/objects/lxc');
+assert.equal(new URL(destination).hash, '#grant-scope-preview');
 assert.equal(new URL(destination).searchParams.get('preview_scope'), 'subtree');
 assert.equal(new URL(destination).searchParams.get('preview_role'), 'owner');
 assert.equal(new URL(destination).searchParams.get('principal_q'), 'agent');

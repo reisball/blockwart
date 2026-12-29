@@ -80,6 +80,44 @@ RSS or PostgreSQL memory. Body size is uncompressed UTF-8 bytes without headers.
   collection too. Any incremental approach needs equivalent cycle, uniqueness
   and placement guarantees and an explicit policy for existing inconsistencies.
 
+### Bounded reads: follow-up to #498
+
+The same explicit benchmark above passed all sizes and graph controls on
+PostgreSQL 17.11, Python 3.12.3, SQLAlchemy 2.0.51 and psycopg2 2.9.12
+(2026-12-28, `fsync=on`). Compare **rows returned after authorization**, not
+timings: the host was shared and the database settings differ. The original
+measurements below remain the baseline. Each pair is **before → after**.
+
+| Objects | Detail B | Detail R | First 50 audit events B | First 50 audit events R |
+|---:|---:|---:|---:|---:|
+| 100 | 230 → 5 | 230 → 5 | 463 → 53 | 314 → 53 |
+| 1,000 | 2,300 → 5 | 2,300 → 5 | 4,603 → 53 | 3,104 → 53 |
+| 10,000 | 23,000 → 5 | 23,000 → 5 | 46,003 → 53 | 31,004 → 53 |
+
+- The single-object read loads the service, two ancestors and two placements,
+  then applies the same visibility rules as the catalog. The initial caller
+  policy is separate: B still reads N + 1 rows and R reads three.
+- The v1 audit page loads one kind, the graph-installation flag and 51 events
+  including lookahead. SQL checks the current instance, peer readability and
+  network path bindings before the keyset limit. A requested total or ambiguous
+  historical reference can require an additional scalar query. Ordinary
+  command updates skip the historical lookup when redaction would change
+  neither details nor summary. Relationship pages select only visible incident
+  edges and never decode audit history.
+- The [read-cost tests](../tests/test_read_cost.py) also cover disconnected
+  root creation with unrelated grants and placements. The server still locks
+  the same rows; fewer rows cross the connection. For a credential reference,
+  the database narrows responsibility candidates to potential links; the
+  application still verifies the actual grants. Whole-graph validation on
+  relationship writes (including placement of new children) is not removed.
+  These bounds do not apply to a full HTML detail view with a catalog sidebar
+  or to an explicit unpaged history read.
+
+The remaining regression checks count work rather than elapsed time: one
+visibility-scoped network index per explorer, one override document per
+rendered catalog or object detail request, one shared grant traversal for an object's access list,
+and one ordered event bucket per project task. None is a cross-request cache.
+
 ## Deutsch
 
 Diese Messung für #498 untersucht die Anwendungsschicht. Sie ist weder ein

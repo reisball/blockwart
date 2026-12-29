@@ -36,7 +36,7 @@ from blockwart.services.commands import (
     parse_if_match,
     revision_etag,
 )
-from blockwart.services.identity import record_security_event
+from blockwart.services.identity import principal_search_filter, record_security_event
 from blockwart.services.ownership import (
     InitialOwnerError,
     ObjectOwnerCoverage,
@@ -44,7 +44,7 @@ from blockwart.services.ownership import (
     object_owner_coverage,
     resolve_owner_principal,
 )
-from blockwart.services.policy import GlobalPolicySource, policy_for_principal
+from blockwart.services.policy import GlobalPolicySource, policies_for_object, policy_for_principal
 
 # Stable structured reasons published through REST, MCP, and the UI. A healthy
 # object's Owner-source requirement and the ownerless recovery path are
@@ -197,11 +197,22 @@ def query_object_access(
             ),
         )
         .order_by(func.lower(Principal.login), Principal.id)
+        .execution_options(populate_existing=True)
     ).all()
-    anchor_cache: dict[str, CatalogObject] = {}
+    policies = policies_for_object(session, active_principals, object_id)
+    anchors = {
+        grant.anchor_object_id for policy in policies.values()
+        for grant in policy.grants_for(object_id)
+        if context.policy.can(Permission.MANAGE_ACCESS, grant.anchor_object_id)
+    }
+    anchor_cache = {
+        anchor.id: anchor for anchor in session.scalars(
+            select(CatalogObject).where(CatalogObject.id.in_(anchors))
+        )
+    }
     effective_access: list[EffectivePrincipalAccess] = []
     for principal in active_principals:
-        policy = policy_for_principal(session, principal.id)
+        policy = policies[principal.id]
         permissions = policy.permissions_for(object_id)
         if not permissions:
             continue
@@ -209,14 +220,9 @@ def query_object_access(
         for effective_grant in policy.grants_for(object_id):
             # Managing the child lets the actor see effective permissions here,
             # not grant details or names on a concealed placement ancestor.
-            if not context.policy.can(Permission.MANAGE_ACCESS, effective_grant.anchor_object_id):
-                continue
             anchor = anchor_cache.get(effective_grant.anchor_object_id)
             if anchor is None:
-                anchor = session.get(CatalogObject, effective_grant.anchor_object_id)
-                if anchor is None:
-                    continue
-                anchor_cache[anchor.id] = anchor
+                continue
             sources.append(
                 EffectiveGrantSource(
                     grant_id=effective_grant.grant_id,
@@ -295,19 +301,9 @@ def search_manageable_principals(
         raise CommandConflict("principal search requires 2 to 100 characters")
     if limit < 1 or limit > 20:
         raise CommandConflict("principal search limit must be between 1 and 20")
-    folded = normalized.casefold()
     principals = session.scalars(
         select(Principal)
-        .where(
-            Principal.active.is_(True),
-            or_(
-                Principal.login.contains(normalized, autoescape=True),
-                func.lower(Principal.display_name).contains(
-                    folded,
-                    autoescape=True,
-                ),
-            ),
-        )
+        .where(Principal.active.is_(True), principal_search_filter(normalized))
         .order_by(func.lower(Principal.login), Principal.id)
         .limit(limit)
     ).all()
@@ -1082,4 +1078,9 @@ def _validate_grant_target(
     try:
         validate_grant_target(role, scope, object_kind=row.kind)
     except ValueError as exc:
-        raise CommandConflict(str(exc), code="invalid_reference_content_grant") from exc
+        code = (
+            "invalid_responsibility_grant"
+            if scope == GrantScope.RESPONSIBILITY
+            else "invalid_reference_content_grant"
+        )
+        raise CommandConflict(str(exc), code=code) from exc

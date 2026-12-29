@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE
-from blockwart.domain.search import EMPTY_SEARCH
+from blockwart.domain.search import EMPTY_SEARCH, SearchQuery, normalize_search_text
 from blockwart.models import CatalogObject, Relationship
 from blockwart.services.pagination import (
     CursorPage,
@@ -70,11 +70,41 @@ def id_page(
     return CursorPage(items=items, next_cursor=next_cursor, total=total)
 
 
+def exact_reference_ids(session: Session, access: ReadAccess, search: SearchQuery) -> list[str]:
+    """Resolve visible identities before fetching any documents, edges or observations."""
+    term = search.term
+    if term is None:
+        return []
+    # Compare against the existing policy snapshot, not another catalog scan.
+    # Normalizing both sides also preserves matches on noncanonical legacy IDs.
+    visible = access.policy.authorized_ids(Permission.DISCOVER) | access.policy.authorized_ids(
+        Permission.READ
+    )
+    keys = {term, term.partition(":")[2].strip()}
+    candidates = [key for key in visible if normalize_search_text(key) in keys]
+    if not candidates:
+        return []
+    statement = select(CatalogObject.id, CatalogObject.kind).where(CatalogObject.id.in_(candidates))
+    if search.kind:
+        statement = statement.where(CatalogObject.kind == search.kind)
+    return [
+        key for key, kind in session.execute(statement)
+        if term in (normalize_search_text(key), normalize_search_text(f"{kind}:{key}"))
+    ]
+
+
 def catalog_neighborhood(
     session: Session, access: ReadAccess, ids: Collection[str], *, context: bool
 ) -> tuple[list[CatalogObject], list[Relationship]]:
     """Load direct context edges and at most two canonical placement levels."""
     requested = {key for key in ids if access.policy.visibility_for(key) != ObjectVisibility.NONE}
+    return _load_neighborhood(session, requested, context=context)
+
+
+def _load_neighborhood(
+    session: Session, requested: set[str], *, context: bool
+) -> tuple[list[CatalogObject], list[Relationship]]:
+    """Canonical placement input; callers must apply their own visibility policy."""
     ref = CatalogObject.kind + ":" + CatalogObject.id
     roots = select(ref).where(CatalogObject.id.in_(requested))
     hosts = Relationship.relation_type == CANONICAL_PLACEMENT_RELATION_TYPE

@@ -853,8 +853,9 @@ def get_ui_schema(kind: str) -> UiTypeSchema:
 
 def ui_schema_payload() -> dict[str, dict[str, object]]:
     payload: dict[str, dict[str, object]] = {}
-    for kind in UI_SCHEMAS:
-        schema = get_ui_schema(kind)
+    overrides = _load_schema_overrides()
+    for kind, base in UI_SCHEMAS.items():
+        schema = _apply_schema_overrides(base, overrides.get(kind, {}))
         schema_payload = schema.as_dict()
         if kind in {"runbook", "decision", "project"}:
             schema_payload["object_schema"] = kind_schema_projection(kind)
@@ -1036,7 +1037,7 @@ def build_schema_overrides_migration_plan() -> SchemaOverridesMigrationPlan:
         exists=True,
         source_version=source_version,
         target_version=2,
-        changed=source_version == 1,
+        changed=source_version == 1 or overrides != payload["kinds"],
         kinds=tuple(sorted(overrides)),
     )
 
@@ -1048,9 +1049,9 @@ def apply_schema_overrides_migration() -> Path | None:
     document = _read_schema_overrides_document(path)
     overrides = _parse_schema_overrides_document(document)
     payload = json.loads(document)
-    if payload["version"] == 2:
+    if payload["version"] == 2 and overrides == payload["kinds"]:
         return None
-    backup_path = Path(f"{path}.v1.bak")
+    backup_path = Path(f"{path}.v{payload['version']}.bak")
     try:
         file_descriptor = os.open(
             backup_path,
@@ -1196,9 +1197,16 @@ def _write_schema_overrides(overrides: dict[str, Any]) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
+def _unique_override_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise SchemaOverridesError("schema override file contains duplicate keys")
+    return result
+
+
 def _parse_schema_overrides_document(document: str) -> dict[str, Any]:
     try:
-        payload = json.loads(document)
+        payload = json.loads(document, object_pairs_hook=_unique_override_keys)
     except json.JSONDecodeError as exc:
         raise SchemaOverridesError("schema override file contains invalid JSON") from exc
     if not isinstance(payload, dict):
@@ -1236,7 +1244,7 @@ def _parse_schema_overrides_document(document: str) -> dict[str, Any]:
             for key, settings in fields.items()
         ):
             raise SchemaOverridesError(f"schema override for {kind} has invalid fields")
-        _include_environment_field(schema, field_order, fields)
+        _include_added_fields(schema, field_order, fields)
         try:
             _validate_field_order(schema, field_order)
             _validate_field_settings(schema, fields)
@@ -1305,7 +1313,7 @@ def _upgrade_v1_schema_overrides(raw_kinds: object) -> dict[str, Any]:
                 "required": required,
                 "visible_in_detail": visible,
             }
-        _include_environment_field(schema, field_order, fields)
+        _include_added_fields(schema, field_order, fields)
         try:
             _validate_field_order(schema, field_order)
             _validate_field_settings(schema, fields)
@@ -1320,16 +1328,16 @@ def _upgrade_v1_schema_overrides(raw_kinds: object) -> dict[str, Any]:
     return upgraded
 
 
-def _include_environment_field(
+def _include_added_fields(
     schema: UiTypeSchema, field_order: list[str], fields: dict[str, Any]
 ) -> None:
-    """Extend pre-environment overrides in memory, retaining the configured order."""
-    if "environment" in schema.fields and "environment" not in fields and (
-        "environment" not in field_order
-    ):
-        field_order.append("environment")
-        field = FIELD_DEFINITIONS["environment"]
-        fields["environment"] = {
+    """Append only known additions missing from both parts of an older layout."""
+    for key in ("environment", "agent_instructions"):
+        if key not in schema.fields or key in fields or key in field_order:
+            continue
+        field_order.append(key)
+        field = _base_ui_field(schema, key)
+        fields[key] = {
             "labels": {},
             "placeholders": {},
             "required": field.required,

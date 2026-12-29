@@ -134,7 +134,8 @@ def require_api_read_only_access(
     request_id = getattr(request.state, "correlation_id", None)
     channel = (
         "mcp"
-        if request.headers.get("X-Blockwart-Channel", "").casefold() == "mcp"
+        if request.scope["path"] == "/mcp"
+        or request.headers.get("X-Blockwart-Channel", "").casefold() == "mcp"
         else "api"
     )
     token = service_token_from_authorization(authorization)
@@ -165,7 +166,11 @@ def require_api_read_only_access(
                 update_last_used=False,
             )
             if principal is not None:
-                access = read_access_for_principal(session, principal)
+                access = read_access_for_principal(
+                    session,
+                    principal,
+                    materialize_global_permissions=request.scope["path"] != "/mcp",
+                )
     if principal is None:
         # Preserve the established invalid-credential throttling, pruning, and
         # bounded security evidence. This path never reaches the preview.

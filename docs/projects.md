@@ -54,7 +54,9 @@ Project identity or triggers a fetch. Optional provenance is `author`, `publishe
 `published_at`, and `retrieved_at`. Timestamps are timezone-aware;
 retrieval cannot precede publication. Entries are closed, titles and provenance are bounded, and
 URLs must be absolute HTTP(S) URLs without embedded credentials or secret-shaped query
-parameters. Active-content schemes, executable/body fields, and secret-shaped keys or values at
+parameters. Ordinary document selectors such as `?raw=true` or `?value=guide`
+are valid, including on workspace and research sources.
+Active-content schemes, executable/body fields, and secret-shaped keys or values at
 any depth fail validation. The URL is stored and rendered as a safe external link only; Blockwart
 does not download, preview, or import the original text.
 
@@ -68,6 +70,11 @@ Research `findings` are an ordered array. Each finding has a unique local `id`, 
 Optional `observed_at` and `verified_at` remain distinct from the catalog object's `updated_at`;
 verification cannot precede observation. Multiple findings may conflict. Blockwart preserves
 their separate IDs, statements, grades, sources, and timestamps and never merges one over another.
+
+The catalog detail view validates source entries once and checks each finding against
+the resulting source IDs. Display and edit views omit malformed historical rows and
+flag affected sections without changing stored data. A Project with an additive
+`endpoints` field can display its endpoints without gaining asset editing controls.
 
 ## Category fields
 

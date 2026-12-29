@@ -22,6 +22,7 @@ from blockwart.schemas.catalog import (
 from blockwart.services.queries import (
     RelatedRelationshipReadModel,
 )
+from blockwart.ui.forms import line_field_text
 from blockwart.ui.project_forms import (
     project_form_values,
 )
@@ -91,12 +92,7 @@ def _decision_form_values(data: Mapping[str, Any]) -> dict[str, str]:
         )
     }
     for field_name in (*DECISION_TEXT_LIST_FIELDS, *DECISION_REFERENCE_LIST_FIELDS):
-        raw = data.get(field_name)
-        values[field_name] = (
-            "\n".join(str(item) for item in raw if isinstance(item, str))
-            if isinstance(raw, list)
-            else ""
-        )
+        values[field_name] = line_field_text(data.get(field_name))
     return values
 
 

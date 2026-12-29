@@ -391,12 +391,13 @@ def _task_inputs(
         .where(ProjectRecordEvent.project_instance_id.in_(projects))
         .order_by(ProjectRecordEvent.created_at, ProjectRecordEvent.id)
     ).all()
-    rows_by_project: dict[str, list[ProjectRecord]] = {key: [] for key in projects}
-    events_by_project: dict[str, list[ProjectRecordEvent]] = {key: [] for key in projects}
+    rows_by_project: dict[str, dict[str, ProjectRecord]] = {key: {} for key in projects}
+    events_by_record: dict[tuple[str, str], list[ProjectRecordEvent]] = {}
     for row in rows:
-        rows_by_project[row.project_instance_id].append(row)
+        rows_by_project[row.project_instance_id][row.id] = row
     for event in events:
-        events_by_project[event.project_instance_id].append(event)
+        key = (event.project_instance_id, event.record_id)
+        events_by_record.setdefault(key, []).append(event)
     tasks = []
     for row in rows:
         if row.kind != "item":
@@ -413,7 +414,7 @@ def _task_inputs(
                 effective_status=effective_record_status(
                     row,
                     rows_by_project[row.project_instance_id],
-                    events_by_project[row.project_instance_id],
+                    events_by_record.get((row.project_instance_id, row.id), ()),
                     now=now,
                 ),
                 archived=data.get("archived", False),
@@ -505,26 +506,22 @@ def _suitable_runbook_service_ids(
     return frozenset(service_ids)
 
 
-# Catalog ids use a closed printable grammar. This NUL-prefixed id is therefore
-# impossible for a valid catalog object but remains a valid internal
-# TypedReference for the canonical resolver. Every endpoint outside the
-# authorized resolvable projection maps to this same opaque value, so hidden and
-# absent targets are indistinguishable even inside diagnostic prose that never
-# reaches a response.
-_UNRESOLVED_REFERENCE_ID = "\x00attention-unresolved"
-
-
-def _project_diagnostic_value(value: Any, resolvable_ids: set[str]) -> Any:
+def _project_diagnostic_value(
+    value: Any, resolvable_ids: set[str], unresolved_id: str,
+) -> Any:
     """Erase endpoint identity outside the resolvable authorized projection."""
     if isinstance(value, str):
         reference = _typed_reference(value)
         if reference is not None and reference.object_id not in resolvable_ids:
-            return f"{reference.kind}:{_UNRESOLVED_REFERENCE_ID}"
+            return f"{reference.kind}:{unresolved_id}"
         return value
     if isinstance(value, list):
-        return [_project_diagnostic_value(item, resolvable_ids) for item in value]
+        return [_project_diagnostic_value(item, resolvable_ids, unresolved_id) for item in value]
     if isinstance(value, dict):
-        return {key: _project_diagnostic_value(item, resolvable_ids) for key, item in value.items()}
+        return {
+            key: _project_diagnostic_value(item, resolvable_ids, unresolved_id)
+            for key, item in value.items()
+        }
     return value
 
 
@@ -539,6 +536,11 @@ def _relationship_diagnostic_inputs(
     valid_ids = {
         item.id for item in canonical if item.id in readable_ids and item.record_state == "valid"
     }
+    # The scanner only recognizes well-formed references. Use one opaque
+    # ID outside this projection for both hidden and absent targets.
+    suffix = 0
+    while (unresolved_id := f"attention-unresolved-{suffix}") in valid_ids:
+        suffix += 1
     projected_objects: list[dict[str, str]] = []
     for row in catalog_rows:
         if row.id not in valid_ids:
@@ -554,7 +556,7 @@ def _relationship_diagnostic_inputs(
                 "id": row.id,
                 "kind": row.kind,
                 "data_json": json.dumps(
-                    _project_diagnostic_value(data, valid_ids),
+                    _project_diagnostic_value(data, valid_ids, unresolved_id),
                     ensure_ascii=True,
                     separators=(",", ":"),
                     sort_keys=True,
@@ -564,7 +566,7 @@ def _relationship_diagnostic_inputs(
     projected_relationships = [
         projected
         for row in relationships
-        if (projected := _project_relationship(row, valid_ids)) is not None
+        if (projected := _project_relationship(row, valid_ids, unresolved_id)) is not None
     ]
     inputs: set[tuple[str, str, str | None]] = set()
     for diagnostic in diagnose_relationship_integrity(
@@ -598,6 +600,7 @@ def _relationship_diagnostic_inputs(
 def _project_relationship(
     relationship: Relationship,
     resolvable_ids: set[str],
+    unresolved_id: str,
 ) -> dict[str, Any] | None:
     """Keep an edge only when a readable endpoint can own a safe diagnostic."""
     source = _typed_reference(relationship.from_ref)
@@ -612,11 +615,13 @@ def _project_relationship(
         "from_ref": _project_diagnostic_value(
             relationship.from_ref,
             resolvable_ids,
+            unresolved_id,
         ),
         "relation_type": relationship.relation_type,
         "to_ref": _project_diagnostic_value(
             relationship.to_ref,
             resolvable_ids,
+            unresolved_id,
         ),
         "metadata_json": relationship.metadata_json,
     }

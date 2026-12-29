@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
+import blockwart.models.access as access_models
 from blockwart.api.deps import get_session
 from blockwart.db.session import transaction
 from blockwart.domain.auth import GrantScope, Permission, Role
@@ -229,6 +231,74 @@ def grant_management_client(
 
 def _authorization(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.parametrize("month", [1, 7])
+def test_direct_grant_times_ignore_session_timezone(
+    grant_management_client, grant_management_state, monkeypatch, month,
+):
+    state = grant_management_state
+    sessions = state["session_factory"]
+    engine = sessions.kw["bind"]
+    path = "/api/v1/objects/grant-root/access"
+    auth = _authorization(state["tokens"]["manager"])
+    old = datetime(2001, 2, 3, 10)
+    with sessions() as session, transaction(session):
+        grant = session.get(ObjectGrant, state["grants"]["owner"])
+        grant.created_at = grant.updated_at = old
+
+    instant = datetime(2026, month, 15, 10, 0, 0, 123456, tzinfo=UTC)
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is UTC
+            return instant
+
+    monkeypatch.setattr(access_models, "datetime", Frozen)
+
+    def set_timezone(connection):
+        connection.execute(text("SELECT set_config('TimeZone', :tz, true)"), {"tz": zone})
+        assert connection.scalar(text("SHOW TimeZone")) == zone
+
+    zone = "Europe/Berlin"
+    event.listen(engine, "begin", set_timezone)
+    try:
+        access = grant_management_client.get(path, headers=auth)
+        historical = next(g for g in access.json()["direct_grants"] if g["role"] == "owner")
+        assert historical["created_at"] == historical["updated_at"] == "2001-02-03T10:00:00.000000Z"
+        etag = access.headers["etag"]
+        created = []
+        for timezone, candidate in [("UTC", "candidate_a"), ("Europe/Berlin", "candidate_b")]:
+            zone = timezone
+            response = grant_management_client.post(
+                path + "/grants",
+                headers={**auth, "If-Match": etag},
+                json={"principal_id": state["principals"][candidate],
+                      "role": "viewer", "scope": "self"},
+            )
+            created.append(response.json()["grant"])
+            etag = response.headers["etag"]
+        expected = f"2026-{month:02d}-15T10:00:00.123456Z"
+        assert [grant["created_at"] for grant in created] == [expected, expected]
+        assert [grant["updated_at"] for grant in created] == [expected, expected]
+
+        # Edit each assignment in the other timezone in a later transaction.
+        instant += timedelta(hours=1)
+        for timezone, grant in zip(["Europe/Berlin", "UTC"], created, strict=True):
+            zone = timezone
+            response = grant_management_client.put(
+                f"{path}/grants/{grant['id']}",
+                headers={**auth, "If-Match": etag},
+                json={"role": "editor", "scope": "self"},
+            )
+            updated = response.json()["grant"]
+            assert updated["role"] == "editor"
+            assert updated["created_at"] == expected
+            assert updated["updated_at"] == f"2026-{month:02d}-15T11:00:00.123456Z"
+            etag = response.headers["etag"]
+    finally:
+        event.remove(engine, "begin", set_timezone)
 
 
 def test_access_view_is_minimized_and_preview_uses_only_canonical_placement(
@@ -1081,3 +1151,117 @@ def test_ui_manages_grants_with_csrf_owner_controls_and_localized_audit(
             )
         )
         assert csrf_denial is not None
+
+
+def test_access_scales_by_object_not_viewer(grant_management_state):
+    from read_cost import measure_reads
+    from sqlalchemy import event
+
+    from blockwart.domain.auth import CatalogRole
+    from blockwart.services.commands import WriteContext
+    from blockwart.services.grant_management import query_object_access
+    from blockwart.services.identity import principal_context
+    from blockwart.services.policy import policy_for_principal
+
+    factory = grant_management_state["session_factory"]
+    ids = grant_management_state["principals"]
+    target = "grant-child"
+    with factory.begin() as session:
+        for actor, role in (("viewer", Role.EDITOR), ("candidate_a", Role.ACCESS_MANAGER)):
+            session.add(
+                ObjectGrant(
+                    principal_id=ids[actor], object_id=target, role=role, scope=GrantScope.SELF
+                )
+            )
+    counts = []
+    for size in (1, 21):
+        with factory.begin() as session:
+            for i in range(0 if size == 1 else 1, size):
+                viewer = create_service_account(
+                    session,
+                    login=f"global.{i:02}",
+                    display_name="Reader",
+                    catalog_role=CatalogRole.CATALOG_VIEWER,
+                )
+                if i == 0:
+                    for anchor, role, scope in (
+                        ("grant-root", Role.EDITOR, GrantScope.SUBTREE),
+                        (target, Role.ACCESS_MANAGER, GrantScope.SELF),
+                    ):
+                        session.add(
+                            ObjectGrant(
+                                principal_id=viewer.id, object_id=anchor, role=role, scope=scope
+                            )
+                        )
+                elsewhere = create_service_account(
+                    session, login=f"other.{i:02}", display_name="Other"
+                )
+                session.add(
+                    ObjectGrant(
+                        principal_id=elsewhere.id,
+                        object_id="grant-unrelated",
+                        role=Role.EDITOR,
+                        scope=GrantScope.SELF,
+                    )
+                )
+        with factory() as session:
+
+            def view(actor):
+                principal = principal_context(session.get(Principal, ids[actor]))
+                ctx = WriteContext(principal, policy_for_principal(session, principal.id), "api")
+                statements = []
+                conn = session.connection()
+
+                def capture(_conn, _cursor, sql, *_):
+                    statements.append(" ".join(sql.split()))
+
+                event.listen(conn, "before_cursor_execute", capture)
+                try:
+                    with measure_reads(session) as cost:
+                        result = query_object_access(session, ctx, object_id=target)
+                finally:
+                    event.remove(conn, "before_cursor_execute", capture)
+                return result, (
+                    statements.count("SELECT catalog_objects.id FROM catalog_objects"),
+                    cost.selects,
+                )
+
+            result, count = view("owner")
+            counts.append(count)
+            assert [g.principal.login for g in result.direct_grants] == [
+                "candidate.alpha",
+                "candidate.inactive",
+                "global.00",
+                "grant.viewer",
+            ]
+            assert [entry.principal.login for entry in result.effective_access] == [
+                "candidate.alpha",
+                *(f"global.{i:02}" for i in range(size)),
+                "grant.manager",
+                "grant.owner",
+                "grant.viewer",
+            ]
+            for entry in result.effective_access:
+                canonical = policy_for_principal(session, entry.principal.id)
+                assert entry.permissions == tuple(p for p in Permission if canonical.can(p, target))
+                assert [source.grant_id for source in entry.sources] == [
+                    grant.grant_id
+                    for grant in sorted(
+                        canonical.grants_for(target),
+                        key=lambda g: (
+                            g.anchor_object_id != target,
+                            g.anchor_object_id,
+                            g.grant_id,
+                        ),
+                    )
+                ]
+                assert [a.source for a in entry.global_authorities] == [
+                    a.source for a in canonical.global_authorities if a.permissions
+                ]
+            restricted, _ = view("candidate_a")
+            assert all(source.direct for e in restricted.effective_access for source in e.sources)
+            assert [e.permissions for e in restricted.effective_access] == [
+                e.permissions for e in result.effective_access
+            ]
+    assert counts[0] == counts[1], counts
+    assert counts[0][0] == 0

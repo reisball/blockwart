@@ -23,6 +23,14 @@ belongs to the project. The existing UUID and short-code links still work direct
 a link neither updates state nor grants access. A missing or unreadable origin or mismatched
 record does not provide a return link.
 
+In record details, filtering or paging events leaves the displayed version history
+in place. This also applies to **View import details**. A cited revision stays
+expanded until you select **All versions**. Browsing history does not reset the
+event filter or page. History preserves literal titles, descriptions and other
+free text, including line breaks in nested fields, even when the text matches
+an option or a record ID.
+Only option fields are localized and only record references become record links.
+
 The next action on the Projects list is a source preview, not a live task status. Follow it
 to the lists on Project home. For example, suppose *When can we switch?* occurs twice:
 
@@ -181,12 +189,22 @@ there is no offset traversal that duplicates or skips entries when newer chronol
 
 Project-local search covers all declared canonical Project fields, current item/page/access text,
 and the entire instance's chronology (including entries older than page 1). It does not change
-the global ranked catalog search contract. It excludes unknown extension payloads, previous page
-versions, credential-reference IDs and secret-store locations. Search never contacts an external
+the global ranked catalog search contract. Both workspace searches use the same current item
+prose, including blocked reasons, criteria, requirements and evidence (see below). Project field
+matches use individual values at declared paths, never JSON syntax or property names. Newlines
+within a value count as whitespace and quotes are literal. Several matching values in one field
+produce one hit identified by the top-level field name, such as `next_actions` or `sources`.
+Search excludes unknown extension payloads, previous record versions, credential-reference IDs
+and secret-store locations. Search never contacts an external
 system or synchronizes a linked repository issue. Normalized Unicode/case-insensitive substring
 matching and stable `(kind,id)` pagination are deterministic; there is no model/semantic search.
 
 ## Verification map
+
+`tests/test_workspace_search.py` checks current item parity, declared Project values, access
+and cursor scope. `tests/test_project_objects.py` compares filtered project IDs through REST,
+Agent API and MCP. `tests/test_project_workspace_cost.py` counts review evaluations, version
+lookups, assessment event loads and projections for bounded history and event reads.
 
 `tests/test_project_work_authority.py` follows English and German links through the project
 and catalog views and covers permissions, occurrence identity, source preservation, status
@@ -215,8 +233,7 @@ source types and legacy metadata preservation are unchanged.
 `GET /api/v1/workspace/search?q=...` and MCP `blockwart.search_workspaces`
 search project content without first choosing a project. The browser has a
 separate **Workspace search** link from the catalog and Projects overview at
-`/workspace/search`. Existing ranked catalog search and project-local search
-are unchanged.
+`/workspace/search`. This is separate from ranked catalog search and project-local search.
 
 The scope is the **current stored version** of items (including requirements,
 evidence and archived/completed items), knowledge pages (including pages marked

@@ -20,7 +20,7 @@ from blockwart.domain.auth import (
     Permission,
     PrincipalContext,
 )
-from blockwart.domain.catalog_data import load_catalog_data
+from blockwart.domain.catalog_data import load_catalog_data, same_json_value
 from blockwart.domain.decisions import (
     decision_reference_paths,
     iter_decision_references,
@@ -237,12 +237,18 @@ def _authorized_created_object(
     context: WriteContext,
     object_id: str,
 ) -> CatalogObjectOut:
-    from blockwart.services.queries import get_catalog_object
+    from blockwart.services.catalog import get_object
+    from blockwart.services.queries import project_catalog_objects
 
-    policy = policy_for_principal(session, context.principal.id)
+    obj = get_object(session, object_id)
+    if obj is None:
+        raise CommandNotFound("catalog object not found")
+    ids = {object_id, *(node.id for node in obj.parent_path)}
+    ids.update(ref.partition(":")[2] for ref in iter_typed_reference_strings(obj.data))
+    policy = policy_for_principal(session, context.principal.id, object_ids=ids)
     current = replace(context, policy=policy)
     _require_permission(session, current, object_id=object_id, permission=Permission.READ)
-    result = get_catalog_object(session, object_id, ReadAccess(current.principal, policy))
+    (result,) = project_catalog_objects([obj], ReadAccess(current.principal, policy))
     if not isinstance(result, CatalogObjectOut):
         raise CommandNotFound("catalog object not found")
     return result.model_copy(update={
@@ -279,6 +285,7 @@ def refresh_write_context(
     context: WriteContext,
     *,
     object_id: str,
+    policy_object_ids: set[str] | None = None,
 ) -> WriteContext:
     """Serialize authorization with revocation, deactivation and placement.
 
@@ -303,7 +310,7 @@ def refresh_write_context(
         principal=principal_context(
             actor, service_token_audience=context.principal.service_token_audience,
         ),
-        policy=policy_for_principal(session, actor.id),
+        policy=policy_for_principal(session, actor.id, object_ids=policy_object_ids),
     )
 
 
@@ -626,7 +633,7 @@ def _structured_changes(
     for field in sorted(set(before) | set(after)):
         old_value = before.get(field)
         new_value = after.get(field)
-        if old_value == new_value:
+        if same_json_value(old_value, new_value):
             continue
         if field == "data" and isinstance(old_value, dict) and isinstance(new_value, dict):
             changes.extend(_nested_changes(old_value, new_value))
@@ -645,7 +652,7 @@ def _nested_changes(
         field = f"{path}.{key}" if path else key
         old_value = before.get(key)
         new_value = after.get(key)
-        if old_value == new_value:
+        if same_json_value(old_value, new_value):
             continue
         if isinstance(old_value, dict) and (
             isinstance(new_value, dict) or new_value is None

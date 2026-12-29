@@ -10,6 +10,7 @@ from blockwart.cli import import_markdown as cli
 from blockwart.domain.provenance import dump_provenance, manual_provenance
 from blockwart.domain.source_coverage import content_fingerprint
 from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
+from blockwart.models.source_coverage import SourceSnapshot
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import create_relationship, upsert_object
 from blockwart.services.markdown_import import (
@@ -18,7 +19,7 @@ from blockwart.services.markdown_import import (
     import_tools_markdown,
 )
 from blockwart.services.ownership import assign_initial_owner
-from blockwart.services.source_coverage import load_current_snapshot
+from blockwart.services.source_coverage import load_current_snapshot, resolve_snapshot_coverage
 
 
 def _tools(tmp_path, host="Fabrik"):
@@ -186,6 +187,143 @@ def test_split_other_source_does_not_remove_original(inventory, alembic_database
     after = _catalog(alembic_database)
     for model in (CatalogObject, ObjectGrant):
         assert set(before[model]) <= set(after[model])
+
+
+def test_coverage_excludes_same_slug_from_another_tools_path(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|Usage|\n|---|---|---|\n"
+    path.write_text(header + "|Demo|Service|first|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    before = _catalog(alembic_database)
+
+    other = path.parent / "other" / "TOOLS.md"
+    other.parent.mkdir()
+    other.write_text(header + "|Demo|Service|second|\n", encoding="utf-8")
+    other_args = [
+        "--tools", str(other), *args[2:], "--source-uri", "workspace://other/TOOLS.md",
+    ]
+    assert cli.main([*other_args, *apply]) == 0
+    assert _catalog(alembic_database) == before
+    assert cli.main([*other_args, "--record-coverage"]) == 0
+    with alembic_database.sessions() as session:
+        snapshot = load_current_snapshot(session)
+        (entry,) = snapshot.entries
+        assert entry.key == ("workspace://other/TOOLS.md", "demo")
+        assert entry.mappings == ()
+        assert resolve_snapshot_coverage(session, snapshot)[0].state == "unmapped_operational"
+
+
+def test_reimport_does_not_clean_up_another_tools_parent(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|\n|---|---|\n"
+    path.write_text(header + "|Demo|CT 120|\n", encoding="utf-8")
+    other = path.parent / "other" / "TOOLS.md"
+    other.parent.mkdir()
+    other.write_text(header + "|Other|System|\n", encoding="utf-8")
+
+    # An existing placement points at a runtime imported from another workspace.
+    with alembic_database.sessions() as session:
+        for source, index in ((other, 0), (path, 1)):
+            payload = build_tools_import_plan(source).payload["objects"][index]
+            upsert_object(session, CatalogObjectIn.model_validate(payload))
+        create_relationship(
+            session, from_ref="system:other", relation_type="hosts", to_ref="service:ct-120_demo",
+        )
+        session.commit()
+    before = _catalog(alembic_database)
+    assert cli.main([*args, *apply]) == 1
+    assert _catalog(alembic_database) == before
+
+
+def test_custom_markdown_path_supports_update_coverage_and_split(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    path = path.with_name("inventory.md")
+    args = ["--tools", str(path), *args[2:], "--source-uri", "workspace://inventory.md"]
+    header = "|Name|Type|Usage|\n|---|---|---|\n"
+    for usage in ("first", "updated"):
+        path.write_text(header + f"|Demo|Service|{usage}|\n", encoding="utf-8")
+        assert cli.main([*args, *apply]) == 0
+        assert _catalog(alembic_database)[CatalogObject][0].summary == usage
+    assert cli.main([*args, "--record-coverage"]) == 0
+    with alembic_database.sessions() as session:
+        (detail,) = resolve_snapshot_coverage(session, load_current_snapshot(session))
+        assert detail.state == "mapped_current"
+        assert [m.object_id for m in detail.mappings] == ["demo"]
+
+    path.write_text(header + "|Demo|CT 120|updated|\n", encoding="utf-8")
+    assert cli.main([*args, *apply]) == 0
+    assert {obj.id for obj in _catalog(alembic_database)[CatalogObject]} == {
+        "ct-120", "ct-120_demo",
+    }
+
+
+def test_record_after_apply_maps_only_previously_unmapped_entries(inventory, alembic_database):
+    path, args, apply, _ = inventory
+    header = "|Name|Type|Usage|\n|---|---|---|\n"
+    path.write_text(header + "|Demo|CT 120|initial|\n", encoding="utf-8")
+
+    def record():
+        assert cli.main([*args, "--record-coverage"]) == 0
+        with alembic_database.sessions() as session:
+            snapshot = load_current_snapshot(session)
+            (detail,) = resolve_snapshot_coverage(session, snapshot)
+            return snapshot, detail
+
+    initial, gap = record()
+    assert gap.state == "unmapped_operational"
+    assert not gap.mappings
+    assert cli.main([*args, *apply]) == 0
+    mapped, current = record()
+    assert current.state == "mapped_current"
+    assert [(m.object_id, m.role) for m in current.mappings] == [
+        ("ct-120", "primary"), ("ct-120_demo", "derived"),
+    ]
+    assert mapped.digest != initial.digest
+    assert record()[0] == mapped
+
+    path.write_text(header + "|Demo|CT 120|changed|\n", encoding="utf-8")
+    changed, drift = record()
+    assert drift.state == "source_changed_since_import"
+    assert changed.entries[0].mappings == mapped.entries[0].mappings
+    assert record()[0] == changed
+    with alembic_database.sessions() as session:
+        assert len(session.scalars(select(SourceSnapshot)).all()) == 3
+
+
+@pytest.mark.parametrize(
+    ("kind", "column"),
+    [("Service", "Usage"), ("CT 120", "Usage"), ("CT 120", "Note")],
+)
+def test_unmapped_row_requires_current_import_before_recording(
+    kind, column, inventory, alembic_database,
+):
+    path, args, apply, _ = inventory
+    # A Note changes the service fingerprint but not the runtime projection.
+    header = f"|Name|Type|{column}|\n|---|---|---|\n"
+
+    def record():
+        assert cli.main([*args, "--record-coverage"]) == 0
+        with alembic_database.sessions() as session:
+            (detail,) = resolve_snapshot_coverage(session, load_current_snapshot(session))
+            return detail
+
+    path.write_text(header + f"|Demo|{kind}|initial|\n", encoding="utf-8")
+    assert record().state == "unmapped_operational"
+    assert cli.main([*args, *apply]) == 0
+    before = _catalog(alembic_database)
+
+    path.write_text(header + f"|Demo|{kind}|changed|\n", encoding="utf-8")
+    gap = record()
+    assert gap.state == "unmapped_operational"
+    assert not gap.mappings
+    assert _catalog(alembic_database) == before
+
+    assert cli.main([*args, *apply]) == 0
+    current = record()
+    assert current.state == "mapped_current"
+    assert [m.object_id for m in current.mappings] == (
+        ["demo"] if kind == "Service" else ["ct-120", "ct-120_demo"]
+    )
 
 
 def test_ref_destination_changes_recorded_coverage(inventory, alembic_database, capsys):

@@ -47,6 +47,7 @@ from blockwart.schemas.catalog import (
     CatalogObjectIn,
     CatalogObjectOut,
 )
+from blockwart.services.audit import UNKNOWN_AUDIT_SUMMARY
 from blockwart.services.command_support import form_links_tag
 from blockwart.services.commands import (
     revision_etag,
@@ -54,6 +55,7 @@ from blockwart.services.commands import (
 from blockwart.services.credential_safe import MAX_VERSIONS, PRESETS
 from blockwart.services.queries import (
     CatalogDetailReadModel,
+    preferred_attachments,
     primary_name_value,
 )
 from blockwart.services.reference_navigation import service_references
@@ -102,7 +104,6 @@ from blockwart.ui.project_forms import (
     blank_project_rows,
     canonical_project_rows,
     project_form_values,
-    project_has_legacy_rows,
     split_form_lines,
 )
 from blockwart.ui.runbook_forms import (
@@ -234,6 +235,10 @@ def _localized_audit_lines(
         "placement_state_normalize": "audit.placement_state_normalize",
     }.get(action)
     if template_key is None:
+        # Keep the stored action visible on the object timeline without
+        # displaying an unknown name or text supplied by the details payload.
+        if event.get("summary") == UNKNOWN_AUDIT_SUMMARY:
+            return [str(event.get("action") or UNKNOWN_AUDIT_SUMMARY)]
         return [str(event.get("summary") or action)]
     values = {key: value for key, value in details.items() if isinstance(value, str | int | float)}
     if action in {"grant_create", "grant_update", "grant_revoke"}:
@@ -367,6 +372,7 @@ def _detail_template_context(
     request: Request,
     read_model: Any,
     *,
+    ui_schemas: Mapping[str, Mapping[str, Any]],
     error: str | None,
     notice: str | None,
     edit_section: str,
@@ -411,8 +417,7 @@ def _detail_template_context(
     if is_credential_reference:
         # The separate content editor is the only UI that submits this subtree.
         metadata_data.pop("reference", None)
-    schemas = _localized_ui_schema_payload(str(i18n["locale"]), translator)
-    ui_schema = schemas[catalog_object.kind]
+    ui_schema = ui_schemas[catalog_object.kind]
     schema_fields = list(ui_schema["schema_fields"])
     access_methods = _display_access_methods(
         catalog_object,
@@ -493,31 +498,34 @@ def _detail_template_context(
     can_edit_network_endpoints = catalog_object.kind in NETWORK_ENDPOINT_EDIT_KINDS
     can_edit_device = catalog_object.kind == DEVICE_OBJECT_KIND
     submitted_rows = form_rows or {}
-    runbook_detail = _runbook_detail_data(object_data, read_model.object_map)
-    runbook_form_state = runbook_form_values(object_data)
+    # Runbooks and projects both define "sources", with different row schemas.
+    runbook_data = object_data if catalog_object.kind == RUNBOOK_KIND else {}
+    runbook_detail = _runbook_detail_data(runbook_data, read_model.object_map)
+    runbook_form_state = runbook_form_values(runbook_data)
     submitted_runbook_forms = submitted_rows.get("runbook_form") or []
     if submitted_runbook_forms:
         runbook_form_state.update(
             {str(key): str(value or "") for key, value in submitted_runbook_forms[0].items()}
         )
     runbook_table_rows = {
-        table: _mapping_rows_override(
-            submitted_rows.get(f"runbook_{table}"),
-            canonical_runbook_rows(object_data, table) or blank_runbook_rows(table),
+        table: submitted_rows.get(
+            f"runbook_{table}",
+            canonical_runbook_rows(runbook_data, table) or blank_runbook_rows(table),
         )
         for table in RUNBOOK_TABLES
     }
-    project_detail = _project_detail_data(object_data, read_model.object_map)
-    project_form_state = project_form_values(object_data)
+    project_data = object_data if catalog_object.kind == PROJECT_KIND else {}
+    project_detail = _project_detail_data(project_data, read_model.object_map)
+    project_form_state = project_form_values(project_data)
     submitted_project_forms = submitted_rows.get("project_form") or []
     if submitted_project_forms:
         project_form_state.update(
             {str(key): str(value or "") for key, value in submitted_project_forms[0].items()}
         )
     project_table_rows = {
-        table: _mapping_rows_override(
-            submitted_rows.get(f"project_{table}"),
-            canonical_project_rows(object_data, table) or blank_project_rows(table),
+        table: submitted_rows.get(
+            f"project_{table}",
+            project_detail[table] or blank_project_rows(table),
         )
         for table in PROJECT_TABLES
     }
@@ -1005,11 +1013,20 @@ def _project_detail_data(
 ) -> dict[str, Any]:
     form_values = project_form_values(data)
     category = form_values.get("category", "")
+    sources = canonical_project_rows(data, "sources")
+    tables = {
+        "sources": sources,
+        "findings": canonical_project_rows(data, "findings", sources=sources),
+        "measurements": canonical_project_rows(data, "measurements"),
+    }
     result: dict[str, Any] = {
         **form_values,
+        **tables,
         "category_fields": list(project_category_fields(category)),
         "legacy_rows_blocked": sorted(
-            table for table in PROJECT_TABLES if project_has_legacy_rows(data, table)
+            table
+            for table, rows in tables.items()
+            if isinstance(data.get(table), list) and len(rows) != len(data[table])
         ),
     }
     for field_name in PROJECT_TEXT_LIST_FIELDS:
@@ -1019,8 +1036,6 @@ def _project_detail_data(
             data.get(field_name),
             object_map,
         )
-    for table in PROJECT_TABLES:
-        result[table] = canonical_project_rows(data, table)
     return result
 
 
@@ -1247,11 +1262,9 @@ def _device_chain_rows(
         and edge.get("to_ref") in node_by_ref
     ]
     children_by_parent: dict[str, list[Mapping[str, Any]]] = {}
-    child_refs: set[str] = set()
-    for edge in edges:
-        child_ref = str(edge["from_ref"])
+    upstream = preferred_attachments(edges)
+    for edge in upstream.values():
         parent_ref = str(edge["to_ref"])
-        child_refs.add(child_ref)
         children_by_parent.setdefault(parent_ref, []).append(edge)
 
     def node_key(ref: str) -> tuple[str, str]:
@@ -1288,7 +1301,7 @@ def _device_chain_rows(
         for child_edge in sorted(children_by_parent.get(ref, []), key=edge_key):
             add_branch(str(child_edge["from_ref"]), depth + 1, child_edge)
 
-    roots = sorted(set(node_by_ref) - child_refs, key=node_key)
+    roots = sorted(node_by_ref.keys() - upstream.keys(), key=node_key)
     for root_ref in roots:
         add_branch(root_ref, 0)
     for remaining_ref in sorted(set(node_by_ref) - visited, key=node_key):

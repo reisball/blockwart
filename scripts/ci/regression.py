@@ -113,9 +113,7 @@ def main() -> None:
 
     os.environ.pop("PYTEST_ADDOPTS", None)
     suite = Suite()
-    collect = ["--collect-only", "-qq", "-o", "addopts=", "-p", "no:cacheprovider", "tests"]
-    if pytest.main(collect, plugins=[suite]):
-        raise SystemExit("Incomplete test collection")
+    suite.collect(["-p", "no:cacheprovider", "tests"])
     plan = partition(suite, export == "true")
     # Bind the complete inventory (including omitted exporter cases), policy,
     # lane and group membership. Collection order must not affect identity.

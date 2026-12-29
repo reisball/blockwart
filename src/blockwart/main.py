@@ -97,11 +97,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def canonical_openapi():
         schema = default_openapi()
+        _publish_required_write_headers(schema)
         schema["x-blockwart-object-schema"] = object_schema_projection()
         return schema
 
     app.openapi = canonical_openapi
     return app
+
+
+def _publish_required_write_headers(schema: dict) -> None:
+    """Keep nullable handler defaults for the established 400/403/428 errors.
+
+    FastAPI derives optional, nullable parameters from those defaults. Only
+    promote unconditional write headers; If-Links-Match remains conditional.
+    """
+    required = {"if-match", "idempotency-key", "x-csrf-token"}
+    token_writes = {
+        "/api/v1/admin/principals/{principal_id}/tokens",
+        "/api/v1/admin/principals/{principal_id}/tokens/rotate",
+    }
+    for path, methods in schema["paths"].items():
+        if not path.startswith("/api/v1/"):
+            continue
+        for method, operation in methods.items():
+            if method not in {"post", "put", "patch", "delete"}:
+                continue
+            for param in operation.get("parameters", []):
+                if param["in"] != "header" or param["name"].lower() not in required:
+                    continue
+                if (
+                    method == "post"
+                    and path in token_writes
+                    and param["name"].lower() == "if-match"
+                ):
+                    param["description"] = (
+                        "Required for a new operation, not for replay of a completed receipt."
+                    )
+                    continue
+                param["required"] = True
+                field = param["schema"]
+                if "anyOf" in field:
+                    # Preserve constraints such as the CSRF token length.
+                    (string,) = (item for item in field.pop("anyOf") if item["type"] != "null")
+                    field.update(string)
 
 
 def _app_lifespan(

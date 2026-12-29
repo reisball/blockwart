@@ -19,9 +19,23 @@ async function main() {
       await form.locator("button[type=submit]").press("Enter");
       assert.equal((await response).status(), expected, (await page.locator('[role="alert"]').allTextContents()).join(" "));
     };
+    await page.goto("/objects/study?edit=project");
+    const study = page.locator("form:has([name=project_status])");
+    await study.locator("[name=current_summary]").fill("No findings yet");
+    await study.locator("[data-add-row=project-findings]").click();
+    const grades = study.locator("[name=finding_evidence_grade]");
+    assert.equal(await grades.count(), 2);
+    assert.deepEqual(await grades.evaluateAll(fields => fields.map(f => f.value)), ["", ""]);
+    await save(study, 303);
+
     const manual = "/objects/manual?edit=runbook";
     await page.goto(manual);
     const form = page.locator("form:has([name=runbook_status])");
+    assert.equal(await form.locator("[name=step_command]").first().inputValue(), "\n  first\nsecond\n");
+    await form.locator("[name=purpose]").fill("New purpose");
+    await save(form, 303);
+    await page.goto(manual);
+    await form.locator("[name=rollback_command]").last().fill("\n  edited  \n");
     const verified = form.locator("[data-timestamp]:has([name=last_verified_at])");
     await verified.locator("[type=datetime-local]").fill("2028-03-01T00:15:12");
     const zone = verified.locator("[data-offset]");
@@ -46,6 +60,53 @@ async function main() {
     await save(form, 303);
     await page.goto(manual);
     assert.equal(await verified.locator("[type=datetime-local]").inputValue(), "");
+
+    await page.goto("/objects/renumber?edit=runbook");
+    await form.locator("[name=purpose]").fill("Renumbered");
+    const tables = [["steps", "step"], ["rollback", "rollback"], ["recovery", "recovery"]];
+    for (const [table, prefix] of tables) {
+      const list = form.locator("[data-row-list=runbook-" + table + "-edit]");
+      await list.locator("[data-remove-row]").first().click();
+      // Move the entire row, as opposed to just editing its visible ID.
+      await list.evaluate(body => body.prepend(body.lastElementChild));
+      const ids = list.locator("[name=" + prefix + "_id]");
+      await ids.first().fill("c1");
+      await ids.last().fill("updated");
+      await form.locator("[data-add-row=runbook-" + table + "-edit]").click();
+      await ids.last().fill("c0");
+      await list.locator("[name=" + prefix + "_title]").last().fill("Check");
+      await list.locator("[name=" + prefix + "_command]").last().fill("first\nsecond\n");
+      if (table !== "steps") {
+        await list.locator("[name=" + prefix + "_expected_effect]").last().fill("None");
+      }
+    }
+    await save(form, 422);
+    assert.equal(await form.locator("[name=purpose]").inputValue(), "Renumbered");
+    for (const [, prefix] of tables) {
+      const values = name => form.locator("[name=" + prefix + "_" + name + "]")
+        .evaluateAll(fields => fields.map(f => f.value));
+      assert.deepEqual(await values("id"), ["c1", "updated", "c0"]);
+      assert.deepEqual(await values("command"), Array(3).fill("first\nsecond\n"));
+      assert.deepEqual(await values("title"), Array(3).fill("Check"));
+    }
+    await form.locator("[name=step_expected_effect]").last().fill("None");
+    await save(form, 303);
+
+    const legacy = "/objects/legacy?edit=overview";
+    const overview = page.locator("form:has(select[name=platform])");
+    const platform = overview.locator("select[name=platform]");
+    await page.goto(legacy);
+    await overview.locator("[name=summary]").fill("Changed");
+    await save(overview, 303);
+    await page.goto(legacy);
+    assert.equal(await platform.inputValue(), "KVM");
+    assert.equal(await platform.locator("option:checked").evaluate(option => option.disabled), true);
+    assert.equal(await overview.evaluate(el => new FormData(el).has("platform")), false);
+    await platform.selectOption({ value: "" });
+    await save(overview, 303);
+    await page.goto("/objects/replace?edit=overview");
+    await platform.selectOption("VM");
+    await save(overview, 303);
 
     const path = "/objects/sensor?edit=relationship-add";
     await page.goto(path);

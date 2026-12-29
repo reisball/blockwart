@@ -165,7 +165,11 @@ list/search/detail reads return the row with:
 
 The raw broken value and parser exception are never returned. Schema-invalid catalog
 data is empty on the catalog API; the Agent API may retain only its sanitized form so
-its existing last-resort secret redaction remains effective. Valid records use
+its existing last-resort secret redaction remains effective. The diagnostic
+fallback also covers devices with missing required data and invalid provenance.
+Secret-shaped stored labels and summaries are redacted. A damaged record does
+not prevent other records from being returned or relax validation on writes.
+Valid records use
 `record_state: "valid"` and an empty diagnostics list.
 
 ## MCP Errors

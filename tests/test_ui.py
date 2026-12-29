@@ -375,6 +375,13 @@ def test_settings_page_bundles_configuration_controls(client: TestClient) -> Non
     assert 'data-theme-value="light"' not in schema.text
 
 
+def _software_names(document: str) -> list[str]:
+    panel = document.split('aria-labelledby="installed-software-title"', 1)[1].split(
+        "</section>", 1
+    )[0]
+    return re.findall(r"<tr>\s*<td>([^<]+)</td>", panel)
+
+
 def test_installed_software_detail_editor_is_localized_ordered_and_safe(
     client: TestClient,
     session_factory,
@@ -403,7 +410,7 @@ def test_installed_software_detail_editor_is_localized_ordered_and_safe(
     assert detail.status_code == 200
     html = integrated_detail_html(detail.text)
     assert "Installed software" in html
-    assert html.find("First") < html.find("Docker Engine")
+    assert _software_names(html) == ["First", "Docker Engine"]
     assert "1:27.5.1-1~ubuntu.24.04" in html
     assert (
         'href="https://docs.docker.com/engine/release-notes/27/" '
@@ -482,7 +489,7 @@ def test_installed_software_ui_empty_state_write_etag_revision_and_audit(
         assert details["channel"] == "ui"
 
     rendered = client.get("/objects/ui-empty-software?lang=en")
-    assert rendered.text.find("Second") < rendered.text.find("First")
+    assert _software_names(rendered.text) == ["Second", "First"]
     assert 'href="https://example.invalid/releases?q=%3Cscript%3E"' in rendered.text
     assert "q=<script>" not in rendered.text
     assert 'rel="noopener noreferrer"' in rendered.text
@@ -1467,9 +1474,11 @@ def test_service_result_keeps_service_on_right_side(client: TestClient) -> None:
     assert '<html lang="en" data-view="topology" data-page="topology">' in response.text
     assert "Infrastructure Map" not in response.text
     assert "Topology" in response.text
-    assert response.text.find('data-asset-ref="system:n8n"') < response.text.find(
-        'data-asset-ref="service:n8n-web-ui"'
-    )
+    branches = re.findall(r'<section class="host-branch">(.*?)</section>', response.text, re.S)
+    assert ["system:n8n", "service:n8n-web-ui"] in [
+        re.findall(r'<button\s+class="map-node [^"]+"[^>]*data-asset-ref="([^"]+)"', branch)
+        for branch in branches
+    ]
     assert re.search(
         r'class="map-node service-node selected"\s+'
         r'type="button"\s+data-asset-ref="service:n8n-web-ui"',

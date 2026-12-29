@@ -4,9 +4,9 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import String, bindparam, select, text
-from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.orm import Session
+from sqlalchemy import String, and_, any_, bindparam, case, cast, func, or_, select, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Session, aliased
 
 from blockwart.db.graph_history import EDGE_ACTIONS, GRAPH_AUDIT, graph_installed
 from blockwart.domain.auth import Permission
@@ -16,6 +16,7 @@ from blockwart.models import AuditEvent, CatalogObject, SafeOperation
 from blockwart.services.policy import PolicySnapshot
 
 AUDIT_DETAILS_VERSION = 1
+UNKNOWN_AUDIT_SUMMARY = "Recorded audit event"
 
 
 def path_endpoint_instances(session: Session, refs: set[str]) -> dict[str, str]:
@@ -176,6 +177,102 @@ def graph_history_filter(policy: PolicySnapshot | None):
     return predicate
 
 
+def _history_document():
+    # The envelope is legacy text, not a JSON column. Invalid JSON is a
+    # legacy event, not a reason to fail the whole page.
+    return case((
+        func.pg_input_is_valid(AuditEvent.details_json, "jsonb"),
+        cast(AuditEvent.details_json, JSONB),
+    ))
+
+
+def _recognized_history(details, *, graph: bool):
+    """Match load_audit_details before testing fields of a structured event."""
+    version = func.jsonb_extract_path(details, "version")
+    # JSON numeric equality matches Python's 1 == 1.0; a string "1" is
+    # legacy. The original decoder also accepts JSON true for version 1.
+    recognized = or_(
+        version == cast(AUDIT_DETAILS_VERSION, JSONB),
+        version == cast(True, JSONB),
+    )
+    if graph:
+        recognized = or_(recognized, and_(
+            AuditEvent.action == "project_record_save",
+            details["event"].astext == "project_record_save",
+            func.jsonb_typeof(version) == "number",
+            details["version"].astext.op("~")("^[1-9][0-9]*$"),
+        ))
+    return and_(
+        func.jsonb_typeof(func.jsonb_extract_path(details, "event")) == "string",
+        recognized,
+    )
+
+
+def audit_page_visibility(policy: PolicySnapshot, *, graph: bool):
+    """SQL counterpart to the detail view's additional path-instance check."""
+    details = _history_document()
+    readable = bindparam(
+        "path_readable", list(policy.authorized_ids(Permission.READ)), type_=ARRAY(String())
+    )
+
+    def current_endpoint(key):
+        endpoint = aliased(CatalogObject)
+        ref = details[key].astext
+        return select(1).where(
+            endpoint.instance_id == func.jsonb_extract_path_text(details, "path_instances", ref),
+            endpoint.kind + ":" + endpoint.id == ref,
+            endpoint.id == any_(readable),
+        ).exists()
+
+    path = and_(
+        details["relation_type"].astext.in_(PATH_RELATION_TYPES),
+        _recognized_history(details, graph=graph),
+    )
+    return case((path, and_(current_endpoint("from_ref"), current_endpoint("to_ref"))), else_=True)
+
+
+def history_has_reference(
+    session: Session, statement, kind: str, items, *, graph: bool,
+) -> bool:
+    """Check off-page evidence only for legacy/ambiguous snapshots on this page."""
+    from blockwart.services.reference_content import (
+        REFERENCE_KIND,
+        reference_audit_details,
+        reference_audit_requires_projection,
+    )
+
+    if kind == REFERENCE_KIND or any(
+        reference_audit_requires_projection(kind, event["details"]) for event in items
+    ):
+        return True
+
+    # A normal command update also has before/after snapshots. Only consult
+    # older events if their classification could change this page's output.
+    def depends_on_history(event):
+        details = event["details"]
+        if not reference_audit_requires_projection(kind, details, was_reference=True):
+            return False
+        projected = reference_audit_details(details)
+        return projected != details or event["summary"] != render_audit_summary_english(
+            event["action"], projected, legacy_summary="Credential reference changed",
+        )
+
+    if not any(depends_on_history(event) for event in items):
+        return False
+    details = _history_document()
+    # Mirror the structural reference markers, not arbitrary mentions in text.
+    marker = or_(
+        details.op("@?")('$.**.reference'),
+        details.op("@?")('$.**.kind ? (@ == "credential_reference")'),
+        details["object_ref"].astext.startswith("credential_reference:", autoescape=True),
+        details.op("@?")(
+            '$.changes[*].field ? (@ like_regex "^/*(data[./])?reference([./]|$)")'
+        ),
+    )
+    evidence = statement.where(_recognized_history(details, graph=graph), marker)
+    return bool(session.scalar(select(evidence.exists())))
+
+
 def load_audit_details(row: AuditEvent, *, graph: bool = False) -> dict[str, Any]:
     try:
         details = json.loads(row.details_json)
@@ -200,6 +297,35 @@ def load_audit_details(row: AuditEvent, *, graph: bool = False) -> dict[str, Any
         "legacy_summary": row.summary,
         "version": AUDIT_DETAILS_VERSION,
     }
+
+
+_RELATIONSHIP_SUMMARIES = {
+    "relationship_create": "Created relationship",
+    "relationship_metadata_replace": "Updated relationship metadata for",
+    "relationship_delete": "Removed relationship",
+    "seed_relationship_create": "Created relationship from seed",
+    "markdown_relationship_delete": "Removed relationship during Markdown import",
+}
+
+# These actions need no payload fields. In particular a safe operation may
+# describe intent, denial or completion; the action alone never implies success.
+_ACTION_SUMMARIES = {
+    "comment_create": "Added object comment",
+    "owner_adopt": "Assigned an owner to an ownerless object",
+    "legacy_owner_adoption": "Assigned owners to legacy objects",
+    "knowledge_apply": "Applied knowledge changes",
+    "knowledge_rollback": "Rolled back knowledge changes",
+    "project_record_save": "Saved project record",
+    "project_credential_reference_create": "Created project credential reference",
+    "project_research_link": "Linked project research",
+    "credential_safe_read": "Credential safe read request",
+    "credential_safe_history": "Credential safe history request",
+    "credential_safe_write": "Credential safe write request",
+    "credential_safe_restore": "Credential safe restore request",
+    "credential_safe_delete": "Credential safe deletion request",
+    "credential_safe_undelete": "Credential safe undeletion request",
+    "credential_safe_reconcile": "Credential safe reconciliation request",
+}
 
 
 def render_audit_summary_english(
@@ -241,6 +367,13 @@ def render_audit_summary_english(
             f"{_display_value(details.get('old_label'))} to "
             f"{_display_value(details.get('new_label'))}"
         ).strip()
+    if event == "create_root":
+        return f"Created {_text(details.get('object_ref'))} as a disconnected catalog root"
+    if event == "create_attached_device":
+        return (
+            f"Created {_text(details.get('object_ref'))} and attached it to "
+            f"{_text(details.get('parent_ref'))}"
+        )
     if event == "create_service_credential_reference":
         return (
             f"Created {_text(details.get('object_ref'))} for "
@@ -263,12 +396,8 @@ def render_audit_summary_english(
             "grant_revoke": "Revoked access from principal",
         }
         return f"{verbs[event]} {target}".strip()
-    if event == "comment_create":
-        return "Added object comment"
-    if event in {"relationship_create", "seed_relationship_create"}:
-        prefix = "Created relationship"
-        if event == "seed_relationship_create":
-            prefix = "Created relationship from seed"
+    if event in _RELATIONSHIP_SUMMARIES:
+        prefix = _RELATIONSHIP_SUMMARIES[event]
         triplet = " ".join(
             value
             for value in (
@@ -297,6 +426,8 @@ def render_audit_summary_english(
         return f"Normalized Decision contract for {_text(details.get('object_ref'))}".strip()
     if event == "project_normalize":
         return f"Normalized Project contract for {_text(details.get('object_ref'))}".strip()
+    if event == "runbook_normalize":
+        return f"Normalized Runbook contract for {_text(details.get('object_ref'))}".strip()
     if event == "placement_state_normalize":
         operation = _text(details.get("operation"))
         verb = (
@@ -305,7 +436,7 @@ def render_audit_summary_english(
             else "Cleared unassigned state"
         )
         return f"{verb} for {_text(details.get('object_ref'))}".strip()
-    return action
+    return _ACTION_SUMMARIES.get(event, UNKNOWN_AUDIT_SUMMARY)
 
 
 def _render_change(change: Mapping[str, Any]) -> str:

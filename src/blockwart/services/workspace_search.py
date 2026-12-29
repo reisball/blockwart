@@ -20,7 +20,7 @@ from blockwart.schemas.workspace_search import (
 from blockwart.services.commands import CommandNotFound, CommandValidationFailed
 from blockwart.services.pagination import paginate_items
 from blockwart.services.project_research import search_text
-from blockwart.services.project_workspace import read_project
+from blockwart.services.project_workspace import item_search_text, read_project
 from blockwart.services.read_access import ReadAccess
 
 
@@ -32,20 +32,7 @@ def _record_text(kind: str, data: dict) -> str:
         if isinstance(body, str):
             body = search_text({"kind": kind, "body": body})
         return "\n".join(value for value in (data.get("title"), body) if isinstance(value, str))
-    values = [
-        data.get(key) for key in ("title", "description", "assignee", "blocked_reason", "issue_url")
-    ]
-    for key, fields in (
-        ("requirement", ("original", "change_reason", "source_url")),
-        ("evidence", ("subject", "scope", "limitations", "source_url")),
-    ):
-        nested = data.get(key)
-        if isinstance(nested, dict):
-            values.extend(nested.get(field) for field in fields)
-    criteria = data.get("criteria", [])
-    if isinstance(criteria, list):
-        values.extend(row.get("description") for row in criteria if isinstance(row, dict))
-    return "\n".join(value for value in values if isinstance(value, str))
+    return item_search_text(data)
 
 
 def _excerpt(text: str, term: str) -> str:

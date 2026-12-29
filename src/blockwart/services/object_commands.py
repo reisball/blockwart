@@ -21,10 +21,12 @@ from blockwart.domain.auth import (
     permissions_for_role,
 )
 from blockwart.domain.catalog_data import load_catalog_data
+from blockwart.domain.placement import is_explicitly_unassigned
 from blockwart.domain.provenance import dump_provenance, is_stale, load_provenance
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
     RelationshipIntegrityError,
+    iter_typed_reference_strings,
 )
 from blockwart.domain.security import redact_secret_values
 from blockwart.domain.timestamps import format_rfc3339_utc
@@ -1009,6 +1011,12 @@ def create_child_object(
 
     _require_knowledge_reference_access(session, context, payload)
 
+    # The parent is part of this creation. Store the assigned child on INSERT,
+    # not as an unassigned object followed by a trigger-visible second revision.
+    if is_explicitly_unassigned(payload.data):
+        data = dict(payload.data)
+        del data["placement"]
+        payload = payload.model_copy(update={"data": data})
     created = upsert_object(session, payload, write_audit=False)
     child_ref = f"{created.kind}:{created.id}"
     parent_ref = f"{parent.kind}:{parent.id}"
@@ -1095,7 +1103,12 @@ def create_catalog_root(
     relationship, subtree grant, wildcard, or sentinel grant is ever created.
     Catalog-role membership is never changed by this catalog write.
     """
-    context = refresh_write_context(session, context, object_id="<catalog-root>")
+    context = refresh_write_context(
+        session, context, object_id="<catalog-root>",
+        policy_object_ids={
+            ref.partition(":")[2] for ref in iter_typed_reference_strings(payload.data)
+        },
+    )
     timestamp = now or _now()
     authority = _require_root_creation_authority(session, context, kind=payload.kind)
     request_payload = {"payload": payload.model_dump(mode="json")}

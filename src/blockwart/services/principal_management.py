@@ -55,6 +55,7 @@ from blockwart.services.identity import (
     create_service_account,
     issue_service_token,
     normalize_display_name,
+    principal_search_filter,
     record_security_event,
     revoke_all_browser_sessions,
     revoke_service_token,
@@ -347,11 +348,7 @@ def query_principal_page(
     if normalized_query:
         if len(normalized_query) > 100:
             raise ManagedPrincipalConflict("principal query is too long")
-        folded = normalized_query.casefold()
-        statement = statement.where(
-            func.lower(Principal.login).contains(folded, autoescape=True)
-            | func.lower(Principal.display_name).contains(folded, autoescape=True)
-        )
+        statement = statement.where(principal_search_filter(normalized_query))
     resolved_type = PrincipalType(principal_type) if principal_type is not None else None
     if resolved_type is not None:
         statement = statement.where(
@@ -376,7 +373,8 @@ def query_principal_page(
             "actor_principal_id": access.principal.id,
             "active": active,
             "principal_type": resolved_type.value if resolved_type is not None else None,
-            "q": normalized_query.casefold() if normalized_query else None,
+            # Distinct display-name filters such as Groß and Gross must not share a cursor.
+            "q": normalized_query or None,
         },
         cursor=cursor,
         include_total=False,
@@ -493,7 +491,6 @@ def query_principal_detail(
         .where(ServiceToken.principal_id == principal.id)
         .order_by(func.lower(ServiceToken.name), ServiceToken.id)
     ).all()
-    last_used = _last_used_by_principal(session, {principal.id}).get(principal.id)
     global_authorities = tuple(
         GlobalAuthorityView(
             source=authority.source.value,
@@ -509,7 +506,7 @@ def query_principal_detail(
         for authority in target_policy.global_authorities
     )
     return PrincipalAdminDetail(
-        principal=_summary(principal, last_used_at=last_used),
+        principal=_summary_with_usage(session, principal),
         direct_grants=direct_grants,
         effective_access=tuple(effective_access),
         global_authorities=global_authorities,
@@ -1328,7 +1325,7 @@ def issue_managed_service_token(
         if row is None:
             raise ManagedPrincipalNotFound("principal not found")
         return PrincipalCredentialResult(
-            principal=_summary(row, last_used_at=None),
+            principal=_summary_with_usage(session, row),
             changed=False,
         )
     row = _claim_principal_revision(
@@ -1371,7 +1368,7 @@ def issue_managed_service_token(
     session.expire(row)
     session.refresh(row)
     return PrincipalCredentialResult(
-        principal=_summary(row, last_used_at=None),
+        principal=_summary_with_usage(session, row),
         changed=True,
         issued_token=issued,
     )
@@ -1414,7 +1411,7 @@ def revoke_managed_service_token(
     session.expire(row)
     session.refresh(row)
     return PrincipalCredentialResult(
-        principal=_summary(row, last_used_at=None),
+        principal=_summary_with_usage(session, row),
         changed=changed,
     )
 
@@ -1447,7 +1444,9 @@ def _require_principal_revision(
     principal_type: PrincipalType,
 ) -> tuple[Principal, int]:
     expected = _expected_revision(expected_revision)
-    row = session.get(Principal, principal_id)
+    # Check the locked, current revision before reading credentials. Revocation
+    # can be a no-op, in which case there is no later conditional UPDATE.
+    row = session.get(Principal, principal_id, populate_existing=True, with_for_update=True)
     if row is None or row.principal_type != principal_type:
         raise ManagedPrincipalNotFound("principal not found")
     if not row.active:
@@ -1648,6 +1647,10 @@ def _last_used_by_principal(
             if key not in values or last_seen > values[key]:
                 values[key] = last_seen
     return values
+
+
+def _summary_with_usage(session: Session, row: Principal) -> PrincipalAdminSummary:
+    return _summary(row, last_used_at=_last_used_by_principal(session, {row.id}).get(row.id))
 
 
 def _summary(

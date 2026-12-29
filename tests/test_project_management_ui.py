@@ -27,14 +27,15 @@ from test_project_records import (
 from test_project_workspace import _create_project
 
 from blockwart.db.session import transaction
-from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordEvent
+from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordEvent, ProjectRecordVersion
 from blockwart.ui.i18n import validate_locale_catalogs
 
 
 class BrowserForm(HTMLParser):
     """Submit the actual rendered controls, including repeated structured rows."""
 
-    def __init__(self, source):
+    def __init__(self, source, *, action="/projects/work/workspace"):
+        self.action = action
         super().__init__()
         self.values = {}
         self.selected = False
@@ -45,7 +46,7 @@ class BrowserForm(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "form":
-            self.selected = attrs.get("action") == "/projects/work/workspace"
+            self.selected = attrs.get("action") == self.action
         if not self.selected:
             return
         name = attrs.get("name")
@@ -783,3 +784,124 @@ def test_ui_sync_keeps_same_worker_responsive(project, root_client, root_state, 
         finally:
             release.set()
         assert action.result(timeout=10).status_code == 303
+
+
+def test_record_paging_preserves_other_panel_and_citation(project, root_client, root_state):
+    from urllib.parse import urljoin
+
+    client, state = root_client, root_state
+    task = _record(client, state, {"kind": "item", "title": "Version one"})
+    _browser(client, state)
+    path = f"/projects/work/workspace/record/{task['id']}"
+    with state["session_factory"]() as session, transaction(session):
+        instance = session.get_one(CatalogObject, project).instance_id
+        for index in range(102):
+            meta = dict(
+                author_id=state["human_owner_id"],
+                author_label="Reviewer",
+                origin="ui",
+                created_at=datetime(2030, 1, 1) + timedelta(seconds=index),
+            )
+            session.add(
+                ProjectRecordEvent(
+                    id=str(uuid4()),
+                    project_instance_id=instance,
+                    record_id=task["id"],
+                    kind="comment" if index else "patch",
+                    data_json=json.dumps(
+                        {"body": f"Message{index:03d}" if index else "Other event"}
+                    ),
+                    **meta,
+                )
+            )
+            if 2 <= index <= 51:
+                session.add(
+                    ProjectRecordVersion(
+                        entry_id=task["id"],
+                        version=index,
+                        data_json=json.dumps(dict(task["data"], title=f"Revision{index:03d}")),
+                        **meta,
+                    )
+                )
+
+    def panel(page, name):
+        assert page.status_code == 200
+        return page.text.split(f'id="{name}">', 1)[1].split("</section>", 1)[0]
+
+    def follow(page, name):
+        link = re.search(rf'href="([^"]*#{name})"', panel(page, name))
+        assert link
+        return client.get(urljoin(str(page.url), html.unescape(link[1])))
+
+    cited = client.get(path, params={"cited_version": 1})
+    events = panel(cited, "events")
+    assert "Other event" in events
+    params = BrowserForm(events, action=None).data()
+    filtered = client.get(path, params={**params, "event_kind": "comment"})
+    assert "Message001" in panel(filtered, "events")
+    assert "Other event" not in panel(filtered, "events")
+    assert "<details open><summary>v1 " in panel(filtered, "history")
+    second = follow(filtered, "events")
+    assert "<details open><summary>v1 " in panel(second, "history")
+    assert "Message051" in panel(second, "events") and "Message001" not in panel(second, "events")
+    assert "event_cursor" not in BrowserForm(panel(second, "events"), action=None).data()
+
+    all_versions = follow(second, "history")
+    assert "Revision051" in panel(all_versions, "history")
+    assert "<details open>" not in panel(all_versions, "history")
+    assert "cited_version" not in all_versions.url.params
+    assert all_versions.url.params["event_cursor"] == second.url.params["event_cursor"]
+    assert "Message051" in panel(all_versions, "events")
+    older = follow(all_versions, "history")
+    assert "Version one" in panel(older, "history") and "Revision051" not in panel(older, "history")
+    assert "Message051" in panel(older, "events") and "Message001" not in panel(older, "events")
+    assert older.url.params["event_kind"] == "comment"
+    assert older.url.params["event_cursor"] == second.url.params["event_cursor"]
+    last = follow(older, "events")
+    assert "Message101" in panel(last, "events") and "Message051" not in panel(last, "events")
+    assert last.url.params["history_cursor"] == older.url.params["history_cursor"]
+    assert "Version one" in panel(last, "history") and "Revision051" not in panel(last, "history")
+    reset = BrowserForm(panel(last, "events"), action=None).data()
+    assert "event_cursor" not in reset
+    assert reset["history_cursor"] == older.url.params["history_cursor"]
+    reset_page = client.get(path, params={**reset, "event_kind": ""})
+    assert "Other event" in panel(reset_page, "events")
+    assert "Version one" in panel(reset_page, "history")
+    assert "Revision051" not in panel(reset_page, "history")
+
+
+def test_record_history_only_localizes_options_and_links_references(
+    project, root_client, root_state
+):
+    client, state = root_client, root_state
+    target = _record(client, state, {"kind": "item", "title": "Target", "item_type": "use_case"})
+    data = {
+        "kind": "item",
+        "item_type": "requirement",
+        "title": "open",
+        "status": "open",
+        "description": target["id"],
+        "relations": [{"relation": "applies_to", "target_id": target["id"]}],
+        "criteria": [{"id": "open", "description": target["id"]}],
+    }
+    item = _record(client, state, data)
+    _record(
+        client,
+        state,
+        dict(data, title="Renamed", requirement={"change_reason": "New title"}),
+        record_id=item["id"],
+    )
+    _browser(client, state)
+    for locale, title, status in (("en", "Title", "Open"), ("de", "Titel", "Offen")):
+        response = client.get(
+            f"/projects/work/workspace/record/{item['id']}",
+            params={"cited_version": 1, "lang": locale},
+        )
+        assert response.status_code == 200
+        history = response.text.split('id="history">', 1)[1].split("</section>", 1)[0]
+        assert f'<dt>{title}</dt><dd class="preserve-lines">open</dd>' in history
+        assert re.search(rf'<dd class="preserve-lines">\s*{status}\s*</dd>', history)
+        assert re.search(rf'<dd class="preserve-lines">\s*{target["id"]}\s*</dd>', history)
+        assert re.search(r"<dd>\s*open\s*</dd>", history)
+        assert re.search(rf"<dd>\s*{target['id']}\s*</dd>", history)
+        assert history.count(f'href="/projects/work/workspace/record/{target["id"]}"') == 1

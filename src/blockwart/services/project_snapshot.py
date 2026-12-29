@@ -4,8 +4,8 @@ import json
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import false, select
+from sqlalchemy.orm import Session, aliased
 
 from blockwart.domain.references import TypedReference
 from blockwart.models import CatalogObject, ProjectRecord, ProjectRecordEvent
@@ -24,16 +24,35 @@ class ProjectSnapshot:
     def __init__(self, session: Session, instance_id: str):
         self.instance_id = instance_id
         self.now = datetime.now(UTC)
-        self.rows = session.scalars(
+        self.review_checks: dict[str, bool] = {}
+        # READ COMMITTED gives each statement its own snapshot. A full join on
+        # false returns each filtered record or event exactly once, without
+        # repeating a record's payload for every entry in its discussion.
+        records = aliased(
+            ProjectRecord,
             select(ProjectRecord)
             .where(ProjectRecord.project_instance_id == instance_id)
-            .order_by(ProjectRecord.created_at, ProjectRecord.id)
-        ).all()
-        self.events = session.scalars(
+            .subquery(),
+        )
+        events = aliased(
+            ProjectRecordEvent,
             workspace_events()
             .where(ProjectRecordEvent.project_instance_id == instance_id)
-            .order_by(ProjectRecordEvent.created_at, ProjectRecordEvent.id)
-        ).all()
+            .subquery(),
+        )
+        statement = (
+            select(records, events)
+            .select_from(records)
+            .outerjoin(events, false(), full=True)
+            .order_by(records.created_at, records.id, events.created_at, events.id)
+            .execution_options(populate_existing=True)
+        )
+        self.rows, self.events = [], []
+        for record, event in session.execute(statement):
+            if record is not None:
+                self.rows.append(record)
+            else:
+                self.events.append(event)
         self.by_id = {row.id: row for row in self.rows}
         self.by_code = {row.short_code: row for row in self.rows if row.short_code}
         self.graph = {row.id: json.loads(row.data_json) for row in self.rows}
