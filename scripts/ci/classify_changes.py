@@ -15,46 +15,6 @@ from focus import profile
 # README and CHANGELOG (release evidence) still require full verification.
 PROSE_FILES = frozenset({"CONTRIBUTING.md", "SECURITY.md"})
 
-# The historical exporter and its standalone tests consume none of these UI
-# assets or guides. This list never selects docs mode; new paths, Python,
-# shared fixtures, dependency and CI changes still require exporter proof.
-EXPORT_UNRELATED = PROSE_FILES | {
-    "docs/activity-feed.md",
-    "docs/attention.md",
-    "docs/internationalization.md",
-    "docs/project-workspace.md",
-    "docs/projects.md",
-    "docs/quickstart.md",
-    "docs/runbooks.md",
-    "src/blockwart/ui/locales/de.json",
-    "src/blockwart/ui/locales/en.json",
-    "src/blockwart/ui/static/app.css",
-    "src/blockwart/ui/static/create_field_order.js",
-    "src/blockwart/ui/static/credential-safe.js",
-    "src/blockwart/ui/static/detail.js",
-    "src/blockwart/ui/static/explorer.css",
-    "src/blockwart/ui/static/index.js",
-    "src/blockwart/ui/static/theme.js",
-    "src/blockwart/ui/templates/_language_switcher.html",
-    "src/blockwart/ui/templates/_object_detail_content.html",
-    "src/blockwart/ui/templates/_project_access_preview.html",
-    "src/blockwart/ui/templates/activity.html",
-    "src/blockwart/ui/templates/attention.html",
-    "src/blockwart/ui/templates/auth.html",
-    "src/blockwart/ui/templates/index.html",
-    "src/blockwart/ui/templates/object_comments.html",
-    "src/blockwart/ui/templates/principal_detail.html",
-    "src/blockwart/ui/templates/principals.html",
-    "src/blockwart/ui/templates/project_record_detail.html",
-    "src/blockwart/ui/templates/project_records.html",
-    "src/blockwart/ui/templates/project_workspace.html",
-    "src/blockwart/ui/templates/projects.html",
-    "src/blockwart/ui/templates/release_updates.html",
-    "src/blockwart/ui/templates/schema_settings.html",
-    "src/blockwart/ui/templates/settings.html",
-    "src/blockwart/ui/templates/workspace_chronology_entry.html",
-    "src/blockwart/ui/templates/workspace_search.html",
-}
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 
 
@@ -62,7 +22,6 @@ SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 class Classification:
     mode: str
     reason: str
-    run_export: bool = True
     profile: str = ""
 
 
@@ -147,30 +106,23 @@ def classify(
             return Classification("full", "incomplete history or empty comparison")
         prose_only = paths <= PROSE_FILES
         selected = audited_profile(repo, ranges, paths)
-        if selected and event_name == "pull_request":
-            if selected == "guides":
-                return Classification("docs", "audited guides only", run_export=False)
-            return Classification("focused", f"audited {selected} changes", False, selected)
-        if selected == "guides" and event_name == "push":
+        if selected == "guides":
             return Classification("docs", "audited guides only")
-        skip_export = event_name == "pull_request" and paths <= EXPORT_UNRELATED
-        if not prose_only and not skip_export:
+        if selected and event_name == "pull_request":
+            return Classification("focused", f"audited {selected} changes", profile=selected)
+        if not prose_only:
             if event_name == "push" and env is not None:
                 from merge_proof import find_proof
 
                 proof = find_proof(repo, event, env, selected)
                 if proof:
-                    return Classification("merge", proof.run_url, proof.needs_export, proof.profile)
+                    return Classification("merge", proof.run_url, profile=proof.profile)
             return Classification("full", "changes outside audited prose allowlist")
         for start, end in ranges:
             for path in paths:
                 if not all(regular_or_absent(repo, revision, path) for revision in (start, end)):
                     return Classification("full", "non-regular allowlisted file")
-        if prose_only:
-            return Classification(
-                "docs", "only audited, non-packaged prose changed", run_export=not skip_export
-            )
-        return Classification("full", "only exporter-unrelated PR changes", run_export=False)
+        return Classification("docs", "only audited, non-packaged prose changed")
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError):
         # Missing history (including shallow/new/force pushes), malformed events,
         # unexpected checkout shape or unavailable Git proof must never skip CI.
@@ -187,13 +139,11 @@ def main() -> None:
     if result.mode == "merge" and (summary := os.environ.get("GITHUB_STEP_SUMMARY")):
         with Path(summary).open("a") as report:
             report.write(
-                f"Reusing [{result.profile or 'full'} PR verification]({result.reason}). "
-                f"Run exporter on main: {result.run_export}.\n"
+                f"Reusing [{result.profile or 'full'} PR verification]({result.reason}).\n"
             )
     print(f"CI path: {result.mode} ({result.reason})")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"mode={result.mode}\n")
-        output.write(f"run_export={str(result.run_export).lower()}\n")
         if result.profile:
             output.write(f"profile={result.profile}\n")
 

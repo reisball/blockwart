@@ -2,14 +2,12 @@
 
 import os
 import sys
-import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
 Case = tuple[str, str]
-EXPORTER = "tests.test_gitea_migration_export"
 REQUIRED = {
     *(("tests.test_graph_recovery", f"test_forward_recovery[{origin}]")
       for origin in ("clean", "postgresql", "sqlite")),
@@ -63,14 +61,8 @@ class Inventory:
             self.cases.add(case)
 
 
-def check(reports: list[str], collected: set[Case], *, run_export: bool) -> None:
+def check(reports: list[str], collected: set[Case]) -> None:
     expected = collected | REQUIRED
-    exporter = {case for case in collected if case[0] == EXPORTER}
-    if run_export and not exporter:
-        raise SystemExit("Missing execution: Gitea exporter not collected")
-    if not run_export:
-        expected -= exporter
-
     _check_reports(reports, expected)
     print(f"Full proof: {len(expected)} distinct tests including PostgreSQL, Node and OpenBao")
 
@@ -92,33 +84,13 @@ def _check_reports(reports: list[str], expected: set[Case]) -> None:
         raise SystemExit(f"Unexpected execution: {min(extra)}")
 
 
-
 def main(reports: list[str]) -> None:
     # Do not inherit a subset selection from the test process.
     os.environ.pop("PYTEST_ADDOPTS", None)
     inventory = Inventory()
     inventory.collect(["tests"])
-    check(reports, inventory.cases, run_export=os.environ.get("RUN_EXPORT") != "false")
-
-
-def exporter_only() -> None:
-    """Complete an otherwise full proof from an exporter-unrelated pull request."""
-    os.environ.pop("PYTEST_ADDOPTS", None)
-    inventory = Inventory()
-    with tempfile.TemporaryDirectory() as directory:
-        report = str(Path(directory) / "exporter.xml")
-        if pytest.main(
-            ["-q", "-o", "addopts=", "--junitxml", report, "tests/test_gitea_migration_export.py"],
-            plugins=[inventory],
-        ):
-            raise SystemExit("Exporter test run failed")
-        if not inventory.cases or any(module != EXPORTER for module, _ in inventory.cases):
-            raise SystemExit("Expected standalone exporter tests")
-        _check_reports([report], inventory.cases)
+    check(reports, inventory.cases)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--exporter-only"]:
-        exporter_only()
-    else:
-        main(sys.argv[1:])
+    main(sys.argv[1:])

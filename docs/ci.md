@@ -119,7 +119,7 @@ PYTHON
 
 Keep `BLOCKWART_TEST_PG_URL` exported. The full launcher and wheel smoke
 refuse to run without it. It is not a fallback for the runtime setting
-`BLOCKWART_DATABASE_URL`. On both CI hosts the PostgreSQL 17 service
+`BLOCKWART_DATABASE_URL`. In GitHub Actions the PostgreSQL 17 service
 listens on port 5432. The tests run native programs, not client containers:
 the release subprocesses use a clean environment and private Unix sockets.
 Release workflow tests use synthetic Owners and run the application's database
@@ -207,7 +207,7 @@ explicit file path and is not part of default pytest discovery or the CI gate.
 
 ## Choosing a CI proof
 
-Both hosts retain the required **`verify`** check. Pull requests and pushes to
+GitHub Actions retains the required **`verify`** check. Pull requests and pushes to
 `main` always create a workflow. New revisions supersede older runs **of the
 same PR only**. Manual dispatch (including pre-release validation) and the
 nightly schedule at 02:23 UTC select full verification. For a release, run
@@ -243,10 +243,10 @@ before adding a path or changing how a listed file is used.
   renames, symlinks, submodules and executable files. The original two root
   prose files still permit deletions and renames within that pair.
 
-Focused PRs use the locked install and PostgreSQL 17. They run workflow
-parity, routing, lint and field-order checks and compare the selected JUnit
+Focused PRs use the locked install and PostgreSQL 17. They run prose,
+routing, lint and field-order checks and compare the selected JUnit
 report with an independent collection, rejecting skipped or missing cases.
-They do **not** attest to the entire product, container, exporter or wheel.
+They do **not** attest to the entire product, container or wheel.
 Reproduce after configuring the disposable database described above:
 
 ```bash
@@ -273,24 +273,12 @@ to-eight-minute focused goals are targets, not timing assertions. Compare
 workflow creation through completion and individual job durations; parallel
 jobs may spend more total runner time even when elapsed time drops.
 
-### Historical exporter proof
-
-Within full verification, the standalone Gitea cutover exporter tests may be
-omitted on a PR whose complete changes are confined to the audited UI assets
-and prose in `EXPORT_UNRELATED` (see `scripts/ci/classify_changes.py`). This
-does not bypass any product test, workflow parity or artifact proof. The
-classifier checks both sides of renames and the actual merge result. Only an
-explicit `run_export=false` selects this exception. Unknown paths or outputs,
-changes to Python, tests, dependencies or CI, and all full pushes to main
-retain the exporter. Reproduce independently with
-`python -m pytest -q tests/test_gitea_migration_export.py`.
-
 ### Reusing an exact PR proof on main
 
 An ordinary two-parent merge into a public GitHub repository can reuse the
 tested result without a second application build. The PR job records its
-number, checked-out test merge SHA and exporter selection or focused profile in a successful
-final step. The PR head alone is **not** the tested revision. On a main
+number and checked-out test merge SHA in a successful final step. Focused runs
+also record their profile. The PR head alone is **not** the tested revision. On a main
 push, `scripts/ci/merge_proof.py` checks the merged PR, the unique successful
 first-attempt pull request run of this workflow for that head, successful
 classification, verification, matching proof job and marker. A focused marker
@@ -299,10 +287,7 @@ commit and requires exactly the same ordered parents (previous main, PR head)
 and Git tree as the pushed merge. A different commit message or timestamp is OK.
 
 The main run links the original proof in the classification summary. Its
-`merge` job verifies the checkout SHA, workflow parity and routing tests.
-When an otherwise full PR omitted the historical exporter, main runs its standalone suite
-and checks its JUnit report against collection via
-`python scripts/ci/check_evidence.py --exporter-only`. No new package or
+`merge` job verifies the checkout SHA and runs the routing tests. No new package or
 container is built for distribution. A passing merge check is not a release
 artifact or evidence that a container was rebuilt with the main SHA.
 
@@ -311,8 +296,8 @@ workflow permissions. Transient network errors, HTTP 404/408/429 and selected
 server errors get up to two retries with short delays. If unavailable, rate
 limited, missing, ambiguous or
 inconsistent, it keeps the full run. This also applies to direct pushes,
-rebases, squashes, changed bases, older PRs without the marker, fork PRs,
-private repositories and Gitea. The existing audited prose path is unchanged.
+rebases, squashes, changed bases, older PRs without the marker, fork PRs
+and private repositories. The existing audited prose path is unchanged.
 The required `verify` check still runs on the exact main commit.
 
 ### Reliable changed-file detection
@@ -340,7 +325,6 @@ application suite, wheel build, Docker build or smoke tests**. It sets up Python
 3.12 and runs only these offline, standard-library checks:
 
 ```bash
-cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
 python scripts/ci/check_docs.py
 python scripts/ci/focus.py guides
 python -m unittest discover -s tests/ci -p 'test_*.py' -v
@@ -369,21 +353,19 @@ are:
 ```bash
 python -m unittest discover -s tests/ci -p 'test_*.py' -v
 pytest -q -ra tests/ci/test_docs_ci.py tests/test_ci_workflow.py
-cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
-actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
+actionlint .github/workflows/ci.yml
 ```
 
 The workflow tests execute the actual required-gate shell across all combinations
 of routing and proof outcomes (93,750 combinations plus 16 malformed or
 missing partition results), and execute the actual lightweight shell in a
 disposable repository after a concrete prose-only push. This is local routing
-and command proof, not a claim that a hosted GitHub/Gitea run has completed.
+and command proof, not a claim that a hosted GitHub run has completed.
 
 ## Contract Proof
 
-The Gitea and GitHub workflows in `.gitea/workflows/ci.yml` and
-`.github/workflows/ci.yml` are intentionally byte-identical. Each host runs the
-same proof. The local equivalent below assumes the locked development install,
+The local equivalent of the [GitHub workflow](../.github/workflows/ci.yml) assumes
+the locked development install,
 `actionlint`, Node.js, a working Docker daemon and the PostgreSQL prerequisite above.
 Command-scoped `PYTHONPATH=src` makes local OpenAPI checks inspect the working
 tree after edits to a non-editable install; do not export it globally into the
@@ -391,8 +373,7 @@ installed-package smoke.
 
 ```bash
 ./scripts/update-dependency-locks.sh --check
-cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
-actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
+actionlint .github/workflows/ci.yml
 python scripts/ci/check_docs.py
 ruff check --no-cache .
 python -m compileall -q src tests scripts
@@ -405,7 +386,7 @@ node tests/test_create_field_order.js
   BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" \
     PYTHONPATH=src python scripts/ci/credential_safe_smoke.py --export-bao "$proof/bao"
   export BLOCKWART_TEST_BAO_BINARY="$proof/bao"
-  RUN_EXPORT=true bash scripts/ci/run-tests.sh
+  bash scripts/ci/run-tests.sh
 )
 ./scripts/ci/package-smoke.sh
 REVISION="$(git rev-parse HEAD)"
@@ -488,7 +469,7 @@ contract. After an approved API change, update and review it with:
 BLOCKWART_DATABASE_URL="$BLOCKWART_TEST_PG_URL" PYTHONPATH=src python scripts/update_openapi_contract.py
 ```
 
-CI uses no live Blockwart instance, production database, or production secret. On both hosts, a
+CI uses no live Blockwart instance, production database, or production secret. A
 trusted Linux runner labeled `ubuntu-latest` must support the immutable
 `actions/checkout` v4.4.0 and `actions/setup-python` v5.6.0 commit pins, Python
 3.12, `curl`, and a working Docker daemon. The workflow grants only read access
@@ -504,9 +485,7 @@ resolver/socket adapter results and use documentation address ranges only. The
 package and container smoke paths leave the poller disabled and the target
 allowlist empty; their monitoring database plan is read-only.
 
-The real host differences remain outside the workflow: each host uses its own
-runner provisioning, repository permissions, event delivery and log retention.
-`actionlint` and byte parity prove static syntax and command parity; runtime
+`actionlint` checks workflow syntax; runtime
 success is tied to the exact CI revision, not to a historical migration run.
 CI success does not imply deployment or production readiness.
 
@@ -580,8 +559,7 @@ The disposable server processes use a private home; the development server
 does not store a CLI token. The evidence checker independently collects the
 suite without subset options and compares exact class and parameterized case
 names against JUnit results. Mandatory backend and Node cases remain required
-even if a module disappears. Only an explicit `RUN_EXPORT=false` excludes the
-historical exporter. Missing, duplicate, unexpected, failed and skipped cases
+even if a module disappears. Missing, duplicate, unexpected, failed and skipped cases
 fail the proof. Reports are temporary and not published. For a local subset, plain pytest still
 supports optional prerequisites; retain skip reasons and do not claim a full
 proof for that run.
@@ -591,7 +569,7 @@ Run the contract, package and container checks alongside a four-job
 regression matrix, each with its own PostgreSQL service. Test counts and
 database fixture use estimate load; they do not decide eligibility. Each
 partition independently reconstructs the plan and verifies the same digest
-over all case identities, exporter policy and assignments. Missing, duplicate
+over all case identities and assignments. Missing, duplicate
 or overlapping assignments fail. A collection-time skip fails both planning
 and independent inventory reconstruction with the skipped path, even when
 the module contributes no test cases. Only partition 0 needs the real native
@@ -607,7 +585,6 @@ via `BLOCKWART_TEST_BAO_BINARY` on partition 0. Use a separate disposable
 database service per concurrent partition.
 
 ```bash
-export RUN_EXPORT=true
 python scripts/ci/regression.py plan
 # Set EXPECTED_INVENTORY to the printed inventory digest.
 python scripts/ci/regression.py run 0  # repeat with 1, 2 and 3

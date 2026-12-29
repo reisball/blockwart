@@ -12,11 +12,10 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
-from check_evidence import EXPORTER, REQUIRED, Case, Inventory, _check_reports
+from check_evidence import REQUIRED, Case, Inventory, _check_reports
 
 GROUPS = 4
 OPENBAO = {"tests/test_safe_maintenance.py", "tests/test_safe_native_audit.py"}
-EXPORT_FILE = EXPORTER.replace(".", "/") + ".py"
 type Lane = dict[str, list[Case]]
 type Partition = tuple[Lane, Lane]
 
@@ -33,20 +32,14 @@ class Suite(Inventory):
             self.weights[path] += 1 + bool(database)
 
 
-def partition(suite: Suite, run_export: bool) -> list[Partition]:
+def partition(suite: Suite) -> list[Partition]:
     paths = set(suite.weights)
     listed = Path("scripts/ci/parallel-tests.txt").read_text().splitlines()
     selected = set(listed)
-    if len(listed) != len(selected) or selected - paths or selected & (OPENBAO | {EXPORT_FILE}):
+    if len(listed) != len(selected) or selected - paths or selected & OPENBAO:
         raise SystemExit("Invalid parallel-tests.txt: duplicate, absent or reserved module")
 
     expected = suite.cases | REQUIRED
-    exporter = {case for case in suite.cases if case[0] == EXPORTER}
-    if run_export and not exporter:
-        raise SystemExit("Missing execution: Gitea exporter not collected")
-    if not run_export:
-        paths.discard(EXPORT_FILE)
-        expected -= exporter
 
     # Place the native backend first, then assign largest modules to the
     # lightest group independently in each lane. Unlisted files stay in rest.
@@ -107,17 +100,12 @@ def main() -> None:
     commands.add_parser("plan")
     commands.add_parser("run").add_argument("group", choices=list(map(str, range(GROUPS))))
     args = parser.parse_args()
-    export = os.environ.get("RUN_EXPORT")
-    if export not in {"true", "false"}:
-        raise SystemExit("RUN_EXPORT must be true or false")
-
     os.environ.pop("PYTEST_ADDOPTS", None)
     suite = Suite()
     suite.collect(["-p", "no:cacheprovider", "tests"])
-    plan = partition(suite, export == "true")
-    # Bind the complete inventory (including omitted exporter cases), policy,
-    # lane and group membership. Collection order must not affect identity.
-    manifest = json.dumps([export, sorted(suite.cases), plan], sort_keys=True)
+    plan = partition(suite)
+    # Bind the complete inventory and lane/group membership, not collection order.
+    manifest = json.dumps([sorted(suite.cases), plan], sort_keys=True)
     digest = hashlib.sha256(manifest.encode()).hexdigest()
     totals = [sum(len(cases) for lane in group for cases in lane.values()) for group in plan]
     print(f"Collected {len(suite.cases)}, planned {sum(totals)}: {totals}", flush=True)

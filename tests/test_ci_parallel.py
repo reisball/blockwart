@@ -14,20 +14,14 @@ SCRIPT = ROOT / "scripts/ci/run-tests.sh"
 def test_selected_files_are_unique_and_present():
     files = (SCRIPT.parent / "parallel-tests.txt").read_text().splitlines()
     assert files and len(files) == len(set(files))
-    assert "tests/test_gitea_migration_export.py" not in files
     assert all((ROOT / path).is_file() for path in files)
 
 
 @pytest.mark.parametrize(
-    ("export", "failure", "codes"),
-    [
-        ("", "", "0 rest=0"),
-        ("false", "", "0 rest=0"),
-        ("true", "one", "1 rest=0"),
-        ("true", "two", "0 rest=1"),
-    ],
+    ("failure", "codes"),
+    [("", "0 rest=0"), ("one", "1 rest=0"), ("two", "0 rest=1")],
 )
-def test_launcher_requires_both_workers(tmp_path, export, failure, codes):
+def test_launcher_requires_both_workers(tmp_path, failure, codes):
     scripts = tmp_path / "scripts/ci"
     scripts.mkdir(parents=True)
     (scripts / "parallel-tests.txt").write_text("tests/test_one.py\n")
@@ -40,7 +34,7 @@ def test_launcher_requires_both_workers(tmp_path, export, failure, codes):
     )
     tests = tmp_path / "tests"
     tests.mkdir()
-    for name in ("one", "two", "gitea_migration_export"):
+    for name in ("one", "two", "new"):
         (tests / f"test_{name}.py").write_text(
             f"def test_{name}(tmp_path):\n    assert {name != failure}\n"
         )
@@ -48,7 +42,6 @@ def test_launcher_requires_both_workers(tmp_path, export, failure, codes):
     env = dict(
         os.environ,
         PATH=f"{binary}:{os.environ['PATH']}",
-        RUN_EXPORT=export,
         PYTEST_ADDOPTS="",
         BLOCKWART_TEST_PG_URL="postgresql://test@localhost/unused",
         PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
@@ -61,8 +54,7 @@ def test_launcher_requires_both_workers(tmp_path, export, failure, codes):
     if failure:
         assert not (tmp_path / "observed").exists()
     else:
-        prefix = "" if export == "false" else "test_gitea_migration_export,"
-        assert (tmp_path / "observed").read_text() == prefix + "test_one,test_two"
+        assert (tmp_path / "observed").read_text() == "test_new,test_one,test_two"
 
 
 @pytest.mark.parametrize("source", ["environment", "config"])

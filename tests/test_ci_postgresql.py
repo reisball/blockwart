@@ -44,7 +44,7 @@ def test_full_proof_uses_matching_native_postgresql(alembic_database):
     with alembic_database.engine.connect() as connection:
         assert connection.dialect.server_version_info[0] == 17
 
-    # Exercise the read-only path of the same preflight used by both CI hosts.
+    # Exercise the read-only path of the same preflight used by GitHub Actions.
     result = subprocess.run(
         [str(CI / "pg-client.sh")], capture_output=True, text=True, timeout=15, check=True
     )

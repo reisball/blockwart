@@ -17,7 +17,6 @@ from urllib.request import urlopen
 @dataclass(frozen=True)
 class Proof:
     run_url: str
-    needs_export: bool
     profile: str = ""
 
 
@@ -87,7 +86,7 @@ def _lookup(
         prefix = "Focused proof "
     else:
         proof = job("full")
-        pattern = r"PR proof #([0-9]+) ([0-9a-f]{40}) export=(true|false)"
+        pattern = r"PR proof #([0-9]+) ([0-9a-f]{40})"
         prefix = "PR proof "
     if not _passed(proof):
         return None
@@ -104,11 +103,7 @@ def _lookup(
         or tested["tree"]["sha"] != tree
     ):
         return None
-    return Proof(
-        f"https://github.com/{repo}/actions/runs/{run_id}",
-        not profile and match[3] == "false",
-        profile,
-    )
+    return Proof(f"https://github.com/{repo}/actions/runs/{run_id}", profile=profile)
 
 
 def find_proof(repo: Path, event: dict, env: dict, profile: str = "") -> Proof | None:

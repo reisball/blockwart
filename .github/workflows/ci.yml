@@ -25,7 +25,6 @@ jobs:
       profile: ${{ steps.changes.outputs.profile }}
       inventory: ${{ steps.plan.outputs.inventory }}
       mode: ${{ steps.changes.outputs.mode }}
-      run_export: ${{ steps.changes.outputs.run_export }}
     steps:
       - name: Check out complete event history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -44,8 +43,6 @@ jobs:
       - name: Plan full regression coverage once
         if: steps.changes.outputs.mode == 'full'
         id: plan
-        env:
-          RUN_EXPORT: ${{ steps.changes.outputs.run_export }}
         run: |
           python -m pip install --constraint requirements/dev.txt ".[dev]"
           python scripts/ci/regression.py plan
@@ -66,7 +63,6 @@ jobs:
 
       - name: Check prose and CI routing regressions without application dependencies
         run: |
-          cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
           python scripts/ci/check_docs.py
           python scripts/ci/focus.py guides
           python -m unittest discover -s tests/ci -p 'test_*.py' -v
@@ -85,17 +81,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Confirm main checkout, workflow parity and routing
+      - name: Confirm main checkout and routing
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
           python -m unittest discover -s tests/ci -p 'test_*.py' -v
-
-      - name: Supply exporter proof if omitted on the PR
-        if: needs.classify.outputs.run_export != 'false'
-        run: |
-          python -m pip install --constraint requirements/dev.txt ".[dev]"
-          python scripts/ci/check_evidence.py --exporter-only
 
   focused:
     needs: classify
@@ -133,9 +122,8 @@ jobs:
       - name: Install locked development environment
         run: python -m pip install --constraint requirements/dev.txt ".[dev]"
 
-      - name: Check prose, workflow parity and routing regressions
+      - name: Check prose and routing regressions
         run: |
-          cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
           python scripts/ci/check_docs.py
           python -m unittest discover -s tests/ci -p 'test_*.py' -v
 
@@ -199,7 +187,6 @@ jobs:
       - name: Run both test lanes and reconcile their inventory
         id: proof
         env:
-          RUN_EXPORT: ${{ needs.classify.outputs.run_export }}
           EXPECTED_INVENTORY: ${{ needs.classify.outputs.inventory }}
           PART: ${{ matrix.part }}
         run: |
@@ -270,10 +257,9 @@ jobs:
       - name: Verify dependency locks
         run: ./scripts/update-dependency-locks.sh --check
 
-      - name: Verify workflow parity and syntax
+      - name: Check GitHub Actions syntax
         run: |
-          cmp .gitea/workflows/ci.yml .github/workflows/ci.yml
-          actionlint .gitea/workflows/ci.yml .github/workflows/ci.yml
+          actionlint .github/workflows/ci.yml
           python scripts/ci/check_docs.py
 
       - name: Lint and compile
@@ -304,11 +290,11 @@ jobs:
           ./scripts/ci/container-smoke.sh "blockwart-ci:$REVISION" "$REVISION"
 
       # Run metadata records the PR head, not the tested merge commit.
-      - name: "PR proof #${{ github.event.number }} ${{ github.sha }} export=${{ needs.classify.outputs.run_export }}"
+      - name: "PR proof #${{ github.event.number }} ${{ github.sha }}"
         if: github.event_name == 'pull_request'
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
-  # Keep this exact required-check name for branch protection on both hosts.
+  # Keep this exact required-check name for branch protection.
   verify:
     needs: [classify, docs, full, regression, focused, merge]
     if: always()
