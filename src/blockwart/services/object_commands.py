@@ -26,6 +26,7 @@ from blockwart.domain.provenance import dump_provenance, is_stale, load_provenan
 from blockwart.domain.references import TypedReference
 from blockwart.domain.relationships import (
     RelationshipIntegrityError,
+    iter_typed_reference_strings,
 )
 from blockwart.domain.security import redact_secret_values
 from blockwart.domain.timestamps import format_rfc3339_utc
@@ -1102,7 +1103,12 @@ def create_catalog_root(
     relationship, subtree grant, wildcard, or sentinel grant is ever created.
     Catalog-role membership is never changed by this catalog write.
     """
-    context = refresh_write_context(session, context, object_id="<catalog-root>")
+    context = refresh_write_context(
+        session, context, object_id="<catalog-root>",
+        policy_object_ids={
+            ref.partition(":")[2] for ref in iter_typed_reference_strings(payload.data)
+        },
+    )
     timestamp = now or _now()
     authority = _require_root_creation_authority(session, context, kind=payload.kind)
     request_payload = {"payload": payload.model_dump(mode="json")}

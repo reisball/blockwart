@@ -570,10 +570,22 @@ def project_record_detail_ui(
         raise HTTPException(404, "Resource not found") from exc
     except InvalidCursor as exc:
         raise HTTPException(400, "Invalid cursor") from exc
+    # Filtering resets only the event cursor. A cited revision takes precedence
+    # over any supplied history cursor until the reader opens all versions.
+    history_selection = {}
+    if cited_version:
+        history_selection["cited_version"] = cited_version
+    elif history_cursor:
+        history_selection["history_cursor"] = history_cursor
+    event_selection = {"event_kind": event_kind or ""}
+    if event_cursor:
+        event_selection["event_cursor"] = event_cursor
     ctx.update(
         {
             "record": record,
             "cited_version": cited_version,
+            "history_selection": history_selection,
+            "event_selection": event_selection,
             "research": record.context.get("research"),
             "show_github_freshness": record.id in ctx["github_led"]
             or not ctx["github_led"].isdisjoint(

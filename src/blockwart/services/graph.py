@@ -272,39 +272,50 @@ BOUND_EDGES = """
 """
 
 
-def visible_relationships(session: Session, access):
-    """Select edges for the existing catalog views, preserving their order."""
-    from sqlalchemy import select
+def visible_relationship_statement(session: Session, access, *, object_ref: str | None = None):
+    """Composable edge projection; filter bound endpoints before any page limit."""
+    from sqlalchemy import and_, any_, bindparam, func, literal_column, or_, select
+    from sqlalchemy.dialects.postgresql import ARRAY
+    from sqlalchemy.orm import aliased
+    from sqlalchemy.types import String
 
     from blockwart.db.graph_history import graph_installed
+    from blockwart.models import CatalogObject, Relationship
+
+    statement = select(Relationship)
+    if object_ref is not None:
+        statement = statement.where(
+            or_(Relationship.from_ref == object_ref, Relationship.to_ref == object_ref)
+        )
+    if graph_installed(session):
+        source, target = aliased(CatalogObject), aliased(CatalogObject)
+        statement = statement.join(
+            source, source.instance_id == literal_column("relationships.source_instance_id")
+        ).join(target, target.instance_id == literal_column("relationships.target_instance_id"))
+        left, right = source.id, target.id
+    else:
+        left, right = (
+            func.split_part(ref, ":", 2) for ref in (Relationship.from_ref, Relationship.to_ref)
+        )
+
+    def both(permission):
+        ids = bindparam(
+            permission.value, sorted(access.policy.authorized_ids(permission)),
+            type_=ARRAY(String()),
+        )
+        return and_(left == any_(ids), right == any_(ids))
+
+    return statement.where(or_(
+        and_(Relationship.relation_type == "hosts", both(Permission.DISCOVER)),
+        and_(Relationship.relation_type != "hosts", both(Permission.READ)),
+    ))
+
+
+def visible_relationships(session: Session, access, *, object_ref: str | None = None):
+    """Select edges for the existing catalog views, preserving their order."""
     from blockwart.models import Relationship
 
-    if graph_installed(session):
-        query = text(
-            "SELECT r.id, r.from_ref, r.to_ref, r.relation_type, r.metadata_json "
-            + BOUND_EDGES
-            + """
-            WHERE (r.relation_type='hosts' AND a.id=ANY(:discover) AND b.id=ANY(:discover))
-               OR (r.relation_type<>'hosts' AND a.id=ANY(:read) AND b.id=ANY(:read))
-            ORDER BY r.relation_type, r.from_ref, r.to_ref
-            """
-        )
-        yield from session.scalars(
-            select(Relationship).from_statement(query),
-            {
-                "discover": sorted(access.policy.authorized_ids(Permission.DISCOVER)),
-                "read": sorted(access.policy.authorized_ids(Permission.READ)),
-            },
-        )
-        return
-
-    for row in session.scalars(
-        select(Relationship).order_by(
-            Relationship.relation_type, Relationship.from_ref, Relationship.to_ref
-        )
-    ):
-        required = Permission.DISCOVER if row.relation_type == "hosts" else Permission.READ
-        if all(
-            access.policy.can(required, ref.split(":", 1)[-1]) for ref in (row.from_ref, row.to_ref)
-        ):
-            yield row
+    statement = visible_relationship_statement(session, access, object_ref=object_ref)
+    yield from session.scalars(statement.order_by(
+        Relationship.relation_type, Relationship.from_ref, Relationship.to_ref
+    ))

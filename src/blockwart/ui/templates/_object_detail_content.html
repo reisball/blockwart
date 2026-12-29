@@ -1058,7 +1058,7 @@
               <h2 class="section-title">{{ t("detail.service_information") }}</h2>
               {% if edit_section == "service-information" %}
                 <a class="button button-small button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
-              {% else %}
+              {% elif can_write %}
                 <a class="button button-small button-muted" href="{{ detail_edit_hrefs['service-information'] }}">{{ t("detail.edit") }}</a>
               {% endif %}
             </div>
@@ -1619,9 +1619,10 @@
                   <table class="table">
                     <thead>
                       <tr>
-                        <th>{{ schema_fields_by_key.endpoint_type.label }}</th>
-                        <th>{{ schema_fields_by_key.endpoint_url.label }}</th>
-                        <th>{{ schema_fields_by_key.endpoint_port.label }}</th>
+                        {% for key in ["endpoint_type", "endpoint_url", "endpoint_port"] %}
+                          {% set field = schema_fields_by_key.get(key) %}
+                          <th>{{ field.label if field else t("field." ~ key ~ ".label") }}</th>
+                        {% endfor %}
                       </tr>
                     </thead>
                     <tbody>
@@ -2134,6 +2135,9 @@
           </div>
           {% if can_write %}
             <form class="form-grid comment-form" method="post" action="{{ detail_post_urls.comments }}">
+              {% if edit_section == "comments" and error %}
+                <div class="error" role="alert">{{ error }}</div>
+              {% endif %}
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <input type="hidden" name="idempotency_key" value="{{ comment_idempotency_key }}" />
               <label>{{ t("comment.label") }}

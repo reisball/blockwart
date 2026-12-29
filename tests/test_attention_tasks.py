@@ -432,3 +432,89 @@ def test_task_reads_are_batched_and_read_only(alembic_session_factory):
     after, selects = count()
     assert after.total == 31
     assert selects == before
+
+
+def test_deadline_scales_by_record_history_and_mixed_pagination(
+    alembic_session_factory, monkeypatch
+):
+    from blockwart.services import attention
+
+    with alembic_session_factory.begin() as session:
+        project = _project(session)
+        expected = [_record(session, project).id]
+        _record(session, project, status="done")
+        for i in range(20):
+            repo = _record(
+                session,
+                project,
+                payload=ProjectRepositoryIn(
+                    kind="repository", title=f"Repo {i}", owner="example", name=f"example-{i}"
+                ),
+            )
+            ref = {"repository_id": repo.id, "kind": "issue", "number": i + 1}
+            task = _record(
+                session,
+                project,
+                status="done",
+                status_authority="github",
+                github_references=[ref],
+                leading_reference=ref,
+            )
+            ref = json.loads(task.data_json)["leading_reference"]
+            if i == 1:
+                repo.version += 1
+            if i in (0, 1):
+                expected.append(task.id)
+            for age, state in ((1200, "open"), (901 if i == 0 else 0, "closed")):
+                session.add(
+                    ProjectRecordEvent(
+                        id=str(uuid4()),
+                        project_instance_id=project.instance_id,
+                        record_id=task.id,
+                        kind="sync_github",
+                        author_id="synthetic",
+                        author_label="Synthetic",
+                        origin="api",
+                        created_at=(NOW - timedelta(seconds=age)).replace(tzinfo=None),
+                        data_json=json.dumps(
+                            {
+                                "observed_at": (NOW - timedelta(seconds=age)).isoformat(),
+                                "observations": [
+                                    {
+                                        "reference": ref,
+                                        "ok": True,
+                                        "state": state,
+                                        "repository_record_version": 1,
+                                    }
+                                ],
+                            }
+                        ),
+                    )
+                )
+    original = attention.effective_record_status
+    counts = {"rows": 0, "events": 0}
+    indexes = []
+
+    def counted(task, rows, events, **kwargs):
+        def iterations(collection, name):
+            for value in collection:
+                counts[name] += 1
+                yield value
+
+        if isinstance(rows, dict):
+            indexes.append(rows)
+        else:
+            rows = iterations(rows, "rows")
+        return original(task, rows, iterations(events, "events"), **kwargs)
+
+    monkeypatch.setattr(attention, "effective_record_status", counted)
+    with alembic_session_factory() as session:
+        page = _page(session, limit=2)
+        assert page.total == 3 and page.next_cursor
+        first_counts = counts.copy()
+        first_indexes = indexes.copy()
+        tail = _page(session, limit=2, cursor=page.next_cursor)
+        assert tail.total == 3 and not tail.next_cursor
+        assert [i.target.record_id for i in [*page.items, *tail.items]] == sorted(expected)
+        assert first_counts["rows"] <= 42 and first_counts["events"] <= 40, first_counts
+        assert first_indexes and all(index is first_indexes[0] for index in first_indexes)

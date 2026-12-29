@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Generator
 from dataclasses import dataclass
 
@@ -229,8 +230,16 @@ def test_device_catalog_create_detail_filter_and_localized_chain_are_complete(
     assert 'name="device_manufacturer"' in edit.text
     assert 'name="device_model"' in edit.text
 
-    chain = topology.text.split('class="device-chain-workbench"', 1)[1]
-    assert chain.find("Fabrik") < chain.find("Zigbee antenna") < chain.find("Door sensor")
+    chains = re.findall(
+        r'<article class="device-chain-map"[^>]*>(.*?)</article>', topology.text, re.S
+    )
+    chain = next(chain for chain in chains if 'data-asset-ref="device:door-sensor"' in chain)
+    labels = re.findall(
+        r'<button\s+class="map-node device-chain-node[^"]*"[^>]*>.*?<strong>([^<]+)</strong>',
+        chain,
+        re.S,
+    )
+    assert labels == ["Fabrik", "Zigbee antenna", "Door sensor"]
     assert "Link type: Zigbee" in chain
     assert "Primary attachment" in chain
     assert "Pilot uplink" in chain
