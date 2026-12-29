@@ -14,6 +14,11 @@ Model Context Protocol (MCP).
 [MCP integration](docs/mcp.md) ·
 [Releases](https://github.com/reisball/blockwart/releases)
 
+**0.3.0 is in preparation, not released.** This README describes the
+[development version](CHANGELOG.md#unreleased). For the latest published
+version, use [v0.2.0](https://github.com/reisball/blockwart/releases/tag/v0.2.0)
+and its [matching documentation](https://github.com/reisball/blockwart/blob/v0.2.0/docs/README.md).
+
 ## Why Blockwart?
 
 Infrastructure documentation is most useful when it explains both what exists
@@ -100,18 +105,16 @@ and choose the path for the database you have:
   [package](docs/deployment.md#local-package-run) or
   [container](docs/deployment.md#container-example) instructions, create an
   owner and check [readiness](docs/deployment.md#liveness-and-readiness).
-- **Existing 0.3 graph:** pause writers, [verify a backup and rehearse recovery](docs/deployment.md#backup-and-forward-recovery).
+- **Graph from an earlier 0.3 development build:** pause writers, [verify a backup and rehearse recovery](docs/deployment.md#backup-and-forward-recovery).
   Follow the [graph upgrade and capability checks](docs/graph-migration.md#upgrading-an-existing-03-graph).
   Readiness alone does not confirm research-link support. Do not reseed.
-- **Existing 0.2 catalog?** [Check the source revision](docs/graph-migration.md#check-the-legacy-source-revision)
+- **Pre-graph catalog?** [Check the source revision](docs/graph-migration.md#check-the-legacy-source-revision)
   before planning an offline migration. Only SQLite or PostgreSQL sources at
   `20261223_0034` qualify. **Stop at 0030** (the v0.2.0 schema): this package
   provides no upgrade to 0034. See [cutover checks](docs/deployment.md#offline-cutover-from-02).
 
 Keep [PostgreSQL recovery](docs/deployment.md#backup-and-forward-recovery) handy
 for all three paths.
-`main` can contain unreleased work; choose a published tag and its matching
-documentation for a pinned release.
 
 ### See the connected catalog
 

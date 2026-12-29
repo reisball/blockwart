@@ -11,14 +11,17 @@ runtime network access is needed to determine the version.
 
 | Identifier | Meaning |
 |---|---|
-| Product `0.1.0`, Git tag `v0.1.0` | Published software version |
+| Product version, e.g. `0.3.0` | Version reported by the build, not proof of publication |
+| GitHub release for a tag, e.g. `v0.2.0` | Published software version |
 | REST `/api/v1`, MCP protocol version | Independent interface contracts |
 | Alembic revision, e.g. `20261022_0027` | Database schema/migration state |
 | Full Git commit / `build_revision` | Exact source revision of a build |
 | Container deployment release ID | Instance-specific deployment evidence |
 
 Several unreleased commits may share a product version; use the build commit
-for exact identification. Never infer the running instance version from the
+for exact identification. The [changelog](../CHANGELOG.md#unreleased) tracks
+work in progress. Check [GitHub Releases](https://github.com/reisball/blockwart/releases)
+for published versions. Never infer the running instance version from the
 latest GitHub release, or the migration state from a product version.
 
 ## Version increments
@@ -27,7 +30,7 @@ Use Semantic Versioning-style `MAJOR.MINOR.PATCH` versions and matching `v`-pref
 Git tags. Python distribution versions omit the `v` prefix.
 
 - `0.1.0` is the first versioned baseline, not a rewrite of historical releases.
-- `0.1.1` is an example bug-fix release; `0.2.0` is an example feature release.
+- `0.1.1` is an example bug-fix release; `0.2.0` was a feature release.
 - During `0.x`, document compatibility-affecting changes explicitly and use a
   minor bump for them. Do not conceal breaking changes in a patch release.
 - A future `1.0.0` requires an explicit stability/compatibility decision. From
@@ -40,9 +43,11 @@ Git tags. Python distribution versions omit the `v` prefix.
 
 ## Prepare the reviewable change
 
-1. Use a matching issue and feature branch. Update `__version__` and add a dated
-   changelog entry with features, fixes, compatibility/migrations and known limits.
-   Keep an `Unreleased` section and update comparison links.
+1. Use a matching issue and feature branch. Keep features, fixes, compatibility
+   changes, migrations and known limits together under `Unreleased` in the
+   changelog. Name the target version there without a release date. Compare
+   the last published tag to `HEAD`, not to a future tag. Updating
+   `__version__` does not publish that version.
 2. Update related README/API/operating docs. Product publication does not bypass
    the [public-content checklist](public-release.md).
 3. Run from the repository root. Regenerate `tests/contracts/openapi.json` with
@@ -60,7 +65,11 @@ Git tags. Python distribution versions omit the `v` prefix.
    tests, OpenAPI, installed-wheel and container smokes. The installed-wheel
    smoke checks metadata, OpenAPI, health and the actual MCP handshake together.
    Also build a source distribution and confirm a wheel can be built from it.
-5. Record the exact reviewed commit and check results in the PR. Merge only
+5. When finalizing an approved release, move the notes to a dated version
+   heading, restore an empty `Unreleased` section and update both comparisons.
+   Refresh version notices and links in the README and guides. Include these
+   edits in the revision verified for publication.
+6. Record the exact reviewed commit and check results in the PR. Merge only
    within the authorized scope; preserve `Refs #N` when issue closure is deferred.
 
 ## Publish the verified main commit

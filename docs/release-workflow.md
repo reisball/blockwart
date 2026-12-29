@@ -3,7 +3,8 @@
 This is the **instance deployment** workflow. Publishing a product version,
 Git tag or GitHub release is a separate process described in
 [Versioning and software releases](versioning.md); it never invokes this
-controller automatically.
+controller automatically. The commands below describe
+[0.3.0 in development](../CHANGELOG.md#unreleased), not a published release.
 
 `blockwart-release` is the packaged host-side release controller for one
 containerized, PostgreSQL-backed Blockwart service. It is host-neutral: the
@@ -331,8 +332,8 @@ polled until the health timeout. This applies to rehearsal, cutover and rollback
 
 ## Target compatibility and explicit upgrade
 
-A successful rehearsal upgrades **only the restored copy**. Both an earlier
-0.3 graph and one with research links can report `20261223_0034`. Neither the
+A successful rehearsal upgrades **only the restored copy**. A graph from an earlier
+development build and one with research links can both report `20261223_0034`. Neither the
 image revision, `blockwart-db check` nor readiness proves that the target
 supports links.
 
@@ -347,9 +348,9 @@ only **plans** this gate. Neither path installs anything on the target.
 A failed gate leaves the current service and pointers alone; no automatic
 rollback runs because cutover has not started. Keep the report and archive.
 
-- `target_research_links_upgrade_required`: for an existing 0.3 graph, pause
+- `target_research_links_upgrade_required`: for a graph from an earlier build, pause
   writers, take and verify an independent full backup and rehearse on an
-  isolated restoration. Follow [Upgrading an existing 0.3 graph](graph-migration.md#upgrading-an-existing-03-graph).
+  isolated restoration. Follow [the graph upgrade instructions](graph-migration.md#upgrading-an-existing-03-graph).
   As schema owner, explicitly point `BLOCKWART_DATABASE_URL` at the intended
   target and run the selected version's **`blockwart-db upgrade`** separately.
   Do not edit the revision marker.

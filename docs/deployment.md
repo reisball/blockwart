@@ -1,7 +1,9 @@
 # Installation and operation
 
-Blockwart is prepared for controlled deployment, but this repository does not deploy or register a
-persistent service by itself.
+This guide covers the [unreleased 0.3.0 build](../CHANGELOG.md#unreleased).
+For the published version, follow the
+[v0.2.0 installation guide](https://github.com/reisball/blockwart/blob/v0.2.0/docs/deployment.md).
+This repository does not deploy or register a persistent service by itself.
 
 For a first local evaluation, start with [First useful catalog](quickstart.md):
 checkout, prerequisites, a four-object demo, executable local HTTPS and a browser
@@ -10,7 +12,7 @@ The [README](../README.md#is-it-for-you) states the product boundaries.
 
 ## Choose the database path first
 
-Blockwart 0.3 runs **only on PostgreSQL**. Provision a dedicated database
+This development build runs **only on PostgreSQL**. Provision a dedicated database
 and a role that can create and own the schema during initialization. The
 running application needs read/write access, including the readiness probe
 on `alembic_version`. Use a separate disposable server for [tests](ci.md).
@@ -18,12 +20,13 @@ Never point test tooling at deployment data.
 
 - **New catalog:** select a known empty database. Initialize it explicitly
   with `blockwart-db upgrade`, then bootstrap and seed as below.
-- **Existing 0.2 catalog (SQLite or PostgreSQL):** first [check eligibility](graph-migration.md#check-the-legacy-source-revision).
-  Only sources at 0034 can use the [offline migration](graph-migration.md)
+- **Pre-graph catalog (SQLite or PostgreSQL):** first [check eligibility](graph-migration.md#check-the-legacy-source-revision).
+  The v0.2.0 release stops at 0030. Only development snapshots at 0034
+  can use the [offline migration](graph-migration.md)
   and [cutover checks](#offline-cutover-from-02).
   Do not initialize, stamp, seed or upgrade the original in place.
-- **Already converted:** provide the verified PostgreSQL target URL. For a
-  graph predating research links, follow the [explicit 0.3 upgrade](graph-migration.md#upgrading-an-existing-03-graph).
+- **Graph from an earlier development build:** provide the verified PostgreSQL target URL. For a
+  graph predating research links, follow the [explicit graph upgrade](graph-migration.md#upgrading-an-existing-03-graph).
   Check [readiness](#liveness-and-readiness); never initialize a replacement
   database in response to a connection or schema failure.
 
@@ -48,9 +51,9 @@ ensure any proxy cache includes the query string in its cache key.
 ## Local Package Run
 
 Obtain the source first with `git clone https://github.com/reisball/blockwart.git`
-and `cd blockwart`. For production, select a published tag from
-[Releases](https://github.com/reisball/blockwart/releases) and use its matching
-docs; `main` can contain unreleased work. Commands below run from the checkout root.
+and `cd blockwart`. Record the commit with `git rev-parse HEAD`. Commands
+below run from the checkout root. For a [published release](https://github.com/reisball/blockwart/releases),
+use the instructions from its tag instead.
 Install the package (Python 3.12+, including venv support):
 
 ```bash
