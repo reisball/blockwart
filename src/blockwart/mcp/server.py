@@ -132,6 +132,7 @@ from blockwart.schemas.project_workspace import (
 )
 from blockwart.schemas.projects import ProjectChronologyKind
 from blockwart.schemas.research_links import LinkDirection, ResearchLinkIn
+from blockwart.schemas.v1 import V1ServiceVersionIn
 
 # Research links are commands, not a new workspace collection or replacement kind.
 SAVE_RECORD_ADAPTER = TypeAdapter(
@@ -338,6 +339,7 @@ FIELD_ACCURATE_TOOLS: tuple[str, ...] = (
     *WRITE_INTENT_TOOLS,
     *PREVIEW_TOOLS,
     *RENAME_TOOLS,
+    "blockwart.service_version",
     *RELATIONSHIP_TOOLS,
     "blockwart.save_project_record",
 )
@@ -1130,6 +1132,30 @@ TOOLS: list[JSON] = [
         },
         # Requires effective write on the exact object, but changes nothing.
         "annotations": PREVIEW_WRITE_ANNOTATIONS,
+    },
+    {
+        "name": "blockwart.service_version",
+        "description": (
+            "Only data.service_information.running_version. Read first; preview and apply "
+            "require write, the same strong object if_match and running_version (nonblank "
+            "string or null to clear). Preview includes provenance; no reservation. "
+            "On conflict re-read. No deployment or checks."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "object_id": {"type": "string", "minLength": 1, "maxLength": MAX_OBJECT_ID_LENGTH},
+                "action": {"type": "string", "enum": ["read", "preview", "apply"]},
+                "if_match": {**ETAG_SCHEMA, "description": "Strong ETag from read"},
+                **V1ServiceVersionIn.model_json_schema()["properties"],
+            },
+            "required": ["object_id", "action"],
+            "if": {"properties": {"action": {"const": "read"}}},
+            "then": {"properties": {"if_match": False, "running_version": False}},
+            "else": {"required": ["if_match", "running_version"]},
+            "additionalProperties": False,
+        },
+        "annotations": WRITE_ANNOTATIONS,
     },
     {
         "name": "blockwart.preview_object_rename",
@@ -2457,6 +2483,8 @@ def call_tool(
     # POST also serves reads. Keep the tool's intent across follow-up GETs
     # (e.g. retrieving the parent after creating a child).
     write_operation = not TOOL_DEFINITIONS[name]["annotations"]["readOnlyHint"]
+    if name == "blockwart.service_version":
+        write_operation = args["action"] == "apply"
     if name == "blockwart.credential_safe" and args["action"] in {"read", "history"}:
         write_operation = False
     if name == "blockwart.save_project_record" and args["record"]["kind"] == "research_link":

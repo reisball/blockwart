@@ -20,7 +20,7 @@ from blockwart.domain.auth import (
     catalog_role_creates_root_kind,
     permissions_for_role,
 )
-from blockwart.domain.catalog_data import load_catalog_data
+from blockwart.domain.catalog_data import load_catalog_data, same_json_value
 from blockwart.domain.placement import is_explicitly_unassigned
 from blockwart.domain.provenance import dump_provenance, is_stale, load_provenance
 from blockwart.domain.references import TypedReference
@@ -34,8 +34,10 @@ from blockwart.domain.update_preview import (
     PREVIEW_CONTRACT_VERSION,
     REDACTED_PREVIEW_VALUE,
     PreviewDiffEntry,
+    PreviewValue,
     preview_diff,
     preview_digest,
+    preview_value,
 )
 from blockwart.models import (
     CatalogObject,
@@ -392,7 +394,12 @@ def update_catalog_object(
         if_links_match=if_links_match,
         allow_corrupt_repair=allow_corrupt_repair,
     )
+    return _apply_object_update(session, plan)
+
+
+def _apply_object_update(session: Session, plan: ObjectUpdatePlan) -> ObjectCommandResult:
     row = plan.row
+    object_id = row.id
     context = plan.context
     expected_revision = plan.expected_revision
     before = _object_snapshot(row)
@@ -489,6 +496,13 @@ def preview_catalog_object_update(
         if_links_match=if_links_match,
         allow_corrupt_repair=allow_corrupt_repair,
     )
+    return _preview_object_update(plan, payload)
+
+
+def _preview_object_update(
+    plan: ObjectUpdatePlan, payload: CatalogObjectIn,
+) -> ObjectUpdatePreviewResult:
+    object_id = plan.row.id
     before = _current_snapshot(plan.row)
     after = _proposed_snapshot(plan.upsert)
     _project_snapshot_links(before, plan.context)
@@ -563,6 +577,139 @@ def preview_catalog_object_update(
         contract_version=PREVIEW_CONTRACT_VERSION,
         preview_digest=preview_digest(body),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceVersionResult:
+    object_id: str
+    revision: int
+    etag: str
+    can_write: bool
+    running_version: PreviewValue
+    changed: bool | None = None
+
+
+def _service_information(data: dict) -> dict:
+    information = data.get("service_information", {})
+    if not isinstance(information, dict):
+        raise CommandConflict("stored service information is not an object")
+    return information
+
+
+def _service_version_result(
+    row: CatalogObject, context: WriteContext, *, changed: bool | None = None,
+) -> ServiceVersionResult:
+    if row.kind != "service":
+        raise CommandConflict("running version requires a service")
+    record = read_catalog_record_data(row)
+    if record.record_state != "valid":
+        raise CommandConflict("unreadable data requires a full object replacement")
+    information = _service_information(record.data)
+    version = preview_value()
+    if "running_version" in information:
+        rendered = _render_preview_snapshot(
+            {"running_version": information["running_version"]}, context=context,
+        )
+        version = preview_value(rendered["running_version"])
+    return ServiceVersionResult(
+        object_id=row.id,
+        revision=row.revision,
+        etag=revision_etag(row.revision),
+        can_write=context.policy.can(Permission.WRITE, row.id),
+        running_version=version,
+        changed=changed,
+    )
+
+
+def read_service_version(
+    session: Session, context: WriteContext, *, object_id: str,
+) -> ServiceVersionResult:
+    row = _require_permission(session, context, object_id=object_id, permission=Permission.READ)
+    return _service_version_result(row, context)
+
+
+def _plan_service_version(
+    session: Session,
+    context: WriteContext,
+    *,
+    object_id: str,
+    running_version: str | None,
+    expected_revision: str | None,
+) -> ObjectUpdatePlan:
+    # Gate the stored document before inspecting its kind or reconstructing it.
+    row = _require_permission(session, context, object_id=object_id, permission=Permission.WRITE)
+    revision = _resolve_expected_revision(expected_revision)
+    if row.revision != revision:
+        raise CommandPreconditionFailed("object revision changed")
+    if row.kind != "service":
+        raise CommandConflict("running version requires a service")
+
+    # Use the stored manual health and unprojected data, not a read projection
+    # (which may substitute observed health or omit unreadable references).
+    candidate = _current_snapshot(row)
+    data = candidate["data"]
+    information = _service_information(data)
+    previous = information.get("running_version")
+    if isinstance(previous, dict | list) or any(iter_typed_reference_strings(previous)):
+        raise CommandConflict("stored version requires a full object replacement")
+    if any(iter_typed_reference_strings(running_version)):
+        raise CommandValidationFailed("a running version cannot be a catalog reference")
+    if running_version is None:
+        information.pop("running_version", None)
+    else:
+        information["running_version"] = running_version
+        data["service_information"] = information
+
+    try:
+        payload = CatalogObjectIn.model_validate(deepcopy(candidate))
+    except ValidationError as exc:
+        raise CommandValidationFailed.from_validation(
+            "invalid service version update", exc,
+        ) from exc
+    plan = plan_object_update(
+        session, context, object_id=object_id, payload=payload, expected_revision=revision,
+    )
+    # A legacy document may normalize unrelated fields (e.g. endpoint
+    # aliases). Such a migration needs an explicit full replacement.
+    proposed = _proposed_snapshot(plan.upsert)
+    for field in ("manual_override", "verified_at"):
+        candidate["provenance"][field] = proposed["provenance"][field]
+    if not same_json_value(candidate, proposed):
+        raise CommandConflict("normalization requires a full object replacement")
+    return plan
+
+
+def preview_service_version(
+    session: Session,
+    context: WriteContext,
+    *,
+    object_id: str,
+    running_version: str | None,
+    expected_revision: str | None,
+) -> ObjectUpdatePreviewResult:
+    context = replace(context, policy=policy_for_principal(session, context.principal.id))
+    plan = _plan_service_version(
+        session, context, object_id=object_id, running_version=running_version,
+        expected_revision=expected_revision,
+    )
+    return _preview_object_update(plan, plan.payload)
+
+
+def update_service_version(
+    session: Session,
+    context: WriteContext,
+    *,
+    object_id: str,
+    running_version: str | None,
+    expected_revision: str | None,
+) -> ServiceVersionResult:
+    context = refresh_write_context(session, context, object_id=object_id)
+    plan = _plan_service_version(
+        session, context, object_id=object_id, running_version=running_version,
+        expected_revision=expected_revision,
+    )
+    result = _apply_object_update(session, plan)
+    return _service_version_result(plan.row, context, changed=result.changed)
 
 
 @dataclass(frozen=True, slots=True)

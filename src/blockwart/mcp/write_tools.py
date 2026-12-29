@@ -104,6 +104,20 @@ def preview_object_update(name: str, args: JSON, fetch: Fetcher, request: Reques
     )
 
 
+def service_version(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
+    object_id = _required_string(args, "object_id")
+    path = f"/api/v1/objects/{quote(object_id, safe='')}/service-version"
+    action = args["action"]
+    if action == "read":
+        return fetch(path, {})
+    return request(
+        "POST",
+        path + ("-preview" if action == "preview" else ""),
+        {"running_version": args["running_version"]},
+        {"If-Match": _required_string(args, "if_match"), "X-Blockwart-Channel": "mcp"},
+    )
+
+
 def object_rename(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
     object_id = _required_string(args, "object_id")
     suffix = "rename-preview" if name == "blockwart.preview_object_rename" else "rename"
@@ -217,6 +231,7 @@ HANDLERS: dict[str, Handler] = {
     "blockwart.preview_object_update": preview_object_update,
     "blockwart.preview_object_rename": object_rename,
     "blockwart.rename_object": object_rename,
+    "blockwart.service_version": service_version,
     "blockwart.delete_object": delete_object,
     "blockwart.create_relationship": relationship,
     "blockwart.delete_relationship": relationship,
