@@ -12,12 +12,6 @@ from sqlalchemy.orm import Session
 from blockwart.domain.asset_state import operating_environment, state_from_record
 from blockwart.domain.auth import ObjectVisibility, Permission
 from blockwart.domain.catalog_data import CatalogDataRead, supported_value
-from blockwart.domain.decisions import (
-    DECISION_STATUS_VALUES,
-    decision_matches_filters,
-    project_authorized_decision_data,
-    validate_applies_to_filter,
-)
 from blockwart.domain.interfaces import (
     InterfaceContractError,
     normalize_interface_data,
@@ -455,14 +449,6 @@ class _AgentCatalogResolver:
         """
         matches: list[CatalogObject] = []
         ranks: dict[str, int] = {}
-        parsed_applies_to = (
-            validate_applies_to_filter(search.applies_to) if search.applies_to is not None else None
-        )
-        if parsed_applies_to is not None and not self.access.policy.can(
-            Permission.DISCOVER,
-            parsed_applies_to.object_id,
-        ):
-            return _SearchMatches(objects=[], ranks={})
         parsed_related_object = (
             validate_runbook_related_object_filter(search.related_object)
             if search.related_object is not None
@@ -516,13 +502,6 @@ class _AgentCatalogResolver:
                 continue
             if search.status and obj.status.casefold() != search.status.casefold():
                 continue
-            if search.decision_status is not None or search.applies_to is not None:
-                if obj.kind != "decision" or not decision_matches_filters(
-                    data,
-                    decision_status=search.decision_status,
-                    applies_to=search.applies_to,
-                ):
-                    continue
             if search.runbook_status is not None or search.runbook_risk is not None:
                 if obj.kind != "runbook" or not runbook_matches_filters(
                     data,
@@ -600,11 +579,6 @@ class _AgentCatalogResolver:
         data: dict[str, Any],
     ) -> dict[str, Any]:
         """Drop typed knowledge links whose targets the reader cannot discover."""
-        if kind == "decision":
-            return project_authorized_decision_data(
-                data,
-                can_discover=self._can_discover,
-            )
         if kind == "project":
             return project_authorized_data(data, can_discover=self._can_discover)
         if kind == "runbook":
@@ -666,17 +640,6 @@ class _AgentCatalogResolver:
             lifecycle=state.lifecycle if state is not None else None,
             health=projected_health,
             environment=operating_environment(obj.kind, data),
-            decision_status=(
-                supported_value(
-                    projected_knowledge_data.get("decision_status"), DECISION_STATUS_VALUES
-                )
-                if obj.kind == "decision" else None
-            ),
-            applies_to=(
-                _string_list(projected_knowledge_data.get("applies_to"))
-                if obj.kind == "decision"
-                else []
-            ),
             agent_instructions=(
                 _optional_text(projected_knowledge_data.get("agent_instructions"))
                 if obj.kind == "project"

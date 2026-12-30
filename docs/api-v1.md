@@ -25,7 +25,7 @@ key and payload can return the receipt without `If-Match` (`200`, no token
 disclosure), so the header is conditional in OpenAPI for these two operations.
 The two browser-only role and capability changes require `X-CSRF-Token` (missing:
 `403`). These are not generic request-body validation errors.
-For Project, Decision and Runbook updates and previews, see the additional
+For Project and Runbook updates and previews, see the additional
 [`If-Links-Match` precondition](#put-apiv1objectsobject_id).
 
 ## Page contract
@@ -259,8 +259,6 @@ The list accepts:
 - `status`: compatibility status
 - `lifecycle`: `planned`, `active`, or `retired`
 - `health`: `unknown`, `healthy`, `degraded`, `down`, or `maintenance`
-- `decision_status`: exact canonical Decision lifecycle value
-- `applies_to`: exact authorized asset `kind:id` in a Decision's canonical scope
 - `runbook_status`: exact canonical Runbook lifecycle value
 - `runbook_risk`: exact canonical Runbook risk value
 - `project_category`: exact canonical Project category
@@ -274,16 +272,14 @@ strict stub containing identity, display label, released placement, and the
 caller's capabilities. Detail-field filters exclude stubs rather than probing
 their hidden values; text search on stubs uses only their ID, canonical
 reference, and label.
-Decision reference projections omit concealed targets, and `applies_to` returns
-no match when its target is not discoverable.
-Project reference projections follow the same rule. Project filters exclude discover-only stubs;
-a concealed or missing relationship target yields the same empty result.
-Runbook references and status/risk/relationship filters use that identical rule;
-steps, commands, verification, sources, credential references, and relationships
-are absent from discover-only stubs.
+Project and Runbook reference projections omit concealed targets. Their
+filters exclude discover-only stubs; a concealed or missing relationship
+target yields the same empty result. Runbook steps, commands, verification,
+sources, credential references, and relationships are absent from
+discover-only stubs.
 Objects without `discover` are absent.
 
-For legacy Projects, Decisions and Runbooks, an unsupported stored category,
+For legacy Projects and Runbooks, an unsupported stored category,
 status or risk is null or omitted in the corresponding typed field, including
 the Project overview. Other supported fields remain usable. The authorized
 detail document retains the original value for repair; writes still require
@@ -309,15 +305,14 @@ The `relevance` order publishes this fixed precedence, best first:
 3. the term inside the ID or the label;
 4. a structured domain field: hostnames, network addresses, endpoint host,
    URL, capability and decimal port numbers (both `endpoints[].port` and
-   `ports[].port`), plus Decision `decision`, Runbook `purpose`, and
-   Project `current_summary` and `objective`;
+   `ports[].port`), plus Runbook `purpose`, Project `current_summary` and
+   Project `objective`;
 5. the top-level summary;
 6. another explicitly allowlisted bounded field: `network.location`,
    `network.manufacturer`, `network.model`, `installed_software[].name`,
    `platform`, hardware and device manufacturer/model,
-   `owner`, asset `purpose` and `labels[]` (operator tags), Decision
-   `context`, `rationale`, `consequences`, and
-   `alternatives`, Runbook `in_scope`, `out_of_scope`, `approval_requirement`,
+   `owner`, asset `purpose` and `labels[]` (operator tags),
+   Runbook `in_scope`, `out_of_scope`, `approval_requirement`,
    and step titles, and Project `next_actions`, `open_questions`, `blockers`,
    `in_scope`, and `out_of_scope`.
 
@@ -358,9 +353,8 @@ publishes, so they neither widen nor narrow concealment.
 `operational_only=true` removes records whose canonical status is `inactive` or
 `deleted`, whose canonical asset lifecycle is `retired`, or whose canonical
 knowledge status is retired: Runbook `retired`, `superseded`, or `deprecated`,
-Decision `superseded` or `deprecated`, and Project `archived`. It reads
-detail-only state and therefore excludes discover-only stubs, exactly like the
-other detail filters. The default is unchanged: without the flag every
+or Project `archived`. It reads detail-only state and therefore excludes
+discover-only stubs, exactly like the other detail filters. The default is unchanged: without the flag every
 authorized record stays visible.
 
 Ranking, filtering, counting, ordering, cursor creation, and cursor validation
@@ -375,7 +369,7 @@ also carries `search_snippet`: one bounded,
 whitespace-collapsed line of at most 240 characters (with a truncation marker
 when it is shortened). It is the top-level summary, or — when the object has
 none — exactly the authorized canonical knowledge field of the kind: Runbook
-`purpose`, Decision `decision`, or Project `current_summary`. No other data
+`purpose` or Project `current_summary`. No other data
 path, full document, imported body, concealed field, secret-shaped value, or
 diagnostic becomes a snippet, and a discover-only stub never carries one.
 
@@ -405,7 +399,7 @@ IDs. Clients pass the returned body `etag` unchanged as `If-Match` on
 conditional object, relationship, and access-control mutations; comment
 appends and child creation use their separate contracts.
 
-Full reads of Projects, Decisions and Runbooks also include `links_tag` for
+Full reads of Projects and Runbooks also include `links_tag` for
 the visible declared links. Keep it with the same read's `etag`: pass it
 unchanged as `If-Links-Match` (MCP: `if_links_match`) on both update preview
 and [PUT](#put-apiv1objectsobject_id), not in the object document.
@@ -710,7 +704,7 @@ are not part of the payload. Missing `If-Match` returns
 `428 precondition_required`; a stale or malformed value returns
 `412 precondition_failed`.
 
-**Confirm visible links.** For a Project, Decision or Runbook, send the full
+**Confirm visible links.** For a Project or Runbook, send the full
 read's `links_tag` as `If-Links-Match` (MCP: `if_links_match`) alongside
 `If-Match`. This is required to remove or replace visible declared links;
 simply preserving or adding valid links does not require the extra header.
@@ -722,7 +716,7 @@ again. Do not retry the old body with fresh conditions.
 
 Also send both conditions when correcting [invalid reference text](security.md)
 or [replacing unreadable catalog data](security.md#repairing-unreadable-catalog-data)
-on these three kinds.
+on either kind.
 
 **PUT is replacement, not PATCH.** Build the complete writable
 `CatalogObjectIn` document from a fresh full read: preserve the intended `id`,
@@ -851,7 +845,7 @@ read-only principals receive `403` without a preview. Missing `If-Match` is
 `428 precondition_required`, while a malformed, weak, or stale value is
 `412 precondition_failed` with the same safe envelope as `PUT`.
 
-For Projects, Decisions and Runbooks, also pass `links_tag` as `If-Links-Match`
+For Projects and Runbooks, also pass `links_tag` as `If-Links-Match`
 (MCP: `if_links_match`). The [same link checks as PUT](#put-apiv1objectsobject_id)
 apply: removing or replacing visible links without the current tag returns
 `412`. Reload and reconcile before previewing again.
@@ -918,7 +912,7 @@ security evidence and never reach preview planning.
 
 Changes only the common top-level `label` of one object. It is available for
 every nameable kind: `host`, `system`, `network`, `device`, `service`,
-`credential_reference`, `runbook`, `decision`, and `project`.
+`credential_reference`, `runbook`, and `project`.
 
 The request body is the closed document `{"new_label": "..."}` and nothing
 else, so a caller never reconstructs a complete object document to change a

@@ -12,7 +12,7 @@ GUIDES = frozenset(
     {
         "docs/activity-feed.md",
         "docs/attention.md",
-        "docs/decisions.md",
+        "docs/retiring-catalog-decisions.md",
         "docs/graph-explorer.md",
         "docs/graph-queries.md",
         "docs/graph-relationships.md",

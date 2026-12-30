@@ -11,7 +11,7 @@ from sqlalchemy import Connection, text
 
 from blockwart.db.graph_history import install_graph_history
 from blockwart.db.graph_research import install_research_links
-from blockwart.db.graph_types import builtin_types, node_type_key
+from blockwart.db.graph_types import REGISTRY_VERSION, builtin_types, node_type_key
 from blockwart.domain.relationships import EndpointDescriptor, validate_relationship_collection
 
 SOURCE_REVISION = "20261223_0034"
@@ -41,7 +41,7 @@ def _pin(table: str, domain: str, name: str, payload: str) -> str:
     return f"""
     ALTER TABLE {table}
       ADD COLUMN graph_domain text GENERATED ALWAYS AS ('{domain}'::text) STORED,
-      ADD COLUMN graph_version integer NOT NULL DEFAULT 1,
+      ADD COLUMN graph_version integer NOT NULL DEFAULT {REGISTRY_VERSION},
       ADD COLUMN graph_type text,
       ADD COLUMN graph_properties jsonb GENERATED ALWAYS AS ({payload}::jsonb) STORED
         CHECK (jsonb_typeof(graph_properties) = 'object'),
@@ -222,6 +222,16 @@ def check_graph_types(conn: Connection) -> None:
         raise ValueError("missing graph declaration")
 
 
+def insert_graph_types(conn: Connection) -> None:
+    conn.execute(
+        text(
+            "INSERT INTO graph_types (domain,name,type_key,version,definition) "
+            "VALUES (:domain,:name,:type_key,:version,CAST(:definition AS jsonb))"
+        ),
+        [dict(row, definition=json.dumps(row["definition"])) for row in builtin_types()],
+    )
+
+
 def install_graph_storage(conn: Connection) -> None:
     """Upgrade a fresh or populated 0034 target within the caller's transaction."""
     if conn.dialect.name != "postgresql" or not conn.in_transaction():
@@ -237,13 +247,7 @@ def install_graph_storage(conn: Connection) -> None:
         raise ValueError("unexpected graph source revision")
     pins = _validate_source(conn)
     conn.execute(text(_REGISTRY))
-    conn.execute(
-        text(
-            "INSERT INTO graph_types (domain,name,type_key,version,definition) "
-            "VALUES (:domain,:name,:type_key,:version,CAST(:definition AS jsonb))"
-        ),
-        [dict(row, definition=json.dumps(row["definition"])) for row in builtin_types()],
-    )
+    insert_graph_types(conn)
     check_graph_types(conn)
     conn.exec_driver_sql(_pin("catalog_objects", "node", "kind", "data_json"))
     conn.exec_driver_sql(_pin("project_records", "record", "kind", "data_json"))
@@ -265,16 +269,19 @@ def install_graph_storage(conn: Connection) -> None:
 
 # Only candidate lookups: the pinned domain schema and access policy still
 # determine which leaves actually produce edges. No duplicate graph writes.
-_LINK_INDEXES = """
+CATALOG_LINKS_SQL = """
 CREATE FUNCTION graph_catalog_links(data jsonb) RETURNS jsonb
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
   FROM jsonb_each(data)
   WHERE key IN ('dependencies', 'related_assets', 'related_services', 'related_systems',
-    'related_projects', 'related_runbooks', 'related_decisions', 'runbooks',
+    'related_projects', 'related_runbooks', 'runbooks',
     'credential_references', 'access_methods', 'auth', 'applies_to', 'supersedes',
     'superseded_by', 'scope', 'used_by')
 $$;
+"""
+
+_LINK_INDEXES = CATALOG_LINKS_SQL + """
 CREATE FUNCTION graph_record_links(data jsonb) RETURNS jsonb
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT jsonb_build_object(

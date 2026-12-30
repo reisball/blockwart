@@ -17,8 +17,6 @@ class _StoredCatalogObjectIn(CatalogObjectIn):
 
     allow_stale_access_aliases: ClassVar[bool] = True
     allow_legacy_network_without_category: ClassVar[bool] = True
-    allow_legacy_decision_without_status: ClassVar[bool] = True
-    allow_legacy_decision_data: ClassVar[bool] = True
     allow_legacy_project_without_category: ClassVar[bool] = True
     allow_legacy_project_data: ClassVar[bool] = True
     allow_legacy_runbook_without_status: ClassVar[bool] = True

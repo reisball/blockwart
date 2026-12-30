@@ -71,7 +71,7 @@ def _legacy_links(value, path):
 
 
 def _embedded(owner, fields, data, catalog, *, legacy):
-    loose = legacy and owner.ref.startswith(("decision:", "project:", "runbook:"))
+    loose = legacy and owner.ref.startswith(("project:", "runbook:"))
     for field in fields:
         if field["type"] != "reference":
             continue
@@ -163,7 +163,7 @@ def _records(rows, projects, catalog, definitions, *, peers=None):
                     node,
                     key,
                     records[instance, link["target_id"]],
-                    "project." + definitions[key, 1]["inverse"],
+                    "project." + definitions[key, row.graph_version]["inverse"],
                     node,
                     f"data.relations[{index}]",
                     link.get("target_version"),

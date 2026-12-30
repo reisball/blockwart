@@ -524,9 +524,9 @@ an agent that only needs to open its own projects.
 The role is deliberately narrow in every direction:
 
 - it authorizes `create_root` only, and only for `kind = project`; `host`,
-  `system`, `network`, `device`, `service`, `credential_reference`, `runbook`,
-  and `decision` roots stay denied with the same indistinguishable `403` as no
-  catalog role at all;
+  `system`, `network`, `device`, `service`, `credential_reference`, and `runbook`
+  roots stay denied with the same indistinguishable `403` as no catalog role
+  at all;
 - it is consulted by no other command, so it grants nothing on the generic
   object create, update, rename, delete, relationship, grant-management,
   comment, import, or reviewed-Knowledge-apply paths, which continue to require

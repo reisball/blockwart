@@ -150,16 +150,15 @@ def test_visibility_shared_asset_reverse_and_revocation(work):
         )
         browser = issue_browser_session(session, principal_id=viewer.id, ttl_seconds=3600)
         upsert_object(session, _asset("provider", "service"), write_audit=False)
-        for key, kind in [("operations", "runbook"), ("choice", "decision")]:
-            session.add(CatalogObject(id=key, kind=kind, label=key, data_json="{}"))
+        for key in ("operations", "restricted"):
+            session.add(CatalogObject(id=key, kind="runbook", label=key, data_json="{}"))
         session.flush()
         project = session.get(CatalogObject, "work")
         project.data_json = json.dumps(
             {
                 **json.loads(project.data_json),
                 "related_assets": ["service:provider"],
-                "related_runbooks": ["runbook:operations"],
-                "related_decisions": ["decision:choice"],
+                "related_runbooks": ["runbook:operations", "runbook:restricted"],
             }
         )
         session.add(
@@ -183,7 +182,7 @@ def test_visibility_shared_asset_reverse_and_revocation(work):
     _login(client, browser)
     first = client.get(BASE).text
     assert "service:provider" in first and "runbook:operations" in first
-    assert "decision:choice" not in first
+    assert "runbook:restricted" not in first
     reverse = (
         client.get("/objects/provider?analysis=impact")
         .text.split('id="impact-analysis"')[1]
@@ -234,7 +233,7 @@ def test_large_project_can_focus_on_linked_objects_without_larger_limits(work):
             {
                 **json.loads(project.data_json),
                 "related_assets": ["service:provider"],
-                "related_runbooks": ["runbook:operations"],
+                "related_runbooks": ["runbook:operations", "runbook:restricted"],
             }
         )
     for n in range(64):

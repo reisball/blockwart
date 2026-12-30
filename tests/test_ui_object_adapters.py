@@ -21,12 +21,15 @@ CASES = {
         {"device_model": "A" * 129, "device_manufacturer": "Draft"},
         "Invalid catalog object payload.",
     ),
-    "decision": (
-        {"decision_status": "proposed", "context": "Old", "rationale": "Remove"},
-        {"decision_status": "proposed", "context": " Changed ", "rationale": ""},
-        {"decision_status": "proposed", "context": "Changed"},
-        {"decision_status": "proposed", "context": "Draft", "review_after": "2027-02-29T13:00Z"},
-        "Check Review after:",
+    "runbook": (
+        {
+            "runbook_status": "draft", "approval_required": False, "purpose": "Old",
+            "review_after": "2028-04-01T10:00:00Z",
+        },
+        {"runbook_status": "draft", "purpose": " Changed ", "review_after": ""},
+        {"runbook_status": "draft", "approval_required": False, "purpose": "Changed"},
+        {"runbook_status": "draft", "purpose": "Draft", "review_after": "2027-02-29T13:00Z"},
+        "Check the Runbook field: Review after.",
     ),
 }
 
@@ -92,7 +95,7 @@ def test_update_command_and_retry_contract(root_client, root_state, monkeypatch,
     stale = submit(change)
     assert stale.status_code == 412 and len(commands) == 2
     assert _snapshot(root_state) == after
-    panel = "decision-editor-title" if kind == "decision" else "device-details-title"
+    panel = "runbook-editor-title" if kind == "runbook" else "device-details-title"
     editor = unescape(stale.text.split(f'id="{panel}"', 1)[1])
     assert f'name="if_match" value="{fields["if_match"]}"' in editor.split("</form>", 1)[0]
 
@@ -102,65 +105,6 @@ def test_update_command_and_retry_contract(root_client, root_state, monkeypatch,
     assert denied.status_code in {403, 404}
     assert len(commands) == 2
     assert _snapshot(root_state) == after
-
-
-@pytest.fixture
-def decision_editor(root_client, root_state):  # noqa: F811
-    data = {
-        "schema_version": 1, "decision_status": "proposed", "context": "Original",
-        "rationale": "Keep rationale", "alternatives": ["One", "Two"],
-        "consequences": ["Keep consequence"], "review_after": "2028-04-01T10:00:00Z",
-        "applies_to": ["host:scope"],
-        "docs": [{
-            "source_type": "original", "title": "Keep source", "url": "https://docs.example/",
-            "published_at": "2028-01-01T00:00:00Z",
-        }],
-    }
-    with root_state["session_factory"]() as session, transaction(session):
-        for key, kind, fields in [
-            ("scope", "host", {"schema_version": 1}),
-            ("example", "decision", data),
-        ]:
-            upsert_object(
-                session, CatalogObjectIn(id=key, kind=kind, label=key, data=fields),
-                write_audit=False,
-            )
-    owner = root_state["owner_session"]
-    _login(root_client, owner)
-    page = root_client.get(PATH + "?edit=decision")
-    form = {"csrf_token": owner.csrf_token, "if_match": page.headers["etag"]}
-    return root_client, root_state, form, data
-
-
-def test_partial_decision_save_preserves_unsubmitted_values(decision_editor):
-    client, state, form, data = decision_editor
-    change = form | {"decision_status": "proposed", "context": "Changed"}
-    assert client.post(PATH, data=change, follow_redirects=False).status_code == 303
-    saved = _snapshot(state)
-    assert saved[0] == data | {"context": "Changed"}
-    assert saved[3:] == (2, ["update"])
-    stale = client.post(PATH, data=form | {"rationale": ""}, follow_redirects=False)
-    assert stale.status_code == 412 and _snapshot(state) == saved
-
-
-def test_partial_decision_draft_and_explicit_collection_removal(decision_editor):
-    client, state, form, data = decision_editor
-    draft = form | {"context": "Draft", "review_after": "bad", "alternatives": ""}
-    rejected = client.post(PATH, data=draft, follow_redirects=False)
-    assert rejected.status_code == 422
-    panel = rejected.text.split('id="decision-editor-title"', 1)[1].split("</form>", 1)[0]
-    assert ">Keep rationale</textarea>" in panel and ">Keep consequence</textarea>" in panel
-    assert 'name="doc_title" value="Keep source"' in panel and ">host:scope</textarea>" in panel
-    assert 'name="decision_docs_submitted" value="1"' in panel
-    # The last removed row leaves no doc_* inputs. A failed save must not recreate it.
-    cleared = draft | {"decision_docs_submitted": "1"}
-    rejected = client.post(PATH, data=cleared, follow_redirects=False)
-    assert rejected.status_code == 422 and _snapshot(state)[0] == data
-    assert 'name="doc_title" value="Keep source"' not in rejected.text
-    cleared["review_after"] = ""
-    assert client.post(PATH, data=cleared, follow_redirects=False).status_code == 303
-    keep = {k: v for k, v in data.items() if k not in {"alternatives", "review_after", "docs"}}
-    assert _snapshot(state)[0] == keep | {"context": "Draft"}
 
 
 @pytest.mark.parametrize("clear", ["manufacturer", "model"])

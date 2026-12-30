@@ -43,15 +43,18 @@ def test_same_project_round_trip_and_decisions(work, language, home_label):  # n
     client, state = work
     _create_project(client, state["owner_token"], "second")
     with state["session_factory"]() as session, session.begin():
-        session.add(CatalogObject(id="choice", kind="decision", label="Scope", data_json="{}"))
+        session.add(CatalogObject(id="choice", kind="runbook", label="Scope", data_json="{}"))
+    earlier = make(client, state, "Earlier choice", item_type="decision")
     decision = make(
         client,
         state,
         "Pilot choice",
         item_type="decision",
-        related_objects=["host:existing-object", "decision:choice"],
+        related_objects=["host:existing-object", "runbook:choice"],
+        relations=[{"relation": "depends_on", "target_id": earlier["id"]}],
     )
     make(client, state, "Shared host", related_objects=["host:existing-object"])
+    assert decision["short_code"].startswith("DEC")
     rid = decision["id"]
     back = f"?from_project=work&from_record={rid}"
     before = _etag(client, state)
@@ -78,9 +81,10 @@ def test_same_project_round_trip_and_decisions(work, language, home_label):  # n
     assert "Pilot choice" in follow(client, returned, HOME)
     assert "/workspace/record/" not in page(client, HOST + back.replace("work", "second"))
     for view in (home, context, detail):
-        assert ("Catalog decision" if language == "en" else "Katalogentscheidung") in view
+        assert ("Catalog decision" if language == "en" else "Katalogentscheidung") not in view
         assert ("Project decision" if language == "en" else "Projektentscheidung") in view
-        assert "decision:" in view
+        assert "decision:" not in view
+    assert "Earlier choice" in context
     choice = follow(client, detail, "/objects/choice" + back)
     assert f'href="{RECORD + rid}"' in choice
     assert _etag(client, state) == before

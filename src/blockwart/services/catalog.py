@@ -18,7 +18,6 @@ from blockwart.domain.asset_state import (
     state_from_record,
 )
 from blockwart.domain.catalog_data import load_catalog_data, same_json_value
-from blockwart.domain.decisions import DecisionIntegrityError, validate_decision_integrity
 from blockwart.domain.placement import (
     CANONICAL_PLACEMENT_RELATION_TYPE,
     PlacementGraph,
@@ -626,14 +625,6 @@ def plan_object_upsert(
         object_kinds,
         object_id=payload.id,
     )
-    if payload.kind == "decision":
-        validate_decision_integrity(
-            session.scalars(
-                select(CatalogObject).where(CatalogObject.kind == "decision")
-            ).all(),
-            object_id=payload.id,
-            data=payload.data,
-        )
     if payload.kind == "runbook":
         validate_runbook_integrity(
             session.scalars(
@@ -742,18 +733,19 @@ def has_legacy_pin(session: Session, row: CatalogObject) -> bool:
 def validate_batch_supersession(
     session: Session, candidates: Mapping[str, CatalogObjectIn],
 ) -> None:
-    """Check all reviewed Decision and Runbook nodes in the effective batch graph."""
-    for kind, error in (("decision", DecisionIntegrityError), ("runbook", RunbookIntegrityError)):
-        projected = {key: obj.data for key, obj in candidates.items() if obj.kind == kind}
-        if not projected:
-            continue
-        # Include preserved and unlisted peers, not old versions of any
-        # replaced rows (including objects changing away from this kind).
-        peers = session.execute(
-            select(CatalogObject.id, CatalogObject.kind, CatalogObject.data_json)
-            .where(CatalogObject.kind == kind, CatalogObject.id.not_in(candidates))
-        )
-        validate_projected_supersession(peers, kind=kind, projected=projected, error=error)
+    """Check all reviewed Runbooks in the effective batch graph."""
+    projected = {key: obj.data for key, obj in candidates.items() if obj.kind == "runbook"}
+    if not projected:
+        return
+    # Include preserved and unlisted peers, not old versions of any
+    # replaced rows (including objects changing away from this kind).
+    peers = session.execute(
+        select(CatalogObject.id, CatalogObject.kind, CatalogObject.data_json)
+        .where(CatalogObject.kind == "runbook", CatalogObject.id.not_in(candidates))
+    )
+    validate_projected_supersession(
+        peers, kind="runbook", projected=projected, error=RunbookIntegrityError,
+    )
 
 
 def lock_normalization_batch(

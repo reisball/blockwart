@@ -143,6 +143,24 @@ def test_agent_search_returns_summaries_only(client: TestClient) -> None:
     assert first["label"] == "Brieftraeger"
     assert "data" not in first
     assert "relationships" not in first
+    assert not {"decision_status", "applies_to"} & set(first)
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/agent/search", "/api/agent/context", "/api/v1/objects", "/api/v1/context"]
+)
+def test_catalog_search_rejects_removed_decision_filters(client: TestClient, path: str) -> None:
+    # Without a filter this seeded catalog returns results. An obsolete
+    # constraint must never be treated as an unfiltered request.
+    for params in (
+        {"kind": "decision"},
+        {"decision_status": "accepted"},
+        {"applies_to": "system:brieftraeger"},
+        {"related_object": "decision:example"},
+    ):
+        response = client.get(path, params=params)
+        assert response.status_code == 422, params
+        assert response.json()["error"]["code"] == "validation_error"
 
 
 def test_agent_object_context_includes_relationships_and_credential_refs(

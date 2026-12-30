@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import BeforeValidator
 from sqlalchemy.orm import Session
 
-from blockwart.api.deps import get_session
+from blockwart.api.deps import get_session, reject_removed_search_filters
 from blockwart.api.errors import API_ERROR_RESPONSES
 from blockwart.api.routes.graph import router as graph_router
 from blockwart.api.routes.network_path import router as network_path_router
@@ -25,11 +25,6 @@ from blockwart.domain.audit_projection import (
     valid_audit_selectors,
 )
 from blockwart.domain.auth import GrantScope, Role
-from blockwart.domain.decisions import (
-    APPLIES_TO_MAX_LENGTH,
-    APPLIES_TO_PATTERN,
-    DecisionStatus,
-)
 from blockwart.domain.projects import (
     RELATED_OBJECT_MAX_LENGTH,
     RELATED_OBJECT_PATTERN,
@@ -534,6 +529,7 @@ def get_v1_source_coverage(
 
 @router.get("/objects", response_model=V1ObjectPageOut | V1ProjectedPageOut)
 def list_v1_objects(
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
     q: QueryText = None,
@@ -547,15 +543,6 @@ def list_v1_objects(
     protocol: ProtocolFilter = None,
     exposure: ExposureFilter = None,
     status: ObjectStatus | None = None,
-    decision_status: DecisionStatus | None = None,
-    applies_to: Annotated[
-        str | None,
-        Query(
-            max_length=APPLIES_TO_MAX_LENGTH,
-            pattern=APPLIES_TO_PATTERN,
-            description="Exact authorized asset kind:id Decision scope",
-        ),
-    ] = None,
     runbook_status: RunbookStatus | None = None,
     runbook_risk: RunbookRisk | None = None,
     project_category: ProjectCategory | None = None,
@@ -586,6 +573,7 @@ def list_v1_objects(
     projection: ProjectionParameter = None,
     fields: ProjectionFields = None,
 ) -> V1ObjectPageOut | V1ProjectedPageOut:
+    reject_removed_search_filters(request)
     resolved = resolve_read_projection(
         surface="summary",
         profile=projection,
@@ -607,8 +595,6 @@ def list_v1_objects(
                 protocol=protocol,
                 exposure=exposure,
                 status=status,
-                decision_status=decision_status,
-                applies_to=applies_to,
                 runbook_status=runbook_status,
                 runbook_risk=runbook_risk,
                 project_category=project_category,
@@ -728,6 +714,7 @@ def list_v1_projects(
 
 @router.get("/context", response_model=V1ContextPageOut | V1ProjectedPageOut)
 def get_v1_context(
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
     q: QueryText = None,
@@ -741,15 +728,6 @@ def get_v1_context(
     protocol: ProtocolFilter = None,
     exposure: ExposureFilter = None,
     status: ObjectStatus | None = None,
-    decision_status: DecisionStatus | None = None,
-    applies_to: Annotated[
-        str | None,
-        Query(
-            max_length=APPLIES_TO_MAX_LENGTH,
-            pattern=APPLIES_TO_PATTERN,
-            description="Exact authorized asset kind:id Decision scope",
-        ),
-    ] = None,
     runbook_status: RunbookStatus | None = None,
     runbook_risk: RunbookRisk | None = None,
     project_category: ProjectCategory | None = None,
@@ -781,6 +759,7 @@ def get_v1_context(
     fields: ProjectionFields = None,
     include_recent_comments: IncludeRecentComments = None,
 ) -> V1ContextPageOut | V1ProjectedPageOut:
+    reject_removed_search_filters(request)
     resolved = resolve_read_projection(
         surface="context",
         profile=projection,
@@ -803,8 +782,6 @@ def get_v1_context(
                 protocol=protocol,
                 exposure=exposure,
                 status=status,
-                decision_status=decision_status,
-                applies_to=applies_to,
                 runbook_status=runbook_status,
                 runbook_risk=runbook_risk,
                 project_category=project_category,

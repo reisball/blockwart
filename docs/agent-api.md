@@ -72,8 +72,6 @@ Query parameters:
 - status: optional catalog status
 - lifecycle: optional exact `planned`, `active`, or `retired`
 - health: optional exact `unknown`, `healthy`, `degraded`, `down`, or `maintenance`
-- decision_status: optional exact canonical Decision lifecycle value
-- applies_to: optional exact authorized asset `kind:id` Decision scope
 - runbook_status: optional exact canonical Runbook lifecycle value
 - runbook_risk: optional exact canonical Runbook risk value
 - project_category: optional exact canonical Project category
@@ -98,15 +96,15 @@ use `/api/v1/objects?sort=relevance`.
 exact ID; `match=exact_label` accepts only the exactly normalized label
 (Unicode NFKC, collapsed whitespace, trimmed, case-folded).
 `operational_only=true` removes inactive and deleted status, the retired asset
-lifecycle, and the retired canonical Runbook, Decision, and Project states. It
+lifecycle, and the retired canonical Runbook and Project states. It
 is a detail filter and therefore excludes discover-only stubs; the default
 result set is unchanged. Both parameters appear in the response `filters`
 object only when they leave their default, so an unchanged request keeps its
 historical response body.
 
 Readable summaries also carry the bounded `search_snippet` described in
-`api-v1.md`: the top-level summary, or the authorized Runbook `purpose`,
-Decision `decision`, or Project `current_summary` when no summary exists.
+`api-v1.md`. It uses the top-level summary if present. Otherwise it uses the
+authorized Runbook `purpose` or Project `current_summary`.
 Discover-only stubs never carry it.
 
 The parent filter matches the complete canonical parent path, not only the immediate parent.
@@ -187,7 +185,7 @@ Query parameters:
 - match, operational_only: same search modes as search
 - kind: optional object kind filter
 - parent, ip, port, endpoint_type, protocol, exposure, status, lifecycle,
-  health, decision_status, applies_to, runbook_status, runbook_risk,
+  health, runbook_status, runbook_risk,
   project_category, project_status, related_object, source_type, stale: same
   structured filters as search
 - limit: optional object limit, 1..20, default 5

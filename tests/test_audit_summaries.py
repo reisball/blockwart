@@ -46,7 +46,6 @@ def test_all_emitted_actions_have_a_safe_summary():
             "placement_assign",
             "placement_state_normalize",
             "interface_normalize",
-            "decision_normalize",
             "project_normalize",
             "runbook_normalize",
             "project_credential_reference_create",

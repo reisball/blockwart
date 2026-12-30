@@ -262,6 +262,13 @@ def test_manifest_rejects_unknown_secret_private_path_and_acl_fields(
     assert raised.value.code == code
 
 
+def test_manifest_rejects_removed_catalog_kind(tmp_path: Path) -> None:
+    mapping = _mapping("demo-policy", _sha("one"), kind="decision")
+    path, _, _ = _write_manifest(tmp_path, [_entry("one", mappings=[mapping])])
+    with pytest.raises(SourceCoverageManifestError, match="invalid_manifest"):
+        load_manifest(path)
+
+
 def test_manifest_rejects_duplicate_json_key(tmp_path: Path) -> None:
     path, _, _ = _write_manifest(tmp_path, [_entry("one")])
     valid = load_manifest(path)

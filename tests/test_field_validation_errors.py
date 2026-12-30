@@ -230,6 +230,11 @@ def test_unparsable_path_is_dropped_instead_of_echoed() -> None:
             {"schema_version": "bad", "network": {"category": "segment"}},
             "type_mismatch",
         ),
+        (
+            "runbook",
+            {"runbook_status": "draft", "approval_required": False, "related_decisions": []},
+            "field_not_allowed",
+        ),
     ],
 )
 def test_api_object_write_projects_domain_path_and_code(
@@ -291,7 +296,7 @@ def test_api_write_projects_an_invalid_reference_child(
         "schema_version": 1,
         "risk_level": "read-only",
         "approval_required": False,
-        "related_decisions": ["credential_reference:secret"],
+        "related_projects": ["credential_reference:secret"],
     }
     domain_error = _domain_error("runbook", data)
 
@@ -306,7 +311,7 @@ def test_api_write_projects_an_invalid_reference_child(
 
     assert detail["code"] == "reference_kind_not_allowed"
     assert detail["code"] == domain_error.violation
-    assert detail["path"] == "data.related_decisions[0]"
+    assert detail["path"] == "data.related_projects[0]"
     assert detail["rule"] == domain_error.rule
 
 

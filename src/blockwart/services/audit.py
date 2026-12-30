@@ -422,8 +422,6 @@ def render_audit_summary_english(
             f"Normalized interface contract for {_text(details.get('object_ref'))} "
             f"({_text(details.get('diagnostic_count')) or '0'} diagnostics)"
         ).strip()
-    if event == "decision_normalize":
-        return f"Normalized Decision contract for {_text(details.get('object_ref'))}".strip()
     if event == "project_normalize":
         return f"Normalized Project contract for {_text(details.get('object_ref'))}".strip()
     if event == "runbook_normalize":

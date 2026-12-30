@@ -22,7 +22,6 @@ from blockwart.schemas.catalog import (
 from blockwart.services.queries import (
     RelatedRelationshipReadModel,
 )
-from blockwart.ui.forms import line_field_text
 from blockwart.ui.project_forms import (
     project_form_values,
 )
@@ -30,9 +29,8 @@ from blockwart.ui.runbook_forms import (
     runbook_form_values,
 )
 
-OBJECT_KINDS = (*PUBLIC_OBJECT_KINDS, "runbook", "decision", "project")
+OBJECT_KINDS = (*PUBLIC_OBJECT_KINDS, "runbook", "project")
 RUNBOOK_KIND = "runbook"
-DECISION_KIND = "decision"
 
 # Existing references have detail/edit forms, but remain outside generic creation.
 REFERENCE_UI_SCHEMA = UiTypeSchema(
@@ -46,16 +44,6 @@ REFERENCE_UI_SCHEMA = UiTypeSchema(
 )
 CATALOG_KINDS = (*OBJECT_KINDS, REFERENCE_UI_SCHEMA.kind)
 PROJECT_KIND = "project"
-DECISION_TEXT_FIELDS = ("context", "decision", "rationale")
-DECISION_TIMESTAMP_FIELDS = ("decided_at", "effective_at", "review_after")
-DECISION_TEXT_LIST_FIELDS = ("alternatives", "consequences")
-DECISION_REFERENCE_LIST_FIELDS = (
-    "applies_to",
-    "related_projects",
-    "related_runbooks",
-    "related_decisions",
-    "supersedes",
-)
 PROJECT_FORM_KEYS = tuple(project_form_values({}))
 RUNBOOK_FORM_KEYS = tuple(runbook_form_values({}))
 OBJECT_STATUSES_UI = OBJECT_STATUSES
@@ -79,21 +67,6 @@ def _split_form_lines(value: str | None) -> list[str]:
     if value is None:
         return []
     return [line for raw in value.splitlines() if (line := raw.strip())]
-
-
-def _decision_form_values(data: Mapping[str, Any]) -> dict[str, str]:
-    values = {
-        field_name: str(data.get(field_name) or "")
-        for field_name in (
-            "decision_status",
-            *DECISION_TEXT_FIELDS,
-            *DECISION_TIMESTAMP_FIELDS,
-            "superseded_by",
-        )
-    }
-    for field_name in (*DECISION_TEXT_LIST_FIELDS, *DECISION_REFERENCE_LIST_FIELDS):
-        values[field_name] = line_field_text(data.get(field_name))
-    return values
 
 
 def _display_access_methods(

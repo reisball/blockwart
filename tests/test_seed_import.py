@@ -65,9 +65,7 @@ def test_import_pilot_seed_into_fresh_db(session: Session) -> None:
     )
     knowledge_states = session.execute(
         select(CatalogObject.lifecycle, CatalogObject.health).where(
-            CatalogObject.kind.in_(
-                {"credential_reference", "runbook", "decision", "project"}
-            )
+            CatalogObject.kind.in_({"credential_reference", "runbook", "project"})
         )
     ).all()
     assert knowledge_states

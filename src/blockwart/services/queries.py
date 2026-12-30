@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle, is_asset_kind
 from blockwart.domain.auth import ObjectVisibility, Permission
-from blockwart.domain.decisions import project_authorized_decision_data
 from blockwart.domain.network_routes import PATH_RELATION_TYPES, select_routes
 from blockwart.domain.placement import PlacementGraph
 from blockwart.domain.projects import project_authorized_data
@@ -68,9 +67,9 @@ from blockwart.services.release_monitoring import (
 
 PUBLIC_KIND_PRIORITY = {
     kind: index
-    for index, kind in enumerate((*PUBLIC_OBJECT_KINDS, "runbook", "decision", "project"))
+    for index, kind in enumerate((*PUBLIC_OBJECT_KINDS, "runbook", "project"))
 }
-UI_VISIBLE_KINDS = frozenset((*PUBLIC_OBJECT_KINDS, "runbook", "decision", "project"))
+UI_VISIBLE_KINDS = frozenset((*PUBLIC_OBJECT_KINDS, "runbook", "project"))
 
 
 class RelationshipReadModel(TypedDict):
@@ -199,7 +198,6 @@ class ExplorerAssetDetailReadModel(TypedDict):
     visibility: Literal["stub", "detail"]
     capabilities: list[Permission]
     category: NotRequired[str]
-    decision_status: NotRequired[str]
     project_category: NotRequired[str]
     project_status: NotRequired[str]
     runbook_status: NotRequired[str]
@@ -275,7 +273,6 @@ class ExplorerReadModel(TypedDict):
     standalone_services: list[ExplorerAssetReadModel]
     networks: list[ExplorerAssetReadModel]
     devices: list[ExplorerAssetReadModel]
-    decisions: list[ExplorerAssetReadModel]
     projects: list[ExplorerAssetReadModel]
     runbooks: list[ExplorerAssetReadModel]
     credential_references: list[ExplorerAssetReadModel]
@@ -1361,11 +1358,6 @@ def build_explorer_read_model(
         for device_ref in _refs_for_kind(objects, "device")
         if is_included(device_ref)
     ]
-    decisions = [
-        assets[decision_ref]
-        for decision_ref in _refs_for_kind(objects, "decision")
-        if is_included(decision_ref)
-    ]
     runbooks = [
         assets[runbook_ref]
         for runbook_ref in _refs_for_kind(objects, "runbook")
@@ -1407,7 +1399,6 @@ def build_explorer_read_model(
     visible_refs.update(service["ref"] for service in standalone_services)
     visible_refs.update(network["ref"] for network in networks)
     visible_refs.update(device["ref"] for device in devices)
-    visible_refs.update(decision["ref"] for decision in decisions)
     visible_refs.update(project["ref"] for project in projects)
     visible_refs.update(runbook["ref"] for runbook in runbooks)
     visible_refs.update(row["asset"]["ref"] for chain in device_chains for row in chain["rows"])
@@ -1432,7 +1423,6 @@ def build_explorer_read_model(
         "standalone_services": standalone_services,
         "networks": networks,
         "devices": devices,
-        "decisions": decisions,
         "projects": projects,
         "runbooks": runbooks,
         "credential_references": [
@@ -2086,10 +2076,6 @@ def _explorer_asset(
         category = category_source.get("category")
         if isinstance(category, str):
             asset["category"] = category
-    if catalog_object.kind == "decision":
-        decision_status = catalog_object.data.get("decision_status")
-        if isinstance(decision_status, str):
-            asset["decision_status"] = decision_status
     if catalog_object.kind == "service":
         asset["service_components"] = service_components_view(catalog_object.data)
         monitoring = monitoring_index.get(catalog_object.id)
@@ -2144,9 +2130,7 @@ def _project_catalog_object(
         def can_discover(object_id: str) -> bool:
             return access.policy.can(Permission.DISCOVER, object_id)
 
-        if catalog_object.kind == "decision":
-            data = project_authorized_decision_data(data, can_discover=can_discover)
-        elif catalog_object.kind == "project":
+        if catalog_object.kind == "project":
             data = project_authorized_data(data, can_discover=can_discover)
         elif catalog_object.kind == "runbook":
             data = authorized_runbook_data(data, can_discover=can_discover)

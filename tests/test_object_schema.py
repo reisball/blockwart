@@ -14,6 +14,7 @@ from blockwart.domain.object_schema import (
     TypeSchema,
     validate_fields,
 )
+from blockwart.domain.schema_projection import minimal_object_example
 from blockwart.models import CatalogObject
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import get_object
@@ -30,7 +31,6 @@ def test_builtin_schema_registry_is_fixed_and_complete() -> None:
         "service",
         "credential_reference",
         "runbook",
-        "decision",
         "project",
     }
     assert all(schema.extra == "allow" for schema in BUILTIN_SCHEMAS.values())
@@ -237,7 +237,6 @@ def test_builtin_schemas_preserve_unknown_fields_and_current_minimal_records() -
         kind_data = {
             "network": {"network": {"category": "segment"}},
             "device": {"device": {"category": "sensor"}},
-            "decision": {"decision_status": "proposed"},
             "project": {"category": "implementation", "project_status": "planned"},
             "runbook": {"runbook_status": "draft", "approval_required": False},
         }.get(kind, {})
@@ -248,12 +247,24 @@ def test_builtin_schemas_preserve_unknown_fields_and_current_minimal_records() -
                 "label": f"Minimal {kind}",
                 "data": {
                     "schema_version": 1,
-                    "future_extension": {"preserved": True},
+                    "future_extension": {"preserved": True, "related_decisions": ["local"]},
                     **kind_data,
                 },
             }
         )
-        assert record.data["future_extension"] == {"preserved": True}
+        assert record.data["future_extension"] == {
+            "preserved": True,
+            "related_decisions": ["local"],
+        }
+
+
+@pytest.mark.parametrize("kind", BUILTIN_SCHEMAS)
+@pytest.mark.parametrize("value", [None, [], ["decision:legacy"]])
+def test_retired_links_are_not_accepted_as_catalog_extensions(kind: str, value: object) -> None:
+    payload = minimal_object_example(kind)
+    payload["data"]["related_decisions"] = value
+    with pytest.raises(ValidationError, match=r"data\.related_decisions is obsolete"):
+        CatalogObjectIn.model_validate(payload)
 
 
 def test_device_schema_requires_closed_category_and_canonical_equipment_text() -> None:

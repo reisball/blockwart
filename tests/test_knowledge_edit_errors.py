@@ -33,16 +33,6 @@ from blockwart.services.catalog import get_object, upsert_object
                 "step_expected_effect": "Display status",
             },
         ),
-        (
-            "decision",
-            {"decision_status": "proposed"},
-            {
-                "context": "New context",
-                "doc_title": "Example proposal",
-                "doc_source_type": "original",
-                "doc_url": "https://proposal.example",
-            },
-        ),
     ],
 )
 @pytest.mark.parametrize("status", [422, 412])

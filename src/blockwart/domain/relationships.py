@@ -235,7 +235,7 @@ RELATIONSHIP_RULES: dict[str, RelationshipRule] = {
     ),
     "documents": RelationshipRule(
         relation_type="documents",
-        from_kinds=frozenset({"runbook", "decision", "project"}),
+        from_kinds=frozenset({"runbook", "project"}),
         to_kinds=ALL_KINDS,
         description="The source knowledge object documents the target object.",
     ),

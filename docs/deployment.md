@@ -674,8 +674,8 @@ transaction, owner-coverage proof, backup, and rollback evidence.
 On a restored candidate, review and repair migrated records in this order:
 
 1. Classify uncategorized networks through a reviewed catalog edit (the
-   `networks` report is read-only). Normalize affected projects, decisions
-   and runbooks with their respective reviewed plans.
+   `networks` report is read-only). Normalize affected projects and
+   runbooks with their respective reviewed plans.
 2. Run `blockwart-db interfaces` and review every diagnostic. A
    `canonical_record_required` location identifies a record that still
    needs step 1. Both modes return 1 with `database_interfaces_attention`

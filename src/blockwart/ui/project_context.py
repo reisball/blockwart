@@ -62,7 +62,6 @@ def _summary(session, node, snapshot):
     if not node.record_id:
         kind = node.ref.partition(":")[0]
         group = {
-            "decision": "decisions",
             "runbook": "runbooks",
             "project": "projects",
             "credential_reference": "other",

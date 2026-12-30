@@ -22,7 +22,7 @@ from blockwart.services.identity import create_human_principal, issue_browser_se
 def catalog(root_state, root_client):
     with root_state["session_factory"]() as session, session.begin():
         for key, kind in (
-            ("plan", "project"), ("guide", "runbook"), ("choice", "decision"),
+            ("plan", "project"), ("guide", "runbook"),
             ("lan", "network"), ("switch", "network"), ("router", "network"),
             ("machine", "host"), ("guest", "system"), ("reader", "service"),
             ("provider", "service"), ("sensor", "device"),
@@ -84,7 +84,7 @@ def _add(client, key, relation, target, **metadata):
 
 
 def test_registered_outgoing_editors_instead_of_impossible_placement(catalog):
-    for key in ("plan", "guide", "choice", "lan"):
+    for key in ("plan", "guide", "lan"):
         editors = _editors(catalog, key)
         assert "hosts" not in editors and "uplinks_to" not in editors
         relation = "depends_on" if key == "lan" else "documents"

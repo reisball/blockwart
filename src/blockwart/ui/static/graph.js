@@ -53,7 +53,6 @@
     service: "M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
     project: "M3 6h7l2 3h9v11H3zM3 12h18",
     runbook: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
-    decision: "M12 2l10 10-10 10L2 12zM8 12l3 3 5-6",
     credential_reference: "M12 13a5 5 0 1 1-2-2L19 2l3 3-2 2-1-1-2 2 1 1z",
     record: "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4",
   };

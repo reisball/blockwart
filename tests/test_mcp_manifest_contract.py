@@ -17,7 +17,70 @@ from blockwart.mcp.server import TOOLS, local_contract_metadata, validate_runtim
 
 
 def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
-    assert contract_metadata(TOOLS, build_revision="issue-758") == {
+    assert contract_metadata(TOOLS, build_revision="issue-769") == {
+        "build_revision": "issue-769",
+        "contract_version": "1",
+        "manifest_digest": "86a467eb5c596e2fd14c328d1921f3d6f18aa21e40f25da5709e697f98bcd95d",
+        "tool_count": 53,
+    }
+
+
+def _before_catalog_retirement() -> list[JSON]:
+    """Reverse only the removed catalog kind, filters and their guidance."""
+    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+
+    def schema(name):
+        return previous["blockwart." + name]["inputSchema"]
+
+    def fields(name):
+        return schema(name)["properties"]
+
+    kinds = [
+        fields(name)["kind"]
+        for name in ("search", "get_context", "get_activity", "get_attention", "describe_schema")
+    ]
+    kinds.append(fields("get_source_coverage")["target_kind"])
+    kinds.append(schema("save_project_record")["$defs"]["CatalogObjectIn"]["properties"]["kind"])
+    for name in ("create_root", "create_child", "preview_object_update", "update_object"):
+        kinds.append(fields(name)["object"]["properties"]["kind"])
+    for kind in kinds:
+        assert "decision" not in kind["enum"]
+        kind["enum"].insert(kind["enum"].index("project"), "decision")
+
+    for name in ("preview_object_update", "update_object"):
+        selector = fields(name)["if_links_match"]
+        selector["description"] = selector["description"].replace(
+            "project or runbook", "project, decision or runbook"
+        )
+    for name in ("search", "get_context"):
+        filters = fields(name)
+        assert not {"decision_status", "applies_to"} & filters.keys()
+        filters["decision_status"] = {
+            "type": "string",
+            "enum": ["proposed", "accepted", "superseded", "deprecated", "rejected"],
+            "description": "Exact canonical Decision status",
+        }
+        filters["applies_to"] = {
+            "type": "string", "maxLength": 192,
+            "pattern": "^(host|system|network|device|service):[^:]+$",
+            "description": "Exact authorized asset kind:id Decision scope",
+        }
+        operational = filters["operational_only"]
+        operational["description"] = operational["description"].replace(
+            "Runbook and Project", "Runbook, Decision, and Project"
+        )
+    for spec in (fields("search")["related_object"], fields("get_context")["related_object"],
+                 fields("query_graph")["start_ref"]):
+        spec["pattern"] = spec["pattern"].replace("|runbook|project", "|runbook|decision|project")
+    search = previous["blockwart.search"]
+    search["description"] = search["description"].removesuffix(".") + (
+        "; decisions: decision_status + applies_to."
+    )
+    return list(previous.values())
+
+
+def test_only_the_catalog_kind_is_removed_from_the_manifest() -> None:
+    assert contract_metadata(_before_catalog_retirement(), build_revision="issue-758") == {
         "build_revision": "issue-758",
         "contract_version": "1",
         "manifest_digest": "44b45cf630da82d833dd1d7b9e31aee7b0f89f0a9b73565d3377f40c2309c7d8",
@@ -26,7 +89,7 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
 
 
 def _before_agent_status_workflows() -> list[JSON]:
-    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    previous = {tool["name"]: tool for tool in _before_catalog_retirement()}
     operation = previous.pop("blockwart.relationship_batch")
     assert operation["inputSchema"]["properties"]["operations"]["maxItems"] == 32
     projects = previous["blockwart.list_projects"]

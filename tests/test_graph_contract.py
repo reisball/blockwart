@@ -69,6 +69,15 @@ def inventory():
 
 def test_legacy_graph_inventory():
     expected = json.loads((FIXTURES / "graph_v02.json").read_text(encoding="utf-8"))
+    # The 0.2 fixture is immutable. No Project relation or surviving catalog
+    # pair may change as part of retiring the standalone catalog kind.
+    refs = expected["catalog_references"]
+    del refs["decision"]
+    for kind in ("device", "host", "system", "service", "project", "runbook"):
+        assert refs[kind].pop("related_decisions[]") == ["decision"]
+    for relation in ("documents", "related_to", "uses"):
+        edge = expected["catalog_edges"][relation]
+        edge["pairs"] = [p for p in edge["pairs"] if "decision" not in p.split(":")]
     assert inventory() == expected
     assert set(AUTHORITY_RELATION_TYPES) == {"hosts", "operations_runbook_for"}
 

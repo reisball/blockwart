@@ -22,7 +22,7 @@ from blockwart.schemas.catalog import (
 )
 
 PUBLIC_ASSET_KINDS = {"host", "system", "network", "device", "service"}
-NON_PUBLIC_KINDS = {"credential_reference", "runbook", "decision", "project"}
+NON_PUBLIC_KINDS = {"credential_reference", "runbook", "project"}
 LOCALES = Path(__file__).resolve().parents[1] / "src" / "blockwart" / "ui" / "locales"
 
 
@@ -49,7 +49,7 @@ def test_public_asset_kind_registries_are_exactly_equal() -> None:
     }
     for name, registry in registries.items():
         _assert_exact_registry(name, registry)
-    assert set(UI_SCHEMAS) == PUBLIC_ASSET_KINDS | {"decision", "project", "runbook"}
+    assert set(UI_SCHEMAS) == PUBLIC_ASSET_KINDS | {"project", "runbook"}
 
     assert set(VALID_REFERENCE_KINDS) == object_kinds == set(BUILTIN_SCHEMAS)
     assert OBJECT_STATUSES == ("active", "inactive", "deleted")

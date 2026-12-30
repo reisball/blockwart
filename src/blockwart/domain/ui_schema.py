@@ -393,55 +393,6 @@ FIELD_DEFINITIONS: dict[str, UiField] = {
 }
 
 
-def _decision_ui_fields() -> tuple[FieldSpec, ...]:
-    return tuple(
-        field
-        for field in BUILTIN_SCHEMAS["decision"].fields
-        if "." not in field.path
-        and "[]" not in field.path
-        and field.path != "schema_version"
-        and field.forbidden_message is None
-    )
-
-
-def _decision_input_type(field: FieldSpec) -> str:
-    if field.path == "docs":
-        return "source-list"
-    if field.field_type == "enum":
-        return "select"
-    if field.field_type == "datetime":
-        # RFC 3339 requires an explicit timezone; HTML datetime-local omits it.
-        return "text"
-    if field.field_type == "reference":
-        return "reference"
-    if field.field_type == "array":
-        return "reference-list" if field.path in {
-            "applies_to",
-            "related_projects",
-            "related_runbooks",
-            "related_decisions",
-            "supersedes",
-        } else "list"
-    return "textarea" if field.field_type == "text" else "text"
-
-
-DECISION_DATA_FIELDS = _decision_ui_fields()
-FIELD_DEFINITIONS.update(
-    {
-        field.path: UiField(
-            field.path,
-            f"decision.field.{field.path}.label",
-            _decision_input_type(field),
-            f"data_json.{field.path}",
-            required=field.required,
-            placeholder_key=f"decision.field.{field.path}.help",
-            visible_in_create=True,
-        )
-        for field in DECISION_DATA_FIELDS
-    }
-)
-
-
 def _project_ui_fields() -> tuple[FieldSpec, ...]:
     return tuple(
         field
@@ -468,7 +419,6 @@ PROJECT_GROUP_INPUT_TYPES: dict[str, str] = {
 PROJECT_REFERENCE_LIST_FIELDS = (
     "related_assets",
     "related_runbooks",
-    "related_decisions",
     "related_projects",
 )
 
@@ -495,7 +445,7 @@ def _project_input_type(field: FieldSpec) -> str:
 PROJECT_DATA_FIELDS = _project_ui_fields()
 # Project field definitions stay scoped to the Project schema instead of joining
 # the shared registry: several Project paths (`review_after`, `related_*`) are
-# also canonical Decision paths, and the two kinds label them differently.
+# also canonical Runbook paths, and the two kinds label them differently.
 PROJECT_FIELD_OVERRIDES: dict[str, UiField] = {
     field.path: UiField(
         field.path,
@@ -532,7 +482,6 @@ RUNBOOK_TABLE_INPUT_TYPES: dict[str, str] = {
 RUNBOOK_REFERENCE_LIST_FIELDS = (
     "applies_to",
     "credential_references",
-    "related_decisions",
     "related_projects",
     "related_runbooks",
     "supersedes",
@@ -575,7 +524,7 @@ RUNBOOK_FIELD_OVERRIDES: dict[str, UiField] = {
 
 # The knowledge kinds whose create fields share controls in the one create-root
 # form. Their canonical paths form one physical-control union.
-CREATE_FORM_KIND_ORDER: tuple[str, ...] = ("runbook", "project", "decision")
+CREATE_FORM_KIND_ORDER: tuple[str, ...] = ("runbook", "project")
 ROOT_COMMON_FIELD_KEYS: tuple[str, ...] = (
     "kind",
     "object_id",
@@ -649,14 +598,6 @@ DEVICE_SCHEMA_FIELDS = (
     "device_model",
 )
 DEVICE_CREATE_FIELDS = COMMON_CREATE_FIELDS + DEVICE_SCHEMA_FIELDS
-DECISION_SCHEMA_FIELDS = (
-    "kind",
-    "object_id",
-    "primary_name",
-    "status",
-    "summary",
-    *(field.path for field in DECISION_DATA_FIELDS),
-)
 
 DEVICE_UI_PANELS = (
     UiPanel("overview", "panel.overview", "overview"),
@@ -681,7 +622,6 @@ PROJECT_COMMON_UI_FIELDS = (
     "review_after",
     "related_assets",
     "related_runbooks",
-    "related_decisions",
     "related_projects",
     "sources",
     "current_summary",
@@ -718,7 +658,6 @@ PROJECT_CREATE_FIELDS = (
     "review_after",
     "related_assets",
     "related_runbooks",
-    "related_decisions",
     "related_projects",
     "current_summary",
     "open_questions",
@@ -745,14 +684,6 @@ RUNBOOK_SCHEMA_FIELDS = (
 RUNBOOK_UI_PANELS = (
     UiPanel("overview", "panel.overview", "overview"),
     UiPanel("runbook", "runbook.panel.title", "runbook"),
-    UiPanel("relationships", "panel.relationships", "relationship-add"),
-    UiPanel("comment", "panel.comment", "comment"),
-    UiPanel("audit", "panel.audit", "audit"),
-)
-
-DECISION_UI_PANELS = (
-    UiPanel("overview", "panel.overview", "overview"),
-    UiPanel("decision", "decision.panel.title", "decision"),
     UiPanel("relationships", "panel.relationships", "relationship-add"),
     UiPanel("comment", "panel.comment", "comment"),
     UiPanel("audit", "panel.audit", "audit"),
@@ -807,15 +738,6 @@ UI_SCHEMAS: dict[str, UiTypeSchema] = {
         create_fields=CLASSIFIED_CREATE_FIELDS,
         panels=SERVICE_UI_PANELS,
     ),
-    "decision": UiTypeSchema(
-        kind="decision",
-        primary_name_label_key="field.primary_name.decision.label",
-        primary_name_storage="label",
-        supports_platform=False,
-        fields=DECISION_SCHEMA_FIELDS,
-        create_fields=DECISION_SCHEMA_FIELDS,
-        panels=DECISION_UI_PANELS,
-    ),
     "runbook": UiTypeSchema(
         kind="runbook",
         primary_name_label_key="field.primary_name.runbook.label",
@@ -857,7 +779,7 @@ def ui_schema_payload() -> dict[str, dict[str, object]]:
     for kind, base in UI_SCHEMAS.items():
         schema = _apply_schema_overrides(base, overrides.get(kind, {}))
         schema_payload = schema.as_dict()
-        if kind in {"runbook", "decision", "project"}:
+        if kind in CREATE_FORM_KIND_ORDER:
             schema_payload["object_schema"] = kind_schema_projection(kind)
         schema_payload["schema_fields"] = schema_field_payload(schema)
         schema_payload["create_field_definitions"] = create_field_payload(schema)
@@ -919,9 +841,8 @@ def create_root_field_keys(
     """Return every physical create-root control in selected-kind order.
 
     The create-root form is a single form for every object kind, while several
-    canonical paths belong to more than one kind: `review_after` and the typed
-    `related_*` links are Decision, Project, and Runbook fields, and `in_scope`
-    and `out_of_scope` are Project and Runbook fields. Rendering each kind's
+    canonical paths belong to both Project and Runbook: `review_after`, the typed
+    `related_*` links, `in_scope` and `out_of_scope`. Rendering each kind's
     create fields separately therefore produced several controls writing one
     stored path, which made submit precedence and empty overwrites ambiguous.
 

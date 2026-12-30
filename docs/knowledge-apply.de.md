@@ -31,17 +31,17 @@ Relationship-Evidenz, Konflikte, unsichere beziehungsweise ACL-förmige Inhalte
 und wiederverwendete Quell-Einträge ab. Berechtigungen werden aus dem aktuellen
 Principal- und Grant-Zustand berechnet. Alle bestehenden Objekte im Snapshot
 benötigen `discover` und `write`, auch Beziehungsendpunkte und Objekte, die
-nur in `data` referenziert sind. Neue Runbooks, Decisions oder Projects
+nur in `data` referenziert sind. Neue Runbooks oder Projekte
 erfordern zusätzlich einen aktiven globalen Catalog Owner. Alle Ablehnungen
 verwenden denselben verdeckenden Fehler.
 
-Nur Runbook, Decision und Project dürfen neu angelegt werden. Bei bestehenden
+Nur Runbooks und Projekte dürfen neu angelegt werden. Bei bestehenden
 Assets dürfen ausschließlich ausdrücklich zugeordnete `data.*`-Felder bei
 unveränderter Provenienz aktualisiert werden. Geheimnisse, ACL-Daten, Autoren,
 Quell-Zeitstempel und Kommentare werden niemals importiert. Die normalen
 kanonischen Objekt-, Provenienz-, Referenz- und Relationship-Prüfungen bleiben
 vollständig aktiv. Apply prüft die geplanten Ersetzungen zusammen mit den
-gespeicherten Verweisen, auch für unveränderte Decisions und Runbooks.
+gespeicherten Verweisen, auch für unveränderte Runbooks.
 Selbstverweise und Zyklen über ein geprüftes Ziel stoppen Apply vor dem Backup.
 
 Das Backup-Verzeichnis muss bereits existieren, dem ausführenden Benutzer

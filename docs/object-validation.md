@@ -9,7 +9,7 @@ after UTC conversion. Out-of-range offsets cause a field validation error.
 
 ## Editing knowledge in the browser
 
-Runbook, Decision and Project editors pair each main date and time with a
+Runbook and Project editors pair each main date and time with a
 UTC offset. Enter `Z` for UTC or a signed offset, for example `+05:45`.
 The browser does not reinterpret wall time in the local timezone. On save,
 `2028-03-01T00:15:12+05:45` becomes `2028-02-29T18:30:12Z`, the same instant.
@@ -25,20 +25,16 @@ lines. You can also edit those lines directly. An omitted reference control
 keeps its existing links; clearing one still requires the normal link and
 revision checks. The picker is not a permission grant.
 
-Partial Device and Decision edits keep omitted fields. An empty model or
-manufacturer clears that value. A Decision edit that omits documentation
-keeps the existing sources. The editor sends `decision_docs_submitted=1`
-even after you remove the last source row, so saving an empty table clears
-the collection.
+Partial Device edits keep omitted fields. An empty model or manufacturer
+clears that value.
 
 ## Boundary
 
 `CatalogObjectIn` is the canonical validation entry point used by catalog service
 calls, seed import, and Markdown import. Consequently, every write/import path receives the same
-object-kind rules before persistence. Stored-record reads use the same rules with one explicit
-migration exception: existing Network rows without a category remain readable.
-Existing free-form Decision rows without `decision_status` have the same read-only compatibility
-boundary; see [Canonical Decision objects](decisions.md). Any update must satisfy the new schema.
+object-kind rules before persistence. Stored-record reads have explicit migration
+exceptions. Existing Network rows without a category remain readable. Any update must satisfy
+the new schema.
 Existing free-form Project rows without a canonical category have the same read-only boundary;
 see [Canonical Project knowledge](projects.md). Category and status are never inferred, and every
 updated Project must satisfy the canonical category-conditioned contract.
@@ -61,7 +57,6 @@ The registry covers the existing object kinds:
 - `service`
 - `credential_reference`
 - `runbook`
-- `decision`
 - `project`
 
 Top-level identity, kind, lifecycle, health, and status remain Pydantic model

@@ -62,6 +62,7 @@ and [Apache 2.0 license](../LICENSE).
 
 - [Product versioning, changelog and GitHub releases](versioning.md)
 - [Configuration](config.md) and [deployment readiness](deployment.md)
+- [Retiring catalog decisions](retiring-catalog-decisions.md) for existing installations
 - [Offline migration from eligible pre-graph catalogs](graph-migration.md) and [PostgreSQL backup and forward recovery](deployment.md#backup-and-forward-recovery)
 - [Optional credential safe](credential-safe.md) and [Safe operations and recovery](credential-safe-operations.md)
 - [Container trust](container-trust.md) and the [PostgreSQL graph upgrade contract](graph-upgrade-contract.md)
@@ -116,8 +117,6 @@ to customize a schema to install the application.
 - [Public GitHub release monitoring](release-monitoring.md), including the
   service-only opt-in, conservative comparison, fixed provider boundary,
   leased scheduling, authorized views, rate limits, and recovery
-- [Canonical Decision objects](decisions.md), including lifecycle, links, and
-  dry-run-first legacy classification
 - [Canonical Project knowledge](projects.md), including category-specific results,
   evidence, typed links, and reviewed migration
 - [Typed project management](project-management.md): requirements, evidence,

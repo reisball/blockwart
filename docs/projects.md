@@ -26,7 +26,6 @@ Every canonical Project requires one closed `category` and one closed
 | `started_at`, `completed_at`, `review_after` | RFC 3339 timestamps | Timezone required and normalized to UTC |
 | `related_assets` | typed-reference array | Existing `host`, `system`, `network`, `device`, or `service` targets |
 | `related_runbooks` | typed-reference array | Existing `runbook` targets |
-| `related_decisions` | typed-reference array | Existing `decision` targets |
 | `related_projects` | typed-reference array | Existing `project` targets |
 | `sources` | source-entry array | Up to 50 closed, safe external references; Blockwart never fetches them |
 | `agent_instructions` | multiline text | Optional project-specific user context, at most 16,000 characters; no permission or policy overrides |
@@ -99,11 +98,10 @@ rejected.
 
 Project fields are the current reviewed result state. Object comments are append-only chronology
 and discussion. No comment or LLM output is automatically promoted into a finding,
-recommendation, conclusion, status, or Decision. Audit records material canonical-field changes
-and minimal comment metadata; it does not copy comment bodies or secret content. Typed Decision
-links point to binding choices, and typed Runbook links point to resulting operational or recovery
-procedures. Large originals stay in external documentation and only their safe minimized source
-metadata is stored here.
+recommendation, conclusion, status, or project decision. Audit records material canonical-field
+changes and minimal comment metadata; it does not copy comment bodies or secret content.
+Typed Runbook links point to resulting operational or recovery procedures. Large originals stay
+in external documentation and only their safe minimized source metadata is stored here.
 
 Writes require every typed target to exist with the asserted kind. Authorized commands also
 require read access to each target. Missing, wrong-kind, unauthorized, and concealed targets have
@@ -131,15 +129,15 @@ Project creators and catalog owners can use the root-creation form or
 not on other Projects.
 
 The root-creation form is one form for every object kind, and several canonical paths belong to
-more than one kind: `review_after` and the typed `related_*` links are Decision, Project, and
-Runbook fields, while `in_scope` and `out_of_scope` are Project and Runbook fields. The form
+more than one kind: Projects and Runbooks share `review_after`, `related_projects`,
+`related_runbooks`, `in_scope` and `out_of_scope`. The form
 therefore renders the union of those kinds' create fields once, with exactly one control per
 canonical data path, so no second control can decide a submitted value or overwrite it with an
 empty one. Labels and help text stay scoped to each kind's own schema and follow the selected
 kind; the Project editor keeps the same one-control-per-path rule.
 
 On a validation error or revision conflict, the catalog detail page reopens the
-stored object's Project, Runbook or Decision editor with the error and safe
+stored object's Project or Runbook editor with the error and safe
 submitted values. Shared fields such as `review_after` do not select the editor.
 Compare concurrent changes before resubmitting.
 
@@ -272,10 +270,9 @@ separate:
     "lessons_learned": ["Measure invalidation traffic independently from cache hit rate."],
     "current_summary": "Research is reviewed; a bounded pilot is recommended.",
     "open_questions": ["What is the acceptable stale-read budget?"],
-    "recommendations": ["Create a binding Decision before the pilot."],
-    "next_actions": ["Draft the cache pilot Decision.", "Write the cache-disable Runbook."],
+    "recommendations": ["Agree on the stale-read budget before the pilot."],
+    "next_actions": ["Record the pilot scope as a project decision.", "Write the cache-disable Runbook."],
     "related_assets": ["service:catalog-api"],
-    "related_decisions": ["decision:cache-pilot-scope"],
     "related_runbooks": ["runbook:disable-shared-cache"]
   }
 }
@@ -316,15 +313,13 @@ object. It does not replace either finding or change the recommendation.
     "lessons_learned": ["Recovery checks must validate new connections, not only process health."],
     "current_summary": "Review approved and prevention work assigned.",
     "related_assets": ["service:upload-api", "system:upload-db-primary"],
-    "related_decisions": ["decision:database-pool-health-policy"],
     "related_runbooks": ["runbook:recover-upload-db-failover"]
   }
 }
 ```
 
-The Decision is the binding health-policy choice. The Runbook is the executable recovery
-procedure. Responder comments remain the append-only timeline; none becomes `root_cause` or
-`prevention` without an explicit, audited Project update.
+The linked Runbook describes the recovery procedure. Responder comments remain the append-only
+timeline; none becomes `root_cause` or `prevention` without an explicit, audited Project update.
 
 ## Migration example
 
@@ -359,7 +354,6 @@ procedure. Responder comments remain the append-only timeline; none becomes `roo
     "outcome": "Cutover completed in the maintenance window; all integrity checks passed.",
     "lessons_learned": ["Sequence verification belongs in every populated rehearsal."],
     "related_assets": ["system:catalog-db-primary", "system:catalog-db-replica"],
-    "related_decisions": ["decision:adopt-postgresql-16"],
     "related_runbooks": ["runbook:rollback-postgresql-cutover"],
     "sources": [
       {

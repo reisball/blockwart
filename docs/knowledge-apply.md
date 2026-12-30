@@ -47,16 +47,16 @@ content, incomplete provenance, unresolved classification, source-entry
 idempotency conflicts, and relationship-integrity failures. Authorization is
 recomputed from the current principal and grant tables. All existing objects in the snapshot,
 including data-only references, require `discover` and `write`; creating
-a new Runbook, Decision, or Project additionally requires an active global
+a new Runbook or Project additionally requires an active global
 Catalog Owner. Every denial has the same concealed error.
 
-Only Runbook, Decision, and Project objects may be created. Asset facts may
+Only Runbook and Project objects may be created. Asset facts may
 update an existing asset's explicitly mapped `data.*` fields while preserving
 its provenance. Secret values, ACL fields, authors, source timestamps, and
 comments are never imported. Every candidate still passes the ordinary
 canonical object, provenance, typed-reference, and relationship validators.
 Preflight checks the combined supersession graph against stored peers for
-all reviewed Decisions and Runbooks, including unchanged targets. A self-link
+all reviewed Runbooks, including unchanged targets. A self-link
 or cycle through a reviewed target blocks apply before backup.
 
 Before mutation, apply locks all Blockwart tables in one PostgreSQL

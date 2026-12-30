@@ -21,7 +21,7 @@ existing policy rules, never from walking this projection.
   positions before visibility filtering and must not be sent to a client.
   Only declared reference fields are interpreted. A legacy read pin is a
   minimal validation contract; use the corresponding catalog version's paths
-  for links. For legacy projects, decisions and runbooks, a top-level
+  for links. For legacy projects and runbooks, a top-level
   reference field can contain a single typed link or a nested structure.
   Keep each link's actual path, including list indices and quoted object
   keys. Ignore free text and do not search undeclared fields. A canonical dependency wins

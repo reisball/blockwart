@@ -189,17 +189,7 @@ NETWORK_CATEGORIES = frozenset(
         "other_device",
     }
 )
-DECISION_STATUS_VALUES = (
-    "proposed",
-    "accepted",
-    "superseded",
-    "deprecated",
-    "rejected",
-)
-DECISION_STATUSES = frozenset(DECISION_STATUS_VALUES)
-# One shared closed vocabulary for every safe structured source reference. The
-# Decision `docs` contract accepted in #144 and the Project `sources` contract
-# use the same values so a client cannot learn two source taxonomies.
+# Project and Runbook sources share one closed vocabulary.
 SOURCE_TYPE_VALUES = ("original", "documentation", "reference")
 SOURCE_TYPES = frozenset(SOURCE_TYPE_VALUES)
 PROJECT_CATEGORY_VALUES = (
@@ -246,7 +236,6 @@ REFERENCE_TARGETS: Mapping[str, frozenset[str]] = MappingProxyType(
         "related_services": frozenset({"service"}),
         "runbooks": frozenset({"runbook"}),
         "related_projects": frozenset({"project"}),
-        "related_decisions": frozenset({"decision"}),
         "related_systems": frozenset({"system"}),
         "related_runbooks": frozenset({"runbook"}),
     }
@@ -421,8 +410,6 @@ def validate_object_data(
     data: Mapping[str, Any],
     *,
     allow_legacy_network_without_category: bool = False,
-    allow_legacy_decision_without_status: bool = False,
-    allow_legacy_decision_data: bool = False,
     allow_legacy_project_without_category: bool = False,
     allow_legacy_project_data: bool = False,
     allow_legacy_runbook_without_status: bool = False,
@@ -435,11 +422,14 @@ def validate_object_data(
             replace(field, required=False) if field.path == "network.category" else field
             for field in fields
         )
+    # Do not silently reinterpret retired catalog links as free-form extensions.
+    if "related_decisions" in data:
+        raise ObjectSchemaError(
+            "data.related_decisions", "is obsolete", violation=VIOLATION_FIELD_NOT_ALLOWED
+        )
     if _reads_as_legacy_knowledge_row(
         kind,
         data,
-        allow_legacy_decision_without_status=allow_legacy_decision_without_status,
-        allow_legacy_decision_data=allow_legacy_decision_data,
         allow_legacy_project_without_category=allow_legacy_project_without_category,
         allow_legacy_project_data=allow_legacy_project_data,
         allow_legacy_runbook_without_status=allow_legacy_runbook_without_status,
@@ -473,8 +463,6 @@ def _reads_as_legacy_knowledge_row(
     kind: str,
     data: Mapping[str, Any],
     *,
-    allow_legacy_decision_without_status: bool,
-    allow_legacy_decision_data: bool,
     allow_legacy_project_without_category: bool,
     allow_legacy_project_data: bool,
     allow_legacy_runbook_without_status: bool,
@@ -486,10 +474,6 @@ def _reads_as_legacy_knowledge_row(
     Blockwart never guesses which category it was, so the canonical contract is
     not applied to it on read; any rewrite must still satisfy that contract.
     """
-    if kind == "decision":
-        return allow_legacy_decision_data or (
-            allow_legacy_decision_without_status and "decision_status" not in data
-        )
     if kind == "project":
         return allow_legacy_project_data or (
             allow_legacy_project_without_category and "category" not in data
@@ -658,9 +642,7 @@ def _validate_value(field: FieldSpec, path: str, value: Any) -> None:
         violation = VIOLATION_INVALID_FORMAT
     elif field_type == "url":
         valid = (
-            is_safe_external_http_url(
-                value, document=field.path in {"docs[].url", "sources[].url"}
-            )
+            is_safe_external_http_url(value, document=field.path == "sources[].url")
             if field.forbid_url_credentials
             else is_absolute_http_url(value)
         )
@@ -898,23 +880,12 @@ def _source_entries(
     path: str,
     *,
     max_items: int,
-    identified: bool = False,
-    retrieval_metadata: bool = False,
     reference_kinds: frozenset[str] = frozenset(),
 ) -> tuple[FieldSpec, ...]:
-    """Declare one safe structured external-source array.
-
-    This is the single definition of Blockwart's source-entry contract. The
-    base shape is exactly the Decision `docs` contract accepted in #144:
-    a closed entry with a required source type, a required nonblank title, a
-    required credential-free absolute HTTP(S) URL, and an optional publication
-    timestamp. Blockwart stores the reference and never fetches the original.
-
-    `identified` adds the document-local `id` that evidence entries cite, and
-    `retrieval_metadata` adds the explicit provenance a research record needs.
-    Both are opt-in so the accepted #144 entry shape stays byte-identical.
-    """
-    keys = {"source_type", "title", "url", "published_at"}
+    """Declare closed Project and Runbook sources; never fetch the original."""
+    keys = {
+        "source_type", "title", "url", "published_at", "id", "author", "publisher", "retrieved_at",
+    }
     fields = [
         _field(path, "array", max_items=max_items),
         _field(
@@ -940,31 +911,23 @@ def _source_entries(
             message="must be an HTTP(S) URL without embedded credentials",
         ),
         _field(f"{path}[].published_at", "datetime"),
+        _entry_id(f"{path}[].id"),
+        _field(
+            f"{path}[].author",
+            "text",
+            strip_whitespace=True,
+            min_length=1,
+            max_length=200,
+        ),
+        _field(
+            f"{path}[].publisher",
+            "text",
+            strip_whitespace=True,
+            min_length=1,
+            max_length=200,
+        ),
+        _field(f"{path}[].retrieved_at", "datetime"),
     ]
-    if identified:
-        keys.add("id")
-        fields.append(_entry_id(f"{path}[].id"))
-    if retrieval_metadata:
-        keys.update({"author", "publisher", "retrieved_at"})
-        fields.extend(
-            (
-                _field(
-                    f"{path}[].author",
-                    "text",
-                    strip_whitespace=True,
-                    min_length=1,
-                    max_length=200,
-                ),
-                _field(
-                    f"{path}[].publisher",
-                    "text",
-                    strip_whitespace=True,
-                    min_length=1,
-                    max_length=200,
-                ),
-                _field(f"{path}[].retrieved_at", "datetime"),
-            )
-        )
     if reference_kinds:
         keys.add("reference_kind")
         fields.append(
@@ -1539,58 +1502,13 @@ RUNBOOK_FIELDS = (
     ),
     *_reference_list("applies_to", "host", "system", "network", "device", "service"),
     *_reference_list("credential_references", "credential_reference"),
-    *_reference_list("related_decisions", "decision"),
     *_reference_list("related_projects", "project"),
     *_reference_list("related_runbooks", "runbook"),
     *_reference_list("supersedes", "runbook"),
     _field("superseded_by", "reference", reference_kinds=frozenset({"runbook"})),
-    *_source_entries(
-        "sources",
-        max_items=50,
-        identified=True,
-        retrieval_metadata=True,
-    ),
+    *_source_entries("sources", max_items=50),
     _field("last_verified_at", "datetime"),
     _field("review_after", "datetime"),
-)
-
-DECISION_FIELDS = (
-    _field(
-        "decision_status",
-        "enum",
-        required=True,
-        enum_values=DECISION_STATUSES,
-        message="must be a supported decision status",
-    ),
-    _field("context", "text", strip_whitespace=True),
-    _field("decision", "text", strip_whitespace=True),
-    _field("rationale", "text", strip_whitespace=True),
-    _field("alternatives", "array", max_items=50),
-    _field(
-        "alternatives[]",
-        "text",
-        strip_whitespace=True,
-        min_length=1,
-        max_length=2000,
-    ),
-    _field("consequences", "array", max_items=50),
-    _field(
-        "consequences[]",
-        "text",
-        strip_whitespace=True,
-        min_length=1,
-        max_length=2000,
-    ),
-    _field("decided_at", "datetime"),
-    _field("effective_at", "datetime"),
-    _field("review_after", "datetime"),
-    *_reference_list("applies_to", "host", "system", "network", "device", "service"),
-    *_reference_list("related_projects", "project"),
-    *_reference_list("related_runbooks", "runbook"),
-    *_reference_list("related_decisions", "decision"),
-    *_reference_list("supersedes", "decision"),
-    _field("superseded_by", "reference", reference_kinds=frozenset({"decision"})),
-    *_source_entries("docs", max_items=25),
 )
 
 # Fields every canonical Project carries, whatever its category. `category` and
@@ -1651,13 +1569,10 @@ PROJECT_COMMON_FIELDS = (
         "service",
     ),
     *_reference_list("related_runbooks", "runbook"),
-    *_reference_list("related_decisions", "decision"),
     *_reference_list("related_projects", "project"),
     *_source_entries(
         "sources",
         max_items=50,
-        identified=True,
-        retrieval_metadata=True,
         reference_kinds=PROJECT_EXTERNAL_REFERENCE_KINDS,
     ),
     _field("agent_instructions", "text", strip_whitespace=True, max_length=16000),
@@ -2046,27 +1961,6 @@ def _validate_runbook_timestamp_order(data: Mapping[str, Any]) -> None:
 
 def _nonblank_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
-
-
-def _validate_decision_lifecycle(data: Mapping[str, Any]) -> None:
-    status = data.get("decision_status")
-    if status == "accepted":
-        for field_name in ("context", "decision", "rationale", "decided_at"):
-            value = data.get(field_name)
-            if not isinstance(value, str) or not value.strip():
-                raise ObjectSchemaError(
-                    f"data.{field_name}",
-                    "is required and must not be blank for accepted decisions",
-                    violation=VIOLATION_REQUIRED_FIELD_MISSING,
-                    rule=public_rule_name(_validate_decision_lifecycle),
-                )
-    if status == "superseded" and "superseded_by" not in data:
-        raise ObjectSchemaError(
-            "data.superseded_by",
-            "is required for superseded decisions",
-            violation=VIOLATION_REQUIRED_FIELD_MISSING,
-            rule=public_rule_name(_validate_decision_lifecycle),
-        )
 
 
 def _require_project_conditional_fields(data: Mapping[str, Any]) -> None:
@@ -2587,10 +2481,6 @@ SCHEMA_RULE_CONTRACTS: Mapping[str, str] = MappingProxyType(
             "has a nonblank title or description; inert command text cannot be blank."
         ),
         "_validate_runbook_timestamp_order": ("review_after must not precede last_verified_at."),
-        "_validate_decision_lifecycle": (
-            "Accepted decisions require nonblank context, decision, rationale, and "
-            "decided_at; superseded decisions require superseded_by."
-        ),
         "_require_project_conditional_fields": (
             "Active, paused, and completed projects require data.started_at; "
             "completed projects require data.completed_at; data.completed_at "
@@ -2674,7 +2564,6 @@ SCHEMA_RULE_VIOLATIONS: Mapping[str, str] = MappingProxyType(
         "_reject_runbook_contradictions": VIOLATION_FIELD_NOT_ALLOWED,
         "_validate_runbook_entries": VIOLATION_VALUE_NOT_ALLOWED,
         "_validate_runbook_timestamp_order": VIOLATION_VALUE_OUT_OF_RANGE,
-        "_validate_decision_lifecycle": VIOLATION_REQUIRED_FIELD_MISSING,
         "_require_project_conditional_fields": VIOLATION_REQUIRED_FIELD_MISSING,
         "_reject_project_contradictory_fields": VIOLATION_FIELD_NOT_ALLOWED,
         "_reject_ambiguous_project_evidence": VIOLATION_VALUE_NOT_ALLOWED,
@@ -2828,15 +2717,6 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
                 _validate_runbook_entries,
                 _validate_runbook_timestamp_order,
             ),
-        ),
-        "decision": _schema(
-            "decision",
-            *INSTALLED_SOFTWARE_FORBIDDEN_FIELDS,
-            *DECISION_FIELDS,
-            *SERVICE_COMPONENTS_FORBIDDEN_FIELDS,
-            *SERVICE_MONITORING_FORBIDDEN_FIELDS,
-            *SERVICE_RELEASE_MONITORING_FORBIDDEN_FIELDS,
-            rules=(_validate_decision_lifecycle,),
         ),
         "project": _schema(
             "project",

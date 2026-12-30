@@ -47,7 +47,7 @@ Runbooks never receive asset `lifecycle` or `health` defaults.
 | `change_fallback_rationale` | Required for `recovery` and `no_rollback` |
 | `applies_to` | Existing readable `host`, `system`, `network`, `device`, or `service` references |
 | `credential_references` | Existing readable `credential_reference` IDs only, never values |
-| `related_decisions`, `related_projects`, `related_runbooks` | Existing readable typed knowledge references |
+| `related_projects`, `related_runbooks` | Existing readable typed knowledge references |
 | `supersedes`, `superseded_by` | Existing Runbook references in an acyclic supersession graph |
 | `sources` | Safe structured HTTP(S) references; no fetching or full-text import |
 | `last_verified_at`, `review_after` | RFC 3339 review timestamps; review cannot precede verification |
@@ -177,7 +177,6 @@ one inert diagnostic instruction, and an explicit success check.
   ],
   "change_fallback": "rollback",
   "applies_to": ["system:demo-container", "service:demo-api"],
-  "related_decisions": ["decision:demo-change-policy"],
   "last_verified_at": "2026-08-10T09:00:00Z",
   "review_after": "2026-10-10T09:00:00Z"
 }
@@ -233,7 +232,6 @@ metadata; no backup contents or credentials are stored.
   "change_fallback_rationale": "Reversing the migration cannot repair partially written data; restoration is required.",
   "applies_to": ["system:demo-database", "service:demo-database-api"],
   "credential_references": ["credential_reference:demo-backup-access"],
-  "related_decisions": ["decision:demo-recovery-policy"],
   "related_projects": ["project:demo-schema-migration"],
   "sources": [
     {
@@ -259,11 +257,32 @@ approval, provenance, commands, rollback, or recovery. The planner indexes
 stored supersession links once, checks individual patches against unchanged
 peers, then checks the combined changes for cycles.
 
-For each change, replace the example `expected_data_sha256` with the
-[migration fingerprint](decisions.md#compute-the-migration-fingerprint) of the
-original `catalog_objects.data_json` (sorted keys, compact JSON, `ensure_ascii=True`).
-The dry run prints the plan digest, not this per-row hash. The version-1 mapping
-uses a shallow `data_patch`, so every unmentioned extension remains intact:
+### Compute the migration fingerprint
+
+Use authorized read-only access to obtain the complete pre-change `data_json`
+text from the matching `catalog_objects` row.
+Do not use a filtered API response or the entire object.
+The dry run does not print `expected_data_sha256`. Parse the JSON, sort keys, use
+compact separators and escape non-ASCII characters, then hash the UTF-8 bytes with
+no trailing newline or prefix. For example, with the original field saved as
+`old-data.json`:
+
+```python
+import hashlib
+import json
+from pathlib import Path
+
+data = json.loads(Path("old-data.json").read_text(encoding="utf-8"))
+encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+print(hashlib.sha256(encoded.encode("utf-8")).hexdigest())
+```
+
+### Review and apply the mapping
+
+For each change, replace the example `expected_data_sha256` with that result.
+On `fingerprint_mismatch`, recheck the stored data and review the patch again.
+The version-1 mapping uses a shallow `data_patch`, so every unmentioned
+extension remains intact:
 
 ```yaml
 version: 1

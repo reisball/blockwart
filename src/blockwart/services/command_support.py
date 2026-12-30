@@ -21,11 +21,6 @@ from blockwart.domain.auth import (
     PrincipalContext,
 )
 from blockwart.domain.catalog_data import load_catalog_data, same_json_value
-from blockwart.domain.decisions import (
-    decision_reference_paths,
-    iter_decision_references,
-    project_authorized_decision_data,
-)
 from blockwart.domain.knowledge_links import knowledge_references
 from blockwart.domain.projects import (
     iter_project_references,
@@ -742,7 +737,6 @@ def _changed_typed_reference_strings(
 
 
 _KNOWLEDGE_LINKS = {
-    "decision": (decision_reference_paths, project_authorized_decision_data),
     "project": (project_reference_paths, project_authorized_data),
     "runbook": (runbook_reference_paths, authorized_runbook_data),
 }
@@ -913,9 +907,6 @@ def _require_knowledge_reference_access(
     if payload.kind == "runbook":
         knowledge_references = iter_runbook_references(payload.data)
         message = "runbook reference target not found"
-    elif payload.kind == "decision":
-        knowledge_references = iter_decision_references(payload.data)
-        message = "decision reference target not found"
     elif payload.kind == "project":
         knowledge_references = iter_project_references(payload.data)
         message = "project reference target not found"

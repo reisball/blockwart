@@ -5,7 +5,7 @@ opaque and echo the current token for PUT, DELETE, rename, relationships and
 project workspace writes. A newly created ID starts at revision 1, but a reused
 ID no longer restarts at 1. No client should assume that creation means `rev-1`.
 
-For Projects, Decisions and Runbooks, the set of visible links can change
+For Projects and Runbooks, the set of visible links can change
 without a revision change. See the [additional link precondition](api-v1.md#put-apiv1objectsobject_id)
 for preview and PUT.
 
@@ -112,16 +112,16 @@ If validation fails after you remove the last Project source or Runbook
 step, the correction form keeps the list empty. Opening the editor afresh
 still shows the saved rows until you submit a valid edit.
 
-Project, Runbook and Decision text lists use one nonblank line per entry
+Project and Runbook text lists use one nonblank line per entry
 when edited. Leaving the displayed text unchanged preserves the original
 entries, including embedded line breaks, order and duplicates. This also
 applies to scope lists in the Project workspace.
 
-Device and Decision editors bind form controls in `ui.object_forms`.
-These adapters prepare data and retry values only. They do not authorize or
-persist a change. The object update route passes the original revision to
-the same catalog command and keeps it on rejected drafts. The Runbook,
-Decision and Project editors, including the Project workspace, also keep
+The Device editor binds form controls in `ui.object_forms`. Its adapter
+prepares data and retry values only. It does not authorize or persist a
+change. The object update route passes the original revision to
+the same catalog command and keeps it on rejected drafts. The Runbook
+and Project editors, including the Project workspace, also keep
 the submitted visible-link confirmation when you correct a validation error.
 They never issue a fresh confirmation for a draft. If the revision or visible
 links have changed, reload the object and reconcile the edit before saving.

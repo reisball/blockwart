@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from blockwart.db.graph_research import check_research_links, research_links_installed
+from blockwart.db.graph_storage import check_graph_types
 from blockwart.db.session import build_read_only_engine
 
 
@@ -20,6 +21,7 @@ def check_target(database_url: str, expected_revision: str) -> str:
                 return "revision_mismatch"
             if not research_links_installed(session):
                 return "research_links_missing"
+            check_graph_types(session.connection())
             check_research_links(session.connection())
             return "compatible"
     finally:

@@ -12,7 +12,6 @@ VALID_REFERENCE_KINDS = {
     "service",
     "credential_reference",
     "runbook",
-    "decision",
     "project",
 }
 

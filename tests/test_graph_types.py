@@ -1,4 +1,4 @@
-"""The version-one declarations cover the frozen input without loading it at runtime."""
+"""The version-two declarations cover the frozen input without loading it at runtime."""
 
 import json
 from copy import deepcopy
@@ -18,7 +18,7 @@ from blockwart.domain.schema_projection import field_projection, minimal_object_
 from blockwart.schemas.project_workspace import ItemType, RecordKind, RelationIn
 
 INVENTORY = json.loads((Path(__file__).parent / "fixtures/graph_v02.json").read_text())
-LEGACY = {"network", "decision", "project", "runbook"}
+LEGACY = {"network", "project", "runbook"}
 
 
 @pytest.fixture(scope="module")
@@ -30,7 +30,7 @@ def test_complete_deterministic_registry():
     rows = builtin_types()
     assert rows == json.loads(json.dumps(rows, allow_nan=False)) == builtin_types()
     expected = {
-        ("node", "catalog"): set(INVENTORY["catalog_references"]),
+        ("node", "catalog"): set(INVENTORY["catalog_references"]) - {"decision"},
         ("node", "legacy.v02"): LEGACY
         | {"host", "system", "service", "device", "credential_reference"},
         ("edge", "catalog"): set(INVENTORY["catalog_edges"]),
@@ -40,7 +40,7 @@ def test_complete_deterministic_registry():
     assert len(rows) == sum(map(len, expected.values()))
     for row in rows:
         assert set(row) == {"domain", "name", "type_key", "version", "definition"}
-        assert row["version"] == 1
+        assert row["version"] == 2
         assert isinstance(row["definition"], dict)
         namespace, name = row["type_key"].rsplit(".", 1)
         assert name == row["name"]
@@ -59,7 +59,10 @@ def test_current_catalog_types_and_reference_paths(definitions, kind):
     assert node["fields"] == [field_projection(f) | {"required": f.required} for f in schema.fields]
     assert {
         f["path"]: f["reference_kinds"] for f in node["fields"] if f["type"] == "reference"
-    } == INVENTORY["catalog_references"][kind]
+    } == {
+        path: targets for path, targets in INVENTORY["catalog_references"][kind].items()
+        if path != "related_decisions[]"
+    }
     assert node_type_key(kind, minimal_object_data(kind)) == f"catalog.{kind}"
 
 
@@ -82,8 +85,10 @@ def test_legacy_read_pins_do_not_upgrade_or_rewrite_data(definitions, kind):
         assert node["rules"] == []
 
 
-def test_free_form_legacy_knowledge_is_not_decided_by_presence_of_status():
-    assert node_type_key("decision", {"decision_status": "historical"}) == "legacy.v02.decision"
+def test_retired_catalog_objects_never_get_a_legacy_pin(definitions):
+    assert "catalog.decision" not in definitions and "legacy.v02.decision" not in definitions
+    with pytest.raises(ValueError, match="Invalid catalog node"):
+        node_type_key("decision", {"decision_status": "historical"})
 
 
 @pytest.mark.parametrize(
@@ -110,7 +115,9 @@ def test_catalog_edge_inventory(definitions):
         edge = definitions[f"catalog.{name}"]
         assert edge["inverse"] and not edge["allow_self"]
         assert edge["multiplicity"] == "unique_source_type_target"
-        assert sorted(f"{a}:{b}" for a, b in edge["pairs"]) == spec["pairs"]
+        assert sorted(f"{a}:{b}" for a, b in edge["pairs"]) == [
+            pair for pair in spec["pairs"] if "decision" not in pair.split(":")
+        ]
         assert edge["constraints"] == spec["constraints"]
         assert edge["predicate"]["name"] == spec["predicate"]
         metadata = edge["metadata"]

@@ -79,7 +79,6 @@ _WORK_LIST_FIELDS = ("open_questions", "blockers", "next_actions")
 PROJECT_REFERENCE_LIST_FIELDS = (
     "related_assets",
     "related_runbooks",
-    "related_decisions",
     "related_projects",
 )
 PROJECT_ENUM_FIELDS = ("category", "project_status")
@@ -179,7 +178,6 @@ class ProjectForm:
         verification: _OPTIONAL_TEXT = None,
         related_assets: _OPTIONAL_TEXT = None,
         related_runbooks: _OPTIONAL_TEXT = None,
-        related_decisions: _OPTIONAL_TEXT = None,
         related_projects: _OPTIONAL_TEXT = None,
         managed_by_kind: _OPTIONAL_TEXT = None,
         managed_by_label: _OPTIONAL_TEXT = None,

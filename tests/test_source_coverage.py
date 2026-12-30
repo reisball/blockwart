@@ -503,6 +503,12 @@ def test_markdown_retains_other_sources_as_missing_across_recollections(
     assert third[b].observed_at == second[b].observed_at
 
 
+def test_coverage_filter_rejects_removed_catalog_kind(alembic_session_factory) -> None:
+    with alembic_session_factory() as session:
+        with pytest.raises(SourceCoverageError, match="target kind is invalid"):
+            query_source_coverage_page(session, _access("ordinary", set()), target_kind="decision")
+
+
 def test_authorization_precedes_details_counts_and_cursor_binding(
     alembic_session_factory,
 ) -> None:

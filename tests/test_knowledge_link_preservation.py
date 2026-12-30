@@ -38,14 +38,14 @@ def _seed(state, kind):
         field: ["service:preview-concealed", "service:preview-read-only"],
     }
     with state["session_factory"]() as session, transaction(session):
-        if kind != "project":
+        if kind == "runbook":
             upsert_object(session, _object("hidden-successor", kind=kind))
             data["superseded_by"] = f"{kind}:hidden-successor"
         upsert_object(session, _object(object_id, kind=kind, data=data))
     return object_id, field, data
 
 
-@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("kind", ["project", "runbook"])
 @pytest.mark.parametrize("channel", ["rest", "mcp"])
 def test_filtered_replacement(preview_client, preview_state, kind, channel):  # noqa: F811
     client, state = preview_client, preview_state
@@ -99,7 +99,7 @@ def test_filtered_replacement(preview_client, preview_state, kind, channel):  # 
 @pytest.mark.parametrize("edit", ["mixed", "explicit", "kind", "successor"])
 def test_ambiguous_replacement_is_denied(preview_client, preview_state, edit):  # noqa: F811
     client, state = preview_client, preview_state
-    object_id, field, stored = _seed(state, "decision")
+    object_id, field, stored = _seed(state, "runbook")
     path = f"/api/v1/objects/{object_id}"
     read = client.get(path, headers=_auth(state))
     data = read.json()["data"]
@@ -108,8 +108,8 @@ def test_ambiguous_replacement_is_denied(preview_client, preview_state, edit):  
     elif edit == "explicit":
         data[field] = stored[field]
     elif edit == "successor":
-        data["superseded_by"] = "decision:preview-decision"
-    kind = "system" if edit == "kind" else "decision"
+        data["superseded_by"] = "runbook:preview-runbook"
+    kind = "system" if edit == "kind" else "runbook"
     proposal = _object(object_id, kind=kind, data=None if edit == "kind" else data)
     payload = proposal.model_dump(mode="json")
     etag = read.headers["etag"]
@@ -125,7 +125,7 @@ def test_ambiguous_replacement_is_denied(preview_client, preview_state, edit):  
         assert saved.data == stored and saved.revision == read.json()["revision"]
 
 
-@pytest.mark.parametrize("kind", ["project", "decision", "runbook", "workspace"])
+@pytest.mark.parametrize("kind", ["project", "runbook", "workspace"])
 def test_ui_filtered_edit(preview_client, preview_state, kind):  # noqa: F811
     client, state = preview_client, preview_state
     workspace = kind == "workspace"
@@ -191,13 +191,13 @@ def test_omitted_list_requires_intact_targets(
 
 
 @pytest.mark.parametrize("target", ["preview-read-only", "preview-concealed"])
-def test_legacy_scalar_decision_scope_replacement(
+def test_legacy_scalar_runbook_scope_replacement(
     preview_client, preview_state, target,  # noqa: F811
 ):
     client, state = preview_client, preview_state
-    object_id = "preview-decision"
+    object_id = "preview-runbook"
     path = f"/api/v1/objects/{object_id}"
-    stored = {**KIND_DATA["decision"], "applies_to": f"service:{target}"}
+    stored = {**KIND_DATA["runbook"], "applies_to": f"service:{target}"}
     with state["session_factory"]() as session, transaction(session):
         row = session.get(CatalogObject, object_id)
         row.data_json = json.dumps(stored, sort_keys=True)
@@ -205,7 +205,7 @@ def test_legacy_scalar_decision_scope_replacement(
     read = client.get(path, headers=_auth(state))
     etag = read.headers["etag"]
     corrected = {**stored, "applies_to": ["service:preview-read-only"]}
-    proposal = _object(object_id, kind="decision", data=corrected).model_dump(mode="json")
+    proposal = _object(object_id, kind="runbook", data=corrected).model_dump(mode="json")
     allowed = target == "preview-read-only"
     for response in (
         _preview(client, state, object_id, proposal, if_match=etag),
@@ -228,14 +228,14 @@ def test_extension_is_not_a_decode_status(
     preview_client, preview_state, readable, alembic_session_factory,  # noqa: F811
 ):
     client, state = preview_client, preview_state
-    object_id = "preview-decision"
+    object_id = "preview-runbook"
     path = f"/api/v1/objects/{object_id}"
-    data = {**KIND_DATA["decision"], "record_state": "corrupt"}
+    data = {**KIND_DATA["runbook"], "record_state": "corrupt"}
     raw = json.dumps(data) if readable else "{"
     with state["session_factory"]() as session, transaction(session):
         row = session.get(CatalogObject, object_id)
         row.data_json = raw
-    proposal = _object(object_id, kind="decision", data=KIND_DATA["decision"]).model_dump(
+    proposal = _object(object_id, kind="runbook", data=KIND_DATA["runbook"]).model_dump(
         mode="json"
     )
     read = client.get(path, headers=_auth(state))
@@ -250,7 +250,7 @@ def test_extension_is_not_a_decode_status(
         saved = session.get(CatalogObject, object_id)
         assert saved.revision == revision + int(readable)
         if readable:
-            assert json.loads(saved.data_json) == KIND_DATA["decision"]
+            assert json.loads(saved.data_json) == KIND_DATA["runbook"]
         else:
             assert saved.data_json == raw
 
@@ -291,14 +291,14 @@ def test_grant_between_preview_and_save(preview_client, preview_state):  # noqa:
 @pytest.mark.parametrize("target", ["preview-read-only", "preview-concealed"])
 def test_malformed_nested_links(preview_client, preview_state, target):  # noqa: F811
     client, state = preview_client, preview_state
-    object_id = "preview-decision"
+    object_id = "preview-runbook"
     path = f"/api/v1/objects/{object_id}"
-    stored = {**KIND_DATA["decision"], "applies_to": [{"old": [f"service:{target}"]}]}
+    stored = {**KIND_DATA["runbook"], "applies_to": [{"old": [f"service:{target}"]}]}
     with state["session_factory"]() as session, transaction(session):
         session.get(CatalogObject, object_id).data_json = json.dumps(stored)
     read = client.get(path, headers=_auth(state))
     etag = read.headers["etag"]
-    proposal = _object(object_id, kind="decision").model_dump(mode="json")
+    proposal = _object(object_id, kind="runbook").model_dump(mode="json")
     allowed = target == "preview-read-only"
     headers = {**_auth(state), "If-Match": etag}
     if allowed:
@@ -310,7 +310,7 @@ def test_malformed_nested_links(preview_client, preview_state, target):  # noqa:
         assert response.status_code == (200 if allowed else 404)
     with state["session_factory"]() as session:
         saved = session.get(CatalogObject, object_id)
-        assert json.loads(saved.data_json) == (KIND_DATA["decision"] if allowed else stored)
+        assert json.loads(saved.data_json) == (KIND_DATA["runbook"] if allowed else stored)
         assert saved.revision == read.json()["revision"] + int(allowed)
 
 
@@ -354,9 +354,8 @@ def test_workspace_round_trips_repeated_visible_links():
 
 @pytest.mark.parametrize(("kind", "field", "shape"), [
     ("project", "related_assets", "list"),
-    ("decision", "applies_to", "list"),
     ("runbook", "applies_to", "list"),
-    ("decision", "applies_to", "scalar"),
+    ("runbook", "applies_to", "scalar"),
     ("runbook", "superseded_by", "mapping"),
 ])
 def test_legacy_link_visibility_change_requires_fresh_confirmation(
@@ -413,10 +412,10 @@ def test_rendered_confirmation_only_covers_editable_links(
         "related_assets": {
             "nested": [{"legacy": [target]}], "scalar": target, "canonical": [target],
         }[shape],
-        "related_decisions": ["decision:hidden-decision"],
+        "related_runbooks": ["runbook:hidden-runbook"],
     }
     with state["session_factory"]() as session, transaction(session):
-        upsert_object(session, _object("hidden-decision", kind="decision"))
+        upsert_object(session, _object("hidden-runbook", kind="runbook"))
         row = session.get(CatalogObject, "preview-project")
         row.data_json = json.dumps(stored)
     with state["session_factory"]() as session:
@@ -435,7 +434,7 @@ def test_rendered_confirmation_only_covers_editable_links(
     client.app.dependency_overrides[require_browser_write_csrf] = lambda: None
     path = "/projects/preview-project" if workspace else "/objects/preview-project"
     page = client.get(path + ("?edit=true" if workspace else "?edit=project"))
-    assert page.status_code == 200 and "hidden-decision" not in page.text
+    assert page.status_code == 200 and "hidden-runbook" not in page.text
     controls = {
         key: unescape(value)
         for key, value in re.findall(r'name="(if_match|if_links_match)" value="([^"]*)"', page.text)
@@ -458,7 +457,7 @@ def test_rendered_confirmation_only_covers_editable_links(
         saved = session.get(CatalogObject, "preview-project")
         assert saved.revision == revision + int(allowed)
         after = json.loads(saved.data_json)
-        assert after["related_decisions"] == stored["related_decisions"]
+        assert after["related_runbooks"] == stored["related_runbooks"]
         if allowed:
             assert not after.get("related_assets")
         else:
@@ -481,7 +480,7 @@ def test_free_form_project_scope_remains_repairable(preview_client, preview_stat
     assert client.get(path, headers=_auth(state)).json()["data"] == corrected
 
 
-@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("kind", ["project", "runbook"])
 @pytest.mark.parametrize("concealed", [False, True])
 def test_legacy_list_text_repair(
     preview_client, preview_state, kind, concealed,  # noqa: F811
@@ -516,7 +515,7 @@ def test_legacy_list_text_repair(
         assert saved.revision == read["revision"] + int(not concealed)
 
 
-@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("kind", ["project", "runbook"])
 @pytest.mark.parametrize("mixed", [False, True])
 def test_confirmed_legacy_text_only_removal(
     preview_client, preview_state, kind, mixed,  # noqa: F811
@@ -595,7 +594,7 @@ def test_legacy_repair_requires_explicit_api_list(preview_client, preview_state)
         assert json.loads(saved.data_json) == stored and saved.revision == read["revision"]
 
 
-@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("kind", ["project", "runbook"])
 @pytest.mark.parametrize("summary", ["before", "after"])
 def test_legacy_repair_evidence(preview_client, preview_state, kind, summary):  # noqa: F811
     from sqlalchemy import select
@@ -631,29 +630,28 @@ def test_legacy_repair_evidence(preview_client, preview_state, kind, summary):  
         assert changes[field]["before"] == "[invalid link text]"
 
 
-@pytest.mark.parametrize("kind", ["decision", "runbook"])
-def test_explicit_legacy_successor_repair(preview_client, preview_state, kind):  # noqa: F811
+def test_explicit_legacy_successor_repair(preview_client, preview_state):  # noqa: F811
     from blockwart.domain.auth import GrantScope, Role
     from blockwart.services.access import create_object_grant
 
     client, state = preview_client, preview_state
-    object_id = f"preview-{kind}"
+    object_id = "preview-runbook"
     path = f"/api/v1/objects/{object_id}"
-    stored = {**KIND_DATA[kind], "superseded_by": "legacy text"}
+    stored = {**KIND_DATA["runbook"], "superseded_by": "legacy text"}
     with state["session_factory"]() as session, transaction(session):
         session.get(CatalogObject, object_id).data_json = json.dumps(stored)
-        upsert_object(session, _object("successor", kind=kind))
+        upsert_object(session, _object("successor", kind="runbook"))
         create_object_grant(
             session, principal_id=state["principal_id"], object_id="successor",
             role=Role.VIEWER, scope=GrantScope.SELF,
         )
     read = client.get(path, headers=_auth(state)).json()
     assert "superseded_by" not in read["data"]
-    body = _object(object_id, kind=kind, data=read["data"]).model_dump(mode="json")
+    body = _object(object_id, kind="runbook", data=read["data"]).model_dump(mode="json")
     headers = {**_auth(state), "If-Match": read["etag"]}
     confirmed = {**headers, "If-Links-Match": read["links_tag"]}
     assert client.put(path, headers=confirmed, json=body).status_code == 404
-    body["data"]["superseded_by"] = f"{kind}:successor"
+    body["data"]["superseded_by"] = "runbook:successor"
     assert client.put(path, headers=headers, json=body).status_code == 412
     preview = client.post(path + "/update-preview", headers=confirmed, json=body)
     assert preview.status_code == 200 and "legacy text" not in preview.text
@@ -661,7 +659,7 @@ def test_explicit_legacy_successor_repair(preview_client, preview_state, kind): 
     assert client.get(path, headers=_auth(state)).json()["data"] == body["data"]
 
 
-@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("kind", ["project", "runbook"])
 @pytest.mark.parametrize(
     "alembic_session_factory,raw",
     [("legacy_database", "{"), ("legacy_database", "null"), ("alembic_database", None)],
@@ -708,7 +706,7 @@ def test_confirmed_same_kind_repair(
         assert details["repaired_corrupt_data"] is True
         assert details["before"]["data"] == {"record_state": "corrupt"}
 
-@pytest.mark.parametrize("kind", ["project", "decision", "runbook"])
+@pytest.mark.parametrize("kind", ["project", "runbook"])
 @pytest.mark.parametrize("channel", ["ui", "rest"])
 def test_filtered_spelling_correction_keeps_source(
     preview_client, preview_state, kind, channel,  # noqa: F811

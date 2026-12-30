@@ -55,7 +55,7 @@ PROJECT_SOURCE_TYPE_VALUES = tuple(
 )
 # One exact `kind:id` reference naming any object a Project may point at.
 RELATED_OBJECT_PATTERN = (
-    r"^(host|system|network|device|service|credential_reference|runbook|decision|project):[^:]+$"
+    r"^(host|system|network|device|service|credential_reference|runbook|project):[^:]+$"
 )
 RELATED_OBJECT_MAX_LENGTH = 192
 
@@ -188,7 +188,7 @@ def project_contract_projection() -> dict[str, Any]:
             "fields": "current reviewed knowledge and results",
             "comments": "append-only work chronology, never promoted automatically",
             "audit": "material canonical-field changes without comment or secret bodies",
-            "decisions": "binding choices created from the work",
+            "decisions": "binding choices recorded as project workspace items",
             "runbooks": "resulting operational or recovery procedures",
             "external_docs": "large originals, referenced but never imported",
         },

@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from blockwart.api.errors import CodedHTTPException
 from blockwart.db.session import read_only_transaction, transaction
-from blockwart.domain.decisions import DecisionIntegrityError
 from blockwart.domain.placement import PlacementError
 from blockwart.domain.relationships import RelationshipIntegrityError
 from blockwart.domain.runbooks import RunbookIntegrityError
@@ -30,7 +29,6 @@ from blockwart.services.read_access import ReadAccess
 # map onto the same safe REST envelope, so both executors share one mapping.
 _MAPPED_COMMAND_ERRORS = (
     CommandError,
-    DecisionIntegrityError,
     PlacementError,
     RelationshipIntegrityError,
     RunbookIntegrityError,
@@ -117,7 +115,6 @@ def _command_http_error(
     if isinstance(
         exc,
         CommandConflict
-        | DecisionIntegrityError
         | PlacementError
         | RelationshipIntegrityError
         | RunbookIntegrityError,

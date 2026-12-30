@@ -61,7 +61,7 @@ RENAME_PATH = "/api/v1/objects/{object_id}/rename"
 PREVIEW_PATH = "/api/v1/objects/{object_id}/rename-preview"
 SECRET_MARKER = "Bearer abcdefghijklmnopqrstuvwxyz0123456789"
 
-# The nine currently nameable kinds with their canonical minimal valid data, so
+# The currently nameable kinds with their canonical minimal valid data, so
 # every rename below runs the real kind registry rather than a stub.
 KIND_DATA: dict[str, dict] = {
     "host": {"schema_version": 1},
@@ -75,7 +75,6 @@ KIND_DATA: dict[str, dict] = {
         "runbook_status": "draft",
         "approval_required": False,
     },
-    "decision": {"schema_version": 1, "decision_status": "proposed"},
     "project": {
         "schema_version": 1,
         "category": "implementation",
@@ -1054,7 +1053,7 @@ def test_a_successful_rename_emits_one_complete_object_renamed_event(
     rename_state,
 ) -> None:
     session_factory = rename_state["session_factory"]
-    object_id = _kind_object_id("decision")
+    object_id = _kind_object_id("runbook")
     base = _revision(session_factory, object_id)
     etag = _etag(session_factory, object_id)
 
@@ -1063,7 +1062,7 @@ def test_a_successful_rename_emits_one_complete_object_renamed_event(
         rename_state,
         "renamer",
         object_id,
-        "After decision",
+        "After runbook",
         if_match=etag,
         path=RENAME_PATH,
     )
@@ -1073,10 +1072,10 @@ def test_a_successful_rename_emits_one_complete_object_renamed_event(
     assert [event.action for event in events] == ["object_renamed"]
     details = json.loads(events[0].details_json)
     assert details["event"] == "object_renamed"
-    assert details["object_ref"] == f"decision:{object_id}"
-    assert details["object_kind"] == "decision"
-    assert details["old_label"] == "Before decision"
-    assert details["new_label"] == "After decision"
+    assert details["object_ref"] == f"runbook:{object_id}"
+    assert details["object_kind"] == "runbook"
+    assert details["old_label"] == "Before runbook"
+    assert details["new_label"] == "After runbook"
     assert details["channel"] == "api"
     assert details["old_revision"] == base
     assert details["new_revision"] == base + 1
@@ -1086,10 +1085,10 @@ def test_a_successful_rename_emits_one_complete_object_renamed_event(
     assert details["changes"] == [
         {
             "field": "label",
-            "before": "Before decision",
-            "after": "After decision",
-            "old": "Before decision",
-            "new": "After decision",
+            "before": "Before runbook",
+            "after": "After runbook",
+            "old": "Before runbook",
+            "new": "After runbook",
             "value_change": True,
         }
     ]

@@ -14,11 +14,10 @@ def test_document_selectors_in_catalog_workspace_and_research_sources(query):
     url = f"https://git.example/README.md?{query}"
     source = {"source_type": "original", "title": "Readme", "url": url}
     for kind, field, fields in (
-        ("decision", "docs", {"decision_status": "proposed"}),
         ("runbook", "sources", {"runbook_status": "draft", "approval_required": False}),
         ("project", "sources", {"project_status": "planned", "category": "research"}),
     ):
-        entry = source if kind == "decision" else {"id": "guide", **source}
+        entry = {"id": "guide", **source}
         record = CatalogObjectIn(
             id="docs",
             kind=kind,

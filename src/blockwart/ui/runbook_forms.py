@@ -39,7 +39,6 @@ RUNBOOK_TEXT_LIST_FIELDS = ("in_scope", "out_of_scope")
 RUNBOOK_REFERENCE_LIST_FIELDS = (
     "applies_to",
     "credential_references",
-    "related_decisions",
     "related_projects",
     "related_runbooks",
     "supersedes",
@@ -98,7 +97,6 @@ class RunbookForm:
         successor_recommendation: _OPTIONAL_TEXT = None,
         applies_to: _OPTIONAL_TEXT = None,
         credential_references: _OPTIONAL_TEXT = None,
-        related_decisions: _OPTIONAL_TEXT = None,
         related_projects: _OPTIONAL_TEXT = None,
         related_runbooks: _OPTIONAL_TEXT = None,
         supersedes: _OPTIONAL_TEXT = None,

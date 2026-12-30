@@ -33,7 +33,7 @@ RUNBOOK_RISKS: tuple[RunbookRisk, ...] = tuple(
 )
 RUNBOOK_RELATED_OBJECT_MAX_LENGTH = 192
 RUNBOOK_RELATED_OBJECT_PATTERN = (
-    r"^(host|system|network|device|service|credential_reference|runbook|decision|project):[^:]+$"
+    r"^(host|system|network|device|service|credential_reference|runbook|project):[^:]+$"
 )
 
 

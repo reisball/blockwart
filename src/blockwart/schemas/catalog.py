@@ -30,7 +30,6 @@ ObjectKind = Literal[
     "service",
     "credential_reference",
     "runbook",
-    "decision",
     "project",
 ]
 PublicObjectKind = Literal["host", "system", "network", "device", "service"]
@@ -59,8 +58,6 @@ class CatalogObjectIn(BaseModel):
     allow_stale_access_aliases: ClassVar[bool] = False
     allow_legacy_network_without_category: ClassVar[bool] = False
     validate_write_extensions: ClassVar[bool] = True
-    allow_legacy_decision_without_status: ClassVar[bool] = False
-    allow_legacy_decision_data: ClassVar[bool] = False
     allow_legacy_project_without_category: ClassVar[bool] = False
     allow_legacy_project_data: ClassVar[bool] = False
     allow_legacy_runbook_without_status: ClassVar[bool] = False
@@ -112,10 +109,6 @@ class CatalogObjectIn(BaseModel):
             allow_legacy_network_without_category=(
                 self.allow_legacy_network_without_category
             ),
-            allow_legacy_decision_without_status=(
-                self.allow_legacy_decision_without_status
-            ),
-            allow_legacy_decision_data=self.allow_legacy_decision_data,
             allow_legacy_project_without_category=(
                 self.allow_legacy_project_without_category
             ),
@@ -162,8 +155,6 @@ class ObjectRenameCandidate(CatalogObjectIn):
 
     reject_acl_data: ClassVar[bool] = False
     allow_legacy_network_without_category: ClassVar[bool] = True
-    allow_legacy_decision_without_status: ClassVar[bool] = True
-    allow_legacy_decision_data: ClassVar[bool] = True
     allow_legacy_project_without_category: ClassVar[bool] = True
     allow_legacy_project_data: ClassVar[bool] = True
     allow_legacy_runbook_without_status: ClassVar[bool] = True
@@ -205,8 +196,6 @@ class CatalogObjectOut(CatalogObjectIn):
     # ACL-shaped catalog data.
     reject_acl_data: ClassVar[bool] = False
     allow_legacy_network_without_category: ClassVar[bool] = True
-    allow_legacy_decision_without_status: ClassVar[bool] = True
-    allow_legacy_decision_data: ClassVar[bool] = True
     allow_legacy_project_without_category: ClassVar[bool] = True
     allow_legacy_project_data: ClassVar[bool] = True
     allow_legacy_runbook_without_status: ClassVar[bool] = True

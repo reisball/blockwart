@@ -33,7 +33,6 @@ from blockwart.domain.monitoring import (
     MONITORING_ERROR_CODE_VALUES,
 )
 from blockwart.domain.object_schema import (
-    DECISION_STATUS_VALUES,
     PROJECT_STATUS_VALUES,
     RUNBOOK_STATUS_VALUES,
 )
@@ -407,7 +406,6 @@ ATTENTION_DETAIL_CODE_VALUES: tuple[str, ...] = tuple(
             *COVERAGE_STATES,
             *ASSET_HEALTH_VALUES,
             *RUNBOOK_STATUS_VALUES,
-            *DECISION_STATUS_VALUES,
             *PROJECT_STATUS_VALUES,
             *RELATIONSHIP_DIAGNOSTIC_CODES,
         }
@@ -415,13 +413,11 @@ ATTENTION_DETAIL_CODE_VALUES: tuple[str, ...] = tuple(
 )
 ATTENTION_DETAIL_CODES = frozenset(ATTENTION_DETAIL_CODE_VALUES)
 
-# Canonical Runbook, Decision, and Project states that still describe currently
+# Canonical Runbook and Project states that still describe currently
 # valid knowledge.  Everything else is finished or withdrawn and must not become
 # an incident.
 _LIVE_RUNBOOK_STATUSES = frozenset({"draft", "approved", "active", "deprecated"})
 _CURRENT_RUNBOOK_STATUSES = frozenset({"approved", "active"})
-_LIVE_DECISION_STATUSES = frozenset({"proposed", "accepted"})
-_CURRENT_DECISION_STATUSES = frozenset({"accepted"})
 _LIVE_PROJECT_STATUSES = frozenset({"planned", "active", "paused"})
 _CURRENT_PROJECT_STATUSES = frozenset({"active"})
 
@@ -848,8 +844,6 @@ def _is_live(candidate: AttentionObjectInput) -> bool:
         return candidate.lifecycle == "active"
     if candidate.kind == "runbook":
         return _status(candidate, "runbook_status", _LIVE_RUNBOOK_STATUSES)
-    if candidate.kind == "decision":
-        return _status(candidate, "decision_status", _LIVE_DECISION_STATUSES)
     if candidate.kind == "project":
         return _status(candidate, "project_status", _LIVE_PROJECT_STATUSES)
     return True
@@ -1032,14 +1026,10 @@ def _derive_runbook(candidate, evaluated, emit, *, now: datetime) -> None:
 
 
 def _derive_knowledge(candidate, evaluated, emit, *, now: datetime) -> None:
-    if candidate.kind == "decision":
-        status_key, current = "decision_status", _CURRENT_DECISION_STATUSES
-    elif candidate.kind == "project":
-        status_key, current = "project_status", _CURRENT_PROJECT_STATUSES
-    else:
+    if candidate.kind != "project":
         return
     evaluated["knowledge"] += 1
-    status = candidate.data.get(status_key)
+    status = candidate.data.get("project_status")
     detail_code = _detail(status) if status in ATTENTION_DETAIL_CODES else None
     review_after = _text(candidate.data.get("review_after"))
     if _is_past(review_after, now):
@@ -1050,7 +1040,7 @@ def _derive_knowledge(candidate, evaluated, emit, *, now: datetime) -> None:
             observed_at=review_after,
         )
         return
-    if review_after is None and status in current:
+    if review_after is None and status in _CURRENT_PROJECT_STATUSES:
         emit(candidate, "knowledge_review_unscheduled", detail_code=detail_code)
 
 
@@ -1065,7 +1055,7 @@ def _derive_relationship_diagnostics(diagnostics, *, labels, emit) -> None:
             reason_code = "placement_relationship_invalid"
         elif diagnostic.code == "multiple_primary_relationships":
             reason_code = "relationship_primary_ambiguous"
-        elif candidate.kind in {"runbook", "decision", "project"}:
+        elif candidate.kind in {"runbook", "project"}:
             reason_code = "knowledge_relationship_invalid"
         else:
             reason_code = "relationship_domain_invalid"

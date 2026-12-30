@@ -4,6 +4,8 @@
 0.3 graph here means a database created by an earlier development build.
 For v0.2.0, [prepare a separate 0034 working copy](#prepare-a-0034-working-copy)
 before importing. Never upgrade the original in place.
+[Reconcile retired catalog decisions](retiring-catalog-decisions.md)
+with the previous writer before freezing the import source.
 
 This offline operation prepares a dedicated PostgreSQL target. It is not
 called by server startup or a normal schema upgrade. It does **not** switch

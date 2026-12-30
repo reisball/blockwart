@@ -443,7 +443,7 @@
   --tone: var(--violet);
 }
 
-.graph-vertex:is([data-kind="project"], [data-kind="runbook"], [data-kind="record"], [data-kind="decision"]) {
+.graph-vertex:is([data-kind="project"], [data-kind="runbook"], [data-kind="record"]) {
   --tone: var(--amber);
 }
 

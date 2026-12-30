@@ -94,6 +94,19 @@ def _object_data(conn, identity, data):
 
 
 @pytest.mark.parametrize("source", ["sqlite_source", "migrated_pg_engine"], indirect=True)
+@pytest.mark.parametrize("identity", ["p", "r"])
+def test_legacy_knowledge_cannot_import_retired_links(source, identity):
+    data = {"related_decisions": ["decision:old"]}
+    _object_data(source, identity, data)
+    with pytest.raises(PreflightError) as raised:
+        validate_input(source)
+    assert "decision:old" not in str(raised.value)
+    assert json.loads(source.scalar(
+        text("SELECT data_json FROM catalog_objects WHERE id=:key"), {"key": identity}
+    )) == data
+
+
+@pytest.mark.parametrize("source", ["sqlite_source", "migrated_pg_engine"], indirect=True)
 def test_preserves_legacy_and_deleted_project_history(source):
     _object_data(source, "q", {"related_assets": ["host:h"], "notes": "host:not-a-link"})
     _object_data(source, "r", {"applies_to": "legacy free text"})

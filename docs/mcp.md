@@ -469,7 +469,7 @@ effective `health`. Do not send `manual_health` itself. For a summary-only edit
 check that the preview changes neither `/health` nor `/status`. To place the
 service in maintenance instead, explicitly set `object.health` to `maintenance`.
 
-For Project, Decision and Runbook replacements, also pass `links_tag` from
+For Project and Runbook replacements, also pass `links_tag` from
 the **same full read** as `if_links_match` on both `preview_object_update`
 and `update_object`. This [link condition](security.md) is required to remove
 or replace visible links. A missing or stale condition can cause `412` even
@@ -613,8 +613,8 @@ An `intent tool` bundles lower-level API concerns behind one agent call.
 | `revoke_grant` | Remove object access | `directly sufficient` | Destructive intent, grant ID, and current ETag stay explicit. |
 | `adopt_ownerless_object` | Recover an ownerless object | `directly sufficient` | Catalog-owner only; refuses once any Owner exists, so it never bypasses Owner-only grant rules. |
 
-`blockwart.search` and `blockwart.get_context` accept every catalog kind, including `runbook`,
-`decision`, and `project`.
+`blockwart.search` and `blockwart.get_context` accept every catalog kind, including
+`runbook` and `project`.
 
 Both tools share one typed search contract with REST v1 and the Agent API. The
 `q` term is at most 200 characters and is compared only against the closed
@@ -628,7 +628,7 @@ generic boilerplate cannot match or outrank a useful record.
 `kind:id` or exact id, or `exact_label` for an exact normalized label (Unicode
 NFKC, collapsed whitespace, trimmed, case-folded). `operational_only=true`
 excludes inactive and deleted status, the retired asset lifecycle, and the
-retired canonical Runbook, Decision, and Project states; it is a detail filter
+retired canonical Runbook and Project states; it is a detail filter
 and therefore excludes discover-only stubs. `sort` additionally accepts
 `relevance`, whose precedence is exact ref/id, exact label, identity,
 structured domain field, summary, and other allowlisted field, with the label
@@ -643,12 +643,11 @@ rejected `limit` returns the narrowly scoped field-accurate error described in
 received value as a bounded integer. Every other rejected read argument keeps
 the opaque `invalid_arguments` shape and is never echoed.
 Both tools also forward v1's structured `parent`, `ip`, `port`,
-`endpoint_type`, `protocol`, `exposure`, `status`, `lifecycle`, `health`,
-canonical `decision_status`, and authorized Decision `applies_to`
-filters; canonical Project `project_category` and `project_status`; authorized Project
-`related_object`; canonical Runbook `runbook_status`, `runbook_risk`, and authorized
-Runbook `related_object`; plus canonical `source_type` and computed `stale`, `cursor`, `sort`,
-`direction`, and optional `include_total`.
+`endpoint_type`, `protocol`, `exposure`, `status`, `lifecycle`, and `health`
+filters; canonical Project `project_category` and `project_status`; canonical
+Runbook `runbook_status` and `runbook_risk`; authorized `related_object` for
+Projects and Runbooks; plus canonical `source_type` and computed `stale`,
+`cursor`, `sort`, `direction`, and optional `include_total`.
 Resolved context comes from the same service implementation used by REST.
 `blockwart.get_network_topology` returns the same policy-projected direct or
 inherited paths, completion states, relationship metadata, and truncation signal
@@ -722,7 +721,7 @@ tracebacks, headers, cookies, tokens, and payloads are excluded.
 Write tools use the same command, validation, policy, ETag, idempotency, audit,
 and rollback implementation as REST and the browser UI. Update and delete
 arguments carry the last full-read body `etag` unchanged as `if_match`.
-To remove or replace visible Project, Decision or Runbook links, also pass that
+To remove or replace visible Project or Runbook links, also pass that
 read's `links_tag` as `if_links_match` on preview and update. Child creation
 carries an `idempotency_key`; the API bearer token remains runtime configuration,
 never a tool argument. Delete tools publish MCP's destructive annotation.

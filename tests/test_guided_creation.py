@@ -442,34 +442,27 @@ def test_guided_rejection_refreshes_principal_and_policy(
         assert session.get(CatalogObject, "ui-root") is None
 
 
-@pytest.mark.parametrize(
-    ("kind", "prefix", "field"),
-    [("runbook", "runbook_source", "sources"), ("decision", "doc", "docs")],
-)
-def test_guided_optional_sources_keep_partial_and_complete_rows(
-    root_client, root_state, kind, prefix, field
-):
+def test_guided_optional_sources_keep_partial_and_complete_rows(root_client, root_state):
     _login(root_client, root_state["owner_session"])
     draft = _ui_root_form(
-        root_state, kind=kind, runbook_status="draft", decision_status="proposed", labels=""
+        root_state, kind="runbook", runbook_status="draft", labels=""
     )
     draft.update(
         {
-            f"{prefix}_source_type": ["original", "documentation"],
-            f"{prefix}_title": ["  ", "User manual"],
-            f"{prefix}_url": ["", ""],
+            "runbook_source_id": ["", "manual"],
+            "runbook_source_source_type": ["original", "documentation"],
+            "runbook_source_title": ["  ", "User manual"],
+            "runbook_source_url": ["", ""],
         }
     )
-    if kind == "runbook":
-        draft["runbook_source_id"] = ["", "manual"]
     failed = root_client.post("/roots?add=1", data=draft, follow_redirects=False)
     assert failed.status_code == 422
     assert 'value="User manual"' in failed.text
-    draft[f"{prefix}_url"][1] = "https://example.invalid/manual"
+    draft["runbook_source_url"][1] = "https://example.invalid/manual"
     saved = root_client.post("/roots?add=1", data=draft, follow_redirects=False)
     assert saved.status_code == 303
     with root_state["session_factory"]() as session:
-        (source,) = json.loads(session.get(CatalogObject, "ui-root").data_json)[field]
+        (source,) = json.loads(session.get(CatalogObject, "ui-root").data_json)["sources"]
         assert source["source_type"] == "documentation"
         assert source["title"] == "User manual"
 
