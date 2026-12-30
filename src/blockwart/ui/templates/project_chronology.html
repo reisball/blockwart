@@ -23,7 +23,10 @@
       <button type="submit">{{ t('project.workspace.append') }}</button>
     </form>
   {% endif %}
-  {% if chronology_next_cursor %}<a href="{{ home }}?section=chronology&amp;chronology_cursor={{ chronology_next_cursor|urlencode }}#chronology">{{ t('project.records.more') }}</a>{% endif %}
+  {% if chronology_next_cursor %}
+    {# A rejected POST renders this panel at a write-only URL. #}
+    <a href="{{ '' if request.method == 'GET' else home }}?section=chronology&amp;chronology_cursor={{ chronology_next_cursor|urlencode }}#chronology">{{ t('project.records.more') }}</a>
+  {% endif %}
   {% if chronology %}
     <ol class="comment-timeline project-chronology">
       {% for entry in chronology %}
