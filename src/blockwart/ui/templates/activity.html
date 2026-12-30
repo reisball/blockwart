@@ -9,8 +9,8 @@
   <body>
     {% set nav_section = "activity" %}
     {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack">
-      <header class="integrated-detail-heading">
+    <main id="main-content" tabindex="-1" class="page stack work-page work-activity">
+      <header class="integrated-detail-heading work-heading">
         <a class="detail-back-button" href="/">← {{ t("nav.catalog") }}</a>
         <div>
           <p class="eyebrow">{{ t("activity.eyebrow") }}</p>
@@ -19,7 +19,7 @@
         </div>
       </header>
 
-      <section class="panel">
+      <section class="panel work-filters">
         <form class="form-grid" method="get" action="/activity">
           <div class="project-filter-grid">
             <label>{{ t("activity.type_label") }}
@@ -36,18 +36,18 @@
         </form>
       </section>
 
-      <section class="panel">
+      <section class="panel work-results">
         {% if items %}
-          <div class="table-wrap"><table class="table attention-table">
-            <thead><tr><th>{{ t("activity.occurred_at") }}</th><th>{{ t("activity.type_label") }}</th><th>{{ t("attention.target_label") }}</th><th>{{ t("audit.field.summary") }}</th><th>{{ t("project.column.author") }}</th></tr></thead>
+          <div class="table-wrap"><table class="work-table table attention-table">
+            <thead><tr><th scope="col">{{ t("activity.occurred_at") }}</th><th scope="col">{{ t("activity.type_label") }}</th><th scope="col">{{ t("attention.target_label") }}</th><th scope="col">{{ t("audit.field.summary") }}</th><th scope="col">{{ t("project.column.author") }}</th></tr></thead>
             <tbody>
               {% for item in items %}
                 <tr class="attention-row">
-                  <td><time>{{ item.occurred_at }}</time></td>
-                  <td><span class="badge">{{ t("activity.type." ~ item.event_type) }}</span></td>
+                  <td data-label="{{ t('activity.occurred_at') }}"><time>{{ item.occurred_at }}</time></td>
+                  <td data-label="{{ t('activity.type_label') }}"><span class="badge">{{ t("activity.type." ~ item.event_type) }}</span></td>
                   <td><a href="/objects/{{ item.object.object_id }}{{ '/comments' if item.event_type == 'comment_create' else '#audit' }}"><strong>{{ item.object.label or item.object.object_id }}</strong></a><br /><code>{{ item.object.ref }}</code></td>
-                  <td>{{ item.summary }}</td>
-                  <td>{% if item.actor %}<code>{{ item.actor }}</code>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
+                  <td class="work-wide" data-label="{{ t('audit.field.summary') }}">{{ item.summary }}</td>
+                  <td class="work-wide" data-label="{{ t('project.column.author') }}">{% if item.actor %}<code>{{ item.actor }}</code>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
                 </tr>
               {% endfor %}
             </tbody>

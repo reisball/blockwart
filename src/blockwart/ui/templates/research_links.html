@@ -7,8 +7,8 @@
 <body>
   {% set nav_section = "projects" %}
   {% include "_navigation.html" %}
-  <main id="main-content" tabindex="-1" class="page stack">
-  <header>
+  <main id="main-content" tabindex="-1" class="page stack work-page work-research-links">
+  <header class="work-heading">
     {% if record_id %}
     <a class="preserve-lines" href="/projects/{{ project_id }}/workspace/record/{{ record_id }}">← {{ t('research.links.record') }} · {{ project_id }} / {{ record_id }}</a>
     <h1>{{ t('research.links.title') }}</h1>
@@ -20,7 +20,7 @@
     {% endif %}
   </header>
   {% if record_id %}
-  <nav class="button-row" aria-label="{{ t('research.links.title') }}">
+  <nav class="button-row work-collections" aria-label="{{ t('research.links.title') }}">
     {% for choice in ['incoming', 'outgoing'] %}
       <a href="?direction={{ choice }}"{% if choice == direction %} aria-current="page"{% endif %}>{{ t('research.links.' ~ choice) }}</a>
     {% endfor %}

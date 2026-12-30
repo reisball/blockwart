@@ -458,6 +458,7 @@ def _index_template_context(
         "object_counts": read_model.object_counts,
         "health_counts": read_model.health_counts,
         "total_objects": read_model.total_objects,
+        "relationship_count": read_model.relationship_count,
         "error": error,
         "form": form,
         "systems": read_model.systems,
@@ -1503,6 +1504,28 @@ def _detail_redirect_url(request: Request, object_id: str) -> str:
     return str(_detail_navigation_context(request, object_id)["detail_href"])
 
 
+def _inspection_response(
+    request: Request, read_model: Any, *, writable: bool, editing: bool
+) -> HTMLResponse:
+    """Render one permission-filtered selection without rendering a second explorer."""
+    i18n = translation_context(request)
+    context = _detail_template_context(
+        request, read_model,
+        ui_schemas=_localized_ui_schema_payload(str(i18n["locale"]), i18n["t"]),
+        error=None, notice=None, edit_section="overview" if writable and editing else "",
+        can_write_enabled=writable, can_manage_access_enabled=False,
+        can_manage_owner_grants=False, grant_access=None, grant_scope_preview=None,
+        principal_results=(), principal_query="",
+    )
+    obj = read_model.catalog_object
+    context.update(_detail_navigation_context(request, obj.id))
+    context["editor_etag"] = context.get("object_etag")
+    return templates.TemplateResponse(
+        request, "_inspection.html", context=context,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
 @router.get("/objects/{object_id}", response_class=HTMLResponse)
 def object_detail(
     request: Request,
@@ -1521,6 +1544,10 @@ def object_detail(
         read_model.catalog_object.visibility == "detail"
         and Permission.WRITE in read_model.catalog_object.capabilities
     )
+    if request.query_params.get("inspector") == "1":
+        return _inspection_response(
+            request, read_model, writable=write_enabled, editing=edit == "overview"
+        )
     manage_access_enabled = (
         read_model.catalog_object.visibility == "detail"
         and Permission.MANAGE_ACCESS in read_model.catalog_object.capabilities

@@ -17,12 +17,13 @@
   <body>
     {% set nav_section = "projects" %}
     {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack">
-      <header class="integrated-detail-heading">
+    <main id="main-content" tabindex="-1" class="page stack work-page work-home">
+      <header class="integrated-detail-heading work-heading">
         <a class="detail-back-button" href="/projects">← {{ t("project.workspace.back") }}</a>
         <div><p class="eyebrow">{{ t("project.workspace.eyebrow") }}</p><h1>{{ object.label }}</h1><span>project:{{ object.id }}</span></div>
         {% if not is_stub %}
           <div class="button-row">
+            {% if not edit %}<a class="button button-muted" href="#project-instructions-title">{{ t("project.field.agent_instructions.label") }}</a>{% endif %}
             <a class="button button-muted" href="/objects/graph/explore?start_ref=project:{{ object.id }}">{{ t("graph.open") }}</a>
           </div>
         {% endif %}
@@ -33,14 +34,21 @@
       {% else %}
         {{ project_nav(object.id, 'home') }}
         {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
-        {% if not edit %}<section class="panel" aria-labelledby="project-instructions-title">
-          <h2 class="section-title" id="project-instructions-title">{{ t("project.field.agent_instructions.label") }}</h2>
-          <p class="meta">{{ t("project.field.agent_instructions.help") }}</p>
-          <p class="preserve-lines">{{ project.agent_instructions or t("project.workspace.empty_value") }}</p>
-        </section>{% endif %}
-        <section class="panel">
+        <div class="work-home-body{% if edit %} is-editing{% endif %}">
+        <section class="panel project-state">
           <div class="panel-head"><h2 class="section-title">{{ t("project.workspace.current_state") }}</h2>{% if can_write and not edit %}<a class="button button-small" href="/projects/{{ object.id }}?edit=true">{{ t("detail.edit") }}</a>{% endif %}</div>
-          <dl class="fact-grid"><div><dt>{{ t("project.field.project_status.label") }}</dt><dd><span class="badge">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span></dd></div><div><dt>{{ t("project.field.category.label") }}</dt><dd>{{ t("project.category." ~ project.category) if project.category else t("asset.no_value") }}</dd></div></dl>
+          <dl class="fact-grid">
+            <div><dt>{{ t("project.field.project_status.label") }}</dt><dd><span class="badge">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span></dd></div>
+            <div><dt>{{ t("project.field.category.label") }}</dt><dd>{{ t("project.category." ~ project.category) if project.category else t("asset.no_value") }}</dd></div>
+            {% if not edit %}
+              {% if project.managed_by_label or project.managed_by_principal_id %}
+                <div><dt>{{ t("project.field.managed_by.label") }}</dt><dd>{{ project.managed_by_label or project.managed_by_principal_id }}</dd></div>
+              {% endif %}
+              {% for field in ['started_at', 'completed_at', 'review_after'] if project[field] %}
+                <div><dt>{{ t("project.field." ~ field ~ ".label") }}</dt><dd><time>{{ project[field] }}</time></dd></div>
+              {% endfor %}
+            {% endif %}
+          </dl>
           {% if edit %}
             <form class="form-grid" method="post" action="/projects/{{ object.id }}/work">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ object_etag }}" />
@@ -70,7 +78,7 @@
                 {% endfor %}
               </fieldset>
               <fieldset><legend>{{ t("project.field.sources.label") }}</legend><p class="meta">{{ t("project.workspace.sources_help") }}</p>
-                <div class="table-wrap"><table class="table edit-table"><thead><tr><th>ID</th><th>{{ t("project.column.source_type") }}</th><th>{{ t("project.column.reference_kind") }}</th><th>{{ t("project.column.title") }}</th><th>{{ t("project.column.url") }}</th><th>{{ t("project.column.author") }}</th><th>{{ t("project.column.publisher") }}</th><th>{{ t("project.column.published_at") }}</th><th>{{ t("project.column.retrieved_at") }}</th><th></th></tr></thead>
+                <div class="table-wrap" role="region" aria-label="{{ t('project.field.sources.label') }}" tabindex="0"><table class="table edit-table"><thead><tr><th>ID</th><th>{{ t("project.column.source_type") }}</th><th>{{ t("project.column.reference_kind") }}</th><th>{{ t("project.column.title") }}</th><th>{{ t("project.column.url") }}</th><th>{{ t("project.column.author") }}</th><th>{{ t("project.column.publisher") }}</th><th>{{ t("project.column.published_at") }}</th><th>{{ t("project.column.retrieved_at") }}</th><th></th></tr></thead>
                   <tbody data-row-list="workspace-sources">{% for row in source_rows %}<tr><td><input name="source_id" value="{{ row.id or '' }}" maxlength="64" /></td><td><select name="source_source_type"><option value="">{{ t("asset.no_value") }}</option>{% for option in project_source_types %}<option value="{{ option }}"{% if row.source_type == option %} selected{% endif %}>{{ t("project.source_type." ~ option) }}</option>{% endfor %}</select></td><td><select name="source_reference_kind"><option value="">{{ t("asset.no_value") }}</option>{% for option in project_reference_kinds %}<option value="{{ option }}"{% if row.reference_kind == option %} selected{% endif %}>{{ t("project.reference_kind." ~ option) }}</option>{% endfor %}</select></td><td><input name="source_title" value="{{ row.title or '' }}" maxlength="200" /></td><td><input name="source_url" value="{{ row.url or '' }}" type="url" maxlength="2048" /></td><td><input name="source_author" value="{{ row.author or '' }}" /></td><td><input name="source_publisher" value="{{ row.publisher or '' }}" /></td><td><input name="source_published_at" value="{{ row.published_at or '' }}" /></td><td><input name="source_retrieved_at" value="{{ row.retrieved_at or '' }}" /></td><td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("project.collection.remove") }}</button></td></tr>{% endfor %}</tbody>
                 </table></div>
                 <template data-row-template="workspace-sources"><tr><td><input name="source_id" maxlength="64" /></td><td><select name="source_source_type"><option value="">{{ t("asset.no_value") }}</option>{% for option in project_source_types %}<option value="{{ option }}">{{ t("project.source_type." ~ option) }}</option>{% endfor %}</select></td><td><select name="source_reference_kind"><option value="">{{ t("asset.no_value") }}</option>{% for option in project_reference_kinds %}<option value="{{ option }}">{{ t("project.reference_kind." ~ option) }}</option>{% endfor %}</select></td><td><input name="source_title" maxlength="200" /></td><td><input name="source_url" type="url" maxlength="2048" /></td><td><input name="source_author" /></td><td><input name="source_publisher" /></td><td><input name="source_published_at" /></td><td><input name="source_retrieved_at" /></td><td><button class="button button-small button-muted" type="button" data-remove-row>{{ t("project.collection.remove") }}</button></td></tr></template>
@@ -101,10 +109,43 @@
           {% endif %}
         </section>
 
+        <aside class="stack">
+          <section class="panel">
+            <h2 id="collections-title">{{ t('project.records.title') }}</h2>
+            <nav class="button-row work-collections" aria-labelledby="collections-title">
+              {% for tab in ['item', 'page', 'access', 'repository'] %}
+                <a class="button" href="/projects/{{ object.id }}/workspace?kind={{ tab }}">{{ t('project.records.kind.' ~ tab) }}</a>
+              {% endfor %}
+            </nav>
+            <div class="panel-head">
+              <strong>{{ t('project.records.pending') }}: {{ item_summary.open }}</strong>
+              <a class="button button-muted" href="/projects/{{ object.id }}/workspace?kind=item&amp;overdue=true">{{ t('project.records.overdue') }}: {{ item_summary.overdue }}</a>
+            </div>
+            {% if item_summary['items'] %}
+              <ul class="work-items">
+                {% for item in item_summary['items'] %}
+                  <li>
+                    <a href="/projects/{{ object.id }}/workspace/record/{{ item.id }}">{{ item.data.title }}</a>
+                    <span class="badge">{{ t('project.records.option.' ~ item.effective_status) if item.effective_status else t('project.pm.unknown') }}</span>
+                    {% if item.overdue %}<span class="badge work-overdue">{{ t('project.records.overdue') }}</span>{% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+            <p class="meta">{{ t('project.records.compatibility') }}</p>
+          </section>
+          {% include "_project_access_preview.html" %}
+        </aside>
+        </div>
+
+        {% if not edit %}<section class="panel" aria-labelledby="project-instructions-title">
+          <h2 class="section-title" id="project-instructions-title">{{ t("project.field.agent_instructions.label") }}</h2>
+          <p class="meta">{{ t("project.field.agent_instructions.help") }}</p>
+          <p class="preserve-lines">{{ project.agent_instructions or t("project.workspace.empty_value") }}</p>
+        </section>{% endif %}
+
         {% if not edit %}<section class="panel"><h2 class="section-title">{{ t("project.workspace.typed_links") }}</h2><div class="project-work-grid"><div><h3>{{ t("project.field.related_assets.label") }}</h3>{{ reference_list(project.related_assets_links) }}</div><div><h3>{{ t("project.field.related_decisions.label") }}</h3>{{ reference_list(project.related_decisions_links) }}{{ decision_help() }}</div><div><h3>{{ t("project.field.related_runbooks.label") }}</h3>{{ reference_list(project.related_runbooks_links) }}</div><div><h3>{{ t("project.field.related_projects.label") }}</h3>{{ reference_list(project.related_projects_links) }}</div></div><h3>{{ t("project.field.sources.label") }}</h3>{% if project.sources %}<ul>{% for source in project.sources %}<li><strong>{{ source.title }}</strong> · {{ t("project.source_type." ~ source.source_type) }}{% if source.reference_kind %} · {{ t("project.reference_kind." ~ source.reference_kind) }}{% endif %}{% if source.safe_url %} · <a href="{{ source.safe_url }}" target="_blank" rel="noopener noreferrer">{{ t("project.source.open") }}</a>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="meta">{{ t("project.workspace.empty_value") }}</p>{% endif %}</section>{% endif %}
 
-        {% include "_project_access_preview.html" %}
-        <section class="panel"><h2>{{ t('project.records.title') }}</h2><p>{{ t('project.records.compatibility') }}</p><p>{{ t('project.records.pending') }}: {{ item_summary.open }} · {{ t('project.records.overdue') }}: {{ item_summary.overdue }}</p><ul>{% for item in item_summary['items'] %}<li><a href="/projects/{{ object.id }}/workspace/record/{{ item.id }}">{{ item.data.title }}</a> · {{ t('project.records.option.' ~ item.effective_status) if item.effective_status else t('project.pm.unknown') }}{% if item.overdue %} · {{ t('project.records.overdue') }}{% endif %}</li>{% endfor %}</ul><nav class="button-row">{% for tab in ['item', 'page', 'access', 'repository'] %}<a class="button" href="/projects/{{ object.id }}/workspace?kind={{ tab }}">{{ t('project.records.kind.' ~ tab) }}</a>{% endfor %}<a class="button button-muted" href="/projects/{{ object.id }}/workspace?kind=item&amp;overdue=true">{{ t('project.records.overdue') }}</a></nav></section>
         <section class="panel" id="chronology">
           <div class="panel-head"><div><p class="eyebrow">{{ t("project.workspace.flow_help") }}</p><h2 class="section-title">{{ t("project.workspace.chronology") }}</h2></div><div class="project-flow" aria-label="{{ t('project.workspace.flow_help') }}"><span>{{ t("project.chronology.kind.intent") }}</span><b>→</b><span>{{ t("project.chronology.kind.implementation") }}</span><b>→</b><span>{{ t("project.chronology.kind.result") }}</span></div></div>
           {% if can_write %}<form class="form-grid chronology-form" method="post" action="/projects/{{ object.id }}/chronology"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="idempotency_key" value="{{ chronology_idempotency_key }}" /><label>{{ t("project.workspace.entry_kind") }}<select name="chronology_kind">{% for kind in chronology_kinds %}<option value="{{ kind }}">{{ t("project.chronology.kind." ~ kind) }}</option>{% endfor %}</select></label><label>{{ t("project.workspace.entry_body") }}<textarea name="body" maxlength="4000" required></textarea></label><button type="submit">{{ t("project.workspace.append") }}</button></form>{% endif %}

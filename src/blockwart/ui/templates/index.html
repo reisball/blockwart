@@ -1,5 +1,5 @@
 {% macro node_icon(kind) -%}
-  {% if kind == "host" %}□{% elif kind == "system" %}⬡{% elif kind == "service" %}◆{% elif kind == "network" %}⌁{% elif kind == "device" %}▣{% elif kind == "credential_reference" %}⚿{% else %}?{% endif %}
+  {% if kind == "host" %}□{% elif kind == "system" %}⬡{% elif kind == "service" %}◆{% elif kind == "network" %}⌁{% elif kind == "device" %}▣{% elif kind == "credential_reference" %}⚿{% elif kind == "project" %}▤{% elif kind == "decision" %}◇{% elif kind == "runbook" %}▦{% else %}·{% endif %}
 {%- endmacro %}
 
 {% macro health_badge(asset) -%}
@@ -199,24 +199,24 @@
   ><span aria-hidden="true"></span></button>
 {%- endmacro %}
 
-{% macro asset_row(asset, depth=0, tree_parent="", tree_depth=0, has_children=false) -%}
+{% macro asset_row(asset, depth=0, tree_parent="", tree_depth=0, has_children=false, count=0) -%}
   <tr
     class="asset-row depth-{{ depth }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
     tabindex="0"
     data-asset-ref="{{ asset.ref }}"
     {% if tree_parent %}data-tree-row data-tree-parent="{{ tree_parent }}" data-tree-depth="{{ tree_depth }}" hidden{% endif %}
-    {% if has_children %}data-tree-node="{{ asset.ref }}" data-tree-label="{{ asset.label }}"{% endif %}
+    {% if has_children %}data-tree-node="{{ asset.ref }}" data-tree-label="{{ asset.label }}"{% if not tree_parent %} data-tree-depth="0"{% endif %}{% endif %}
   >
     <td>
       {% if depth > 0 %}<span class="tree-line"></span>{% endif %}
       {% if has_children %}{{ tree_toggle(asset.ref, asset.label) }}{% endif %}
       <span class="node-icon {{ asset.kind }}">{{ node_icon(asset.kind) }}</span>
-      <span class="asset-name">
+      <span class="asset-name" title="{{ asset.label }} · {{ asset.ref }}">
         <strong>{{ asset.label }}</strong>
-        <small>{{ asset.ref }}</small>
+        {% if count %}<small>{{ count }}</small>{% endif %}
       </span>
     </td>
-    <td><span class="type-tag">{{ t("kind." ~ asset.kind) }}</span></td>
+    <td><span class="type-tag {{ asset.kind }}">{{ t("kind." ~ asset.kind) }}</span></td>
     <td>{{ health_badge(asset) }}</td>
     {% if asset.visibility == "stub" %}
       <td colspan="4"><span class="muted">{{ t("auth.stub_notice_short") }}</span></td>
@@ -232,71 +232,6 @@
     {% endif %}
     <td><a class="row-detail" href="/objects/{{ asset.id }}?{{ detail_query_string }}" aria-label="{{ t('asset.details') }}" data-detail-trigger>›</a></td>
   </tr>
-{%- endmacro %}
-
-{% macro group_row(asset, service_count=0, extra_class="") -%}
-  <tr
-    class="group-row {{ extra_class }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
-    tabindex="0"
-    data-asset-ref="{{ asset.ref }}"
-    data-tree-node="{{ asset.ref }}"
-    data-tree-label="{{ asset.label }}"
-    data-tree-depth="0"
-  >
-    <td colspan="8">
-      {{ tree_toggle(asset.ref, asset.label) }}
-      <span class="node-icon {{ asset.kind }}">{{ node_icon(asset.kind) }}</span>
-      <strong>{{ asset.label }}</strong>
-      <span class="path-copy">{{ t("kind." ~ asset.kind) }}{% if asset.summary %} · {{ asset.summary }}{% endif %}</span>
-      <span class="group-count">{{ t("catalog.service_count", count=service_count) }}</span>
-    </td>
-  </tr>
-{%- endmacro %}
-
-{% macro map_node(asset, class_name="") -%}
-  <button
-    class="map-node {{ class_name }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
-    type="button"
-    data-asset-ref="{{ asset.ref }}"
-  >
-    <span class="node-icon {{ asset.kind }} large-icon">{{ node_icon(asset.kind) }}</span>
-    <span class="map-node-copy">
-      <small>
-        {{ t("kind." ~ asset.kind) }} ·
-        {% if asset.visibility == "stub" %}{{ t("auth.restricted_short")|upper }}{% elif asset.lifecycle %}{{ t("lifecycle." ~ asset.lifecycle)|upper }}{% else %}{{ t("status." ~ asset.status)|upper }}{% endif %}
-      </small>
-      <strong>{{ asset.label }}</strong>
-      <em>{% if asset.visibility == "stub" %}{{ t("auth.stub_notice_short") }}{% else %}{{ asset.summary or asset.ref }}{% endif %}</em>
-    </span>
-    <span class="node-meta">
-      <span class="status-dot {{ asset.health or 'unknown' }}"></span>
-      <code>{% if asset.visibility == "stub" %}{{ asset.ref }}{% else %}{{ asset.address or asset.endpoint or asset.ref }}{% endif %}</code>
-    </span>
-  </button>
-{%- endmacro %}
-
-{% macro service_map_node(service) -%}
-  <div class="service-map-node">
-    {{ map_node(service, "service-node") }}
-    {% if service.visibility == "detail" and service.service_components and service.service_components["items"] %}
-      <details class="topology-components">
-        <summary>{{ t("components.topology_summary", count=service.service_components["items"]|length) }}</summary>
-        <ul>
-          {% for component in service.service_components["items"] %}
-            <li><span class="badge">{{ t("components.role." ~ component.role) }}</span> <strong>{{ component.name }}</strong> <code>{{ component.id }}</code></li>
-          {% endfor %}
-        </ul>
-        {% if service.service_components["dependencies"] %}
-          <p class="meta">{{ t("components.dependencies") }}</p>
-          <ul class="topology-component-dependencies">
-            {% for dependency in service.service_components["dependencies"] %}
-              <li><code>{{ dependency.component_id }}</code> {{ t("components.depends_on") }} <code>{{ dependency.depends_on }}</code></li>
-            {% endfor %}
-          </ul>
-        {% endif %}
-      </details>
-    {% endif %}
-  </div>
 {%- endmacro %}
 
 <!doctype html>
@@ -359,7 +294,12 @@
       };
     </script>
     <script src="/static/create_field_order.js?v=001" defer></script>
-    <script src="/static/index.js?v=070" defer></script>
+    <script src="{{ asset_urls['index.js'] }}" defer></script>
+    {% if view == 'topology' %}
+      <link rel="stylesheet" href="{{ asset_urls['topology.css'] }}" />
+      <script src="{{ asset_urls['topology.js'] }}" defer></script>
+    {% endif %}
+    <link rel="stylesheet" href="{{ asset_urls['catalog.css'] }}" />
     <script src="/static/detail.js?v=006" defer></script>
   </head>
   <body class="explorer-body explorer-{{ view }}">
@@ -470,40 +410,27 @@
     {% if view == "catalog" %}
       <main class="catalog-shell">
         <aside class="filter-rail">
-          <div class="rail-heading"><span>{{ t("catalog.views") }}</span></div>
-          <nav class="rail-nav">
-            <a class="{% if not kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}">
-              <span class="rail-icon">⌘</span>{{ t("catalog.all") }}<b>{{ total_objects }}</b>
+          <nav class="rail-nav" aria-label="{{ t('lens.summary') }}">
+            <a class="query-pill {% if not kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}">
+              {{ t("catalog.all") }}<b>{{ total_objects }}</b>
             </a>
-            <a class="{% if kind == 'host' %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind=host">
-              <span class="rail-icon square">□</span>{{ t("catalog.hardware") }}<b>{{ object_counts.host or 0 }}</b>
-            </a>
-            <a class="{% if kind == 'system' %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind=system">
-              <span class="rail-icon hex">⬡</span>{{ t("catalog.runtime_hosts") }}<b>{{ object_counts.system or 0 }}</b>
-            </a>
-            <a class="{% if kind == 'service' %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind=service">
-              <span class="rail-icon diamond">◆</span>{{ t("catalog.services") }}<b>{{ object_counts.service or 0 }}</b>
-            </a>
-            <a class="{% if kind == 'network' %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind=network">
-              <span class="rail-icon network">⌁</span>{{ t("catalog.networks") }}<b>{{ object_counts.network or 0 }}</b>
-            </a>
-            <a class="{% if kind == 'device' %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind=device">
-              <span class="rail-icon device">▣</span>{{ t("catalog.devices") }}<b>{{ object_counts.device or 0 }}</b>
-            </a>
-            <a class="{% if kind == 'credential_reference' %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind=credential_reference">
-              <span class="rail-icon">⚿</span>{{ t("reference_metadata.title") }}<b>{{ object_counts.credential_reference or 0 }}</b>
-            </a>
-          </nav>
-          <div class="rail-heading rail-heading-spaced"><span>{{ t("asset.health") }}</span></div>
-          <div class="health-list">
-            {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") %}
-              <span><i class="status-dot {{ health }}"></i>{{ t("health." ~ health) }}<b>{{ health_counts[health] or 0 }}</b></span>
+            {% for object_kind in object_kinds %}
+              <a class="query-pill {% if kind == object_kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind={{ object_kind }}">
+                <span class="node-icon {{ object_kind }}" aria-hidden="true">{{ node_icon(object_kind) }}</span>
+                {{ t({"host": "catalog.hardware", "system": "catalog.runtime_hosts", "service": "catalog.services", "network": "catalog.networks", "device": "catalog.devices", "credential_reference": "reference_metadata.title"}.get(object_kind, "kind." ~ object_kind)) }}<b>{{ object_counts[object_kind] or 0 }}</b>
+              </a>
             {% endfor %}
-          </div>
-          <div class="rail-footer">
-            <span class="sync-state"><i></i>{{ t("catalog.connected") }}</span>
-            <small>{{ t("catalog.subtitle", count=total_objects) }}</small>
-          </div>
+            <span class="connection-count">{{ t("lens.connections") }} <b>{{ relationship_count }}</b></span>
+          </nav>
+          {% if not detail_mode %}<div class="health-list">
+            {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") %}
+              {% if health_counts[health] %}
+                <button type="button" data-filter-health="{{ health }}" aria-pressed="false">
+                  <i class="status-dot {{ health }}"></i>{{ t("health." ~ health) }} <b>{{ health_counts[health] }}</b>
+                </button>
+              {% endif %}
+            {% endfor %}
+          </div>{% endif %}
         </aside>
 
         <section class="catalog-main {% if detail_mode %}catalog-main-detail{% endif %}" data-main-scroll id="main-content" tabindex="-1">
@@ -513,25 +440,17 @@
           {% if request.query_params.get("notice") == "object-deleted" %}
             <p class="notice" role="status">{{ t("delete.success") }}</p>
           {% endif %}
-          <header class="content-heading">
-            <div>
-              <p class="eyebrow">{{ t("catalog.eyebrow") }}</p>
-              {% if kind == "credential_reference" %}
-                <h1>{{ t("reference_metadata.title") }}</h1>
-                <p class="meta">{{ t("reference_metadata.search_help") }}</p>
-              {% else %}
-                <h1>{{ t("catalog.title") }}</h1>
-              {% endif %}
-              <span>{% if is_filtered %}{{ t("catalog.results", count=objects|length) }}{% else %}{{ t("catalog.subtitle", count=total_objects) }}{% endif %}</span>
-            </div>
-          </header>
           <div class="query-bar">
-            <div class="query-pills">
-              <a class="query-pill {% if not kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}">{{ t("catalog.filter_all") }} <b>{{ total_objects }}</b></a>
-              {% for object_kind in object_kinds %}
-                <a class="query-pill {% if kind == object_kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind={{ object_kind }}">{{ t("reference_metadata.filter" if object_kind == "credential_reference" else "kind." ~ object_kind) }} <b>{{ object_counts[object_kind] or 0 }}</b></a>
+            <h1 title="{{ t('catalog.title') }}">{{ t("lens.list") }}</h1>
+            {% if kind == "credential_reference" %}
+              <span class="meta">{{ t("reference_metadata.search_help") }}</span>
+            {% endif %}
+            <select data-status-select aria-label="{{ t('asset.health') }}">
+              <option value="">{{ t("lens.status") }}</option>
+              {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") %}
+                <option value="{{ health }}">{{ t("health." ~ health) }}</option>
               {% endfor %}
-            </div>
+            </select>
             {% if objects and not is_filtered %}
               <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
                 <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
@@ -566,7 +485,7 @@
                     {% for cluster in explorer.clusters %}
                       {% set service_counter = namespace(value=cluster.direct_services|length) %}
                       {% for branch in cluster.systems %}{% set service_counter.value = service_counter.value + branch.services|length %}{% endfor %}
-                      {{ group_row(cluster.host, service_counter.value) }}
+                      {{ asset_row(cluster.host, has_children=true, count=service_counter.value) }}
                       {% for branch in cluster.systems %}
                         {{ asset_row(branch.system, 1, cluster.host.ref, 1, branch.services|length > 0) }}
                         {% for service in branch.services %}{{ asset_row(service, 2, branch.system.ref, 2) }}{% endfor %}
@@ -657,290 +576,23 @@
               </tbody>
             </table>
           </div>
-          <footer class="table-footer">{{ t("catalog.results", count=objects|length) }}</footer>
+          <footer class="table-footer">
+            <span data-results data-pattern="{{ t('catalog.results', count='{count}') }}" aria-live="polite">{{ t("catalog.results", count=objects|length) }}</span>
+            {% if not is_filtered %}<span>{{ t("lens.layout") }}</span>{% endif %}
+          </footer>
           {% endif %}
         </section>
 
-        <aside class="asset-inspector" data-inspector>
-          <header class="inspector-head">
-            <div class="selected-kind" data-inspector-kind>{{ t("catalog.inspector") }}</div>
-            <h2 data-inspector-title>{{ t("catalog.select_asset") }}</h2>
-            <p data-inspector-summary></p>
-            <span data-inspector-health></span>
-          </header>
-          <section class="inspector-section">
-            <div class="section-title"><h3>{{ t("catalog.at_a_glance") }}</h3></div>
-            <dl class="fact-grid">
-              <div><dt>{{ t("asset.address") }}</dt><dd data-inspector-address>{{ t("asset.no_value") }}</dd></div>
-              <div><dt>{{ t("asset.platform_or_model") }}</dt><dd data-inspector-platform>{{ t("asset.no_value") }}</dd></div>
-              <div><dt>{{ t("asset.lifecycle") }}</dt><dd data-inspector-lifecycle>{{ t("asset.no_value") }}</dd></div>
-              <div><dt>{{ t("asset.reference") }}</dt><dd><code data-inspector-ref>{{ t("asset.no_value") }}</code></dd></div>
-            </dl>
-          </section>
-          <footer class="inspector-footer">
-            <a class="secondary-button" href="/" data-inspector-details data-detail-trigger>{{ t("asset.details") }}</a>
-          </footer>
-        </aside>
+        {% if detail_mode %}
+          <aside class="asset-inspector" aria-label="{{ t('detail.overview') }}">
+            <nav class="section-links" data-section-links></nav>
+          </aside>
+        {% else %}
+          {% include "_inspector.html" %}
+        {% endif %}
       </main>
     {% else %}
-      <main class="topology-shell">
-        <section class="map-heading">
-          <div>
-            <p class="eyebrow">{{ t("topology.eyebrow") }}</p>
-            <h1>{{ t("topology.title") }}</h1>
-            <span>{{ t("topology.subtitle") }}</span>
-          </div>
-          <div class="map-health">
-            {% for health in ("healthy", "degraded", "down", "unknown") %}
-              <div><span class="status-dot {{ health }}"></span><strong>{{ health_counts[health] or 0 }}</strong><small>{{ t("health." ~ health) }}</small></div>
-            {% endfor %}
-          </div>
-        </section>
-        <div class="map-toolbar">
-          <div class="topology-mode-switch" aria-label="{{ t('topology.mode_label') }}">
-            <a class="{% if topology_mode == 'placement' %}active{% endif %}" href="/?view=topology&topology_mode=placement&q={{ q|urlencode }}&kind={{ kind }}">{{ t("topology.mode_placement") }}</a>
-            <a class="{% if topology_mode == 'network' %}active{% endif %}" href="/?view=topology&topology_mode=network&q={{ q|urlencode }}&kind={{ kind }}{% if network_category %}&network_category={{ network_category }}{% endif %}{% if include_inherited_services %}&services=1{% endif %}">{{ t("topology.mode_network") }}</a>
-          </div>
-          <div class="map-filters">
-            <a class="{% if not kind %}active{% endif %}" href="/?view=topology&topology_mode={{ topology_mode }}&q={{ q|urlencode }}{% if network_category %}&network_category={{ network_category }}{% endif %}{% if include_inherited_services %}&services=1{% endif %}">{{ t("topology.overview") }}</a>
-            {% for object_kind in object_kinds %}
-              <a class="{% if kind == object_kind %}active{% endif %}" href="/?view=topology&topology_mode={{ topology_mode }}&q={{ q|urlencode }}&kind={{ object_kind }}{% if network_category %}&network_category={{ network_category }}{% endif %}{% if include_inherited_services %}&services=1{% endif %}">{{ t("kind." ~ object_kind) }}</a>
-            {% endfor %}
-          </div>
-        </div>
-        {% if topology_mode == "network" %}
-          <div class="network-filter-toolbar" aria-label="{{ t('network_topology.category_filters') }}">
-            <a class="{% if not network_category %}active{% endif %}" href="/?view=topology&topology_mode=network&q={{ q|urlencode }}&kind={{ kind }}{% if include_inherited_services %}&services=1{% endif %}">{{ t("network_topology.all_categories") }}</a>
-            {% for category in network_categories %}
-              <a class="{% if network_category == category %}active{% endif %}" href="/?view=topology&topology_mode=network&q={{ q|urlencode }}&kind={{ kind }}&network_category={{ category }}{% if include_inherited_services %}&services=1{% endif %}">{{ t("network_category." ~ category) }}</a>
-            {% endfor %}
-            {% if kind != "service" %}<a class="network-service-toggle {% if include_inherited_services %}active{% endif %}" href="/?view=topology&topology_mode=network&q={{ q|urlencode }}&kind={{ kind }}{% if network_category %}&network_category={{ network_category }}{% endif %}{% if not include_inherited_services %}&services=1{% endif %}">{{ t("network_topology.hide_services") if include_inherited_services else t("network_topology.show_services") }}</a>{% endif %}
-          </div>
-        {% endif %}
-        <section class="map-workbench">
-          {% if detail_mode %}
-            <div class="topology-detail-main" data-main-scroll id="main-content" tabindex="-1">
-              {% include "_object_detail_content.html" %}
-            </div>
-          {% else %}
-            <div class="topology-canvas" data-main-scroll id="main-content" tabindex="-1">
-            <div class="canvas-grid" aria-hidden="true"></div>
-            {% if topology_mode == "placement" %}
-            <header class="canvas-labels">
-              <span>{{ t("topology.hardware_column") }}</span>
-              <span>{{ t("topology.system_column") }}</span>
-              <span>{{ t("topology.service_column") }}</span>
-            </header>
-
-            {% for cluster in explorer.clusters %}
-              <article class="topology-cluster">
-                {{ map_node(cluster.host, "hardware-node") }}
-                <div class="cluster-connector" aria-hidden="true"><i></i></div>
-                <div class="host-stack">
-                  {% for branch in cluster.systems %}
-                    <section class="host-branch">
-                      {{ map_node(branch.system, "host-node") }}
-                      <div class="service-connector" aria-hidden="true"><i></i></div>
-                      <div class="service-stack">
-                        {% for service in branch.services %}{{ service_map_node(service) }}{% endfor %}
-                      </div>
-                    </section>
-                  {% endfor %}
-                  {% if cluster.direct_services %}
-                    <section class="host-branch direct-service-branch">
-                      <div class="direct-service-label">{{ t("topology.direct_service") }}</div>
-                      <div class="service-connector" aria-hidden="true"><i></i></div>
-                      <div class="service-stack">
-                        {% for service in cluster.direct_services %}{{ service_map_node(service) }}{% endfor %}
-                      </div>
-                    </section>
-                  {% endif %}
-                </div>
-              </article>
-            {% endfor %}
-
-            {% if explorer.standalone_systems or explorer.standalone_services %}
-              <article class="topology-cluster unassigned-topology-cluster">
-                <div class="hardware-node map-node unassigned-root">
-                  <span class="node-icon unknown large-icon">?</span>
-                  <span class="map-node-copy">
-                    <small>{{ t("catalog.placement_missing")|upper }}</small>
-                    <strong>{{ t("catalog.unassigned") }}</strong>
-                    <em>{{ t("topology.unassigned_assets", count=unassigned_count) }}</em>
-                  </span>
-                </div>
-                <div class="cluster-connector" aria-hidden="true"><i></i></div>
-                <div class="host-stack">
-                  {% for branch in explorer.standalone_systems %}
-                    <section class="host-branch">
-                      {{ map_node(branch.system, "host-node") }}
-                      <div class="service-connector" aria-hidden="true"><i></i></div>
-                      <div class="service-stack">
-                        {% for service in branch.services %}{{ service_map_node(service) }}{% endfor %}
-                      </div>
-                    </section>
-                  {% endfor %}
-                  {% if explorer.standalone_services %}
-                    <section class="host-branch direct-service-branch">
-                      <div class="direct-service-label">{{ t("topology.direct_service") }}</div>
-                      <div class="service-connector" aria-hidden="true"><i></i></div>
-                      <div class="service-stack">
-                        {% for service in explorer.standalone_services %}{{ service_map_node(service) }}{% endfor %}
-                      </div>
-                    </section>
-                  {% endif %}
-                </div>
-              </article>
-            {% endif %}
-            {% if explorer.networks %}
-              <article class="topology-cluster network-topology-cluster">
-                <div class="hardware-node map-node network-root">
-                  <span class="node-icon network large-icon">⌁</span>
-                  <span class="map-node-copy">
-                    <small>{{ t("kind.network")|upper }}</small>
-                    <strong>{{ t("topology.network_inventory") }}</strong>
-                    <em>{{ t("topology.network_count", count=explorer.networks|length) }}</em>
-                  </span>
-                </div>
-                <div class="cluster-connector" aria-hidden="true"><i></i></div>
-                <div class="service-stack network-stack">
-                  {% for network in explorer.networks %}{{ map_node(network, "service-node network-node") }}{% endfor %}
-                </div>
-              </article>
-            {% endif %}
-            {% if explorer.device_chains %}
-              <section class="device-chain-workbench" aria-labelledby="device-chain-map-title">
-                <header>
-                  <p class="eyebrow">{{ t("device.chain_eyebrow") }}</p>
-                  <h2 id="device-chain-map-title">{{ t("device.chain_title") }}</h2>
-                  <p>{{ t("device.chain_help") }}</p>
-                </header>
-                {% for chain in explorer.device_chains %}
-                  <article class="device-chain-map" aria-label="{{ t('device.chain_number', number=loop.index) }}">
-                    {% for row in chain.rows %}
-                      <div class="device-chain-map-row" style="--device-indent: {{ row.depth * 28 }}px">
-                        {% if row.parent_ref %}
-                          <div class="device-chain-edge" aria-label="{{ t('device.attached_to_parent', parent=row.parent_ref) }}">
-                            <span aria-hidden="true">↓</span>
-                            <strong>{{ t("device.attachment") }}</strong>
-                            {% if row.metadata.link_kind %}<span class="badge">{{ t("device.link_kind") }}: {{ t("device.link_kind." ~ row.metadata.link_kind) }}</span>{% endif %}
-                            {% if row.metadata.primary %}<span class="badge relationship-primary">★ {{ t("device.primary") }}</span>{% endif %}
-                            {% if row.metadata.source_interface %}<span class="badge">{{ t("device.source_interface") }}: {{ row.metadata.source_interface }}</span>{% endif %}
-                            {% if row.metadata.target_interface_or_port %}<span class="badge">{{ t("device.target_interface_or_port") }}: {{ row.metadata.target_interface_or_port }}</span>{% endif %}
-                            {% if row.metadata.note %}<span class="device-link-note">{{ row.metadata.note }}</span>{% endif %}
-                          </div>
-                        {% endif %}
-                        {{ map_node(row.asset, "device-chain-node") }}
-                      </div>
-                    {% endfor %}
-                  </article>
-                {% endfor %}
-              </section>
-            {% endif %}
-            {% if not explorer.clusters and not explorer.standalone_systems and not explorer.standalone_services and not explorer.networks and not explorer.device_chains %}
-              <div class="topology-empty">{{ t("topology.no_clusters") }}</div>
-            {% endif %}
-            {% else %}
-              <section class="network-path-workbench" aria-labelledby="network-path-title">
-                <header>
-                  <p class="eyebrow">{{ t("network_topology.eyebrow") }}</p>
-                  <h2 id="network-path-title">{{ t("network_topology.title") }}</h2>
-                  <p>{{ t("network_topology.help") }}</p>
-                </header>
-                {% for section_status in ("complete", "incomplete", "unconnected") %}
-                  {% set section_groups = explorer.network_path_groups | selectattr("status", "equalto", section_status) | list %}
-                  {% if section_groups %}
-                    <section class="network-path-section network-path-section-{{ section_status }}">
-                      <h3>{{ t("network_topology.section_" ~ section_status, count=section_groups|length) }}</h3>
-                      {% for group in section_groups %}
-                        <article class="network-path-group">
-                          <header>
-                            {{ map_node(group.anchor, "network-path-anchor") }}
-                            <div class="network-path-summary">
-                              <span class="badge network-status-{{ group.status }}">{{ t("network_topology.status_" ~ group.status) }}</span>
-                              {% if group.resolution %}<span class="badge">{{ t("network_topology.resolution_" ~ group.resolution) }}</span>{% endif %}
-                              {% if group.resolution_source_ref %}<code>{{ group.resolution_source_ref }}</code>{% endif %}
-                              {% if group.truncated %}<span class="badge network-status-incomplete">{{ t("network_topology.truncated") }}</span>{% endif %}
-                            </div>
-                          </header>
-                          {% if group.paths %}
-                            <div class="network-path-alternatives">
-                              {% for path in group.paths %}
-                                <section class="network-path-card" aria-label="{{ t('network_topology.path_number', number=loop.index) }}">
-                                  <div class="network-path-card-head">
-                                    <strong>{{ t("network_topology.primary_path") if loop.first else t("network_topology.alternative_path", number=loop.index) }}</strong>
-                                    <span class="badge network-status-{{ path.status }}">{{ t("network_topology.status_" ~ path.status) }}</span>
-                                  </div>
-                                  {% for row in path.rows %}
-                                    <div class="network-path-row">
-                                      {% if row.relation_type %}
-                                        <div class="network-path-edge">
-                                          <span aria-hidden="true">↓</span>
-                                          <strong>{{ t("relationship_type." ~ row.relation_type) }}</strong>
-                                          {% if row.metadata.link_kind %}<span class="badge">{{ t("device.link_kind") }}: {{ t("device.link_kind." ~ row.metadata.link_kind) }}</span>{% endif %}
-                                          {% if row.metadata.mode %}<span class="badge">{{ t("network_topology.mode") }}: {{ t("network_topology.link_mode_" ~ row.metadata.mode) }}</span>{% endif %}
-                                          {% if row.metadata.primary %}<span class="badge relationship-primary">★ {{ t("device.primary") }}</span>{% endif %}
-                                          {% if row.metadata.source_interface %}<span class="badge">{{ t("device.source_interface") }}: {{ row.metadata.source_interface }}</span>{% endif %}
-                                          {% if row.metadata.target_interface_or_port %}<span class="badge">{{ t("device.target_interface_or_port") }}: {{ row.metadata.target_interface_or_port }}</span>{% endif %}
-                                          {% if row.metadata.note %}<span class="network-link-note">{{ row.metadata.note }}</span>{% endif %}
-                                        </div>
-                                      {% endif %}
-                                      {{ map_node(row.asset, "network-path-node") }}
-                                      {% if row.asset.category %}<span class="network-category-badge">{{ t("network_category." ~ row.asset.category) }}</span>{% endif %}
-                                    </div>
-                                  {% endfor %}
-                                </section>
-                              {% endfor %}
-                            </div>
-                          {% else %}
-                            <p class="network-path-empty">{{ t("network_topology.no_path") }}</p>
-                          {% endif %}
-                        </article>
-                      {% endfor %}
-                    </section>
-                  {% endif %}
-                {% endfor %}
-                {% if not explorer.network_path_groups %}
-                  <div class="topology-empty">{{ t("network_topology.no_matches") }}</div>
-                {% endif %}
-              </section>
-            {% endif %}
-            <div class="map-legend" aria-label="{{ t('topology.legend') }}">
-              <span><i class="legend-shape hardware"></i>{{ t("kind.host") }}</span>
-              <span><i class="legend-shape host"></i>{{ t("kind.system") }}</span>
-              <span><i class="legend-shape service"></i>{{ t("kind.service") }}</span>
-              <span><i class="legend-shape device"></i>{{ t("kind.device") }}</span>
-              <span><span class="status-dot healthy"></span>{{ t("health.healthy") }}</span>
-              <span><span class="status-dot degraded"></span>{{ t("health.degraded") }}</span>
-            </div>
-            </div>
-          {% endif %}
-
-          <aside class="map-inspector" data-inspector>
-            <header>
-              <div class="inspector-kicker" data-inspector-kind>{{ t("catalog.inspector") }}</div>
-              <h2 data-inspector-title>{{ t("catalog.select_asset") }}</h2>
-              <p data-inspector-summary></p>
-              <div class="inspector-state-line">
-                <span data-inspector-health></span>
-                <code data-inspector-ref>{{ t("asset.no_value") }}</code>
-              </div>
-            </header>
-            <section>
-              <h3>{{ t("catalog.at_a_glance") }}</h3>
-              <dl class="vertical-facts">
-                <div><dt>{{ t("asset.address") }}</dt><dd data-inspector-address>{{ t("asset.no_value") }}</dd></div>
-                <div><dt>{{ t("asset.platform_or_model") }}</dt><dd data-inspector-platform>{{ t("asset.no_value") }}</dd></div>
-                <div><dt>{{ t("asset.lifecycle") }}</dt><dd data-inspector-lifecycle>{{ t("asset.no_value") }}</dd></div>
-                <div><dt>{{ t("asset.endpoint") }}</dt><dd data-inspector-endpoint>{{ t("asset.no_value") }}</dd></div>
-              </dl>
-            </section>
-            <footer>
-              <a class="secondary-button" href="/" data-inspector-details data-detail-trigger>{{ t("asset.details") }}</a>
-            </footer>
-          </aside>
-        </section>
-      </main>
+      {% include "_topology.html" %}
     {% endif %}
   </body>
 </html>

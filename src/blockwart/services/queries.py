@@ -305,6 +305,11 @@ class CatalogBrowseReadModel:
     explorer: ExplorerReadModel
     _relationships: list[RelationshipReadModel] = field(repr=False)
 
+    @property
+    def relationship_count(self) -> int:
+        """Like the kind counts, count the visible snapshot before filtering."""
+        return len(self._relationships)
+
     @cached_property
     def index_relationships(self) -> dict[str, ObjectRelationshipsReadModel]:
         """Build the optional card index only on demand, from the authorized snapshot."""

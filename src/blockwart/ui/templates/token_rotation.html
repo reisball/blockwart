@@ -9,12 +9,12 @@
     {% include "_app_stylesheet.html" %}
   </head>
   <body>
-    <main class="page">
+    <main id="main-content" tabindex="-1" class="page stack work-page work-review work-token-rotation">
       <section class="panel">
-        <h1>{{ t("admin.token.preview") }}</h1>
+        <h1 class="work-confirm-title">{% include "_brand_mark.html" %}{{ t("admin.token.preview") }}</h1>
         <p>{{ principal.display_name }} (<code>{{ principal.login }}</code>) · {{ t("admin.token.name") }}: <strong>{{ token.name }}</strong></p>
         <div class="table-wrap">
-          <table>
+          <table class="table">
             <thead><tr>
               <th>{{ t("admin.token.operation") }}</th>
               <th>{{ t("admin.token.audience") }}</th>

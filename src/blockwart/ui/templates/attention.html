@@ -9,8 +9,8 @@
   <body>
     {% set nav_section = "attention" %}
     {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack">
-      <header class="integrated-detail-heading">
+    <main id="main-content" tabindex="-1" class="page stack work-page work-attention">
+      <header class="integrated-detail-heading work-heading">
         <a class="detail-back-button" href="/">← {{ t("nav.catalog") }}</a>
         <div>
           <p class="eyebrow">{{ t("attention.eyebrow") }}</p>
@@ -19,32 +19,37 @@
         </div>
       </header>
 
-      <section class="panel">
-        <h2>{{ t("attention.summary") }}</h2>
-        <p class="meta">{{ t("attention.summary_help") }}</p>
-        <ul class="badges">
-          {% for severity in severities %}
-            <li class="badge attention-severity-{{ severity }}">{{ t("attention.severity." ~ severity) }}: {{ summary.by_severity.get(severity, 0) }}</li>
-          {% endfor %}
-        </ul>
-        <div class="table-wrap"><table class="table attention-signal-table">
-          <thead><tr><th>{{ t("attention.category_label") }}</th><th>{{ t("attention.signal_state_label") }}</th><th>{{ t("attention.evaluated") }}</th><th>{{ t("attention.items") }}</th></tr></thead>
-          <tbody>
-            {% for category in categories %}
-              {% set signal = summary.signals.get(category) %}
-              <tr>
-                <td>{{ t("attention.category." ~ category) }}</td>
-                <td><span class="badge attention-state-{{ signal.state }}">{{ t("attention.signal_state." ~ signal.state) }}</span></td>
-                <td>{{ signal.evaluated }}</td>
-                <td>{{ signal.items }}</td>
-              </tr>
+      <section class="panel work-signals" aria-labelledby="signals-title">
+        <div class="panel-head">
+          <h2 class="section-title" id="signals-title">{{ t("attention.summary") }}</h2>
+          <ul class="badges">
+            {% for severity in severities %}
+              <li class="badge attention-severity-{{ severity }}">{{ t("attention.severity." ~ severity) }}: {{ summary.by_severity.get(severity, 0) }}</li>
             {% endfor %}
-          </tbody>
-        </table></div>
+          </ul>
+        </div>
+        <p class="meta">{{ t("attention.summary_help") }}</p>
+        <details>
+          <summary>{{ t("attention.category_label") }} · {{ t("attention.signal_state_label") }} · {{ t("attention.evaluated") }}</summary>
+          <div class="table-wrap"><table class="table attention-signal-table">
+            <thead><tr><th>{{ t("attention.category_label") }}</th><th>{{ t("attention.signal_state_label") }}</th><th>{{ t("attention.evaluated") }}</th><th>{{ t("attention.items") }}</th></tr></thead>
+            <tbody>
+              {% for category in categories %}
+                {% set signal = summary.signals.get(category) %}
+                <tr>
+                  <td>{{ t("attention.category." ~ category) }}</td>
+                  <td><span class="badge attention-state-{{ signal.state }}">{{ t("attention.signal_state." ~ signal.state) }}</span></td>
+                  <td>{{ signal.evaluated }}</td>
+                  <td>{{ signal.items }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table></div>
+        </details>
         <p class="meta">{{ t("attention.coverage." ~ summary.coverage_snapshot_state) }}</p>
       </section>
 
-      <section class="panel">
+      <section class="panel work-filters">
         <form class="form-grid" method="get" action="/attention/filters/normalize">
           <div class="project-filter-grid">
             <label>{{ t("attention.kind_label") }}
@@ -82,17 +87,17 @@
         </form>
       </section>
 
-      <section class="panel">
+      <section class="panel work-results">
         {% if items %}
-          <div class="table-wrap"><table class="table attention-table">
-            <thead><tr><th>{{ t("attention.severity_label") }}</th><th>{{ t("attention.category_label") }}</th><th>{{ t("attention.reason_label") }}</th><th>{{ t("attention.target_label") }}</th><th>{{ t("attention.signal_state_label") }}</th><th>{{ t("attention.evidence") }}</th></tr></thead>
+          <div class="table-wrap"><table class="work-table table attention-table">
+            <thead><tr><th scope="col">{{ t("attention.severity_label") }}</th><th scope="col">{{ t("attention.category_label") }}</th><th scope="col">{{ t("attention.reason_label") }}</th><th scope="col">{{ t("attention.target_label") }}</th><th scope="col">{{ t("attention.signal_state_label") }}</th><th scope="col">{{ t("attention.evidence") }}</th></tr></thead>
             <tbody>
               {% for item in items %}
                 <tr class="attention-row attention-severity-{{ item.severity }}">
-                  <td><span class="badge attention-severity-{{ item.severity }}">{{ t("attention.severity." ~ item.severity) }}</span></td>
-                  <td>{{ t("attention.category." ~ item.category) }}</td>
+                  <td data-label="{{ t('attention.severity_label') }}"><span class="badge attention-severity-{{ item.severity }}">{{ t("attention.severity." ~ item.severity) }}</span></td>
+                  <td data-label="{{ t('attention.category_label') }}">{{ t("attention.category." ~ item.category) }}</td>
                   <td><strong>{{ t("attention.reason." ~ item.reason_code) }}</strong><br /><span class="meta">{{ t("attention.reason_help." ~ item.reason_code) }}</span></td>
-                  <td>
+                  <td class="work-wide" data-label="{{ t('attention.target_label') }}">
                     {% if item.target.scope != "catalog" %}
                       <a href="{{ attention_href(item) }}"><strong>{{ item.target.label }}</strong></a><br /><code>{{ item.target.ref }}</code>
                       {% if item.target.project_label %}<br /><a href="/objects/{{ item.target.object_id }}">{{ item.target.project_label }}</a>{% endif %}
@@ -100,8 +105,8 @@
                       {% if item.target.detail_path %}<a href="{{ item.target.detail_path }}"><strong>{{ t("attention.target.catalog") }}</strong></a>{% else %}<span>{{ t("attention.target.catalog") }}</span>{% endif %}<br /><code>{{ item.target.ref }}</code>
                     {% endif %}
                   </td>
-                  <td><span class="badge attention-state-{{ item.signal_state }}">{{ t("attention.signal_state." ~ item.signal_state) }}</span></td>
-                  <td>
+                  <td class="work-wide" data-label="{{ t('attention.signal_state_label') }}"><span class="badge attention-state-{{ item.signal_state }}">{{ t("attention.signal_state." ~ item.signal_state) }}</span></td>
+                  <td class="work-wide" data-label="{{ t('attention.evidence') }}">
                     {% set evidence = item.service_status %}
                     {% if item.detail_code %}<code>{{ item.detail_code }}</code><br />{% endif %}
                     {% if item.observed_at and (not evidence or item.observed_at != evidence.last_checked_at) %}

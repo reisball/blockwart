@@ -1,0 +1,97 @@
+/* One compact navigation across the explorer and its workspaces. */
+:root { --mast-height: 56px; --side-width: clamp(326px, 25vw, 430px); }
+body .explorer-topbar {
+  position: relative; z-index: 4; width: 100%; max-width: none; min-height: var(--mast-height);
+  padding: 8px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  background: var(--surface); color: var(--text); border-bottom: 1px solid var(--border);
+  box-shadow: none; margin: 0;
+}
+body .explorer-topbar .explorer-brand {
+  display: inline-flex; gap: 8px; align-items: center; font-size: 19px;
+  letter-spacing: -.5px; color: var(--text); min-width: 0; padding: 0; margin-right: 10px;
+}
+body .explorer-topbar a { text-decoration: none; }
+body .explorer-topbar .mode-nav {
+  display: flex; flex: 0 1 auto; gap: 3px; flex-wrap: wrap; align-items: center;
+  padding: 3px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px;
+  width: auto; margin: 0; min-width: 0; overflow: visible;
+}
+body .explorer-topbar .mode-nav a, body .explorer-top-actions .icon-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 5px 9px;
+  min-height: 31px; min-width: 30px; border: 1px solid transparent; border-radius: 6px;
+  font-size: 13px; font-weight: 550; line-height: 1.15; white-space: normal;
+  background: transparent; color: var(--muted);
+}
+body .explorer-topbar .mode-nav a:is(.active,:hover,:focus-visible),
+body .explorer-top-actions a.icon-button:is(:hover,[aria-current]) {
+  color: var(--text); border-color: var(--active-border); background: var(--active-bg);
+}
+.explorer-topbar .mode-nav a[aria-disabled=true] { opacity: .6; cursor: default; }
+.explorer-topbar :is(.mode-nav,.icon-button) svg {
+  width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+}
+.mode-nav a.active svg { color: var(--primary); }
+body .explorer-topbar .mode-nav a[data-area]:not([data-area=projects]) { padding-inline: 7px; }
+.explorer-topbar [data-area]:not([data-area=projects]) span {
+  position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+}
+body .explorer-topbar .top-search {
+  display: flex; align-items: center; gap: 7px; padding: 0 8px;
+  height: 34px; min-width: 155px; flex: 1 1 190px; max-width: 450px;
+  border-radius: 7px; border: 1px solid var(--border); background: var(--bg); margin-left: auto;
+}
+body .explorer-topbar .top-search input {
+  flex: 1; min-height: 0; height: 29px; width: 60px; padding: 2px; min-width: 0;
+  background: transparent; font-size: 13px; color: var(--text); border: 0;
+}
+body .explorer-topbar .top-search button {
+  min-height: 25px; padding: 2px 6px; border-radius: 4px; background: var(--surface-muted);
+  color: var(--muted); font-size: 11px; border: 0;
+}
+body .explorer-topbar .explorer-top-actions {
+  display: inline-flex; flex: 0 1 auto; align-items: center; flex-wrap: wrap;
+  width: auto; gap: 4px; margin: 0 0 0 auto; justify-content: flex-end;
+}
+body .explorer-topbar .top-search + .explorer-top-actions { margin-left: 0; }
+body .explorer-topbar .explorer-top-actions :is(.button,.primary-button,.icon-button) {
+  padding: 5px 8px; min-height: 32px; font-size: 12px; min-width: 30px; line-height: 1.2;
+}
+body .explorer-topbar .language-switcher { display: flex; gap: 2px; flex-wrap: nowrap; }
+body .explorer-topbar .language-switcher a { font-size: 12px; padding: 5px; color: var(--muted); }
+body .explorer-topbar .language-switcher a.active { color: var(--primary); }
+@media (max-width: 1380px) {
+  body .explorer-topbar { gap: 7px; padding-inline: 10px; }
+  body .explorer-topbar .mode-nav a { padding-inline: 6px; }
+  .explorer-topbar [data-area=projects] span {
+    position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+  }
+}
+@media (min-width: 901px) and (max-width: 1380px) {
+  body .explorer-topbar .explorer-top-actions [data-add-object] { font-size: 0; padding-inline: 8px; }
+  .explorer-top-actions [data-add-object]::before { content: "+"; font-size: 17px; }
+  body .explorer-topbar .mode-nav a { padding-inline: 6px; }
+}
+@media (max-width: 1120px) {
+  body .explorer-topbar .mode-nav { order: 4; flex: 1 0 100%; }
+  body .explorer-topbar .mode-nav a { flex: 1 1 auto; }
+}
+@media (max-width: 720px) {
+  body .explorer-topbar { padding: 7px 9px; gap: 6px; }
+  body .explorer-topbar .explorer-brand { font-size: 16px; margin: 0; }
+  body .explorer-topbar .top-search { order: 5; flex-basis: 100%; max-width: none; }
+  body .explorer-topbar .top-search + .explorer-top-actions { margin-left: auto; }
+  body .explorer-topbar .explorer-top-actions { gap: 1px; }
+  body .explorer-topbar .explorer-top-actions :is(.icon-button,.primary-button,.button) { padding-inline: 5px; }
+  body .explorer-topbar .mode-nav { padding: 2px; gap: 1px; }
+  body .explorer-topbar .mode-nav a { padding-inline: 4px; font-size: 12px; gap: 4px; }
+}
+@media (max-width: 550px) {
+  .explorer-topbar .explorer-brand strong { display: none; }
+  body .explorer-topbar .mode-nav a[data-lens] { flex: 1 0 30%; }
+  body .explorer-topbar .mode-nav a[data-area] { flex: 1 0 17%; }
+  body .explorer-topbar .explorer-top-actions [data-add-object] {
+    font-size: 0; padding-inline: 6px;
+  }
+  .explorer-top-actions [data-add-object]::before { content: "+"; font-size: 17px; }
+}

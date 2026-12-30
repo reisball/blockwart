@@ -54,10 +54,25 @@ browser or ask an AI assistant to look them up in the same catalog.
 
 ## 📸 Screenshots
 
+**What runs where?** Select a row to see its placement, status and visible
+relationships. Edit the overview in place or open the full object for more.
+
+![The example inventory with the selected service on the right](docs/images/quickstart-table.png)
+
 **Where does the service run?** The topology view shows a fictional service,
 its runtime and the physical machine underneath.
 
 ![Topology connecting Example host to Example runtime and Example service](docs/images/quickstart-topology.png)
+
+<details>
+<summary><strong>How are these objects connected?</strong> Explore documented paths</summary>
+
+The [graph](docs/graph-explorer.md) distinguishes placement, operational dependencies
+and references. Follow the arrows or use the text view to inspect each step.
+
+![Graph centered on the example service, showing its runtime and runbook](docs/images/quickstart-graph.png)
+
+</details>
 
 <details>
 <summary><strong>How do I check it?</strong> View the linked inspection runbook</summary>

@@ -1,0 +1,69 @@
+{# Only the selected record. No secrets, grants, audit stream or catalog dump. #}
+<article data-inspected="{{ object.kind }}:{{ object.id }}" data-kind="{{ t('kind.' ~ object.kind) }}"
+         {% if can_write %}data-edit-href="{{ detail_edit_hrefs.overview }}"{% endif %}
+         {% if not is_stub %}data-graph-href="/objects/graph/explore?start_ref={{ object.kind }}:{{ object.id }}"{% endif %}>
+  <header>
+    <h2 data-inspector-title>{{ object.label }}</h2>
+    {% if object.parent_path %}
+      {% for parent in object.parent_path %}<a href="/objects/{{ parent.id }}?{{ detail_query_string }}" data-inspect-url="/objects/{{ parent.id }}?{{ detail_query_string }}">{{ parent.label }}</a>{% if not loop.last %} / {% endif %}{% endfor %}
+    {% endif %}
+    {% if is_stub %}
+      <p>{{ t("auth.stub_notice") }}</p>
+    {% elif edit_section != "overview" and object.summary %}
+      <p>{{ object.summary }}</p>
+    {% endif %}
+  </header>
+  {% if not is_stub %}
+    {% if edit_section == "overview" and can_write %}
+      {% include "_overview_form.html" %}
+    {% else %}
+      <section>
+        <h3>{{ t("catalog.at_a_glance") }}</h3>
+        <dl>
+          {% if object.lifecycle %}
+            <dt>{{ t("asset.manual_health") }}</dt><dd>{{ t("health." ~ (object.health or "unknown")) }}</dd>
+            {% if monitoring and monitoring.enabled %}
+              <dt>{{ t("monitoring.observed_state") }}</dt><dd>{{ t("monitoring.state." ~ monitoring.observed_state) }} · {{ t("monitoring.freshness." ~ monitoring.freshness) }}</dd>
+              <dt>{{ t("monitoring.last_checked_at") }}</dt><dd>{{ monitoring.last_checked_at or monitoring.last_received_at or t("asset.no_value") }}</dd>
+              <dt>{{ t("monitoring.effective_health") }}</dt><dd>{{ t("health." ~ (monitoring.effective_health or "unknown")) }}</dd>
+            {% endif %}
+            <dt>{{ t("asset.lifecycle") }}</dt><dd>{{ t("lifecycle." ~ object.lifecycle) }}</dd>
+          {% else %}
+            <dt>{{ t("asset.status") }}</dt><dd>{{ t("status." ~ object.status) }}</dd>
+          {% endif %}
+          {% if object.environment and schema_fields_by_key.environment.visible_in_detail %}
+            <dt>{{ schema_fields_by_key.environment.label }}</dt><dd>{{ t("environment." ~ object.environment) }}</dd>
+          {% endif %}
+          {% if ui_schema.supports_platform and object.data.platform %}
+            <dt>{{ t("asset.platform") }}</dt><dd>{{ object.data.platform }}</dd>
+          {% endif %}
+          {% if network.addresses %}<dt>{{ t("asset.address") }}</dt><dd>{{ network.addresses|map(attribute="ip")|join(", ") }}</dd>{% endif %}
+        </dl>
+        {% if monitoring and monitoring.health_disagreement %}<p class="notice">{{ t("monitoring.health_disagreement") }}</p>{% endif %}
+      </section>
+      {% if endpoints %}
+        <section>
+          <h3>{{ t("asset.endpoint") }}</h3>
+          {% for item in endpoints %}
+            <div class="inspect-endpoint"><b>{{ item.type or item.name or item.label or t("asset.endpoint") }}</b>
+              <code>{{ item.url or item.endpoint or item.host or t("asset.no_value") }}{% if item.port %} · {{ t("network.port") }} {{ item.port }}{% endif %}</code>
+            </div>
+          {% endfor %}
+        </section>
+      {% endif %}
+      <section>
+        <h3>{{ t("lens.connections") }} · {{ relationships|length }}</h3>
+        {% for direction, items in relationship_groups.items() %}
+          {% for link in items %}
+            <a class="inspect-connection" href="/objects/{{ link.other_id }}?{{ detail_query_string }}" data-inspect-url="/objects/{{ link.other_id }}?{{ detail_query_string }}">
+              <span aria-hidden="true">{{ "→" if direction == "outbound" else "←" }}</span>
+              <span><small>{{ t("lens.out" if direction == "outbound" else "lens.in") }} · {{ t("graph.catalog." ~ link.relation_type) }}</small>{{ link.other_label }}</span>
+            </a>
+          {% endfor %}
+        {% endfor %}
+        {% if not relationships %}<p>{{ t("lens.empty") }}</p>{% endif %}
+        <a class="inspect-graph" href="/objects/graph/explore?start_ref={{ object.kind }}:{{ object.id }}">{{ t("lens.show") }} ↗</a>
+      </section>
+    {% endif %}
+  {% endif %}
+</article>

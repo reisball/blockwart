@@ -9,13 +9,13 @@
   <body>
     {% set nav_section = "search" %}
     {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack">
-      <header>
+    <main id="main-content" tabindex="-1" class="page stack work-page work-workspace-search">
+      <header class="work-heading">
         <a href="/projects">← {{ t('project.workspace.overview_title') }}</a>
         <h1>{{ t('workspace.search.title') }}</h1>
         <p>{{ t('workspace.search.help') }}</p>
       </header>
-      <section class="panel">
+      <section class="panel work-filters">
         <form class="form-grid" method="get" action="/workspace/search">
           <label>{{ t('search.submit') }}
             <input type="search" name="q" value="{{ q }}" required maxlength="200" />
@@ -34,7 +34,7 @@
         </form>
       </section>
       {% if page %}
-        <section class="panel">
+        <section class="panel work-stream">
           <h2>{{ t('workspace.search.results', count=page.total) }}</h2>
           {% for hit in page.items %}
             <article>

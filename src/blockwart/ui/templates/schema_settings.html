@@ -6,11 +6,13 @@
     <link rel="icon" href="data:," />
     <title>{{ title }}</title>
     {% include "_app_stylesheet.html" %}
+    <script src="{{ asset_urls['schema.js'] }}" defer></script>
   </head>
   <body>
-    <header class="topbar">
+    <a class="skip-link" href="#main-content">{{ t('nav.skip') }}</a>
+    <header class="topbar work-topbar">
       <div class="topbar-inner">
-        <a class="breadcrumb" href="/settings">{{ t("settings.back") }}</a>
+        <a class="breadcrumb" href="/settings">{% include "_brand_mark.html" %}← {{ t("settings.back") }}</a>
         <div class="title-row">
           <div>
             <h1>{{ t("schema.title") }}</h1>
@@ -20,7 +22,7 @@
         <form class="toolbar" method="get" action="/settings/schema">
           <label>
             {{ t("schema.kind") }}
-            <select name="kind" aria-label="{{ t('schema.kind') }}" onchange="this.form.submit()">
+            <select name="kind" aria-label="{{ t('schema.kind') }}">
               {% for object_kind in object_kinds %}
                 <option value="{{ object_kind }}" {% if object_kind == selected_kind %}selected{% endif %}>{{ t("kind." ~ object_kind) }}</option>
               {% endfor %}
@@ -31,7 +33,7 @@
       </div>
     </header>
 
-    <main class="page detail-grid">
+    <main id="main-content" tabindex="-1" class="page stack work-page work-schema-settings">
       <section class="stack">
         <section class="panel">
           <div class="panel-head">
@@ -72,40 +74,40 @@
             <h2 class="section-title">{{ t("schema.fields") }}</h2>
           </div>
             <div class="table-wrap">
-              <table class="table edit-table">
+              <table class="work-table table edit-table">
                 <thead>
                   <tr>
-                    <th>{{ t("schema.order") }}</th>
-                    <th>{{ t("schema.field_key") }}</th>
-                    <th>{{ t("schema.label") }}</th>
-                    <th>{{ t("schema.input") }}</th>
-                    <th>{{ t("schema.storage_path") }}</th>
-                    <th>{{ t("schema.create_fields") }}</th>
-                    <th>{{ t("schema.required") }}</th>
-                    <th>{{ t("schema.detail_view") }}</th>
-                    <th>{{ t("schema.placeholder") }}</th>
+                    <th scope="col">{{ t("schema.order") }}</th>
+                    <th scope="col">{{ t("schema.field_key") }}</th>
+                    <th scope="col">{{ t("schema.label") }}</th>
+                    <th scope="col">{{ t("schema.input") }}</th>
+                    <th scope="col">{{ t("schema.storage_path") }}</th>
+                    <th scope="col">{{ t("schema.create_fields") }}</th>
+                    <th scope="col">{{ t("schema.required") }}</th>
+                    <th scope="col">{{ t("schema.detail_view") }}</th>
+                    <th scope="col">{{ t("schema.placeholder") }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {% for field in schema_fields %}
                     <tr>
-                      <td>
+                      <td data-label="{{ t('schema.order') }}">
                         {{ loop.index }}
                       </td>
-                      <td><code>{{ field.key }}</code></td>
-                      <td>
+                      <td data-label="{{ t('schema.field_key') }}"><code>{{ field.key }}</code></td>
+                      <td data-label="{{ t('schema.label') }}">
                         {{ field.label }}
                       </td>
-                      <td>{{ field.input_type }}</td>
-                      <td><code>{{ field.storage_path }}</code></td>
-                      <td>{{ t("value.yes") if field.visible_in_create else t("value.no") }}</td>
-                      <td>
+                      <td data-label="{{ t('schema.input') }}">{{ field.input_type }}</td>
+                      <td class="work-wide" data-label="{{ t('schema.storage_path') }}"><code>{{ field.storage_path }}</code></td>
+                      <td data-label="{{ t('schema.create_fields') }}">{{ t("value.yes") if field.visible_in_create else t("value.no") }}</td>
+                      <td data-label="{{ t('schema.required') }}">
                         {{ t("value.yes") if field.required else t("value.no") }}
                       </td>
-                      <td>
+                      <td data-label="{{ t('schema.detail_view') }}">
                         {{ t("value.yes") if field.visible_in_detail else t("value.no") }}
                       </td>
-                      <td>
+                      <td class="work-wide" data-label="{{ t('schema.placeholder') }}">
                         {{ field.placeholder or "-" }}
                       </td>
                     </tr>
@@ -120,26 +122,26 @@
             <h2 class="section-title">{{ t("schema.detail_panels") }}</h2>
           </div>
           <div class="table-wrap">
-            <table class="table">
+            <table class="work-table table">
               <thead>
                 <tr>
-                  <th>{{ t("schema.order") }}</th>
-                  <th>{{ t("schema.panel_key") }}</th>
-                  <th>{{ t("schema.label") }}</th>
-                  <th>{{ t("schema.route_section") }}</th>
-                  <th>{{ t("schema.visibility") }}</th>
-                  <th>{{ t("schema.always_visible") }}</th>
+                  <th scope="col">{{ t("schema.order") }}</th>
+                  <th scope="col">{{ t("schema.panel_key") }}</th>
+                  <th scope="col">{{ t("schema.label") }}</th>
+                  <th scope="col">{{ t("schema.route_section") }}</th>
+                  <th scope="col">{{ t("schema.visibility") }}</th>
+                  <th scope="col">{{ t("schema.always_visible") }}</th>
                 </tr>
               </thead>
               <tbody>
                 {% for panel in ui_schema.panels %}
                   <tr>
-                    <td>{{ loop.index }}</td>
-                    <td><code>{{ panel.key }}</code></td>
-                    <td>{{ panel.label }}</td>
-                    <td><code>{{ panel.route_section }}</code></td>
-                    <td>{{ t("schema.detail_view") }}</td>
-                    <td>{{ t("value.yes") if panel.always_visible else t("value.no") }}</td>
+                    <td data-label="{{ t('schema.order') }}">{{ loop.index }}</td>
+                    <td data-label="{{ t('schema.panel_key') }}"><code>{{ panel.key }}</code></td>
+                    <td class="work-wide" data-label="{{ t('schema.label') }}">{{ panel.label }}</td>
+                    <td class="work-wide" data-label="{{ t('schema.route_section') }}"><code>{{ panel.route_section }}</code></td>
+                    <td data-label="{{ t('schema.visibility') }}">{{ t("schema.detail_view") }}</td>
+                    <td data-label="{{ t('schema.always_visible') }}">{{ t("value.yes") if panel.always_visible else t("value.no") }}</td>
                   </tr>
                 {% endfor %}
               </tbody>

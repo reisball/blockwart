@@ -28,9 +28,9 @@
 <title>{{ t('research.links.preview') }} · {{ project_id }}</title>
 {% include "_app_stylesheet.html" %}
 <script src="/static/research-links.js" defer></script></head>
-<body><main class="page stack">
-  <header>
-    <h1>{{ t('research.links.preview') }}</h1>
+<body><main id="main-content" tabindex="-1" class="page stack work-page work-review work-research-link-preview">
+  <header class="work-heading">
+    <h1 class="work-confirm-title">{% include "_brand_mark.html" %}{{ t('research.links.preview') }}</h1>
     <p>{{ t('research.links.pending') }}</p>
     <p>{{ t('research.links.inspect_help') }}</p>
   </header>

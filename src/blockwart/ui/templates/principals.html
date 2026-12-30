@@ -9,9 +9,10 @@
     {% include "_app_stylesheet.html" %}
   </head>
   <body>
-    <header class="topbar">
+    <a class="skip-link" href="#main-content">{{ t('nav.skip') }}</a>
+    <header class="topbar work-topbar">
       <div class="topbar-inner">
-        <a class="breadcrumb" href="/settings">{{ t("settings.back") }}</a>
+        <a class="breadcrumb" href="/settings">{% include "_brand_mark.html" %}← {{ t("settings.back") }}</a>
         <div class="title-row">
           <div>
             <h1>{{ t("admin.principals.title") }}</h1>
@@ -21,10 +22,13 @@
       </div>
     </header>
 
-    <main class="page">
+    <main id="main-content" tabindex="-1" class="page stack work-page work-admin work-principals">
       {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
-      <section class="panel">
-        <h2 class="section-title">{{ t("admin.principals.search_title") }}</h2>
+      <section class="panel work-filters">
+        <div class="panel-head">
+          <h2 class="section-title">{{ t("admin.principals.search_title") }}</h2>
+          <a class="button button-muted" href="#new-principal">{{ t("admin.principals.create_title") }}</a>
+        </div>
         <form class="form-grid" method="get" action="/admin/principals">
           <label>{{ t("admin.principals.search") }}
             <input name="q" type="search" value="{{ q }}" maxlength="100" />
@@ -45,18 +49,18 @@
           <div class="button-row"><button type="submit">{{ t("search.submit") }}</button></div>
         </form>
         <div class="table-wrap">
-          <table>
-            <thead><tr><th>{{ t("admin.principals.login") }}</th><th>{{ t("admin.principals.name") }}</th><th>{{ t("admin.principals.type") }}</th><th>{{ t("admin.principals.status") }}</th><th>{{ t("admin.principals.role") }}</th><th>{{ t("admin.principals.catalog_role") }}</th><th>{{ t("admin.principals.last_used") }}</th></tr></thead>
+          <table class="table work-table">
+            <thead><tr><th scope="col">{{ t("admin.principals.login") }}</th><th scope="col">{{ t("admin.principals.name") }}</th><th scope="col">{{ t("admin.principals.type") }}</th><th scope="col">{{ t("admin.principals.status") }}</th><th scope="col">{{ t("admin.principals.role") }}</th><th scope="col">{{ t("admin.principals.catalog_role") }}</th><th scope="col">{{ t("admin.principals.last_used") }}</th></tr></thead>
             <tbody>
               {% for item in items %}
                 <tr>
                   <td><a href="/admin/principals/{{ item.id }}"><code>{{ item.login }}</code></a></td>
-                  <td>{{ item.display_name }}</td>
-                  <td>{{ t("admin.type." ~ item.principal_type.value) }}</td>
-                  <td>{{ t("admin.status.active" if item.active else "admin.status.inactive") }}</td>
-                  <td>{{ t("admin.role.admin") if item.platform_role else t("admin.role.none") }}</td>
-                  <td>{{ t("admin.catalog_role." ~ item.catalog_role.value) if item.catalog_role else t("admin.role.none") }}</td>
-                  <td>{{ item.last_used_at or t("asset.no_value") }}</td>
+                  <td class="work-wide" data-label="{{ t('admin.principals.name') }}">{{ item.display_name }}</td>
+                  <td data-label="{{ t('admin.principals.type') }}">{{ t("admin.type." ~ item.principal_type.value) }}</td>
+                  <td data-label="{{ t('admin.principals.status') }}">{{ t("admin.status.active" if item.active else "admin.status.inactive") }}</td>
+                  <td data-label="{{ t('admin.principals.role') }}">{{ t("admin.role.admin") if item.platform_role else t("admin.role.none") }}</td>
+                  <td data-label="{{ t('admin.principals.catalog_role') }}">{{ t("admin.catalog_role." ~ item.catalog_role.value) if item.catalog_role else t("admin.role.none") }}</td>
+                  <td class="work-wide" data-label="{{ t('admin.principals.last_used') }}">{{ item.last_used_at or t("asset.no_value") }}</td>
                 </tr>
               {% else %}
                 <tr><td colspan="7" class="muted">{{ t("admin.principals.empty") }}</td></tr>
@@ -67,7 +71,7 @@
         {% if next_url %}<nav aria-label="{{ t('admin.pagination.label') }}"><a href="{{ next_url }}" rel="next">{{ t("admin.pagination.next") }}</a></nav>{% endif %}
       </section>
 
-      <section class="panel">
+      <section class="panel" id="new-principal">
         <h2 class="section-title">{{ t("admin.principals.create_title") }}</h2>
         <p class="meta">{{ t("admin.principals.create_hint") }}</p>
         <form class="form-grid" method="post" action="/admin/principals" autocomplete="off">
