@@ -11,6 +11,12 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from blockwart.domain.catalog_data import load_catalog_data
+from blockwart.domain.network_profiles import (
+    NETWORK_DEVICE_CATEGORIES,
+    membership_kinds,
+    network_category,
+    network_role,
+)
 from blockwart.domain.network_routes import MAX_LINK_ENTRIES, Membership, Route
 from blockwart.domain.object_schema import (
     DEVICE_CATEGORIES,
@@ -36,9 +42,6 @@ from blockwart.domain.security import find_secret_violations
 
 ASSET_KINDS = frozenset({"host", "system", "network", "device", "service"})
 ALL_KINDS = frozenset(VALID_REFERENCE_KINDS)
-NETWORK_DEVICE_CATEGORIES = frozenset(
-    {"switch", "router", "access_point", "mesh", "firewall", "gateway", "other_device"}
-)
 LINK_KINDS = frozenset(
     {
         "ethernet",
@@ -153,12 +156,8 @@ def _kind_pair_allowed(source: EndpointDescriptor, target: EndpointDescriptor) -
     return True
 
 
-def _network_category(endpoint: EndpointDescriptor) -> str | None:
-    network = endpoint.data.get("network")
-    if not isinstance(network, Mapping):
-        return None
-    category = network.get("category")
-    return category if isinstance(category, str) else None
+def _network_category(endpoint: EndpointDescriptor) -> str:
+    return network_category(endpoint.data)
 
 
 def is_network_device(endpoint: EndpointDescriptor) -> bool:
@@ -587,6 +586,11 @@ def validate_relationship(
             f"relationship endpoints violate {rule.endpoint_predicate_name}: "
             f"{from_ref} {relation_type} {to_ref}",
         )
+    if relation_type == "member_of" and not membership_kinds(network_role(target_endpoint.data)):
+        raise RelationshipIntegrityError(
+            "invalid_relationship_endpoint",
+            "member_of cannot target a site or VPN access profile",
+        )
     return source, target
 
 
@@ -664,6 +668,26 @@ def _validate_endpoint_kinds(
     )
 
 
+def _validate_relationship_row(
+    relationship: Any,
+    endpoints: Mapping[str, EndpointDescriptor],
+    from_ref: str,
+    relation_type: str,
+    to_ref: str,
+) -> None:
+    _, target = validate_relationship(
+        from_ref=from_ref, relation_type=relation_type, to_ref=to_ref, endpoints=endpoints
+    )
+    metadata = relationship_metadata(relationship, relation_type=relation_type)
+    if relation_type == "member_of":
+        kinds = membership_kinds(network_role(endpoints[target.object_id].data))
+        if any(item["kind"] not in kinds for item in metadata["memberships"]):
+            raise RelationshipIntegrityError(
+                "invalid_relationship_endpoint",
+                "member_of requires kind segment for LAN and kind overlay for overlay profiles",
+            )
+
+
 def validate_relationship_collection(
     relationships: Iterable[Any],
     endpoints: Mapping[str, EndpointDescriptor],
@@ -675,13 +699,7 @@ def validate_relationship_collection(
         from_ref = str(_record_value(relationship, "from_ref"))
         relation_type = str(_record_value(relationship, "relation_type"))
         to_ref = str(_record_value(relationship, "to_ref"))
-        validate_relationship(
-            from_ref=from_ref,
-            relation_type=relation_type,
-            to_ref=to_ref,
-            endpoints=endpoints,
-        )
-        relationship_metadata(relationship, relation_type=relation_type)
+        _validate_relationship_row(relationship, endpoints, from_ref, relation_type, to_ref)
         triplets.append((from_ref, relation_type, to_ref))
         if relation_type == CANONICAL_PLACEMENT_RELATION_TYPE:
             placement_parents.setdefault(to_ref, set()).add(from_ref)
@@ -1155,13 +1173,7 @@ def diagnose_relationship_integrity(
         if any(ref.partition(":")[2] in unreadable for ref in (from_ref, to_ref)):
             continue
         try:
-            validate_relationship(
-                from_ref=from_ref,
-                relation_type=relation_type,
-                to_ref=to_ref,
-                endpoints=endpoints,
-            )
-            relationship_metadata(relationship, relation_type=relation_type)
+            _validate_relationship_row(relationship, endpoints, from_ref, relation_type, to_ref)
         except RelationshipIntegrityError as exc:
             diagnostics.append(
                 RelationshipDiagnostic(

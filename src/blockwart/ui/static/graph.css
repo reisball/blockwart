@@ -510,6 +510,16 @@
 
 .graph-caption strong { font-weight: 500; }
 .graph-caption small { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.graph .graph-role {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--network) 12%, transparent);
+  color: var(--network);
+  font-size: 11px;
+  font-weight: 600;
+}
+.graph-caption .graph-role { margin-top: 2px; }
 .graph-vertex[data-hops="1"] strong { font-size: 14px; font-weight: 620; }
 .graph-vertex[data-hops="0"] strong { font-size: 16px; font-weight: 700; }
 .graph-vertex:is(.is-current, :hover, :focus-visible) .graph-caption { color: var(--primary); }
@@ -527,6 +537,9 @@
 .graph [data-relation="catalog.uplinks_to"] { color: var(--network); }
 .graph [data-relation="catalog.depends_on"] { color: var(--danger); }
 .graph [data-relation="catalog.feeds"] { color: var(--amber); }
+.graph [data-association="at_site"] { color: var(--amber); }
+.graph [data-association="on_lan"] { color: var(--network); }
+.graph [data-association="vpn_on"] { color: var(--violet); }
 
 .graph-line {
   fill: none;

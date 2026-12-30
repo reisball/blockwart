@@ -1,7 +1,8 @@
 {# Only the selected record. No secrets, grants, audit stream or catalog dump. #}
-<article data-inspected="{{ object.kind }}:{{ object.id }}" data-kind="{{ t('kind.' ~ object.kind) }}"
+{% set graph_url = "/objects/graph/explore?" ~ ({"start_ref": object.kind ~ ":" ~ object.id}|urlencode) %}
+<article data-inspected="{{ object.kind }}:{{ object.id }}" data-kind="{{ t('sites.role.' ~ network_role) if network_role else t('kind.' ~ object.kind) }}"
          {% if can_write %}data-edit-href="{{ detail_edit_hrefs.overview }}"{% endif %}
-         {% if not is_stub %}data-graph-href="/objects/graph/explore?start_ref={{ object.kind }}:{{ object.id }}"{% endif %}>
+         {% if not is_stub %}data-graph-href="{{ graph_url }}"{% endif %}>
   <header>
     <h2 data-inspector-title>{{ object.label }}</h2>
     {% if object.parent_path %}
@@ -68,12 +69,16 @@
           {% for link in items %}
             <a class="inspect-connection" href="/objects/{{ link.other_id }}?{{ detail_query_string }}" data-inspect-url="/objects/{{ link.other_id }}?{{ detail_query_string }}">
               <span aria-hidden="true">{{ "→" if direction == "outbound" else "←" }}</span>
-              <span><small>{{ t("lens.out" if direction == "outbound" else "lens.in") }} · {{ t("graph.catalog." ~ link.relation_type) }}</small>{{ link.other_label }}</span>
+              {% set semantic = profile_links.get((direction, link.relation_type, link.other_ref)) if profile_links else "" %}
+              <span><small>{{ t("lens.out" if direction == "outbound" else "lens.in") }} · {{ t("sites.link." ~ semantic if semantic else "graph.catalog." ~ link.relation_type) }}</small>{{ link.other_label }}</span>
             </a>
           {% endfor %}
         {% endfor %}
         {% if not relationships %}<p>{{ t("lens.empty") }}</p>{% endif %}
-        <a class="inspect-graph" href="/objects/graph/explore?start_ref={{ object.kind }}:{{ object.id }}">{{ t("lens.show") }} ↗</a>
+        {% if can_write and object.kind == "network" %}
+          <a class="inspect-graph" href="{{ detail_edit_hrefs['relationship-add'] }}">{{ t("sites.manage") }} →</a>
+        {% endif %}
+        <a class="inspect-graph" href="{{ graph_url }}">{{ t("lens.show") }} ↗</a>
       </section>
     {% endif %}
   {% endif %}

@@ -52,6 +52,7 @@ from blockwart.services.monitoring import (
     load_observation_index,
     monitoring_projection,
 )
+from blockwart.services.network_sites import NetworkSites, network_sites
 from blockwart.services.read_access import ReadAccess
 from blockwart.services.reference_content import (
     REFERENCE_KIND,
@@ -268,6 +269,7 @@ class ExplorerNetworkPathGroupReadModel(TypedDict):
 
 
 class ExplorerReadModel(TypedDict):
+    sites: NotRequired[NetworkSites]
     clusters: list[ExplorerClusterReadModel]
     standalone_systems: list[ExplorerStandaloneSystemReadModel]
     standalone_services: list[ExplorerAssetReadModel]
@@ -391,6 +393,7 @@ def query_catalog_browse(
     include_network_topology: bool = False,
     include_inherited_services: bool = False,
     network_category: str | None = None,
+    include_sites: bool = False,
 ) -> CatalogBrowseReadModel:
     """Build the public catalog explorer model without FastAPI dependencies."""
     objects_snapshot, instances = list_objects_with_instances(session)
@@ -450,6 +453,8 @@ def query_catalog_browse(
             monitoring_index=monitoring_index,
             included_refs=included_refs,
             include_network_topology=include_network_topology,
+            include_sites=include_sites,
+            site_matches=matching_ids,
             include_inherited_services=include_inherited_services,
             network_category=network_category,
         ),
@@ -1258,6 +1263,8 @@ def build_explorer_read_model(
     include_network_topology: bool = False,
     include_inherited_services: bool = False,
     network_category: str | None = None,
+    include_sites: bool = False,
+    site_matches: set[str] | None = None,
 ) -> ExplorerReadModel:
     """Build the shared catalog/topology hierarchy from canonical placement."""
     object_map = {
@@ -1411,7 +1418,15 @@ def build_explorer_read_model(
         for row in path["rows"]
     )
     visible_refs.update(group["anchor"]["ref"] for group in network_path_groups)
+    sites = None
+    if include_sites:
+        matches = None if site_matches is None else {
+            ref for ref, obj in object_map.items() if obj.id in site_matches
+        }
+        sites = network_sites(object_map, relationships, matches=matches)
+        visible_refs = sites.refs
     return {
+        **({"sites": sites} if sites is not None else {}),
         "clusters": clusters,
         "standalone_systems": standalone_systems,
         "standalone_services": standalone_services,

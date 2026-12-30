@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import Permission
+from blockwart.domain.network_profiles import association, network_role
 from blockwart.domain.placement import CANONICAL_PLACEMENT_RELATION_TYPE, SUPPORTED_PLACEMENT_PAIRS
 from blockwart.domain.relationships import (
     RELATIONSHIP_RULES,
@@ -84,6 +85,7 @@ class RelationshipEditor:
     direction: str = "outbound"
     targets: dict[str, str] = field(default_factory=dict)
     existing: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    profile_link: str = ""
 
 
 def _unplaced_children(
@@ -136,6 +138,7 @@ def relationship_editors(
         f"{peer.kind}:{peer.id}": peer for peer in detail.relationship_targets
         if peer.visibility == "detail" and peer.record_state == "valid"
     }
+    profiles: dict[str, RelationshipEditor] = {}
     editors = []
     for relation, rule in RELATIONSHIP_RULES.items():
         # Keep the existing service-side parent picker, not an outgoing hosts edge.
@@ -146,6 +149,11 @@ def relationship_editors(
         pairs = allowed_endpoint_pairs(relation)
         candidates = {}
         for ref, peer in peers.items():
+            if (
+                relation == "member_of" and peer.kind == "network"
+                and network_role(peer.data) in {"site", "vpn_access"}
+            ):
+                continue
             source, target = (peer, obj) if inbound else (obj, peer)
             if (source.kind, target.kind) in pairs and rule.endpoint_predicate(
                 EndpointDescriptor(source.kind, source.data),
@@ -188,7 +196,20 @@ def relationship_editors(
                 editor.existing[ref] = edge["metadata"][PATH_RELATIONS[relation]]
             if not rule.metadata_fields or relation in PATH_RELATIONS:
                 candidates.pop(ref, None)
-        editor.targets = {ref: peer.label for ref, peer in candidates.items()}
+        # Partition only the eligible, readable, not-yet-linked targets. The
+        # generic editor still offers every other legal v1 association.
+        for ref, peer in candidates.items():
+            code = (
+                association(obj.data, relation, peer.data)
+                if obj.kind == peer.kind == "network" and relation in {"uses", "related_to"}
+                else ""
+            )
+            if code:
+                if code not in profiles:
+                    profiles[code] = RelationshipEditor(relation, profile_link=code)
+                profiles[code].targets[ref] = peer.label
+            else:
+                editor.targets[ref] = peer.label
         if editor.targets or editor.existing:
             editors.append(editor)
-    return editors
+    return [*profiles.values(), *editors]

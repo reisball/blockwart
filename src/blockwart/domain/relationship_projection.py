@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from blockwart.domain.network_profiles import profile_link_contract
 from blockwart.domain.network_routes import MAX_LINK_ENTRIES
 from blockwart.domain.object_schema import (
     VIOLATION_FORBIDDEN_KEY,
@@ -101,7 +102,7 @@ def relationship_type_projection(relation_type: str) -> dict[str, Any]:
     """Return the published contract for exactly one registered relationship type."""
     rule = RELATIONSHIP_RULES[relation_type]
     pairs = sorted(allowed_endpoint_pairs(relation_type))
-    return {
+    projection = {
         "relation_type": relation_type,
         "description": rule.description,
         "direction": {
@@ -118,6 +119,9 @@ def relationship_type_projection(relation_type: str) -> dict[str, Any]:
             for rule_name in sorted(rule.graph_rules)
         ],
     }
+    if profile := profile_link_contract().get(relation_type):
+        projection["network_topology_v1"] = profile
+    return projection
 
 
 def endpoint_predicate_projections() -> list[dict[str, Any]]:

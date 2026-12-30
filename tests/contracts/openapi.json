@@ -33087,6 +33087,66 @@
           "label": "Example network",
           "status": "active"
         },
+        "network_topology_v1": {
+          "category": "segment",
+          "description": "Separate network objects linked by directed references, not placement, connectivity or access grants. Other related_to and uses links stay generic.",
+          "path": "data.network.topology_v1",
+          "relationships": {
+            "member_of": {
+              "membership_kinds_by_target_role": {
+                "lan": [
+                  "segment"
+                ],
+                "overlay": [
+                  "overlay"
+                ],
+                "site": [],
+                "vpn_access": []
+              },
+              "target_category": "segment",
+              "unprofiled_membership_kinds": [
+                "segment",
+                "overlay"
+              ]
+            },
+            "related_to": {
+              "at_site": "LAN, unprofiled segment or network device -> site",
+              "network_device_categories": [
+                "access_point",
+                "firewall",
+                "gateway",
+                "mesh",
+                "other_device",
+                "router",
+                "switch"
+              ],
+              "on_lan": "Network device -> LAN (explicit lan role only)"
+            },
+            "uses": {
+              "target_categories": [
+                "router",
+                "gateway",
+                "firewall"
+              ],
+              "vpn_on": "VPN access -> network device"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "requirement": "optional",
+          "role": {
+            "enum": [
+              "site",
+              "lan",
+              "overlay",
+              "vpn_access"
+            ],
+            "type": "string"
+          },
+          "type": "object",
+          "unknown_fields": "forbidden"
+        },
         "status": {
           "default": "active",
           "values": [
@@ -40293,7 +40353,7 @@
       "raw_secret_values_rejected": true
     },
     "source": "blockwart.domain.object_schema",
-    "version": 12,
+    "version": 13,
     "violation_policy": {
       "description": "A rejected write names the canonical public data path, one violation code, and the published rule when a schema postcondition rejected it. Rejected values are never returned.",
       "detail_fields": [

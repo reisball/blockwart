@@ -203,6 +203,12 @@ For the inventory and the Projects and Runbooks workspaces, run
 direct name links, keyboard access to the compact filters and quick previews
 without navigating away from the table, at mobile and desktop widths.
 
+For the networks table and site map, run
+`python -m pytest -q -s tests/browser/sites.py` with that setup. It checks
+selection across a multi-homed asset's occurrences, keyboard navigation,
+collapsing sites, route highlighting, connections and graph links in German
+and English at 320, 768 and 1440 CSS pixels.
+
 For shared navigation, run `python -m pytest -q -s tests/browser/navigation.py`
 in the same setup. It follows catalog → attention → object → projects → project
 workspace → activity and back with both languages and both themes. It checks

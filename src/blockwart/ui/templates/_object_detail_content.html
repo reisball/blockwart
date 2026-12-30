@@ -174,6 +174,12 @@
                   <span>{{ t("asset.type") }}</span>
                   <strong>{{ t("kind." ~ object.kind) }}</strong>
                 </div>
+                {% if network_roles %}
+                  <div class="overview-label">
+                    <span>{{ t("profile.title") }}</span>
+                    <strong>{{ t("profile.role." ~ network_role) if network_role else t("profile.none") }}</strong>
+                  </div>
+                {% endif %}
                 {% if object.lifecycle %}
                   <div class="overview-label">
                     <span>{{ t("asset.lifecycle") }}</span>
@@ -206,6 +212,13 @@
                 </div>
               </div>
             </div>
+            {% if can_write and profile_actions %}
+              <div class="button-row">
+                {% for action in profile_actions %}
+                  <a class="button button-small button-muted" href="{{ detail_edit_hrefs['relationship-add'] }}#profile-{{ action }}">{{ t("profile.assign." ~ action) }}</a>
+                {% endfor %}
+              </div>
+            {% endif %}
             {% if object.lifecycle == "active" and object.health == "maintenance" %}
               <p class="notice">{{ t("asset.maintenance_effect") }}</p>
             {% endif %}
@@ -1984,6 +1997,8 @@
                 {% for relationship in items %}
                   <li>
                     <strong>{{ relationship.relation_type }}</strong>
+                    {% set code = profile_links.get((direction, relationship.relation_type, relationship.other_ref)) %}
+                    {% if code %}<span class="badge" data-profile-link="{{ code }}">{{ t("sites.link." ~ code) }}</span>{% endif %}
                     <a href="/objects/{{ relationship.other_id }}?{{ detail_query_string }}">{{ relationship.other_label }}</a>
                     <span class="meta">{{ relationship.other_ref }}</span>
                     {% if relationship.metadata.link_kind %}<span class="badge">{{ t("device.link_kind") }}: {{ t("device.link_kind." ~ relationship.metadata.link_kind) }}</span>{% endif %}

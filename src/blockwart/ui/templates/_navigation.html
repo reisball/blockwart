@@ -22,6 +22,7 @@
       <input type="hidden" name="kind" value="{{ kind }}" />
       {% if view == "topology" and topology_mode == "network" %}
         <input type="hidden" name="topology_mode" value="network" />
+        {% if request.query_params.get("network_view") == "sites" %}<input type="hidden" name="network_view" value="sites" />{% endif %}
         {% if network_category %}<input type="hidden" name="network_category" value="{{ network_category }}" />{% endif %}
         {% if include_inherited_services %}<input type="hidden" name="services" value="1" />{% endif %}
       {% endif %}

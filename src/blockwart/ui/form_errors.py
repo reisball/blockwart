@@ -27,6 +27,8 @@ _MESSAGES = {
     "Invalid object reference": "validation.reference",
     "Relationship target does not exist": "validation.target",
     "Unsupported platform": "validation.platform",
+    "Invalid network assignment": "profile.invalid_link",
+    "Invalid network profile": "profile.invalid_role",
     "Unsupported relation type": "validation.relation",
     "Unsupported relationship direction": "validation.direction",
     "Invalid primary attachment value": "validation.attachment",

@@ -1,4 +1,5 @@
 {# Only the server-projected placement, chain and network rows are edges. #}
+{% set sites = sites|default(none) %}
 {% from "_inventory_views.html" import inventory_views with context %}
 {% macro topology_icon(kind) -%}
   <svg class="topology-icon topology-icon-{{ kind }}" viewBox="0 0 24 24" aria-hidden="true">
@@ -230,9 +231,11 @@
     <nav class="topology-mode-switch" aria-label="{{ t('topology.mode_label') }}">
       <a {% if topology_mode == "placement" %}aria-current="page"{% endif %}
          href="/?view=topology&topology_mode=placement&q={{ q|urlencode }}&kind={{ kind }}">{{ t("topology.mode_placement") }}</a>
-      <a {% if topology_mode == "network" %}aria-current="page"{% endif %}
+      <a {% if topology_mode == "network" and not sites %}aria-current="page"{% endif %}
          href="/?view=topology&topology_mode=network&q={{ q|urlencode }}&kind={{ kind }}{% if network_category %}&network_category={{ network_category }}{% endif %}{% if include_inherited_services %}&services=1{% endif %}">{{ t("topology.mode_network") }}</a>
     </nav>
+    <a data-lens="sites" {% if sites %}aria-current="page"{% endif %} href="/?view=topology&topology_mode=network&network_view=sites&q={{ q|urlencode }}">{{ t("sites.map") }}</a>
+    {% if not sites %}
     <details class="topology-types">
       <summary title="{{ t('asset.type') }}">
         <span>{{ t("kind." ~ kind) if kind else t("topology.overview") }}</span>
@@ -244,6 +247,7 @@
         {% endfor %}
       </nav>
     </details>
+    {% endif %}
     {% if not detail_mode and topology_mode == "placement" %}
       <label class="topology-links" title="{{ t('topology.links') }}">
         <span>{{ t("topology.links") }}</span>
@@ -251,7 +255,7 @@
       </label>
     {% endif %}
   </header>
-  {% if topology_mode == "network" %}
+  {% if topology_mode == "network" and not sites %}
     <nav class="network-filter-toolbar" aria-label="{{ t('network_topology.category_filters') }}">
       <div class="topology-categories">
         {% for category in [""] + network_categories|list %}
@@ -278,6 +282,8 @@
             {% include "_object_detail_content.html" %}
           </div>
         </div>
+      {% elif sites %}
+        {% include "_sites.html" %}
       {% else %}
         <div class="topology-frame">
           <div class="topology-canvas" data-main-scroll id="main-content" tabindex="0" role="region" aria-labelledby="topology-title" aria-describedby="topology-description">

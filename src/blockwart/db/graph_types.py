@@ -78,6 +78,12 @@ _PROJECT_INVERSE = {
 _ACYCLIC_FAMILIES = (("blocked_by", "depends_on"), ("precedes",), ("supersedes",))
 
 
+class _CatalogV1In(CatalogObjectIn):
+    """Classify existing v1 records independently of opt-in write extensions."""
+
+    validate_write_extensions = False
+
+
 def node_type_key(kind: str, data: dict) -> str:
     """Classify stored properties without rewriting them or exposing rejected values."""
     from blockwart.services.record_integrity import _StoredCatalogObjectIn
@@ -93,7 +99,7 @@ def node_type_key(kind: str, data: dict) -> str:
     except ValidationError:
         raise ValueError("Unreadable catalog node") from None
     try:
-        CatalogObjectIn.model_validate(payload)
+        _CatalogV1In.model_validate(payload)
     except ValidationError:
         if kind in _LEGACY_KINDS:
             return f"legacy.v02.{kind}"

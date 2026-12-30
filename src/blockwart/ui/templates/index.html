@@ -92,7 +92,13 @@
       {% for category in network_categories %}
         <option value="{{ category }}" {% if form.new_network_category == category %}selected{% endif %}>{{ t("network_category." ~ category) }}</option>
       {% endfor %}
+      <optgroup label="{{ t('profile.title') }}">
+        {% for choice, role in segment_profiles.items() %}
+          <option value="{{ choice }}" {% if form.new_network_category == choice %}selected{% endif %}>{{ t("profile.role." ~ role) }}</option>
+        {% endfor %}
+      </optgroup>
     </select>
+    <small>{{ t("profile.create_help") }}</small>
   </label>
 {%- endmacro %}
 
@@ -208,17 +214,32 @@
   ><span aria-hidden="true"></span></button>
 {%- endmacro %}
 
-{% macro asset_row(asset, depth=0, tree_parent="", tree_depth=0, has_children=false, count=0) -%}
+{% macro site_rows(nodes, parent="", depth=0) %}
+  {% for item in nodes %}
+    {% set occurrence = parent ~ "/" ~ (item.ref or item.group) %}
+    {% if item.ref %}
+      {% set note = t("sites.via") ~ " " ~ explorer.assets[item.via].label if item.via else item.interfaces %}
+      {{ asset_row(explorer.assets[item.ref], depth, parent, depth, item.children|length > 0, item.children|length, occurrence, note) }}
+    {% else %}
+      <tr class="group-row secondary-group" data-tree-node="{{ occurrence }}" data-tree-label="{{ t('sites.' ~ item.group) }}" data-tree-depth="0">
+        <td colspan="8">{{ tree_toggle(occurrence, t('sites.' ~ item.group)) }} <strong>{{ t("sites." ~ item.group) }}</strong></td>
+      </tr>
+    {% endif %}
+    {% if item.children %}{{ site_rows(item.children, occurrence, depth+1) }}{% endif %}
+  {% endfor %}
+{% endmacro %}
+
+{% macro asset_row(asset, depth=0, tree_parent="", tree_depth=0, has_children=false, count=0, occurrence="", interfaces="") -%}
   <tr
     class="asset-row depth-{{ depth }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
     tabindex="0"
     data-asset-ref="{{ asset.ref }}"
     {% if tree_parent %}data-tree-row data-tree-parent="{{ tree_parent }}" data-tree-depth="{{ tree_depth }}" hidden{% endif %}
-    {% if has_children %}data-tree-node="{{ asset.ref }}" data-tree-label="{{ asset.label }}"{% if not tree_parent %} data-tree-depth="0"{% endif %}{% endif %}
+    {% if has_children %}data-tree-node="{{ occurrence or asset.ref }}" data-tree-label="{{ asset.label }}"{% if not tree_parent %} data-tree-depth="0"{% endif %}{% endif %}
   >
     <td>
       {% if depth > 0 %}<span class="tree-line"></span>{% endif %}
-      {% if has_children %}{{ tree_toggle(asset.ref, asset.label) }}{% endif %}
+      {% if has_children %}{{ tree_toggle(occurrence or asset.ref, asset.label) }}{% endif %}
       <span class="node-icon {{ asset.kind }}">{{ node_icon(asset.kind) }}</span>
       {% set workspace = asset.visibility == "detail" and asset.kind in ("project", "runbook") %}
       <span class="asset-name" title="{{ asset.label }} · {{ asset.ref }}">
@@ -227,10 +248,10 @@
         {% else %}
           <strong>{{ asset.label }}</strong>
         {% endif %}
-        {% if count %}<small>{{ count }}</small>{% endif %}
+        {% if count %}<small>{{ count }}</small>{% endif %}{% if interfaces %}<small title="{{ interfaces }}">{{ interfaces }}</small>{% endif %}
       </span>
     </td>
-    <td><span class="type-tag {{ asset.kind }}">{{ t("kind." ~ asset.kind) }}</span></td>
+    <td><span class="type-tag {{ asset.kind }}">{% if sites and sites.roles.get(asset.ref) %}{{ t("sites.role." ~ sites.roles[asset.ref]) }}{% elif sites and asset.kind == "network" and asset.get("category") in network_categories %}{{ t("network_category." ~ asset.category) }}{% else %}{{ t("kind." ~ asset.kind) }}{% endif %}</span></td>
     <td>{{ health_badge(asset) }}</td>
     {% if asset.visibility == "stub" %}
       <td colspan="{{ 3 if knowledge else 4 }}"><span class="muted">{{ t("auth.stub_notice_short") }}</span></td>
@@ -336,6 +357,10 @@
       <script src="{{ asset_urls['topology.js'] }}" defer></script>
     {% endif %}
     <link rel="stylesheet" href="{{ asset_urls['catalog.css'] }}" />
+    {% if sites %}
+      <link rel="stylesheet" href="{{ asset_urls['sites.css'] }}" />
+      {% if view == 'topology' %}<script src="{{ asset_urls['sites.js'] }}" defer></script>{% endif %}
+    {% endif %}
     <script src="/static/detail.js?v=006" defer></script>
   </head>
   <body class="explorer-body explorer-{{ view }}">
@@ -503,7 +528,13 @@
               {% endfor %}
             </select>
             {% endif %}
-            {% if objects and not is_filtered %}
+            {% if sites and sites.roots %}
+              <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
+                <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
+                <button type="button" data-tree-level="1">{{ t("sites.networks") }}</button>
+                <button type="button" data-tree-level="3">{{ t("sites.expand") }}</button>
+              </div>
+            {% elif objects and not is_filtered %}
               <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
                 <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
                 <button type="button" data-tree-level="1">{{ t("tree.expand_hosts") }}</button>
@@ -513,7 +544,7 @@
           </div>
 
           <div class="table-wrap" role="region" aria-label="{{ t('catalog.title') }}" tabindex="0">
-            <table class="asset-table"{% if knowledge %} data-knowledge{% endif %}>
+            <table class="asset-table"{% if sites %} data-sites{% endif %}{% if knowledge %} data-knowledge{% endif %}>
               <thead>
                 <tr>
                   <th class="tree-column">{{ t("catalog.all") }}</th>
@@ -533,7 +564,9 @@
                 </tr>
               </thead>
               <tbody>
-                {% if objects %}
+                {% if sites and sites.roots %}
+                  {{ site_rows(sites.roots) }}
+                {% elif objects %}
                   {% if is_filtered %}
                     {% for object in objects %}
                       {% set ref = object.kind ~ ":" ~ object.id %}
