@@ -23,6 +23,7 @@ from blockwart.domain.decisions import (
     DECISION_STATUS_VALUES,
 )
 from blockwart.domain.monitoring import MONITORING_PROVIDER_VALUES
+from blockwart.domain.network_profiles import NETWORK_ROLES, association, network_role
 from blockwart.domain.object_schema import (
     BUILTIN_SCHEMAS,
     DEVICE_CATEGORIES,
@@ -425,6 +426,26 @@ def _detail_template_context(
         read_model.object_map,
     )
     network = _network_summary(object_data)
+    network_data = object_data.get("network")
+    segment = (
+        catalog_object.kind == "network" and isinstance(network_data, Mapping)
+        and network_data.get("category") == "segment"
+    )
+    role = network_role(object_data) if segment else ""
+    profile_links = {}
+    if catalog_object.kind == "network":
+        for direction, edges in read_model.relationship_groups.items():
+            for edge in edges:
+                peer = read_model.object_map.get(edge["other_ref"])
+                if not peer or peer.visibility != "detail" or peer.kind != "network":
+                    continue
+                source, target = (
+                    (object_data, peer.data)
+                    if direction == "outbound" else (peer.data, object_data)
+                )
+                code = association(source, edge["relation_type"], target)
+                if code:
+                    profile_links[direction, edge["relation_type"], edge["other_ref"]] = code
     hardware = _hardware_summary(object_data)
     hardware_fields = _hardware_schema_fields(schema_fields, hardware)
     device = _device_summary(object_data)
@@ -611,6 +632,15 @@ def _detail_template_context(
         "schema_fields_by_key": _fields_by_key(schema_fields),
         "primary_name_value": primary_name_value(catalog_object),
         "network": network,
+        "network_roles": NETWORK_ROLES if segment else (),
+        "network_role": role,
+        "profile_links": profile_links,
+        "profile_actions": (
+            ("at_site", "on_lan") if _is_network_device(catalog_object)
+            else ("vpn_on",) if role == "vpn_access"
+            else ("at_site",) if segment and role in {"", "lan"}
+            else ()
+        ),
         "hardware": hardware,
         "hardware_fields": hardware_fields,
         "supports_hardware": catalog_object.kind in HARDWARE_OBJECT_KINDS,
@@ -798,6 +828,8 @@ def _detail_navigation_context(
     ]
     if view == "topology" and topology_mode == "network":
         detail_params.append(("topology_mode", topology_mode))
+        if request.query_params.get("network_view") == "sites":
+            detail_params.append(("network_view", "sites"))
         if network_category:
             detail_params.append(("network_category", network_category))
         if include_inherited_services:
@@ -817,6 +849,8 @@ def _detail_navigation_context(
     ]
     if view == "topology" and topology_mode == "network":
         return_params.append(("topology_mode", topology_mode))
+        if request.query_params.get("network_view") == "sites":
+            return_params.append(("network_view", "sites"))
         if network_category:
             return_params.append(("network_category", network_category))
         if include_inherited_services:

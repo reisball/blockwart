@@ -60,7 +60,9 @@
     const match = Object.values(assets).find(asset => asset.id === event.detail.id);
     markSelected(match?.ref || "");
     if (match && catalog) {
-      const row = selectableNodes.find(node => node.dataset.assetRef === match.ref);
+      const row = selectableNodes.find(node => node.dataset.assetRef === match.ref && node === document.activeElement)
+        || selectableNodes.find(node => node.dataset.assetRef === match.ref && !node.hidden)
+        || selectableNodes.find(node => node.dataset.assetRef === match.ref);
       // A connection can select a descendant below the last tree preset.
       if (row?.dataset.treeDepth) {
         maximumTreeDepth = Math.max(maximumTreeDepth, Number(row.dataset.treeDepth));
@@ -113,6 +115,7 @@
   );
   const treeToggles = Array.from(document.querySelectorAll("[data-tree-toggle]"));
   const treeLevelButtons = Array.from(document.querySelectorAll("[data-tree-level]"));
+  const treeLimit = catalog?.hasAttribute("data-sites") ? 3 : 2;
   let maximumTreeDepth = 0;
   let sortColumn = -1;
   let ascending = true;
@@ -257,7 +260,10 @@
         row.classList.remove("filter-context");
       }
     }
-    if (result) result.textContent = result.dataset.pattern.replace("{count}", matches.length);
+    if (result) {
+      const distinct = new Set(matches.map(row => row.dataset.assetRef));
+      result.textContent = result.dataset.pattern.replace("{count}", distinct.size);
+    }
     for (const control of [...treeToggles, ...treeLevelButtons]) control.disabled = !!health;
     for (const toggle of treeToggles) {
       updateTreeToggle(toggle);
@@ -283,7 +289,7 @@
       event.preventDefault();
       event.stopPropagation();
       const treeNode = toggle.dataset.treeTarget;
-      maximumTreeDepth = 2;
+      maximumTreeDepth = treeLimit;
       treeExpanded.set(treeNode, !treeNodeIsExpanded(treeNode));
       applyTreeState();
     });
@@ -292,7 +298,7 @@
     button.addEventListener("click", () => setTreeLevel(Number(button.dataset.treeLevel)));
   }
   if (treeNodes.size) {
-    setTreeLevel(2);
+    setTreeLevel(treeLimit);
   }
 
   function readStoredState(token) {
@@ -377,7 +383,7 @@
     if (treeNodes.size) {
       const restoredDepth = Number(state.maximumTreeDepth);
       maximumTreeDepth = Number.isInteger(restoredDepth)
-        ? Math.max(0, Math.min(2, restoredDepth))
+        ? Math.max(0, Math.min(treeLimit, restoredDepth))
         : 0;
       const expandedNodes = new Set(
         Array.isArray(state.expandedTreeNodes) ? state.expandedTreeNodes : [],
@@ -467,10 +473,10 @@
       ? explorerContext.selectedRef
       : "";
     const initiallySelected = selectableNodes.find((node) => (
-      !node.hidden && node.classList.contains("selected") && assets[node.dataset.assetRef]
-    )) || selectableNodes.find((node) => !node.hidden && assets[node.dataset.assetRef]);
+      !node.closest("[hidden]") && node.classList.contains("selected") && assets[node.dataset.assetRef]
+    )) || selectableNodes.find((node) => !node.closest("[hidden]") && assets[node.dataset.assetRef]);
     const requested = new URL(location.href).searchParams.get("selected");
-    const chosen = Object.values(assets).find(asset => asset.id === requested);
+    const chosen = Object.values(assets).find(asset => asset.id === requested || asset.ref === requested);
     if (isDetailPage) {
       const graph = document.querySelector('[data-lens="graph"]');
       const asset = assets[contextSelected];

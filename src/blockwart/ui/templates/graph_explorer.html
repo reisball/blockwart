@@ -4,6 +4,14 @@
 {% macro detail(node) -%}
   <a class="graph-detail" href="{{ detail_url(node) }}" aria-label="{{ t('asset.details') }}: {{ name(node) }}"{% if not node.record_id %} data-inspect-url="{{ detail_url(node) }}"{% endif %}>{{ t("asset.details") }}</a>
 {%- endmacro %}
+{% macro network_actions(node) -%}
+  {% if node in roles -%}
+    {% set ref = node.ref|urlencode|replace('/', '%2F') -%}
+    {% if roles[node] %}<span class="graph-role">{{ t("sites.role." ~ roles[node]) }}</span>{% endif %}
+    <a class="graph-networks" href="/?view=catalog&amp;kind=network&amp;selected={{ ref }}">{{ t("sitegraph.table") }}</a>
+    <a class="graph-networks" href="/?view=topology&amp;topology_mode=network&amp;network_view=sites&amp;selected={{ ref }}">{{ t("sitegraph.map") }}</a>
+  {%- endif %}
+{%- endmacro %}
 {% macro vertex(node, hops) -%}
   {%- if layout == "map" and paths -%}
     {%- set kind, id = node.ref.split(':', 1) -%}
@@ -12,9 +20,12 @@
     data-type="{{ t('project.records.kind.' ~ node.record_kind) if node.record_id else t('kind.' ~ kind) }}"
   {%- endif -%}
 {%- endmacro %}
+{% macro relation_label(step) -%}
+  {{ t("sites.link." ~ associations[step]) if associations.get(step) else t("graph." ~ step.relation) }}
+{%- endmacro %}
 {% macro edge(step) -%}
-  <span class="edge" data-relation="{{ step.relation }}" data-source="{{ indices[step.source] }}" data-target="{{ indices[step.target] }}">
-    <strong>{{ t("graph." ~ step.relation) }}</strong>
+  <span class="edge" data-relation="{{ step.relation }}" data-source="{{ indices[step.source] }}" data-target="{{ indices[step.target] }}"{% if associations.get(step) %} data-association="{{ associations[step] }}"{% endif %}>
+    <strong>{{ relation_label(step) }}</strong>
     <span class="arrow" aria-hidden="true">{{ "←" if step.incoming else "→" }}</span>
     <span>{{ t("graph.reverse" if step.incoming else "graph.forward") }}</span>
   </span>
@@ -86,6 +97,7 @@
             <div class="graph-start" {{ vertex(start, 0) }}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg>
               <h1>{{ name(start) }}</h1>
+              {{ network_actions(start) }}
               {{ detail(start) }}
               {% if start.ref.startswith("project:") %}<a href="/projects/{{ start.ref.split(':', 1)[1]|urlencode|replace('/', '%2F') }}">{{ t("graph.workspace") }}</a>{% endif %}
             </div>
@@ -148,6 +160,7 @@
               <li data-choice="{{ key(node) }}" {{ vertex(node, proofs[0]|length) }}{% if choice == node %} id="selected" class="is-current" tabindex="-1"{% endif %}>
                 <h2 class="section-title">{{ name(node) }}</h2>
                 <div class="graph-actions">
+                  {{ network_actions(node) }}
                   <span>{{ t("impact.proofs", count=proofs|length, hops=proofs[0]|length) }}</span>
                   {% if node == choice %}
                     <a href="{{ link(selected='') }}">{{ t("graph.clear") }}</a>
@@ -176,7 +189,7 @@
                           {{ t("graph.to") }} {{ name(step.destination) }}
                           ({{ t("graph.reverse" if step.incoming else "graph.forward") }}).<br>
                           {{ t("graph.canonical") }}: {{ name(step.source) }}
-                          <strong>{{ t("graph." ~ step.relation) }}</strong> ({{ step.relation }}) {{ name(step.target) }}
+                          <strong>{{ relation_label(step) }}</strong> ({{ step.relation }}) {{ name(step.target) }}
                           {% if step.target_version != none %} · {{ t("project.pm.linked_version") }}: {{ step.target_version }}{% endif %}<br>
                           <span>{{ t("graph.origin") }}: {{ name(step.origin) }} · {{ t("graph.revision") }} {{ step.origin.revision }}</span>
                         </li>

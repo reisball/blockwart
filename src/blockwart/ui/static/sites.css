@@ -1,0 +1,113 @@
+/* A multi-homed asset has one inspector and several independently folded paths. */
+.catalog-shell .asset-table[data-sites] .tree-column { width: clamp(245px, 30%, 425px); }
+.catalog-shell .asset-table[data-sites] .depth-3 td:first-child { padding-left: 84px; }
+.catalog-shell .asset-table[data-sites] .depth-3 .tree-line { left: 70px; }
+.catalog-shell .asset-table[data-sites] .asset-name small { color: var(--muted); }
+.site-view {
+  min-height: 0; overflow: auto; flex: 1; padding: 14px 18px 24px;
+  color: var(--text); font-size: 13px;
+}
+.site-view [hidden] { display: none !important; }
+.site-view :is(h2, p) { margin: 0; }
+.site-view :is(button, select) {
+  display: inline-flex; min-width: 0; min-height: 34px; margin: 0; padding: 6px 10px;
+  color: var(--text); background: var(--surface); font: inherit; align-items: center;
+  border: 1px solid var(--border); border-radius: 7px; cursor: pointer; box-shadow: none;
+  gap: 7px; max-width: 100%; text-align: left; text-transform: none; white-space: normal;
+}
+.site-view button:is(:hover, :focus-visible, .selected, [aria-pressed=true]) {
+  border-color: var(--primary); background: var(--active-bg); color: var(--primary);
+}
+.site-view button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.site-heading, .site-card > header, .site-view footer, .site-route {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: transparent; padding: 0; border: 0; margin: 0 0 14px;
+}
+.site-heading h2 { font-size: 19px; margin-right: auto; }
+.site-heading select { max-width: min(295px,100%); color: var(--violet); }
+.site-heading div { display: flex; gap: 4px; flex-wrap: wrap; }
+.site-grid {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(345px,100%),1fr));
+  align-items: start; gap: 18px; position: relative; isolation: isolate;
+}
+.site-card {
+  --tone: var(--primary); padding: 0; margin: 0; min-width: 0; border-radius: 12px;
+  background: radial-gradient(var(--border) .7px, transparent .8px) 0 0 / 14px 14px;
+  border: 1px solid color-mix(in srgb, var(--tone) 38%, var(--border)); overflow: clip;
+}
+.site-card:nth-of-type(even) { --tone: var(--accent); }
+.site-card:is(.cross, .unassigned) { grid-column: 1/-1; }
+.site-card.cross { --tone: var(--violet); order: -1; }
+.site-card.unassigned { --tone: var(--muted); }
+.site-card > header {
+  flex-wrap: nowrap; padding: 7px 12px; margin: 0; gap: 10px;
+  background: color-mix(in srgb, var(--tone) 9%, var(--surface)); color: var(--tone);
+}
+.site-card button[data-fold-site] {
+  margin-left: auto; justify-content: center; flex: none; width: 34px;
+  background: transparent; border-color: transparent; color: var(--tone);
+}
+.site-card [aria-expanded=false] span { transform: rotate(180deg); }
+.site-view .site-pick { position: relative; z-index: 1; width: 100%; padding: 9px; }
+.site-pick span { min-width: 0; }
+.site-pick :is(strong,small) { display: block; overflow-wrap: anywhere; white-space: normal; }
+.site-pick strong { font-weight: 600; line-height: 1.35; }
+.site-pick small { margin-top: 2px; font-size: 11px; color: var(--muted); }
+.site-pick .topology-icon { flex: none; width: 17px; height: 17px; color: var(--tone,var(--primary)); }
+.site-view .site-pick.compact { padding: 6px 8px; width: auto; }
+.site-card > header .site-pick:not(.selected,:hover,:focus-visible) {
+  background: transparent; border-color: transparent; font-size: 15px;
+}
+.site-view .site-pick.neighbor { border-color: var(--tone); }
+.site-body, .site-children {
+  display: grid; gap: 12px; padding: 15px;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px,100%),1fr)); align-items: start;
+}
+.site-children { padding: 10px 0 0; gap: 10px; }
+.site-branch { min-width: 0; }
+.site-branch.has-children:not(:has(> .site-children > .role-vpn_access)), .role-lan { grid-column: 1/-1; }
+.site-branch.has-children > .site-pick:not(.selected) { border-color: color-mix(in srgb, var(--tone) 54%, var(--border)); }
+.site-branch:has(> .site-children > .role-vpn_access) {
+  background: var(--surface); padding: 4px; border: 1px solid var(--border); border-radius: 9px;
+}
+.site-branch:has(> .site-children > .role-vpn_access) > .site-children { padding-top: 4px; }
+.site-pick.role-vpn_access { --tone: var(--focus); color: var(--focus); }
+.site-branch.role-overlay, .site-branch.role-overlay > .site-children {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 0;
+}
+.role-overlay > .site-pick { width: auto; }
+.site-branch.role-overlay > .site-children { flex: 1 1 240px; }
+.role-overlay .site-children > .site-branch { flex: 1 1 135px; position: relative; }
+.role-overlay .site-children > .site-branch::before {
+  content: ""; position: absolute; width: 14px; left: -14px; top: 50%; border-top: 2px dashed var(--violet);
+}
+.site-wires {
+  position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 1.75;
+  stroke: var(--muted); pointer-events: none; overflow: visible;
+}
+.site-wires .cable { opacity: .65; }
+.site-wires .active-wire { stroke: var(--accent); }
+.site-wires :is(.overlay-wire,.route-wire) { stroke: var(--violet); stroke-dasharray: 6 4; }
+.site-wires .route-wire { stroke-width: 3; }
+.site-pick[data-step], .site-route.highlight { border: 1px solid var(--violet); background: var(--active-bg); }
+.site-pick[data-step]::after {
+  content: attr(data-step); flex: none; margin-left: auto; font-size: 11px; border: 1px solid;
+  color: var(--violet); border-radius: 100%; padding: 2px 6px;
+}
+.site-route, .site-edge { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 9px; }
+.site-edge {
+  display: grid; grid-template-columns: 1fr minmax(0, .8fr) 1fr; gap: 10px; margin-bottom: 6px;
+  text-align: center; align-items: center; color: var(--muted); overflow-wrap: anywhere;
+}
+.site-view footer { color: var(--muted); padding: 16px 0; }
+.site-view footer span::before { content: ""; display: inline-block; width: 20px; margin: 0 6px 3px 0; border-top: 2px solid; }
+.site-view footer span:nth-child(2)::before { color: var(--violet); border-top-style: dashed; }
+.site-view footer span:nth-child(3)::before { color: var(--focus); }
+.site-view footer small { margin-left: auto; }
+@container topology (max-width: 565px) {
+  .site-view { padding: 10px; }
+  .site-body { padding: 10px; gap: 9px; }
+  .site-edge { grid-template-columns: minmax(0,1fr); text-align: left; }
+  .site-heading select, .site-heading div { width: 100%; max-width: 100%; }
+  .site-heading h2 { font-size: 16px; }
+}

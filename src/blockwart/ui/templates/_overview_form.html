@@ -16,6 +16,17 @@
       {% endfor %}
     </select>
   </label>
+  {% if network_roles %}
+    <label>{{ t("profile.title") }}
+      <select name="network_role" aria-describedby="profile-help">
+        <option value="">{{ t("profile.none") }}</option>
+        {% for role in network_roles %}
+          <option value="{{ role }}"{% if role == network_role %} selected{% endif %}>{{ t("profile.role." ~ role) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <small id="profile-help">{{ t("profile.edit_help") }}</small>
+  {% endif %}
   {% if object.lifecycle %}
     <label>{{ t("asset.lifecycle") }}
       <select name="lifecycle" required aria-describedby="lifecycle-help">

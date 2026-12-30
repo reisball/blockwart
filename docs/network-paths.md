@@ -5,6 +5,83 @@ path answers a different question: **which gateway or service is recorded for
 this source and destination IP?** It does not probe a host, change routing,
 check policy, or prove reachability.
 
+## Sites, LANs, overlays and VPN access
+
+Open **Inventory → Networks** in the table or choose **Topology → Sites**.
+The table and map use the same authorized catalog. Expand a site to see its
+local networks. A device in two LANs and an overlay appears three times, but
+all occurrences open the **same record**. The map can fold sites, list
+connections, and highlight a documented route. The physical network paths view
+remains separate. Switching from Sites to Placement or Network keeps the
+search without limiting it to network objects. From a member's details,
+open Graph to start at that member. Overlay lines identify the same member
+at a site, not connections between overlays. The graph shows the underlying
+directed catalog links and labels their network meaning; site assignment is
+not containment or ownership.
+
+1. With permission to create roots, add a Network and choose **Site** in the
+   network profile group. Add each LAN, overlay and VPN access point as its own
+   Network in the same way. To classify an existing segment, edit its overview.
+   A profile is optional. To change an eligible segment to a different object
+   type, clear its profile in the same form. Do not copy credentials or VPN
+   keys into the catalog.
+2. On the LAN, add a relationship assigning it to the site. On a network
+   device (such as a switch or router), assign its LAN or site. These are
+   directed `related_to` links from LAN to site, device to LAN, or device to
+   site. A segment without a profile may also be assigned to a site. Do not
+   add a second, direct site link merely to repeat a LAN's assignment.
+3. On the VPN access object select its gateway, router or firewall. This is a
+   `uses` link **from the VPN access to the network device**. It does not
+   grant access or create a tunnel. Connections with other endpoint types
+   retain their generic meaning.
+4. Record direct `member_of` links from hosts, systems, services or devices
+   to LANs (kind `segment`) and overlays (kind `overlay`). A site or VPN access
+   is not a membership target. Keep physical `attached_to` and `uplinks_to`
+   links distinct from membership. Record forwarding separately as below.
+5. To move an assignment, remove the old link and add the intended one.
+   Changing or clearing a profile can reclassify existing generic links, not
+   delete them. Resolve incompatible memberships before changing the profile.
+   Existing catalogs need no automatic migration: unassigned networks remain
+   visible. An unprofiled, unassigned segment with exclusively visible
+   overlay memberships appears in the cross-site group. No site is inferred
+   from a name, free-text location or address.
+
+For REST, create a root with `POST /api/v1/roots` and a fresh `Idempotency-Key`.
+For example:
+
+```json
+{
+  "id": "harbor",
+  "kind": "network",
+  "label": "Harbor",
+  "data": {"schema_version": 1, "network": {
+    "category": "segment", "topology_v1": {"role": "site"}
+  }}
+}
+```
+
+The role is one of `site`, `lan`, `overlay` or `vpn_access`, only on segment
+networks. Read the full object and use `PUT /api/v1/objects/{id}` with the
+current `If-Match` and all unrelated writable fields preserved. Use
+`POST /api/v1/objects/{id}/relationships` on the source with its current
+`If-Match`, for example:
+
+```json
+{"from_ref":"network:home","relation_type":"related_to","to_ref":"network:harbor"}
+```
+
+With MCP use `blockwart.describe_schema` for kind `network` (see
+`network_topology_v1`), `blockwart.create_root`, `blockwart.get_object_context`,
+`blockwart.update_object`, `blockwart.create_relationship` and
+`blockwart.delete_relationship`. Re-read after writing. Use the existing
+graph query for catalog links. Access to a site does not confer access to
+its members. Hidden endpoints are not a basis for deriving associations.
+
+In the map, a routing service can be shown below its nearest readable
+membership source. This does not transfer a route to the parent. A single
+visible address match for a /32 or /128 is marked as an **IP match** only.
+An ambiguous address or a broader prefix never selects a destination object.
+
 ## Recording the example
 
 In the source object's relationship editor choose the logical membership or

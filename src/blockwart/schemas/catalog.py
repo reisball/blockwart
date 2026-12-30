@@ -11,6 +11,7 @@ from blockwart.domain.asset_state import (
 from blockwart.domain.auth import Permission
 from blockwart.domain.input_validation import reject_input
 from blockwart.domain.interfaces import normalize_interface_data
+from blockwart.domain.network_profiles import validate_network_profile
 from blockwart.domain.object_schema import normalize_object_data, validate_object_data
 from blockwart.domain.placement import PlacementState, validate_placement_metadata
 from blockwart.domain.provenance import (
@@ -57,6 +58,7 @@ class CatalogObjectIn(BaseModel):
     reject_acl_data: ClassVar[bool] = True
     allow_stale_access_aliases: ClassVar[bool] = False
     allow_legacy_network_without_category: ClassVar[bool] = False
+    validate_write_extensions: ClassVar[bool] = True
     allow_legacy_decision_without_status: ClassVar[bool] = False
     allow_legacy_decision_data: ClassVar[bool] = False
     allow_legacy_project_without_category: ClassVar[bool] = False
@@ -123,6 +125,8 @@ class CatalogObjectIn(BaseModel):
             ),
             allow_legacy_runbook_data=self.allow_legacy_runbook_data,
         )
+        if self.validate_write_extensions and not self.allow_legacy_network_without_category:
+            validate_network_profile(self.kind, self.data)
         interfaces = normalize_interface_data(
             self.data,
             kind=self.kind,

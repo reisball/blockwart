@@ -583,6 +583,7 @@ main.topology-shell {
     padding: 6px 8px;
     font-size: 12px;
   }
+  .topology-shell .map-heading { flex-wrap: wrap; }
   .topology-shell .map-heading a, .topology-types summary { padding-inline: 6px; }
   .topology-types { margin-left: auto; }
   .topology-shell .network-filter-toolbar .network-service-toggle {

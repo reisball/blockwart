@@ -29,6 +29,7 @@ from blockwart.domain.decisions import decision_contract_projection
 from blockwart.domain.input_validation import INPUT_RULES
 from blockwart.domain.interfaces import INTERFACE_TYPE_RULES, interface_type_contract
 from blockwart.domain.monitoring import service_monitoring_contract_projection
+from blockwart.domain.network_profiles import network_profile_contract
 from blockwart.domain.object_schema import (
     BUILTIN_SCHEMAS,
     FORBIDDEN_DATA_VALUE_KEY_KINDS,
@@ -59,6 +60,7 @@ from blockwart.domain.runbooks import runbook_contract_projection
 from blockwart.domain.security import FORBIDDEN_ACL_DATA_KEYS, FORBIDDEN_SECRET_KEYS
 from blockwart.domain.service_components import service_component_contract_projection
 
+# Version 13 publishes the optional topology_v1 network extension.
 # Version 12 distinguishes global key restrictions from kind-specific ones.
 # Version 11 publishes per-target operating environments and their read default.
 # Version 10 publishes the runtime interface-type vocabularies and safe rule ids.
@@ -69,7 +71,7 @@ from blockwart.domain.service_components import service_component_contract_proje
 # observation vocabulary, and integer value bounds. Version 6 additively
 # published bounded service-local components and their directed dependency
 # graph.
-SCHEMA_PROJECTION_VERSION = 12
+SCHEMA_PROJECTION_VERSION = 13
 SCHEMA_DATA_VERSION = 1
 OBJECT_STATUS_VALUES: tuple[str, ...] = get_args(LegacyObjectStatus)
 DEFAULT_OBJECT_STATUS = "active"
@@ -243,6 +245,8 @@ def kind_schema_projection(kind: str) -> dict[str, Any]:
         },
         "minimal_example": minimal_object_example(kind),
     }
+    if kind == "network":
+        projection["network_topology_v1"] = network_profile_contract()
     if kind == "decision":
         projection["decision"] = decision_contract_projection()
     if kind == "project":

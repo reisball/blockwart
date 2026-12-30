@@ -82,7 +82,12 @@
     const text = document.createElement("strong");
     text.textContent = caption;
     label.append(text);
-    if (+hops < 2) {
+    const role = row.querySelector(".graph-role");
+    if (role) {
+      label.append(role.cloneNode(true));
+      link.title += " · " + role.textContent;
+      link.setAttribute("aria-label", link.title);
+    } else if (+hops < 2) {
       const sub = document.createElement("small");
       sub.textContent = type;
       label.append(sub);
@@ -100,13 +105,14 @@
     const pairs = new Map();
     for (const node of nodes) {
       for (const step of node.row.querySelectorAll(".lane .edge")) {
-        const { source, target, relation } = step.dataset;
+        const { source, target, relation, association } = step.dataset;
         const key = [source, target, relation].join(":");
         if (!lines.has(key)) {
           const from = nodes[source];
           const to = nodes[target];
           const name = step.querySelector("strong").textContent;
           const group = svg("g", { "data-relation": relation });
+          if (association) group.dataset.association = association;
           const title = svg("title");
           title.textContent = from.row.dataset.caption + " · " + name + " → " + to.row.dataset.caption;
           const path = svg("path", { class: "graph-line" });
@@ -117,13 +123,16 @@
           const pair = [source, target].sort().join(":");
           if (!pairs.has(pair)) pairs.set(pair, []);
           pairs.get(pair).push(line);
-          if (!types.has(relation)) {
+          // One canonical relation can have several documented network meanings.
+          const meaning = association || relation;
+          if (!types.has(meaning)) {
             const item = document.createElement("span");
             item.setAttribute("role", "listitem");
             item.dataset.relation = relation;
+            if (association) item.dataset.association = association;
             item.textContent = name;
             legend.append(item);
-            types.add(relation);
+            types.add(meaning);
           }
           // The first predecessor assigns a sector only, never the highlighted routes.
           const parent = from.hops < to.hops ? from : to;
@@ -288,6 +297,9 @@
         const title = document.createElement("strong");
         title.textContent = active.row.dataset.caption;
         pick.append(title, active.row.querySelector("[data-focus]").cloneNode(true));
+        for (const link of active.row.querySelectorAll(".graph-networks")) {
+          pick.append(link.cloneNode(true));
+        }
         const explain = active.row.querySelector("[data-explain]");
         if (explain) pick.append(explain.cloneNode(true));
         else {

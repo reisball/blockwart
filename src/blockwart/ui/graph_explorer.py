@@ -6,17 +6,20 @@ from typing import Annotated, Literal
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import select, tuple_
+from sqlalchemy import column, select, tuple_
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
 from blockwart.db.graph_history import graph_installed
 from blockwart.domain.auth import Permission
+from blockwart.domain.network_profiles import association, network_role
 from blockwart.domain.projects import RELATED_OBJECT_MAX_LENGTH, RELATED_OBJECT_PATTERN
 from blockwart.domain.security import redact_secret_values
 from blockwart.models import CatalogObject, ProjectRecord
 from blockwart.services.graph import Node
 from blockwart.services.graph_query import GraphStartNotFound, graph_relations, query_graph
+from blockwart.services.graph_walk import Path, Step
 from blockwart.services.read_access import ReadAccess
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.impact import Analysis, paths_by_destination
@@ -61,6 +64,51 @@ def _captions(session: Session, nodes: tuple[Node, ...]) -> dict[Node, str]:
     }
     counts = Counter(labels.values())
     return {node: label for node, label in labels.items() if counts[label] == 1}
+
+
+def _network_labels(
+    session: Session, nodes: tuple[Node, ...], paths: tuple[Path, ...]
+) -> tuple[dict[Node, str], dict[Step, str]]:
+    """Project only the profile inputs for network revisions in the visible proofs."""
+    objects = {
+        (n.instance, n.revision): n
+        for n in nodes
+        if not n.record_id and n.ref.startswith("network:")
+    }
+    if not objects:
+        return {}, {}
+    # The installed graph exposes this generated JSONB column. Do not fetch
+    # whole documents (including addresses or unrelated extension data).
+    document = column("graph_properties", JSONB)
+    rows = session.execute(
+        select(
+            CatalogObject.instance_id,
+            CatalogObject.revision,
+            document[("network", "category")].astext,
+            document[("network", "topology_v1")],
+        ).where(
+            CatalogObject.kind == "network",
+            tuple_(CatalogObject.instance_id, CatalogObject.revision).in_(list(objects)),
+        )
+    )
+    networks = {}
+    for instance, revision, category, profile in rows:
+        network = {"category": category}
+        if profile is not None:
+            network["topology_v1"] = profile
+        networks[objects[instance, revision]] = {"network": network}
+    roles = {node: network_role(data) for node, data in networks.items()}
+    # Use canonical endpoints even for steps traversed in reverse. A stale
+    # endpoint is not an unprofiled segment; leave its edges generic.
+    links = {
+        step: association(
+            networks[step.source], step.relation.removeprefix("catalog."), networks[step.target]
+        )
+        for path in paths
+        for step in path
+        if step.source in networks and step.target in networks
+    }
+    return roles, links
 
 
 def _start(session: Session, access: ReadAccess, ref: str, record: str) -> Node:
@@ -137,6 +185,7 @@ def graph_explorer(
     choice = next((node for node in paths if _key(node) == selected), None)
     nodes = (start, *paths)
     captions = _captions(session, nodes) if layout == "map" and paths else {}
+    roles, associations = _network_labels(session, nodes, result.paths)
 
     def link(node=start, **changes):
         options = {
@@ -160,6 +209,8 @@ def graph_explorer(
             "start": start,
             "detail_url": _detail_url,
             "captions": captions,
+            "roles": roles,
+            "associations": associations,
             "indices": {node: index for index, node in enumerate(nodes)},
             "key": _key,
             "link": link,

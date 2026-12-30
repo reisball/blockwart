@@ -1,4 +1,8 @@
 <h3>{{ t("relationship.create") }}</h3>
+{% for code in profile_actions if code not in relationship_editors|map(attribute="profile_link")|list %}
+  <h3 id="profile-{{ code }}">{{ t("profile.assign." ~ code) }}</h3>
+  <p class="meta">{{ t("profile.empty." ~ code) }}</p>
+{% endfor %}
 {% if not relationship_editors and not path_editors %}
   <p class="meta" {% if object.kind == "service" %}id="dependency-editor"{% endif %}>{{ t("relationship.no_targets") }}</p>
 {% else %}
@@ -8,12 +12,14 @@
   {% endif %}
   {% for editor in relationship_editors %}
     {% set relation = editor.relation %}
-    {% set retry = relationship_form.relation_type == relation %}
+    {% set retry = relationship_form.relation_type == relation and relationship_form.profile_link|default("") == editor.profile_link %}
     {% set dependency = object.kind == "service" and relation == "depends_on" %}
     {% set link = relation in ("attached_to", "uplinks_to") %}
     {% set inbound = editor.direction == "inbound" %}
     {% set heading = t("field.relationship.label") if inbound else t("graph.catalog." ~ relation) %}
-    {% if dependency %}
+    {% if editor.profile_link %}
+      <h3 id="profile-{{ editor.profile_link }}">{{ t("profile.assign." ~ editor.profile_link) }}</h3>
+    {% elif dependency %}
       <h3>{{ t("coverage.add") }}</h3>
     {% else %}
       <details {% if retry %}open{% endif %}>
@@ -24,9 +30,13 @@
       <input type="hidden" name="if_match" value="{{ relationship_form.if_match if retry else object_etag }}" />
       <input type="hidden" name="direction" value="{{ editor.direction }}" />
       <input type="hidden" name="relation_type" value="{{ relation }}" />
+      {% if editor.profile_link %}
+        <input type="hidden" name="profile_link" value="{{ editor.profile_link }}" />
+      {% endif %}
       {% if relation == "operations_runbook_for" %}<p class="meta">{{ t("relationship.responsibility") }}</p>{% endif %}
       <label>
-        {% if dependency %}{{ object.label }} {{ t("impact.catalog.depends_on") }}
+        {% if editor.profile_link %}{{ object.label }} · {{ t("profile.target." ~ editor.profile_link) }}
+        {% elif dependency %}{{ object.label }} {{ t("impact.catalog.depends_on") }}
         {% elif relation == "attached_to" %}{{ t("device.attachment_parent") }}
         {% elif relation == "uplinks_to" %}{{ t("network_topology.uplink_target") }}
         {% elif inbound %}{{ t("field.relationship.label") }}
@@ -77,7 +87,7 @@
         <a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
       </div>
     </form>
-    {% if not dependency %}</details>{% endif %}
+    {% if not dependency and not editor.profile_link %}</details>{% endif %}
   {% endfor %}
 {% endif %}
 <a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>

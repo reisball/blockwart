@@ -202,6 +202,7 @@ _INPUT_PATH_KEYS = frozenset(
         "active",
         "object_id",
         "role",
+        "topology_v1",
         "catalog_role",
         "current_admin_password",
         "project_creator",

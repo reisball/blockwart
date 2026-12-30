@@ -31,6 +31,8 @@ from blockwart.domain.decisions import (
     DecisionIntegrityError,
 )
 from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE, normalize_interface_data
+from blockwart.domain.network_profiles import NETWORK_ROLES, association
+from blockwart.domain.network_profiles import network_role as stored_network_role
 from blockwart.domain.object_schema import (
     DEVICE_CATEGORIES,
     INSTALLED_SOFTWARE_KINDS,
@@ -265,6 +267,10 @@ router = APIRouter(
 )
 router.include_router(password_router)
 
+# One choice in both creation dialogs, so a profile can never be combined
+# with a device category. The combined values are local to the form.
+_SEGMENT_PROFILES = {f"segment:{role}": role for role in NETWORK_ROLES}
+
 
 def _index_template_context(
     request: Request,
@@ -331,6 +337,11 @@ def _index_template_context(
             next(iter(explorer["assets"]), ""),
         ),
     )
+    if not selected_asset_ref_override and (sites := explorer.get("sites")):
+        if selected_asset_ref not in sites.refs or not normalized_query:
+            selected_asset_ref = next(
+                (root.ref or root.children[0].ref for root in sites.roots), ""
+            )
     create_parents = [
         target
         for target in read_model.relation_targets
@@ -410,6 +421,8 @@ def _index_template_context(
     ]
     if view == "topology" and topology_mode == "network":
         default_detail_params.append(("topology_mode", topology_mode))
+        if request.query_params.get("network_view") == "sites":
+            default_detail_params.append(("network_view", "sites"))
         if network_category:
             default_detail_params.append(("network_category", network_category))
         if include_inherited_services:
@@ -423,6 +436,7 @@ def _index_template_context(
         "topology_mode": topology_mode,
         "network_category": network_category,
         "network_categories": tuple(sorted(NETWORK_CATEGORIES)),
+        "segment_profiles": _SEGMENT_PROFILES,
         "include_inherited_services": include_inherited_services,
         "is_filtered": bool(q or kind),
         "object_kinds": CATALOG_KINDS if view == "catalog" else OBJECT_KINDS,
@@ -482,6 +496,7 @@ def _index_template_context(
         "relation_types": RELATION_TYPES,
         "show_create_form": show_create_form,
         "explorer": explorer,
+        "sites": explorer.get("sites"),
         "selected_asset_ref": selected_asset_ref,
         "detail_mode": detail_mode,
         "detail_query_string": detail_query_string or urlencode(default_detail_params),
@@ -622,6 +637,14 @@ def index(
     selected_topology_mode = (
         topology_mode if topology_mode in {"placement", "network"} else "placement"
     )
+    site_map = (
+        selected_view == "topology" and selected_topology_mode == "network"
+        and request.query_params.get("network_view") == "sites"
+    )
+    # The site map includes members of different types. Its creation default
+    # must not turn into a hidden filter when switching topology modes.
+    if site_map:
+        normalized_kind = ""
     selected_network_category = network_category if network_category in NETWORK_CATEGORIES else ""
     include_inherited_services = services in {"1", "true"}
     read_model = query_catalog_browse(
@@ -630,8 +653,9 @@ def index(
         query=q,
         kind=normalized_kind or None,
         include_references=selected_view == "catalog",
+        include_sites=site_map or (selected_view == "catalog" and normalized_kind == "network"),
         include_network_topology=(
-            selected_view == "topology" and selected_topology_mode == "network"
+            selected_view == "topology" and selected_topology_mode == "network" and not site_map
         ),
         include_inherited_services=include_inherited_services,
         network_category=selected_network_category or None,
@@ -640,7 +664,9 @@ def index(
         Permission.CREATE_CHILD in target.capabilities for target in read_model.relation_targets
     )
     form = _empty_form()
-    if normalized_kind in OBJECT_KINDS:
+    if site_map:
+        form["kind"] = "network"
+    elif normalized_kind in OBJECT_KINDS:
         form["kind"] = normalized_kind
     if normalized_kind == "decision":
         form["decision_status"] = str(minimal_object_data("decision")["decision_status"])
@@ -660,6 +686,7 @@ def index(
             read_model,
             q=q,
             kind=normalized_kind,
+            form_kind="network" if site_map else None,
             view=selected_view,
             form=form,
             error=None,
@@ -1514,6 +1541,12 @@ def _render_object_detail(
         query=str(navigation["q"]),
         kind=str(navigation["kind"]) or None,
         include_references=navigation["view"] == "catalog",
+        include_sites=(
+            navigation["view"] == "catalog" and navigation["kind"] == "network"
+        ) or (
+            navigation["view"] == "topology" and navigation["topology_mode"] == "network"
+            and request.query_params.get("network_view") == "sites"
+        ),
     )
     object_ref = f"{detail_read_model.catalog_object.kind}:{detail_read_model.catalog_object.id}"
     if detail_read_model.catalog_object.visibility == "stub":
@@ -1996,15 +2029,18 @@ def _create_error_response(
         # Either command can return to the same editor. Supply blank rows for
         # switching to a knowledge type, but keep the sanitized submitted values.
         form = {**_empty_form(), **form}
+    network_mode = navigation["view"] == "topology" and navigation["topology_mode"] == "network"
+    site_map = network_mode and request.query_params.get("network_view") == "sites"
     read_model = query_catalog_browse(
         session,
         read_access_from_request(request),
         query=navigation["q"],
         kind=navigation["kind"] or None,
         include_references=navigation["view"] == "catalog",
-        include_network_topology=(
-            navigation["view"] == "topology" and navigation["topology_mode"] == "network"
+        include_sites=site_map or (
+            navigation["view"] == "catalog" and navigation["kind"] == "network"
         ),
+        include_network_topology=network_mode and not site_map,
         network_category=navigation["network_category"] or None,
         include_inherited_services=navigation["include_inherited_services"],
     )
@@ -2363,7 +2399,11 @@ def save_root(
         primary_value = (primary_name or hostname or label or object_id).strip()
         _apply_primary_name(data, ui_schema, primary_value)
         if kind == "network" and new_network_category:
-            data["network"] = {"category": new_network_category}
+            role = _SEGMENT_PROFILES.get(new_network_category)
+            data["network"] = (
+                {"category": "segment", "topology_v1": {"role": role}}
+                if role else {"category": new_network_category}
+            )
         if kind == DEVICE_OBJECT_KIND:
             _apply_device_fields(
                 data,
@@ -2441,6 +2481,7 @@ def save_relationship(
     primary: Annotated[str | None, Form()] = None,
     note: Annotated[str, Form(max_length=512)] = "",
     entries_json: Annotated[str, Form()] = "",
+    profile_link: Annotated[str, Form()] = "",
 ):
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
@@ -2472,6 +2513,19 @@ def save_relationship(
                 raise ValueError("Unsupported relationship direction")
             if not access.policy.can(Permission.READ, object_id_from_ref(target_ref)):
                 raise HTTPException(404, "Resource not found")
+        if profile_link:
+            # A target's profile may have changed without advancing the source
+            # ETag. Do not silently downgrade an assignment to a generic link.
+            peer_id = object_id_from_ref(target_ref)
+            if not access.policy.can(Permission.READ, peer_id):
+                raise HTTPException(404, "Resource not found")
+            peer = get_object(session, peer_id)
+            if (
+                not peer or direction != "outbound" or catalog_object.kind != "network"
+                or peer.kind != "network" or target_ref != f"network:{peer.id}"
+                or association(catalog_object.data, relation_type, peer.data) != profile_link
+            ):
+                raise ValueError("Invalid network assignment")
         metadata = _relationship_metadata_from_form(
             relation_type,
             entries_json=entries_json,
@@ -2519,6 +2573,7 @@ def save_relationship(
                 "relation_type": relation_type,
                 "entries_json": draft,
                 "path_errors": path_field_errors(relation_type, draft),
+                "profile_link": profile_link,
                 "if_match": _draft_etag(if_match),
                 "target_ref": target_ref,
                 "source_interface": source_interface,
@@ -2971,6 +3026,7 @@ def update_object(
     status: Annotated[str | None, Form()] = None,
     lifecycle: Annotated[str | None, Form()] = None,
     health: Annotated[str | None, Form()] = None,
+    network_role: Annotated[str | None, Form()] = None,
     platform: Annotated[str | None, Form()] = None,
     environment: Annotated[str | None, Form()] = None,
     summary: Annotated[str | None, Form()] = None,
@@ -3030,6 +3086,18 @@ def update_object(
         )
         if data_json is None:
             _require_editable_links(existing_object.kind, data)
+        if "network_role" in submitted_controls:
+            network = data.get("network")
+            if network_role:
+                if (
+                    existing_object.kind != "network" or target_kind != "network"
+                    or not isinstance(network, dict) or network.get("category") != "segment"
+                    or network_role not in NETWORK_ROLES
+                ):
+                    raise ValueError("Invalid network profile")
+                network["topology_v1"] = {"role": network_role}
+            elif stored_network_role(data):
+                network.pop("topology_v1", None)
         if existing_object.kind == "credential_reference" and data_json is None:
             # Metadata forms that do not carry a JSON document must not echo
             # unreadable protected content into the shared command gate.
