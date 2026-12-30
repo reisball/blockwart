@@ -24,6 +24,27 @@ async function main() {
       const row = page.locator('tr[data-asset-ref="service:web"]');
       const panel = page.locator('[data-inspected="service:web"]');
       const edit = page.locator("[data-inspect-edit]");
+      // A project has a workflow status, not an "unknown" health reading.
+      await page.locator("[data-status-select]").selectOption("unknown");
+      const total = await page.locator('[data-filter-health="unknown"] b').textContent();
+      const results = page.locator("[data-results]");
+      assert.equal(await results.textContent(), (await results.getAttribute("data-pattern")).replace("{count}", total));
+      assert.ok(await page.locator('tr[data-asset-ref="project:plan"]').isHidden());
+      await page.locator("[data-status-select]").selectOption("");
+
+      // Following the inspector into a collapsed branch must reveal its path.
+      await page.locator('[data-tree-level="0"]').click();
+      await page.locator('tr[data-asset-ref="host:edge-b"]').press("Enter");
+      await page.locator('.inspect-connection[href^="/objects/runtime"]').click();
+      const runtime = page.locator('tr[data-asset-ref="system:runtime"]');
+      await page.locator('[data-inspected="system:runtime"]').waitFor();
+      assert.equal(await page.locator('[data-tree-target="host:edge-b"]').getAttribute("aria-expanded"), "true");
+      assert.ok(await runtime.isVisible());
+      await page.locator('.inspect-connection[href^="/objects/web"]').click();
+      await panel.waitFor();
+      assert.ok(await row.isVisible());
+      await page.locator("[data-inspect-close]").click();
+      await page.locator('[data-tree-level="2"]').click();
       await page.locator(".tree-column button").click();
       await page.locator("[data-status-select]").selectOption("unknown");
       await row.press("Enter");
@@ -38,14 +59,29 @@ async function main() {
         await draft.fill(value);
         await page.locator("[data-inspect-close]").click(); // dismiss confirmation, not draft
         assert.equal(await draft.inputValue(), value);
+        let reads = 0;
+        const countReads = request => {
+          const url = new URL(request.url());
+          if (url.pathname === "/objects/web" && url.searchParams.has("inspector")) reads++;
+        };
+        page.on("request", countReads);
         await panel.locator('button[type="submit"]').click();
         await panel.getByText(value, {exact: true}).waitFor();
+        await page.waitForLoadState("load");
+        page.off("request", countReads);
+        assert.equal(reads, 1, "restore should request details only once");
         assert.equal(await page.locator("[data-status-select]").inputValue(), "unknown");
         assert.equal(await page.locator(".tree-column").getAttribute("aria-sort"), "ascending");
       }
       await page.locator('[data-lens="topology"]').click();
       await panel.waitFor();
       assert.equal(await page.locator('.selected[data-asset-ref="service:web"]').count(), 1);
+      for (const mode of ["network", "placement"]) {
+        await page.locator('.topology-mode-switch a[href*="topology_mode=' + mode + '"]').click();
+        await page.waitForURL(url => url.searchParams.get("topology_mode") === mode);
+        assert.equal(new URL(page.url()).searchParams.get("selected"), "web");
+        await panel.waitFor();
+      }
       await page.locator('[data-lens="graph"]').click();
       const neighbor = page.locator('.graph-vertex[data-inspect-url^="/objects/db"]');
       await neighbor.waitFor();

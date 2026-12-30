@@ -61,6 +61,10 @@
     markSelected(match?.ref || "");
     if (match && catalog) {
       const row = selectableNodes.find(node => node.dataset.assetRef === match.ref);
+      // A connection can select a descendant below the last tree preset.
+      if (row?.dataset.treeDepth) {
+        maximumTreeDepth = Math.max(maximumTreeDepth, Number(row.dataset.treeDepth));
+      }
       for (let parent = row?.dataset.treeParent; parent; parent = treeNodes.get(parent)?.dataset.treeParent) {
         treeExpanded.set(parent, true);
       }
@@ -205,7 +209,11 @@
   function applyTreeState() {
     const health = statusFilter?.value;
     const matches = health
-      ? rows.filter(row => assets[row.dataset.assetRef]?.health === health)
+      ? rows.filter(row => {
+          // Only visible assets have a lifecycle. Workflow status is not health.
+          const asset = assets[row.dataset.assetRef];
+          return asset?.lifecycle && asset.health === health;
+        })
       : rows.filter(row => row.dataset.assetRef);
     if (health) {
       const direct = new Set(matches);
@@ -428,13 +436,9 @@
 
   const isDetailPage = document.documentElement.dataset.page === "detail";
   const restored = !isDetailPage && restoreExplorerState();
-  window.addEventListener("pageshow", (event) => {
-    if (isDetailPage) {
-      focusDetailHeading(event);
-    } else if (restoredStateToken()) {
-      restoreExplorerState();
-    }
-  });
+  // Initial loads restore once above. On a persisted pageshow the inspector
+  // reloads the document to recheck access before showing any object data.
+  if (isDetailPage) window.addEventListener("pageshow", focusDetailHeading);
   if (!restored) {
     const contextSelected = explorerContext.selectedRef
       && assets[explorerContext.selectedRef]

@@ -9,7 +9,7 @@
   const kind = panel.querySelector("[data-inspector-kind]");
   const reference = panel.querySelector("[data-inspector-ref]");
   const narrow = matchMedia("(max-width: 900px)");
-  const lenses = [...document.querySelectorAll("[data-lens]")];
+  const lenses = [...document.querySelectorAll("[data-lens], .topology-mode-switch a")];
   const initialLinks = new Map(lenses.map(link => [link, {href: link.href, title: link.title}]));
   const close = panel.querySelector("[data-inspect-close]");
   let pending;

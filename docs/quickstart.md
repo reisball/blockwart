@@ -161,9 +161,12 @@ distinction explicit.
    (Enter or Space also works). The panel on the right, or at the bottom on a
    phone, shows **Example runtime** on **Example host** and the visible links.
    Close it with × to get the full table back. With no search, sort siblings by
-   clicking a column heading or narrow the tree by health.
+   clicking a column heading or narrow the tree by health. **Unknown** matches
+   assets without a known health state, not projects or runbooks. Following a
+   connection in the panel opens the path to its row in the unfiltered tree.
 2. Clear the search to see the whole example, select the service and switch to
-   **Topology** (`/?view=topology`). Follow the placement chain:
+   **Topology** (`/?view=topology`). Switching between placement and network
+   keeps the selection without inferring any missing links. Follow the placement chain:
    **Example host → Example runtime → Example service**. Health stays **unknown**:
    importing a record is not evidence that a real service is healthy.
 3. Switch to [**Graph**](graph-explorer.md). The runtime hosts the service;

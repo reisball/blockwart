@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 from starlette.requests import Request
 
+from blockwart.domain.security import REDACTED_SECRET_VALUE
 from blockwart.services.graph import Node
 from blockwart.services.graph_walk import Step, Walk
 from blockwart.ui import graph_explorer as explorer
@@ -59,6 +60,18 @@ def test_map_uses_canonical_arrows_and_only_the_returned_proof_nodes(monkeypatch
     session.execute.assert_not_called()
     assert "graph-canvas" not in text and "data-vertex=" not in text
     assert "Recorded edge: service:b &amp; c" in text and "(Reverse)" in text
+
+
+def test_map_captions_use_public_labels_before_resolving_ambiguity():
+    one = Node("a", "service:a", 1)
+    two = Node("b", "service:b", 2)
+    session = Mock()
+    first = ("a", 1, "redis://example.invalid")
+    session.execute.return_value = [first]
+    assert explorer._captions(session, (one,)) == {one: REDACTED_SECRET_VALUE}
+    # Distinct internal labels can collapse to the same public caption.
+    session.execute.return_value = [first, ("b", 2, "redis://other.invalid")]
+    assert explorer._captions(session, (one, two)) == {}
 
 
 def test_selected_project_record_has_no_inspector_or_label_read(monkeypatch):

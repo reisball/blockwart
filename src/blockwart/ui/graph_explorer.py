@@ -13,6 +13,7 @@ from blockwart.api.deps import get_session
 from blockwart.db.graph_history import graph_installed
 from blockwart.domain.auth import Permission
 from blockwart.domain.projects import RELATED_OBJECT_MAX_LENGTH, RELATED_OBJECT_PATTERN
+from blockwart.domain.security import redact_secret_values
 from blockwart.models import CatalogObject, ProjectRecord
 from blockwart.services.graph import Node
 from blockwart.services.graph_query import GraphStartNotFound, graph_relations, query_graph
@@ -54,7 +55,10 @@ def _captions(session: Session, nodes: tuple[Node, ...]) -> dict[Node, str]:
             tuple_(CatalogObject.instance_id, CatalogObject.revision).in_(list(objects))
         )
     )
-    labels = {objects[instance, revision]: label for instance, revision, label in rows}
+    labels = {
+        objects[instance, revision]: redact_secret_values(label)
+        for instance, revision, label in rows
+    }
     counts = Counter(labels.values())
     return {node: label for node, label in labels.items() if counts[label] == 1}
 
