@@ -1136,13 +1136,15 @@ def _parse_schema_overrides_document(document: str) -> dict[str, Any]:
         raise SchemaOverridesError(
             "schema override document must contain exactly version and kinds"
         )
-    if payload["version"] == 1:
-        return _upgrade_v1_schema_overrides(payload["kinds"])
-    if payload["version"] != 2:
+    if payload["version"] not in (1, 2):
         raise SchemaOverridesError("schema override file uses an unsupported version")
     kinds = payload["kinds"]
     if not isinstance(kinds, dict):
         raise SchemaOverridesError("schema override kinds must be an object")
+    # Ignore only retired presentation settings. Reads never rewrite the source.
+    kinds.pop("decision", None)
+    if payload["version"] == 1:
+        return _upgrade_v1_schema_overrides(kinds)
     for kind, raw_override in kinds.items():
         schema = UI_SCHEMAS.get(kind)
         if schema is None:
@@ -1165,7 +1167,7 @@ def _parse_schema_overrides_document(document: str) -> dict[str, Any]:
             for key, settings in fields.items()
         ):
             raise SchemaOverridesError(f"schema override for {kind} has invalid fields")
-        _include_added_fields(schema, field_order, fields)
+        _migrate_layout_fields(schema, field_order, fields)
         try:
             _validate_field_order(schema, field_order)
             _validate_field_settings(schema, fields)
@@ -1174,9 +1176,7 @@ def _parse_schema_overrides_document(document: str) -> dict[str, Any]:
     return kinds
 
 
-def _upgrade_v1_schema_overrides(raw_kinds: object) -> dict[str, Any]:
-    if not isinstance(raw_kinds, dict):
-        raise SchemaOverridesError("schema override kinds must be an object")
+def _upgrade_v1_schema_overrides(raw_kinds: dict[str, Any]) -> dict[str, Any]:
     upgraded: dict[str, Any] = {}
     for legacy_kind, raw_override in raw_kinds.items():
         kind = "network" if legacy_kind == "netzwerk" else legacy_kind
@@ -1234,7 +1234,7 @@ def _upgrade_v1_schema_overrides(raw_kinds: object) -> dict[str, Any]:
                 "required": required,
                 "visible_in_detail": visible,
             }
-        _include_added_fields(schema, field_order, fields)
+        _migrate_layout_fields(schema, field_order, fields)
         try:
             _validate_field_order(schema, field_order)
             _validate_field_settings(schema, fields)
@@ -1249,10 +1249,15 @@ def _upgrade_v1_schema_overrides(raw_kinds: object) -> dict[str, Any]:
     return upgraded
 
 
-def _include_added_fields(
+def _migrate_layout_fields(
     schema: UiTypeSchema, field_order: list[str], fields: dict[str, Any]
 ) -> None:
-    """Append only known additions missing from both parts of an older layout."""
+    """Reconcile known layout changes; leave inconsistent pairs for validation."""
+    retired = "related_decisions"
+    if schema.kind in {"project", "runbook"} and retired in fields and retired in field_order:
+        field_order.remove(retired)
+        del fields[retired]
+
     for key in ("environment", "agent_instructions"):
         if key not in schema.fields or key in fields or key in field_order:
             continue

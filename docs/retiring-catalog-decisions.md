@@ -37,6 +37,18 @@ decisions. Do not remove them.
    Retain the original separately. Use the same frozen inputs throughout
    migration. A preflight refusal is not permission to discard data.
 
+## Saved UI layouts
+
+For a configured `BLOCKWART_SCHEMA_OVERRIDES_PATH`, keep the original file
+with the old build. The new build reads v1 and v2 layouts without changing
+the file. It ignores the retired kind's layout and removes the obsolete
+`related_decisions` control from saved Project and Runbook layouts in memory.
+This affects presentation only, not catalog data. On the isolated copy,
+run `blockwart-schema-overrides` to preview changes. To persist them, use
+`blockwart-schema-overrides --apply`, which first saves a protected backup
+(`.v1.bak` or `.v2.bak`). Verify the remaining layouts and repeat the dry run.
+See [schema override migration](internationalization.md).
+
 ## Which operation to run
 
 - **New empty PostgreSQL database:** `blockwart-db upgrade` creates the
