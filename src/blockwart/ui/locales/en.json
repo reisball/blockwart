@@ -2170,6 +2170,7 @@
   "lens.unavailable": "Details unavailable. Please refresh the view.",
   "lens.save_failed": "Save not confirmed. Check the current version first.",
   "lens.changed": "The version changed. Reload current data before editing again.",
+  "lens.unsaved_others": "Save this connection and discard unsaved changes to other connections?",
   "lens.unsaved": "Discard unsaved changes?",
   "lens.choose": "Select an object first.",
   "inspect.drive_list": "Drives",

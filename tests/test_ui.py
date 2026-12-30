@@ -1689,8 +1689,10 @@ def test_object_detail_is_integrated_into_the_explorer_shell(
     assert '<html lang="en" data-view="catalog" data-page="detail">' in document
     assert '<header class="explorer-topbar">' in document
     assert 'class="filter-rail"' in document
-    assert 'class="asset-inspector"' in document
+    assert 'class="asset-inspector"' not in document
     assert 'class="integrated-detail"' in document
+    overview = document.split('aria-labelledby="overview"', 1)[1].split("</section>", 1)[0]
+    assert 'data-section-links' in overview
     assert 'href="/?view=catalog&q=&kind="' in document
     assert "← Back to inventory" in document
     assert 'href="/settings"' in document

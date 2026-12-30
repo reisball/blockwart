@@ -109,6 +109,7 @@
           const next = row.nextElementSibling || row.previousElementSibling;
           row.remove();
           renumber();
+          raw.form.dispatchEvent(new Event("input", {bubbles: true}));
           columns(next)[0].focus();
         });
         list.append(row);

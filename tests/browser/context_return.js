@@ -11,6 +11,14 @@ module.exports = async function contextualReturn(page, locale) {
     await back.waitFor();
     assert.equal(await page.locator("[data-page-back]").count(), 0);
     assert.equal(await back.count(), 1);
+    assert.equal(await page.locator("[data-inspect-body]").count(), 0);
+    const overview = page.locator(".detail-overview");
+    await overview.locator("[data-section-links] a").first().waitFor();
+    assert.ok(await overview.evaluate(panel => {
+      const area = panel.closest(".catalog-shell, .topology-detail-main");
+      return area && panel.clientWidth >= area.clientWidth - 64 &&
+        panel.getBoundingClientRect().right <= innerWidth + 1;
+    }), "The overview uses the full track instead of a separate inspector column");
     assert.equal(await back.innerText(), "← " + label);
     assert.ok(await back.evaluate(link => !!(link.compareDocumentPosition(
       document.querySelector("[data-detail-heading]")) & Node.DOCUMENT_POSITION_FOLLOWING)));
@@ -41,11 +49,18 @@ module.exports = async function contextualReturn(page, locale) {
   if (page.viewportSize().width > 900) {
     await page.goto("/?selected=web");
     await inspected("service:web").waitFor();
+    const updated = page.locator("th.updated-column");
+    assert.equal(await updated.locator("button").count(), 1);
+    for (const direction of ["ascending", "descending"]) {
+      await updated.locator("button").click();
+      assert.equal(await updated.getAttribute("aria-sort"), direction);
+    }
     await page.locator('[data-tree-level="0"]').click();
     await page.locator("[data-inspector-details]").click();
     await detail(inventory);
     await back.click();
     await inspected("service:web").waitFor();
+    assert.equal(await updated.getAttribute("aria-sort"), "descending");
     assert.equal(await page.locator('[data-tree-target="host:edge-b"]').getAttribute("aria-expanded"), "false");
     assert.ok(await page.locator('tr.selected[data-asset-ref="service:web"]').isHidden());
   }

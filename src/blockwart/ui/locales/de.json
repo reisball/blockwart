@@ -2170,6 +2170,7 @@
   "lens.unavailable": "Details nicht verfügbar. Bitte Ansicht aktualisieren.",
   "lens.save_failed": "Speichern nicht bestätigt. Bitte erst den aktuellen Stand prüfen.",
   "lens.changed": "Stand hat sich geändert. Aktuelle Daten neu laden und Änderungen erneut prüfen.",
+  "lens.unsaved_others": "Diese Verbindung speichern und ungespeicherte Änderungen an anderen Verbindungen verwerfen?",
   "lens.unsaved": "Ungespeicherte Eingaben verwerfen?",
   "lens.choose": "Zuerst ein Objekt auswählen.",
   "inspect.drive_list": "Laufwerke",

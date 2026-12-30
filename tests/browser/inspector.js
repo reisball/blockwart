@@ -1,6 +1,43 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
 
+async function connectionDrafts(page) {
+  await page.goto("/?selected=desk");
+  const editor = page.locator('[data-inspected="host:desk"]');
+  const group = editor.locator("[data-inspect-group=connections]");
+  await group.locator("summary").click();
+  await group.locator("[data-section-edit]").click();
+  const path = ref => editor.locator("details").filter({
+    has: page.locator('form:has([data-path-editor]) input[name=target_ref][value="' + ref + '"]')
+  });
+  const route = path("network:gate");
+  await route.locator(":scope > summary").click();
+  const rows = route.locator("[data-path-remove]");
+  assert.equal(await rows.count(), 2);
+  await rows.last().click();
+  const prompts = [];
+  const cancel = async dialog => {
+    prompts.push(dialog.type());
+    await dialog.dismiss();
+  };
+  page.on("dialog", cancel);
+  await page.locator("[data-inspect-close]").click();
+  assert.deepEqual(prompts, ["confirm"]);
+  assert.equal(await rows.count(), 1);
+  const other = path("network:blue");
+  await other.locator(":scope > summary").click();
+  const field = other.locator("[data-path-column=interface]");
+  await field.fill("test1");
+  await other.locator("form:has([data-path-editor]) [type=submit]").click();
+  assert.deepEqual(prompts, ["confirm", "confirm"]);
+  assert.equal(await field.inputValue(), "test1");
+  assert.equal(await rows.count(), 1);
+  page.off("dialog", cancel);
+  page.once("dialog", dialog => dialog.accept());
+  await page.locator("[data-inspect-close]").click();
+  assert.ok(await page.locator("[data-inspector]").isHidden());
+}
+
 async function main() {
   const browser = await chromium.launch({executablePath: process.env.BLOCKWART_CHROMIUM});
   const errors = [];
@@ -76,6 +113,11 @@ async function main() {
       await page.locator("[data-inspect-close]").click();
       assert.ok(await page.locator("[data-inspector]").isHidden());
       if (user === "operator" && width === 1366) {
+        const project = page.locator('tr[data-asset-ref="project:plan"]');
+        const preview = await project.locator(".quick-preview").boundingBox();
+        const name = await project.locator(".workspace-link").boundingBox();
+        assert.ok(preview.x >= name.x + name.width && preview.y < name.y + name.height &&
+          name.y < preview.y + preview.height, "The preview sits next to the project name");
         const service = page.locator('[data-inspected="service:web"]');
         const connections = service.locator("[data-inspect-group=connections]");
         const link = connections.locator('a[href^="/objects/db"]');
@@ -102,6 +144,7 @@ async function main() {
         await page.locator('[aria-labelledby="endpoints-title"] a[href*="edit=network"]').click();
         await page.locator('#endpoints-title:focus').waitFor();
         assert.ok(await page.locator('[name=endpoint_type]').first().isVisible());
+        await connectionDrafts(page);
       }
       await page.close();
     }

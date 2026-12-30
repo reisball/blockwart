@@ -1,5 +1,6 @@
 """Exercise the selected-object fragment through the normal, authorized routes."""
 
+import pytest
 from catalog_root_support import root_client, root_state  # noqa: F401
 from test_ui_editor_roundtrip import EditorForm
 from test_ui_form_retries import OBJECT, _save, _stored, editor  # noqa: F401
@@ -69,3 +70,14 @@ def test_inspector_only_opens_relevant_editors(editor):  # noqa: F811
     assert connections.status_code == 200
     assert 'data-editor="relationship-add"' in connections.text
     assert "BLOCKWART_EXPLORER_ASSETS" not in connections.text
+
+
+@pytest.mark.parametrize("cpu", ["Example CPU", [{"name": "Example CPU"}]])
+def test_hardware_model_edit_preserves_non_mapping_cpu(editor, cpu):  # noqa: F811
+    client, state, _ = editor
+    hardware = {"model": "Original", "cpu": cpu}
+    _save(state, "host", {"hardware": hardware})
+    form = EditorForm(client.get(PANEL + "&edit=hardware"))
+    assert not any(key.startswith("hardware_cpu_") for key in form.values)
+    form.submit(client, hardware_model="Replacement")
+    assert _stored(state).data["hardware"] == {**hardware, "model": "Replacement"}

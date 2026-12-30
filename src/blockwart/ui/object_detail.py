@@ -446,6 +446,13 @@ def _detail_template_context(
         f"hardware_{key}" for key in ("model", "memory", "gpu", "storage")
         if isinstance(parts.get(key), (Mapping, list))
     }
+    if cpu is not None and not isinstance(cpu, Mapping):
+        # The three subfields cannot represent an imported text or list value.
+        structured_hardware.update(
+            ("hardware_cpu_vendor", "hardware_cpu_name", "hardware_cpu_cores")
+        )
+        if isinstance(cpu, str):
+            hardware["cpu_name"] = cpu
     memory = parts.get("memory")
     if isinstance(memory, Mapping):
         hardware["memory"] = str(memory.get("installed_capacity") or "")

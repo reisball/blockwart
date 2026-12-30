@@ -17,7 +17,7 @@
   let editorURL;
   let activeGroup;
   let returnTo;
-  let dirty = false;
+  const dirty = new Set();
   let saving = false;
   let isolated = false;
 
@@ -36,9 +36,8 @@
   }
 
   function canLeave() {
-    if (saving || (dirty && !confirm(panel.dataset.discard))) return false;
-    dirty = false;
-    panel.removeAttribute("data-dirty");
+    if (saving || (dirty.size && !confirm(panel.dataset.discard))) return false;
+    resetDrafts();
     if (isolated) {
       location.reload();
       return false;
@@ -217,8 +216,14 @@
       select(current, returnTo);
     }
   });
-  body.addEventListener("input", () => {
-    dirty = true;
+  function resetDrafts() {
+    dirty.clear();
+    panel.removeAttribute("data-dirty");
+  }
+  body.addEventListener("input", event => {
+    const form = event.target.closest("form");
+    if (!form) return;
+    dirty.add(form);
     panel.setAttribute("data-dirty", "");
   });
   // Target visibility can change independently of write access to this
@@ -254,7 +259,7 @@
       message(stale ? panel.dataset.conflict : panel.dataset.resume, stale);
       draft.querySelector("textarea")?.focus({preventScroll: true});
     } catch {
-      dirty = false;
+      resetDrafts();
       clear();
       location.reload();
     }
@@ -266,15 +271,18 @@
     }
   });
   window.addEventListener("beforeunload", e => {
-    if (dirty || saving) { e.preventDefault(); e.returnValue = true; }
+    if (dirty.size || saving) { e.preventDefault(); e.returnValue = true; }
   });
   body.addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.target;
     const action = editorAction(form);
     if (saving || !action) return;
+    // A successful POST refreshes the whole inspector, not just this form.
+    if ([...dirty].some(other => other !== form) && !confirm(panel.dataset.discardOthers)) return;
     const fields = new FormData(form);
-    const controls = [...form.elements].filter(field => !field.disabled);
+    const controls = [...body.querySelectorAll("form")].flatMap(f => [...f.elements])
+      .filter(field => !field.disabled);
     controls.forEach(field => { field.disabled = true; });
     saving = true;
     message(panel.dataset.saving);
@@ -282,7 +290,7 @@
     try {
       const response = await fetch(action, {method: "POST", body: fields, cache: "no-store"});
       if (response.ok && response.redirected && objectURL(response.url)?.pathname === objectURL(current).pathname) {
-        dirty = false;
+        resetDrafts();
         saving = false;
         document.dispatchEvent(new CustomEvent("blockwart:saved"));
         // Rebuild every view from the canonical projection, including the tree
@@ -312,6 +320,6 @@
   // No read model or editor survives back/forward cache restoration.
   window.addEventListener("pagehide", clear);
   window.addEventListener("pageshow", e => {
-    if (e.persisted) { dirty = false; location.reload(); }
+    if (e.persisted) { resetDrafts(); location.reload(); }
   });
 })();

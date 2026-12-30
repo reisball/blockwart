@@ -140,7 +140,9 @@
 
   // Sort siblings, not the flattened DOM: a service always follows its parent.
   const collator = new Intl.Collator(document.documentElement.lang, {numeric: true});
-  const headings = [...(catalog?.tHead.rows[0].cells || [])].slice(0, -1);
+  const headings = [...(catalog?.tHead.rows[0].cells || [])];
+  // Only the project/runbook lists have a trailing preview column.
+  if (catalog?.hasAttribute("data-knowledge")) headings.pop();
   function sortRows(index, forward) {
     if (!headings[index]) return;
     sortColumn = index;
