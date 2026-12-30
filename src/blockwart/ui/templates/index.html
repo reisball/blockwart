@@ -466,7 +466,7 @@
             <details class="filter-menu" name="inventory-filters">
               <summary>{{ t("lens.summary") }}</summary>
               <div class="filter-options">
-                {% if not detail_mode %}
+                {% if not detail_mode and not knowledge %}
                   <div class="health-list">
                     {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") if health_counts[health] %}
                       <button type="button" data-filter-health="{{ health }}" aria-pressed="false">
