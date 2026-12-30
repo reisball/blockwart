@@ -13,7 +13,7 @@ body .explorer-topbar .explorer-brand {
 body .explorer-topbar a { text-decoration: none; }
 body .explorer-topbar .mode-nav {
   display: flex; flex: 0 1 auto; gap: 3px; flex-wrap: wrap; align-items: center;
-  padding: 3px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px;
+  padding: 0; background: transparent; border: 0; border-radius: 9px;
   width: auto; margin: 0; min-width: 0; overflow: visible;
 }
 body .explorer-topbar .mode-nav a, body .explorer-top-actions .icon-button {
@@ -32,8 +32,10 @@ body .explorer-top-actions a.icon-button:is(:hover,[aria-current]) {
   stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
 }
 .mode-nav a.active svg { color: var(--primary); }
-body .explorer-topbar .mode-nav a[data-area]:not([data-area=projects]) { padding-inline: 7px; }
-.explorer-topbar [data-area]:not([data-area=projects]) span {
+body .explorer-topbar .mode-nav a.active { color: var(--primary); }
+body .explorer-topbar .utility-nav { margin-left: auto; gap: 1px; }
+body .explorer-topbar .utility-nav a { padding-inline: 7px; }
+.explorer-topbar .utility-nav span {
   position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
 }
 body .explorer-topbar .top-search {
@@ -53,7 +55,7 @@ body .explorer-topbar .explorer-top-actions {
   display: inline-flex; flex: 0 1 auto; align-items: center; flex-wrap: wrap;
   width: auto; gap: 4px; margin: 0 0 0 auto; justify-content: flex-end;
 }
-body .explorer-topbar .top-search + .explorer-top-actions { margin-left: 0; }
+body .explorer-topbar .utility-nav + .explorer-top-actions { margin-left: 0; }
 body .explorer-topbar .explorer-top-actions :is(.button,.primary-button,.icon-button) {
   padding: 5px 8px; min-height: 32px; font-size: 12px; min-width: 30px; line-height: 1.2;
 }
@@ -63,9 +65,6 @@ body .explorer-topbar .language-switcher a.active { color: var(--primary); }
 @media (max-width: 1380px) {
   body .explorer-topbar { gap: 7px; padding-inline: 10px; }
   body .explorer-topbar .mode-nav a { padding-inline: 6px; }
-  .explorer-topbar [data-area=projects] span {
-    position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
-  }
 }
 @media (min-width: 901px) and (max-width: 1380px) {
   body .explorer-topbar .explorer-top-actions [data-add-object] { font-size: 0; padding-inline: 8px; }
@@ -73,14 +72,15 @@ body .explorer-topbar .language-switcher a.active { color: var(--primary); }
   body .explorer-topbar .mode-nav a { padding-inline: 6px; }
 }
 @media (max-width: 1120px) {
-  body .explorer-topbar .mode-nav { order: 4; flex: 1 0 100%; }
-  body .explorer-topbar .mode-nav a { flex: 1 1 auto; }
+  body .explorer-topbar .mode-nav:not(.utility-nav) { order: 4; flex: 1 0 100%; }
+  body .explorer-topbar .mode-nav:not(.utility-nav) a { flex: 1 1 auto; }
 }
 @media (max-width: 720px) {
   body .explorer-topbar { padding: 7px 9px; gap: 6px; }
   body .explorer-topbar .explorer-brand { font-size: 16px; margin: 0; }
   body .explorer-topbar .top-search { order: 5; flex-basis: 100%; max-width: none; }
-  body .explorer-topbar .top-search + .explorer-top-actions { margin-left: auto; }
+  body .explorer-topbar .utility-nav { flex: 1 0 auto; justify-content: space-evenly; }
+  body .explorer-topbar .utility-nav + .explorer-top-actions { margin-left: auto; }
   body .explorer-topbar .explorer-top-actions { gap: 1px; }
   body .explorer-topbar .explorer-top-actions :is(.icon-button,.primary-button,.button) { padding-inline: 5px; }
   body .explorer-topbar .mode-nav { padding: 2px; gap: 1px; }
@@ -88,8 +88,9 @@ body .explorer-topbar .language-switcher a.active { color: var(--primary); }
 }
 @media (max-width: 550px) {
   .explorer-topbar .explorer-brand strong { display: none; }
-  body .explorer-topbar .mode-nav a[data-lens] { flex: 1 0 30%; }
-  body .explorer-topbar .mode-nav a[data-area] { flex: 1 0 17%; }
+  body .explorer-topbar .utility-nav { justify-content: flex-end; }
+  body .explorer-topbar .utility-nav + .explorer-top-actions { flex: 1 0 100%; justify-content: space-between; }
+  body .explorer-topbar .mode-nav:not(.utility-nav) a { flex: 1 0 30%; }
   body .explorer-topbar .explorer-top-actions [data-add-object] {
     font-size: 0; padding-inline: 6px;
   }

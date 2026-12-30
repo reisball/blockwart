@@ -13,6 +13,22 @@ existing page, search, history and record-detail operations.
 For versioned citations across projects or explicitly promoting an idea,
 see [Research links](project-research-links.md).
 
+## Reading and editing a project
+
+Choose **Projects** and follow a name. On project home, search the side list
+by name or ID to switch projects. On narrow screens, expand the switcher first.
+The eye previews a different project without replacing the open one.
+
+On **Overview**, use the edit action beside the objective or current summary.
+Save the selected field with the button or Ctrl/Cmd+S. Other fields, including
+instructions, lists and links, stay untouched. **Project details** groups the
+full editor and links to the catalog editors for name and category.
+**Tasks**, **Documentation** and **Decisions** link to the corresponding
+records, while **Chronology** appends entries rather than rewriting history.
+Use the full workspace for other record types and advanced workflows.
+If someone else saves first, check the conflict before retrying. Unsaved
+input is not a persistent draft.
+
 ## Finding the right place to update work
 
 Project home, the workspace, context and the full catalog record share project navigation.

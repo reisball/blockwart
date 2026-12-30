@@ -198,6 +198,11 @@ This exercises keyboard selection, mobile details, the two themes and languages,
 read-only vs writable access, draft cancellation, retaining the selection across
 views and a concurrent edit rejected with the original draft intact.
 
+For the inventory and the Projects and Runbooks workspaces, run
+`python -m pytest -q -s tests/browser/knowledge.py` with that setup. It checks
+direct name links, keyboard access to the compact filters and quick previews
+without navigating away from the table, at mobile and desktop widths.
+
 For shared navigation, run `python -m pytest -q -s tests/browser/navigation.py`
 in the same setup. It follows catalog → attention → object → projects → project
 workspace → activity and back with both languages and both themes. It checks

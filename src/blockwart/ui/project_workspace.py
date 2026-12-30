@@ -255,6 +255,8 @@ def project_records_ui(
     except CommandValidationFailed as exc:
         raise HTTPException(422, "Invalid filter") from exc
     values = dict(editing.data) if editing else ({"parent_id": parent_id} if parent_id else {})
+    if not editing and kind == "item" and item_type in {"task", "decision"}:
+        values["item_type"] = item_type
     if ctx["adopt"]:
         values["relations"] = [{
             "relation": "informed_by",

@@ -1,3 +1,4 @@
+{% from "project_switcher.html" import picker_row, project_preview with context %}
 <!doctype html>
 <html lang="{{ locale }}">
   <head>
@@ -5,6 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{{ title }}</title>
     {% include "_app_stylesheet.html" %}
+    <link rel="stylesheet" href="{{ asset_urls['project06.css'] }}" />
+    <script defer src="{{ asset_urls['project06.js'] }}"></script>
   </head>
   <body>
     {% set nav_section = "projects" %}
@@ -52,7 +55,7 @@
             <tbody>
               {% for project in projects %}
                 <tr>
-                  <td><a href="/projects/{{ project.id }}"><strong>{{ project.label }}</strong></a><br /><code>{{ project.ref }}</code></td>
+                  <td>{{ picker_row(project) }}<code>{{ project.ref }}</code></td>
                   <td data-label="{{ t('project.field.project_status.label') }}"><span class="badge">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span></td>
                   <td data-label="{{ t('project.field.category.label') }}">{{ t("project.category." ~ project.category) if project.category else t("asset.no_value") }}</td>
                   <td class="preserve-lines work-wide" data-label="{{ t('project.field.current_summary.label') }}">{{ project.current_summary or t("asset.no_value") }}</td>
@@ -67,6 +70,7 @@
         {% endif %}
         {% if next_url %}<div class="button-row"><a class="button button-muted" href="{{ next_url }}">{{ t("project.workspace.next_page") }}</a></div>{% endif %}
       </section>
+      {{ project_preview() }}
     </main>
   </body>
 </html>

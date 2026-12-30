@@ -1,0 +1,156 @@
+/* Runbook workspace. Palette and controls follow the shared shell. */
+.rb-workspace {
+  display: grid;
+  grid-template-columns: clamp(244px, 20.5vw, 320px) minmax(0, 1fr);
+  min-height: calc(100dvh - var(--mast-height));
+  overflow-wrap: anywhere;
+}
+.rb-workspace :is(h1, h2, h3, p, ul, ol) { margin: 0; }
+.rb-workspace :is(ul, ol) { padding: 0; list-style: none; }
+.rb-workspace a { text-decoration: none; }
+.rb-workspace a:hover { text-decoration: underline; }
+.rb-workspace p { color: var(--body); white-space: pre-wrap; line-height: 1.55; }
+.rb-workspace p + p { margin-top: 6px; }
+.rb-workspace p.error { color: var(--danger); }
+.rb-workspace small, .rb-workspace .meta { font-size: 13px; color: var(--muted); }
+.rb-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.rb-row > :last-child:not(:first-child, .rb-tag) { margin-left: auto; }
+.rb-icon {
+  width: 16px; height: 16px; flex: none; stroke: currentColor;
+  fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6;
+}
+.rb-workspace .rb-tool {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; width: 36px; min-height: 36px; border: 0; border-radius: 6px;
+  background: none; color: var(--muted); flex: none; font-size: 20px;
+}
+.rb-workspace .rb-tool:is(:hover, :focus-visible) { color: var(--primary); background: var(--hover-bg); }
+.rb-count {
+  display: inline-block; vertical-align: middle; background: var(--surface-muted);
+  font-size: 11px; color: var(--body); border-radius: 4px; padding: 2px 6px; margin-left: 6px;
+}
+.rb-tag, .rb-group { --tone: var(--muted); }
+:is(.rb-active, .rb-approved, .rb-read-only) { --tone: var(--accent); }
+:is(.rb-destructive, .rb-deprecated, .rb-disruptive) { --tone: var(--danger); }
+.rb-draft { --tone: var(--primary); }
+.rb-tag::before, .rb-group::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--tone);
+}
+.rb-tag {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+  background: var(--surface); color: var(--tone); border: 1px solid var(--border);
+  padding: 3px 8px; border-radius: 6px;
+}
+
+/* The index remains reachable even with many runbooks or a short viewport. */
+.rb-rail {
+  display: flex; flex-direction: column; min-width: 0; padding: 18px 10px 0;
+  background: var(--surface); border-right: 1px solid var(--border);
+  position: sticky; top: 0; max-height: calc(100dvh - var(--mast-height)); overflow-y: auto;
+}
+.rb-rail > .rb-row { margin: 0 6px 12px; }
+.rb-search {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 6px; margin: 0 6px; position: relative;
+}
+.rb-search :is(input, select) { min-width: 0; min-height: 34px; padding: 6px; font-size: 13px; }
+.rb-search input { grid-column: 1/-1; padding-left: 36px; }
+.rb-search .rb-tool { position: absolute; top: 0; left: 0; min-height: 34px; }
+.rb-reset { display: block; margin: 8px 6px 0; font-size: 12px; }
+.rb-rail nav { flex: 1 0 auto; padding: 18px 0; }
+.rb-group {
+  display: flex; align-items: center; gap: 6px; color: var(--muted);
+  font-size: 11px; letter-spacing: .6px; text-transform: uppercase; padding: 5px 10px 8px;
+}
+.rb-group span { font-weight: normal; }
+.rb-rail ul + h3 { margin-top: 18px; }
+.rb-rail li { border-radius: 7px; flex-wrap: nowrap; gap: 0; margin-bottom: 2px; }
+.rb-rail li > a {
+  display: flex; align-items: center; gap: 9px;
+  padding: 10px; min-width: 0; flex: 1; color: var(--body);
+}
+.rb-rail li:hover, .rb-related:hover { background: var(--hover-bg); }
+.rb-rail li:has([aria-current]) { background: var(--active-bg); }
+.rb-rail [aria-current] { color: var(--text); font-weight: 600; }
+.rb-rail [aria-current] .rb-icon, .rb-related .rb-icon { color: var(--primary); }
+.rb-rail > small {
+  display: flex; align-items: center; gap: 8px;
+  padding: 17px; margin: 0 -10px; border-top: 1px solid var(--border);
+}
+.rb-peek {
+  background: var(--surface); color: var(--text); width: min(410px, 90vw);
+  max-height: 85dvh; border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 18px 22px 24px;
+}
+.rb-peek::backdrop { background: #020713a3; }
+.rb-peek h2 { font-size: 20px; margin: 12px 0; }
+.rb-peek p { margin: 14px 0 19px; }
+
+/* Instructions and supporting information. */
+.rb-view { padding: 24px clamp(20px, 2.15vw, 42px) 48px; }
+.rb-view h1 { font-size: 24px; }
+.rb-back { display: none; }
+.rb-tabs {
+  display: flex; gap: 26px; flex-wrap: wrap; border-bottom: 1px solid var(--border);
+  margin: 8px 0 24px;
+}
+.rb-tabs a { padding: 14px 0 12px; color: var(--body); }
+.rb-tabs [aria-current] {
+  border-bottom: 2px solid currentColor; margin-bottom: -1px; color: var(--primary); font-weight: 600;
+}
+.rb-content { display: grid; grid-template-columns: minmax(0, 1fr) clamp(220px, 22vw, 350px); gap: 28px; }
+.rb-side { padding-left: 26px; border-left: 1px solid var(--border); }
+.rb-side h2 { font-size: 14px; }
+.rb-side .rb-tag { margin: 12px 6px 0 0; }
+.rb-view section { padding-bottom: 21px; }
+.rb-view section + section { padding-top: 21px; border-top: 1px solid var(--border); }
+.rb-view section > h2 { margin-bottom: 12px; }
+.rb-related { display: flex; align-items: center; gap: 12px; padding: 7px 4px; border-radius: 5px; }
+.rb-related strong { color: var(--text); font-size: 13px; }
+.rb-related small { display: block; font-size: 12px; }
+.rb-related > span:last-child { margin-left: auto; }
+.rb-main .rb-row > a { color: var(--muted); font-size: 13px; }
+.rb-steps { margin-top: 10px !important; }
+.rb-steps li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start;
+  gap: 12px; padding: 16px 0; scroll-margin-top: 24px;
+}
+.rb-steps li + li { border-top: 1px solid var(--border); }
+.rb-steps h3 { font-size: 15px; margin-bottom: 4px; white-space: pre-wrap; }
+.rb-steps .rb-tool { margin-top: -6px; }
+.rb-number {
+  display: grid; place-items: center; background: var(--active-bg); color: var(--primary);
+  border-radius: 50%; width: 25px; height: 25px; font-size: 12px; font-weight: bold;
+}
+.rb-steps pre {
+  padding: 10px; border-radius: 5px; background: var(--surface);
+  color: var(--body); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.rb-steps .rb-expected { color: var(--muted); font-size: 13px; }
+.rb-expected strong { color: var(--accent); }
+.rb-editor {
+  display: grid; grid-column: 2/-1; gap: 12px; min-width: 0; padding: 16px;
+  border: 1px solid var(--active-border); border-radius: var(--radius); background: var(--surface);
+}
+.rb-editor textarea { display: block; margin-top: 5px; min-height: 0; font: inherit; }
+.rb-editor [name="step_command"] { font: 13px/1.5 var(--mono); }
+.rb-editor summary { cursor: pointer; color: var(--primary); }
+
+@media (max-width: 1000px) {
+  .rb-content { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .rb-side { border: 0; border-top: 1px solid var(--border); padding: 22px 0 0; }
+}
+@media (max-width: 720px) {
+  .rb-workspace { display: block; }
+  .rb-list .rb-view, .rb-detail .rb-rail { display: none; }
+  .rb-rail { max-height: none; border: 0; position: static; }
+  .rb-view { padding: 16px; }
+  .rb-back { display: inline-block; margin-bottom: 18px; }
+  .rb-tabs { gap: 16px; }
+  .rb-steps li { gap: 7px; }
+  .rb-steps li:has(.rb-editor) { display: block; }
+  .rb-steps li:has(.rb-editor) .rb-number { display: none; }
+  .rb-workspace .rb-tool { width: 40px; min-height: 40px; }
+  .rb-search :is(input, select) { min-height: 40px; }
+  .rb-search input { padding-left: 40px; }
+}

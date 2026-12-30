@@ -159,6 +159,28 @@
     button.addEventListener("click", () => sortRows(index, index !== sortColumn || !ascending));
     heading.replaceChildren(button);
   });
+  for (const menu of document.querySelectorAll(".filter-menu")) {
+    const dismiss = () => {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    };
+    menu.addEventListener("keydown", event => {
+      if (event.key === "Escape" && menu.open) {
+        event.stopPropagation();
+        dismiss();
+      }
+    });
+    document.addEventListener("click", event => {
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+    });
+    menu.addEventListener("click", event => {
+      if (event.target.closest("[data-filter-health]")) dismiss();
+    });
+    menu.addEventListener("focusout", event => {
+      if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+    });
+  }
+
   function filterStatus(value) {
     if (!statusFilter) return;
     statusFilter.value = value;
@@ -294,7 +316,7 @@
     return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
   }
 
-  const navigationLinks = Array.from(document.querySelectorAll(".explorer-topbar a"));
+  const navigationLinks = Array.from(document.querySelectorAll(".explorer-topbar a, .inventory-views a"));
 
   function captureExplorerState(trigger) {
     const triggerAsset = trigger.closest("[data-asset-ref]")?.dataset.assetRef
@@ -489,7 +511,7 @@
         if (target.origin !== location.origin) {
           return;
         }
-        if (trigger.matches(".mode-nav a.active, .language-switcher a")) {
+        if (trigger.matches(".mode-nav a.active, .inventory-views a.active, .language-switcher a")) {
           // Same view, possibly in another language. Reuse the normal restore path.
           target.searchParams.set("restore", token);
           trigger.href = target.href;

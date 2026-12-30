@@ -1,0 +1,128 @@
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright-core");
+
+async function inventory(page, kind, id) {
+  const path = "/" + kind + "s/" + id;
+  const types = page.locator(".filter-menu").first();
+  await types.locator("summary").click();
+  await types.locator('a[href*="kind=' + kind + '"]').press("Escape");
+  assert.equal(await types.getAttribute("open"), null);
+  await types.locator("summary").press("Enter");
+  await types.locator('a[href*="kind=' + kind + '"]').click();
+  await page.waitForURL(url => url.searchParams.get("kind") === kind);
+  const row = page.locator('tr[data-asset-ref="' + kind + ':' + id + '"]');
+  const current = page.url();
+  const link = row.locator(".workspace-link");
+  assert.equal(await link.getAttribute("href"), path);
+  await row.locator(".quick-preview").click();
+  const open = page.locator('[data-inspected="' + kind + ':' + id + '"] .inspect-open');
+  await open.waitFor();
+  assert.equal(page.url(), current);
+  assert.equal(await open.getAttribute("href"), path);
+  await open.click();
+  await page.waitForURL(path);
+  await page.goBack();
+  assert.equal(page.url(), current);
+  if (await page.locator("[data-inspect-close]").isVisible()) {
+    await page.locator("[data-inspect-close]").click();
+  }
+  await link.click();
+  await page.waitForURL(path);
+  assert.equal(await page.locator('.explorer-topbar [aria-current="page"]').getAttribute("href"), "/" + kind + "s");
+}
+
+async function noOverflow(page) {
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width, page.url());
+}
+
+async function editProject(page, width) {
+  const objective = page.locator('[data-project-field="objective"]');
+  await noOverflow(page);
+  const rail = page.locator("[data-project-rail]");
+  if (width === 320) await rail.locator("summary").click();
+  const search = rail.locator("[data-project-search]");
+  await search.fill("missing");
+  assert.equal(await rail.locator("[data-project-row]:visible").count(), 0);
+  await search.fill("Rollout");
+  await rail.locator("[data-project-preview]").press("Enter");
+  await page.locator("[data-project-dialog][open]").waitFor();
+  assert.equal(await page.locator("[data-project-open]").getAttribute("href"), "/projects/plan");
+  await page.keyboard.press("Escape");
+  if (width === 320) await rail.locator("summary").click();
+  await objective.locator('[href*="edit_section=objective"]').click();
+  const field = objective.locator("textarea");
+  await field.fill("Storage inventory " + width);
+  const warning = page.waitForEvent("dialog");
+  const exit = page.locator('[data-area="runbooks"]').click({noWaitAfter: true});
+  const question = await warning;
+  assert.equal(question.type(), "beforeunload");
+  await question.dismiss();
+  await exit;
+  assert.equal(await field.inputValue(), "Storage inventory " + width);
+  await noOverflow(page);
+  await objective.locator("button[type=submit]").click();
+  await field.waitFor({state: "detached"});
+  await page.reload();
+  assert.ok((await objective.innerText()).includes("Storage inventory " + width));
+  await page.locator('a[href$="?edit=true#project-links-editor"]').click();
+  await page.locator("#project-links-editor").waitFor();
+  await noOverflow(page);
+  assert.equal(await page.locator(".project-state [name=objective]").inputValue(), "Storage inventory " + width);
+  await page.locator(".project-state [data-project-cancel]").click();
+  for (const section of ["tasks", "documentation", "decisions", "chronology"]) {
+    await page.locator('[data-project-section="' + section + '"]').click();
+    await page.waitForURL(url => url.searchParams.get("section") === section);
+    await noOverflow(page);
+  }
+  await page.locator('[data-area="runbooks"]').click();
+  await page.waitForURL("/runbooks");
+  await page.locator("[data-runbook-preview]").press("Enter");
+  const preview = page.locator("dialog[open] [data-runbook-open]");
+  await preview.waitFor();
+  assert.equal(await preview.getAttribute("href"), "/runbooks/check");
+  await page.keyboard.press("Escape");
+  assert.equal(new URL(page.url()).pathname, "/runbooks");
+  await noOverflow(page);
+}
+
+async function editStep(page, width) {
+  const editor = page.locator("[data-runbook-editor]");
+  await noOverflow(page);
+  await page.locator('[data-runbook-edit-step="1"]').click();
+  const field = editor.locator('[name="step_expected_effect"]');
+  await field.fill("Sufficient space " + width);
+  await noOverflow(page);
+  await editor.locator("button[type=submit]").click();
+  await field.waitFor({state: "detached"});
+  await page.reload();
+  assert.ok((await page.locator("#runbook-step-1").innerText()).includes("Sufficient space " + width));
+  assert.ok((await page.locator("#runbook-step-2").innerText()).includes("No errors"));
+}
+
+async function main() {
+  const browser = await chromium.launch({ executablePath: process.env.BLOCKWART_CHROMIUM });
+  try {
+    for (const [width, language] of [[320, "de"], [1440, "en"]]) {
+      const page = await browser.newPage({ baseURL: process.argv[2], viewport: {width, height: 800} });
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.setDefaultTimeout(5000);
+      await page.goto("/auth?lang=" + language);
+      await page.locator("[name=login]").fill("operator");
+      await page.locator("[name=password]").fill("synthetic-browser-password");
+      await page.keyboard.press("Enter");
+      await page.waitForURL("/");
+      await inventory(page, "project", "plan");
+      await editProject(page, width);
+      await page.locator('[data-area="inventory"]').click();
+      await inventory(page, "runbook", "check");
+      await editStep(page, width);
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -42,6 +42,10 @@
           <a data-lens="topology" href="/?view=topology&amp;selected={{ id }}"><svg viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4"/></svg>{{ t("nav.topology") }}</a>
           <a data-keep-choice href="{{ link() }}" aria-current="page"><svg viewBox="0 0 24 24"><path d="M8 11l8-5M8 13l8 5"/><circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/></svg>{{ t("lens.graph") }}</a>
         </nav>
+        <nav class="graph-spaces" aria-label="{{ t('nav.tools') }}">
+          <a href="/projects">{{ t("project.workspace.overview_title") }}</a>
+          <a href="/runbooks">{{ t("nav.runbooks") }}</a>
+        </nav>
         <form class="graph-search" method="get" action="/">
           <input type="search" name="q" placeholder="{{ t('search.placeholder') }}" aria-label="{{ t('search.submit') }}" autocomplete="off">
           <button type="submit" aria-label="{{ t('search.submit') }}"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
@@ -50,7 +54,6 @@
           <summary>{{ t("lens.account") }} ▾</summary>
           <nav aria-label="{{ t('lens.account') }}">
             <a href="/auth">{{ t("lens.account") }}</a>
-            <a href="/projects">{{ t("project.workspace.overview_title") }}</a>
             <a href="/workspace/search">{{ t("workspace.search.title") }}</a>
             <a href="/attention">{{ t("nav.attention") }}</a>
             <a href="/activity">{{ t("nav.activity") }}</a>

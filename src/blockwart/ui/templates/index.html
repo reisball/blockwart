@@ -2,6 +2,15 @@
   {% if kind == "host" %}□{% elif kind == "system" %}⬡{% elif kind == "service" %}◆{% elif kind == "network" %}⌁{% elif kind == "device" %}▣{% elif kind == "credential_reference" %}⚿{% elif kind == "project" %}▤{% elif kind == "decision" %}◇{% elif kind == "runbook" %}▦{% else %}·{% endif %}
 {%- endmacro %}
 
+{% set knowledge = kind in ("project", "runbook") %}
+{% macro kind_filter(object_kind, quick=false) -%}
+  <a class="{{ 'query-pill' if quick else 'type-option' }}{% if kind == object_kind %} active{% endif %}"
+     href="/?view=catalog&q={{ q|urlencode }}&kind={{ object_kind }}"{% if kind == object_kind %} aria-current="true"{% endif %}>
+    <span class="node-icon {{ object_kind }}" aria-hidden="true">{{ node_icon(object_kind) }}</span>
+    {{ t({"host": "catalog.hardware", "system": "catalog.runtime_hosts", "service": "catalog.services", "network": "catalog.networks", "device": "catalog.devices", "credential_reference": "reference_metadata.title"}.get(object_kind, "kind." ~ object_kind)) }}<b>{{ object_counts[object_kind] or 0 }}</b>
+  </a>
+{%- endmacro %}
+
 {% macro health_badge(asset) -%}
   {% if asset.visibility == "stub" %}
     <span class="state-badge state-restricted"><i></i>{{ t("auth.restricted_short") }}</span>
@@ -10,9 +19,9 @@
   {% elif asset.kind == "decision" %}
     <span class="state-badge"><i></i>{{ asset.decision_status or t("asset.no_value") }}</span>
   {% elif asset.kind == "project" %}
-    <span class="state-badge"><i></i>{{ asset.project_status or t("asset.no_value") }}</span>
+    <span class="state-badge"><i></i>{{ t("project.status." ~ asset.project_status) if asset.project_status else t("asset.no_value") }}</span>
   {% elif asset.kind == "runbook" %}
-    <span class="state-badge"><i></i>{{ asset.runbook_status or t("asset.no_value") }}</span>
+    <span class="state-badge"><i></i>{{ t("runbook.status." ~ asset.runbook_status) if asset.runbook_status else t("asset.no_value") }}</span>
   {% else %}
     {% set health = asset.health or "unknown" %}
     <span class="state-badge state-{{ health }}">
@@ -211,15 +220,32 @@
       {% if depth > 0 %}<span class="tree-line"></span>{% endif %}
       {% if has_children %}{{ tree_toggle(asset.ref, asset.label) }}{% endif %}
       <span class="node-icon {{ asset.kind }}">{{ node_icon(asset.kind) }}</span>
+      {% set workspace = asset.visibility == "detail" and asset.kind in ("project", "runbook") %}
       <span class="asset-name" title="{{ asset.label }} · {{ asset.ref }}">
-        <strong>{{ asset.label }}</strong>
+        {% if workspace %}
+          <a class="workspace-link" href="/{{ asset.kind }}s/{{ asset.id|urlencode|replace('/', '%2F') }}"><strong>{{ asset.label }}</strong></a>
+        {% else %}
+          <strong>{{ asset.label }}</strong>
+        {% endif %}
         {% if count %}<small>{{ count }}</small>{% endif %}
       </span>
     </td>
     <td><span class="type-tag {{ asset.kind }}">{{ t("kind." ~ asset.kind) }}</span></td>
     <td>{{ health_badge(asset) }}</td>
     {% if asset.visibility == "stub" %}
-      <td colspan="4"><span class="muted">{{ t("auth.stub_notice_short") }}</span></td>
+      <td colspan="{{ 3 if knowledge else 4 }}"><span class="muted">{{ t("auth.stub_notice_short") }}</span></td>
+    {% elif knowledge %}
+      <td>
+        {% if asset.kind == "project" and asset.project_category %}
+          {{ t("project.category." ~ asset.project_category) }}
+        {% elif asset.kind == "runbook" and asset.runbook_risk %}
+          {{ t("runbook.risk." ~ asset.runbook_risk) }}
+        {% else %}
+          {{ t("asset.no_value") }}
+        {% endif %}
+      </td>
+      <td title="{{ asset.summary }}">{{ asset.summary or t("asset.no_value") }}</td>
+      <td class="updated-column">{{ asset.updated_at[:10] or t("asset.no_value") }}</td>
     {% else %}
       <td>
         {% if asset.address %}<code>{{ asset.address }}</code>{% else %}<span class="muted">{{ t("asset.no_value") }}</span>{% endif %}
@@ -230,7 +256,17 @@
       </td>
       <td class="updated-column">{{ asset.updated_at[:10] or t("asset.no_value") }}</td>
     {% endif %}
-    <td><a class="row-detail" href="/objects/{{ asset.id }}?{{ detail_query_string }}" aria-label="{{ t('asset.details') }}" data-detail-trigger>›</a></td>
+    <td>
+      {% if workspace %}
+        {% set preview = t('nav.preview', name=asset.label) %}
+        <a class="row-detail quick-preview" href="/objects/{{ asset.id }}?{{ detail_query_string }}"
+           data-inspect-url="/objects/{{ asset.id }}?{{ detail_query_string }}" title="{{ preview }}" aria-label="{{ preview }}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </a>
+      {% else %}
+        <a class="row-detail" href="/objects/{{ asset.id }}?{{ detail_query_string }}" aria-label="{{ t('asset.details') }}" data-detail-trigger>›</a>
+      {% endif %}
+    </td>
   </tr>
 {%- endmacro %}
 
@@ -410,27 +446,41 @@
     {% if view == "catalog" %}
       <main class="catalog-shell">
         <aside class="filter-rail">
-          <nav class="rail-nav" aria-label="{{ t('lens.summary') }}">
-            <a class="query-pill {% if not kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}">
-              {{ t("catalog.all") }}<b>{{ total_objects }}</b>
-            </a>
-            {% for object_kind in object_kinds %}
-              <a class="query-pill {% if kind == object_kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}&kind={{ object_kind }}">
-                <span class="node-icon {{ object_kind }}" aria-hidden="true">{{ node_icon(object_kind) }}</span>
-                {{ t({"host": "catalog.hardware", "system": "catalog.runtime_hosts", "service": "catalog.services", "network": "catalog.networks", "device": "catalog.devices", "credential_reference": "reference_metadata.title"}.get(object_kind, "kind." ~ object_kind)) }}<b>{{ object_counts[object_kind] or 0 }}</b>
+          <div class="catalog-filters">
+            <nav class="rail-nav" aria-label="{{ t('lens.list') }}">
+              <a class="query-pill {% if not kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}">
+                {{ t("catalog.all") }}<b>{{ total_objects }}</b>
               </a>
-            {% endfor %}
-            <span class="connection-count">{{ t("lens.connections") }} <b>{{ relationship_count }}</b></span>
-          </nav>
-          {% if not detail_mode %}<div class="health-list">
-            {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") %}
-              {% if health_counts[health] %}
-                <button type="button" data-filter-health="{{ health }}" aria-pressed="false">
-                  <i class="status-dot {{ health }}"></i>{{ t("health." ~ health) }} <b>{{ health_counts[health] }}</b>
-                </button>
-              {% endif %}
-            {% endfor %}
-          </div>{% endif %}
+              {% for object_kind in object_kinds if object_kind in ("host", kind) %}
+                {{ kind_filter(object_kind, true) }}
+              {% endfor %}
+            </nav>
+            <details class="filter-menu" name="inventory-filters">
+              <summary>{{ t("nav.kinds") }}</summary>
+              <nav class="filter-options" aria-label="{{ t('nav.kinds') }}">
+                {% for object_kind in object_kinds if object_kind not in ("host", kind) %}
+                  {{ kind_filter(object_kind) }}
+                {% endfor %}
+              </nav>
+            </details>
+            <details class="filter-menu" name="inventory-filters">
+              <summary>{{ t("lens.summary") }}</summary>
+              <div class="filter-options">
+                {% if not detail_mode %}
+                  <div class="health-list">
+                    {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") if health_counts[health] %}
+                      <button type="button" data-filter-health="{{ health }}" aria-pressed="false">
+                        <i class="status-dot {{ health }}"></i>{{ t("health." ~ health) }} <b>{{ health_counts[health] }}</b>
+                      </button>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+                <span class="connection-count">{{ t("lens.connections") }} <b>{{ relationship_count }}</b></span>
+              </div>
+            </details>
+          </div>
+          {% from "_inventory_views.html" import inventory_views with context %}
+          {{ inventory_views() }}
         </aside>
 
         <section class="catalog-main {% if detail_mode %}catalog-main-detail{% endif %}" data-main-scroll id="main-content" tabindex="-1">
@@ -445,12 +495,14 @@
             {% if kind == "credential_reference" %}
               <span class="meta">{{ t("reference_metadata.search_help") }}</span>
             {% endif %}
+            {% if not knowledge %}
             <select data-status-select aria-label="{{ t('asset.health') }}">
               <option value="">{{ t("lens.status") }}</option>
               {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") %}
-                <option value="{{ health }}">{{ t("health." ~ health) }}</option>
+                <option value="{{ health }}">{{ t("health." ~ health) }} ({{ health_counts[health] or 0 }})</option>
               {% endfor %}
             </select>
+            {% endif %}
             {% if objects and not is_filtered %}
               <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
                 <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
@@ -461,15 +513,21 @@
           </div>
 
           <div class="table-wrap" role="region" aria-label="{{ t('catalog.title') }}" tabindex="0">
-            <table class="asset-table">
+            <table class="asset-table"{% if knowledge %} data-knowledge{% endif %}>
               <thead>
                 <tr>
                   <th class="tree-column">{{ t("catalog.all") }}</th>
                   <th>{{ t("asset.type") }}</th>
-                  <th>{{ t("asset.health") }}</th>
-                  <th>{{ t("asset.address") }}</th>
-                  <th>{{ t("asset.platform_or_model") }}</th>
-                  <th>{{ t("asset.endpoint") }}</th>
+                  {% if knowledge %}
+                    <th>{{ t("asset.status") }}</th>
+                    <th>{{ t("project.field.category.label" if kind == "project" else "runbook.field.risk_level.label") }}</th>
+                    <th>{{ t("asset.summary") }}</th>
+                  {% else %}
+                    <th>{{ t("asset.health") }}</th>
+                    <th>{{ t("asset.address") }}</th>
+                    <th>{{ t("asset.platform_or_model") }}</th>
+                    <th>{{ t("asset.endpoint") }}</th>
+                  {% endif %}
                   <th class="updated-column">{{ t("asset.updated") }}</th>
                   <th aria-label="{{ t('asset.details') }}"></th>
                 </tr>
@@ -571,7 +629,7 @@
                     {% endif %}
                   {% endif %}
                 {% else %}
-                  <tr class="empty-row"><td colspan="8">{{ t("catalog.empty") }}</td></tr>
+                  <tr class="empty-row"><td colspan="{{ 7 if knowledge else 8 }}">{{ t("catalog.empty") }}</td></tr>
                 {% endif %}
               </tbody>
             </table>
