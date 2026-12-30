@@ -131,7 +131,8 @@ async function catalogFlow(page, language, operator) {
   await page.keyboard.press("Space");
   await checkSelection(page);
   await withinPage(page);
-  const trigger = operator ? "[data-inspector-details]" : selected + " .row-detail";
+  assert.equal(await page.locator(selected + " .row-detail").count(), 0);
+  const trigger = "[data-inspector-details]";
   await tabTo(page, trigger);
   await activate(page, trigger, /\/objects\/edge-b\?.*return_state=/);
   await visibleFocus(page, "[data-detail-heading]");

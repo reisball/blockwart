@@ -45,17 +45,6 @@
   });
   if (document.hidden) discard();
 
-  const icons = {
-    host: "M3 3h18v7H3zM3 14h18v7H3zM6 6.5h2M6 17.5h2",
-    system: "M3 4h18v13H3zM12 17v4M7 21h10M6 8l2 2-2 2m5 0h5",
-    device: "M5 5h14v14H5zM9 9h6v6H9zM8 2v3m8-3v3M8 19v3m8-3v3M2 8h3m14 0h3M2 16h3m14 0h3",
-    network: "M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4",
-    service: "M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
-    project: "M3 6h7l2 3h9v11H3zM3 12h18",
-    runbook: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
-    credential_reference: "M12 13a5 5 0 1 1-2-2L19 2l3 3-2 2-1-1-2 2 1 1z",
-    record: "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4",
-  };
   function svg(tag, attributes = {}) {
     const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, value);
@@ -73,9 +62,7 @@
     link.title = link.getAttribute("aria-label");
     const orb = document.createElement("span");
     orb.className = "graph-orb";
-    const icon = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": true });
-    icon.append(svg("path", { d: icons[kind] }));
-    orb.append(icon);
+    orb.append(row.querySelector(".object-icon").cloneNode(true));
     const label = document.createElement("span");
     label.className = "graph-caption";
     const text = document.createElement("strong");
@@ -295,7 +282,8 @@
       } else {
         const title = document.createElement("strong");
         title.textContent = active.row.dataset.caption;
-        pick.append(title, active.row.querySelector("[data-focus]").cloneNode(true));
+        pick.append(active.orb.firstElementChild.cloneNode(true), title,
+          active.row.querySelector("[data-focus]").cloneNode(true));
         for (const link of active.row.querySelectorAll(".graph-networks")) {
           pick.append(link.cloneNode(true));
         }
@@ -312,6 +300,14 @@
 
     let size;
     let zoom = 100;
+    let restored;
+    graph.addEventListener("blockwart:restore-graph", event => {
+      const {zoom: level, mapLeft, mapTop} = event.detail;
+      if (level >= 50 && level <= 200 && level % 25 === 0) {
+        zoom = level;
+        restored = {mapLeft, mapTop};
+      }
+    }, {once: true});
     const [minus, plus, reset] = map.querySelectorAll(".graph-zoom button");
     function resize(percent, center = false) {
       const width = viewport.clientWidth, height = viewport.clientHeight;
@@ -341,6 +337,11 @@
       canvas.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
       size = { width, height };
       resize(zoom, true);
+      if (restored) {
+        viewport.scrollLeft = restored.mapLeft;
+        viewport.scrollTop = restored.mapTop;
+        restored = null;
+      }
     });
     observer.observe(viewport, { box: "border-box" });
     return row => select(nodes.find(node => node.row === row) || nodes[0]);

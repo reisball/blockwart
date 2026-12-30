@@ -47,7 +47,9 @@
 
   <div class="explorer-top-actions">
     {% if request.method == "GET" %}
-      <button type="button" class="button button-muted button-small" data-page-back hidden>← {{ t("nav.back") }}</button>
+      {% if explorer is not defined or (not detail_mode and view != "catalog") %}
+        <button type="button" class="button button-muted button-small" data-page-back hidden>← {{ t("nav.back") }}</button>
+      {% endif %}
       {% if nav_section != "settings" %}{% include "_language_switcher.html" %}{% endif %}
     {% endif %}
     <a class="icon-button" href="/auth" aria-label="{{ t('lens.account') }}" title="{{ t('lens.account') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 1 1 16 0"/></svg></a>
@@ -67,4 +69,4 @@
     {% endif %}
   </div>
 </header>
-<script src="/static/navigation.js?v=001" defer></script>
+<script src="{{ asset_urls['navigation.js'] }}" defer></script>

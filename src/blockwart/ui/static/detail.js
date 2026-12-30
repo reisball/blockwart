@@ -75,162 +75,182 @@
     picker.hidden = false;
   });
 
-  document.querySelectorAll("[data-path-editor]").forEach((editor, number) => {
-    if (!window.FormDataEvent) return;
-    const raw = editor.querySelector("textarea");
-    const controls = editor.querySelector("fieldset");
-    const list = editor.querySelector("[data-path-list]");
-    const template = editor.querySelector("template").content.firstElementChild;
-    const add = editor.querySelector("[data-path-add]");
-    const columns = (row) => [...row.querySelectorAll("[data-path-column]")];
-    const heading = template.querySelector("legend").textContent;
-    const renumber = () => {
-      [...list.children].forEach((row, i) => {
-        row.querySelector("legend").textContent = heading.replace("#", i + 1);
-        row.querySelector("button").disabled = list.children.length === 1;
-      });
-      add.disabled = list.children.length >= 128;
-    };
-    const append = (entry) => {
-      const row = template.cloneNode(true);
-      const fields = columns(row);
-      // Fall back to the complete JSON instead of discarding unfamiliar data.
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-      for (const [key, value] of Object.entries(entry)) {
-        const field = fields.find((input) => input.dataset.pathColumn === key);
-        if (!field || typeof value !== (key === "snat" ? "boolean" : "string")) return false;
-        field.value = String(value);
-        if (field.value !== String(value)) return false;
-      }
-      row.querySelector("[data-path-remove]").addEventListener("click", () => {
-        const next = row.nextElementSibling || row.previousElementSibling;
-        row.remove();
-        renumber();
-        columns(next)[0].focus();
-      });
-      list.append(row);
-      return true;
-    };
+  // Static detail forms and freshly fetched inspector sections use the
+  // same validation, row templates and structured network path editor.
+  function prepareEditors(root) {
+    root.querySelectorAll("[data-path-editor]").forEach((editor, number) => {
+      if (!window.FormDataEvent) return;
+      const raw = editor.querySelector("textarea");
+      const controls = editor.querySelector("fieldset");
+      const list = editor.querySelector("[data-path-list]");
+      const template = editor.querySelector("template").content.firstElementChild;
+      const add = editor.querySelector("[data-path-add]");
+      const columns = (row) => [...row.querySelectorAll("[data-path-column]")];
+      const heading = template.querySelector("legend").textContent;
+      const renumber = () => {
+        [...list.children].forEach((row, i) => {
+          row.querySelector("legend").textContent = heading.replace("#", i + 1);
+          row.querySelector("button").disabled = list.children.length === 1;
+        });
+        add.disabled = list.children.length >= 128;
+      };
+      const append = (entry) => {
+        const row = template.cloneNode(true);
+        const fields = columns(row);
+        // Fall back to the complete JSON instead of discarding unfamiliar data.
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+        for (const [key, value] of Object.entries(entry)) {
+          const field = fields.find((input) => input.dataset.pathColumn === key);
+          if (!field || typeof value !== (key === "snat" ? "boolean" : "string")) return false;
+          field.value = String(value);
+          if (field.value !== String(value)) return false;
+        }
+        row.querySelector("[data-path-remove]").addEventListener("click", () => {
+          const next = row.nextElementSibling || row.previousElementSibling;
+          row.remove();
+          renumber();
+          columns(next)[0].focus();
+        });
+        list.append(row);
+        return true;
+      };
 
-    let entries;
-    try {
-      entries = JSON.parse(raw.value || "[]");
-    } catch {
-      return;
-    }
-    if (!Array.isArray(entries) || entries.length > 128 || !entries.every(append)) {
-      list.replaceChildren();
-      return;
-    }
-    if (!entries.length) append({});
-    renumber();
-    add.addEventListener("click", () => {
-      append({});
-      renumber();
-      columns(list.lastElementChild)[0].focus();
-    });
-    editor.querySelectorAll("[data-path-error]").forEach((error, index) => {
-      const [i, key] = error.dataset.pathError.split(":");
-      const field = list.children[i]?.querySelector('[data-path-column="' + key + '"]');
-      if (!field) return;
-      error.id = "path-error-" + number + "-" + index;
-      field.setAttribute("aria-invalid", "true");
-      field.setAttribute("aria-describedby", error.id);
-    });
-
-    const serialize = () => JSON.stringify([...list.children].map((row) => {
-      const entry = {};
-      for (const field of columns(row)) {
-        const key = field.dataset.pathColumn;
-        if (field.value) entry[key] = key === "snat" ? field.value === "true" : field.value;
-      }
-      return entry;
-    }), null, 2);
-    raw.form.addEventListener("formdata", ({ formData }) => {
-      if (!controls.hidden) formData.set(raw.name, serialize());
-    });
-    editor.querySelector("[data-path-json]").addEventListener("click", () => {
-      raw.value = serialize();
-      controls.disabled = controls.hidden = true;
-      raw.closest("label").hidden = false;
-      raw.required = true;
-      raw.focus();
-    });
-    raw.required = false;
-    raw.closest("label").hidden = true;
-    controls.hidden = false;
-  });
-
-  const editableFields = (row) =>
-    Array.from(row.querySelectorAll("input:not([type='hidden']), select, textarea"));
-
-  const rowHasValue = (row) =>
-    editableFields(row).some((field) => {
-      const value = String(field.value || "").trim();
-      return value && value !== field.dataset.emptyValue;
-    });
-
-  const updateRequiredFields = (row) => {
-    const remove = row.querySelector("[name='method_remove']");
-    const required = remove ? remove.value === "" : rowHasValue(row);
-    row.querySelectorAll("[data-required-when-row-filled]").forEach((field) => {
-      field.required = required;
-    });
-  };
-
-  const prepareRow = (row) => {
-    editableFields(row).forEach((field) => {
-      field.addEventListener("input", () => updateRequiredFields(row));
-      field.addEventListener("change", () => updateRequiredFields(row));
-    });
-    updateRequiredFields(row);
-  };
-
-  document.querySelectorAll("[data-row-list] > tr").forEach(prepareRow);
-
-  document.querySelectorAll("[data-add-row]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const group = button.dataset.addRow;
-      const list = document.querySelector(`[data-row-list="${group}"]`);
-      const template = document.querySelector(`[data-row-template="${group}"]`);
-      const row = template?.content.firstElementChild?.cloneNode(true);
-      if (!list || !row) {
+      let entries;
+      try {
+        entries = JSON.parse(raw.value || "[]");
+      } catch {
         return;
       }
+      if (!Array.isArray(entries) || entries.length > 128 || !entries.every(append)) {
+        list.replaceChildren();
+        return;
+      }
+      if (!entries.length) append({});
+      renumber();
+      add.addEventListener("click", () => {
+        append({});
+        renumber();
+        columns(list.lastElementChild)[0].focus();
+      });
+      editor.querySelectorAll("[data-path-error]").forEach((error, index) => {
+        const [i, key] = error.dataset.pathError.split(":");
+        const field = list.children[i]?.querySelector('[data-path-column="' + key + '"]');
+        if (!field) return;
+        error.id = "path-error-" + number + "-" + index;
+        field.setAttribute("aria-invalid", "true");
+        field.setAttribute("aria-describedby", error.id);
+      });
 
-      if (group === "access-methods") {
-        const ref = row.querySelector("[name='method_ref']")?.value;
-        const indexInput = row.querySelector("[name='method_index']");
-        const indexes = Array.from(
-          list.querySelectorAll("[name='method_index']"),
-        )
-          .filter(
-            (candidate) =>
-              candidate
-                .closest("tr")
-                ?.querySelector("[name='method_ref']")
-                ?.value === ref,
-          )
-          .map((candidate) => Number.parseInt(candidate.value, 10))
-          .filter(Number.isInteger);
-        if (indexInput) {
-          indexInput.value = String(
-            indexes.length ? Math.max(...indexes) + 1 : Number(indexInput.value || 0),
-          );
+      const serialize = () => JSON.stringify([...list.children].map((row) => {
+        const entry = {};
+        for (const field of columns(row)) {
+          const key = field.dataset.pathColumn;
+          if (field.value) entry[key] = key === "snat" ? field.value === "true" : field.value;
+        }
+        return entry;
+      }), null, 2);
+      raw.form.addEventListener("formdata", ({ formData }) => {
+        if (!controls.hidden) formData.set(raw.name, serialize());
+      });
+      editor.querySelector("[data-path-json]").addEventListener("click", () => {
+        raw.value = serialize();
+        controls.disabled = controls.hidden = true;
+        raw.closest("label").hidden = false;
+        raw.required = true;
+        raw.focus();
+      });
+      raw.required = false;
+      raw.closest("label").hidden = true;
+      controls.hidden = false;
+    });
+
+    const editableFields = (row) =>
+      Array.from(row.querySelectorAll("input:not([type='hidden']), select, textarea"));
+
+    const rowHasValue = (row) =>
+      editableFields(row).some((field) => {
+        const value = String(field.value || "").trim();
+        return value && value !== field.dataset.emptyValue;
+      });
+
+    const updateRequiredFields = (row) => {
+      const remove = row.querySelector("[name='method_remove']");
+      const required = remove ? remove.value === "" : rowHasValue(row);
+      row.querySelectorAll("[data-required-when-row-filled]").forEach((field) => {
+        field.required = required;
+      });
+    };
+
+    const prepareRow = (row) => {
+      if (row.closest(".inspect-editor")) {
+        const headings = row.closest("table").tHead?.rows[0].cells;
+        for (const cell of row.cells) {
+          const field = cell.querySelector("input,select,textarea");
+          const header = headings?.[cell.cellIndex]?.cloneNode(true);
+          header?.querySelectorAll(".visually-hidden").forEach(el => el.remove());
+          const label = header?.textContent.trim();
+          if (field && label) {
+            cell.dataset.label = label;
+            field.setAttribute("aria-label", label);
+          }
         }
       }
+      editableFields(row).forEach((field) => {
+        field.addEventListener("input", () => updateRequiredFields(row));
+        field.addEventListener("change", () => updateRequiredFields(row));
+      });
+      updateRequiredFields(row);
+    };
 
-      list.append(row);
-      prepareRow(row);
-      editableFields(row)[0]?.focus();
+    root.querySelectorAll("[data-row-list] > tr").forEach(prepareRow);
+
+    root.querySelectorAll("[data-add-row]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const group = button.dataset.addRow;
+        const list = root.querySelector(`[data-row-list="${group}"]`);
+        const template = root.querySelector(`[data-row-template="${group}"]`);
+        const row = template?.content.firstElementChild?.cloneNode(true);
+        if (!list || !row) {
+          return;
+        }
+
+        if (group === "access-methods") {
+          const ref = row.querySelector("[name='method_ref']")?.value;
+          const indexInput = row.querySelector("[name='method_index']");
+          const indexes = Array.from(
+            list.querySelectorAll("[name='method_index']"),
+          )
+            .filter(
+              (candidate) =>
+                candidate
+                  .closest("tr")
+                  ?.querySelector("[name='method_ref']")
+                  ?.value === ref,
+            )
+            .map((candidate) => Number.parseInt(candidate.value, 10))
+            .filter(Number.isInteger);
+          if (indexInput) {
+            indexInput.value = String(
+              indexes.length ? Math.max(...indexes) + 1 : Number(indexInput.value || 0),
+            );
+          }
+        }
+
+        list.append(row);
+        prepareRow(row);
+        editableFields(row)[0]?.focus();
+      });
     });
-  });
+  }
+  prepareEditors(document);
+  document.addEventListener("blockwart:editor", event => prepareEditors(event.target));
 
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-remove-row]");
     if (!button) {
       return;
     }
+    button.closest("form")?.dispatchEvent(new Event("input", {bubbles: true}));
     button.closest("tr")?.remove();
   });
 

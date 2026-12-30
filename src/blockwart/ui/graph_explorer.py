@@ -23,6 +23,7 @@ from blockwart.services.graph_walk import Path, Step
 from blockwart.services.read_access import ReadAccess
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.impact import Analysis, paths_by_destination
+from blockwart.ui.object_icons import icon_key
 from blockwart.ui.rendering import templates
 from blockwart.ui.security import require_browser_read_access
 
@@ -67,13 +68,18 @@ def _captions(session: Session, nodes: tuple[Node, ...]) -> dict[Node, str]:
 
 
 def _network_labels(
-    session: Session, nodes: tuple[Node, ...], paths: tuple[Path, ...]
+    session: Session,
+    nodes: tuple[Node, ...],
+    paths: tuple[Path, ...],
+    *,
+    icon_keys: dict[Node, str] | None = None,
 ) -> tuple[dict[Node, str], dict[Step, str]]:
-    """Project only the profile inputs for network revisions in the visible proofs."""
+    """Collect network labels and optional icon keys in one revision-bound lookup."""
+    kinds = ("network", "host", "system", "device") if icon_keys is not None else ("network",)
     objects = {
         (n.instance, n.revision): n
         for n in nodes
-        if not n.record_id and n.ref.startswith("network:")
+        if not n.record_id and n.ref.partition(":")[0] in kinds
     }
     if not objects:
         return {}, {}
@@ -84,19 +90,49 @@ def _network_labels(
         select(
             CatalogObject.instance_id,
             CatalogObject.revision,
-            document[("network", "category")].astext,
-            document[("network", "topology_v1")],
+            document[("network", "category")].astext.label("category"),
+            document[("network", "topology_v1")].label("profile"),
+            document["platform"].label("platform"),
+            document["type"].label("type"),
+            document["labels"].label("labels"),
+            document["tags"].label("tags"),
+            document[("hardware", "manufacturer")].label("manufacturer"),
+            document[("hardware", "model")].label("model"),
+            document[("hardware", "category")].label("hardware_category"),
+            document[("device", "manufacturer")].label("device_manufacturer"),
+            document[("device", "model")].label("device_model"),
+            document[("device", "category")].label("device_category"),
         ).where(
-            CatalogObject.kind == "network",
+            CatalogObject.kind.in_(kinds),
             tuple_(CatalogObject.instance_id, CatalogObject.revision).in_(list(objects)),
         )
     )
     networks = {}
-    for instance, revision, category, profile in rows:
-        network = {"category": category}
-        if profile is not None:
-            network["topology_v1"] = profile
-        networks[objects[instance, revision]] = {"network": network}
+    for row in rows:
+        node = objects[row.instance_id, row.revision]
+        kind = node.ref.partition(":")[0]
+        if kind == "network":
+            data = {"network": {"category": row.category, "topology_v1": row.profile}}
+            networks[node] = data
+        else:
+            data = {
+                "platform": row.platform,
+                "type": row.type,
+                "labels": row.labels,
+                "tags": row.tags,
+                "hardware": {
+                    "manufacturer": row.manufacturer,
+                    "model": row.model,
+                    "category": row.hardware_category,
+                },
+                "device": {
+                    "manufacturer": row.device_manufacturer,
+                    "model": row.device_model,
+                    "category": row.device_category,
+                },
+            }
+        if icon_keys is not None:
+            icon_keys[node] = icon_key(kind, data)
     roles = {node: network_role(data) for node, data in networks.items()}
     # Use canonical endpoints even for steps traversed in reverse. A stale
     # endpoint is not an unprofiled segment; leave its edges generic.
@@ -185,7 +221,8 @@ def graph_explorer(
     choice = next((node for node in paths if _key(node) == selected), None)
     nodes = (start, *paths)
     captions = _captions(session, nodes) if layout == "map" and paths else {}
-    roles, associations = _network_labels(session, nodes, result.paths)
+    icon_keys: dict[Node, str] = {}
+    roles, associations = _network_labels(session, nodes, result.paths, icon_keys=icon_keys)
 
     def link(node=start, **changes):
         options = {
@@ -210,6 +247,7 @@ def graph_explorer(
             "detail_url": _detail_url,
             "captions": captions,
             "roles": roles,
+            "icon_keys": icon_keys,
             "associations": associations,
             "indices": {node: index for index, node in enumerate(nodes)},
             "key": _key,

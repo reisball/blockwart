@@ -135,7 +135,14 @@
 .catalog-shell .asset-table th[aria-sort] button { color: var(--primary); }
 .asset-table th[aria-sort=ascending] button::after { content: " ↑"; }
 .asset-table th[aria-sort=descending] button::after { content: " ↓"; }
-.catalog-shell .asset-table th:last-child { z-index: 2; }
+/* Only workspace tables still end in a fixed preview action. For inventory,
+   Updated is an ordinary data column with a sticky header. */
+.catalog-shell .asset-table[data-knowledge] th:last-child { z-index: 2; }
+.catalog-shell .asset-table:not([data-knowledge]) th.updated-column { width: 100px; right: auto; }
+.catalog-shell .asset-table:not([data-knowledge]) .asset-row td:last-child { position: static; }
+.catalog-shell .asset-table:not([data-knowledge]) :is(th,td):last-child {
+  box-shadow: none; padding-inline: 9px;
+}
 .catalog-shell .asset-table tr.asset-row td {
   height: 37px; padding-block: 4px; font-size: 12.5px; line-height: 1.28;
   background: var(--bg); border-bottom: 1px solid var(--border); color: var(--text);

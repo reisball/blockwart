@@ -35,11 +35,13 @@ async function main() {
       // Following the inspector into a collapsed branch must reveal its path.
       await page.locator('[data-tree-level="0"]').click();
       await page.locator('tr[data-asset-ref="host:edge-b"]').press("Enter");
+      await page.locator('[data-inspected="host:edge-b"] [data-inspect-group=connections] summary').click();
       await page.locator('.inspect-connection[href^="/objects/runtime"]').click();
       const runtime = page.locator('tr[data-asset-ref="system:runtime"]');
       await page.locator('[data-inspected="system:runtime"]').waitFor();
       assert.equal(await page.locator('[data-tree-target="host:edge-b"]').getAttribute("aria-expanded"), "true");
       assert.ok(await runtime.isVisible());
+      await page.locator('[data-inspected="system:runtime"] [data-inspect-group=connections] summary').click();
       await page.locator('.inspect-connection[href^="/objects/web"]').click();
       await panel.waitFor();
       assert.ok(await row.isVisible());
@@ -130,6 +132,7 @@ async function main() {
         await page.reload();
         await panel.getByText("Canonical change", {exact: true}).waitFor();
       }
+      await require("./context_return")(page, locale);
       await context.close();
     }
     assert.deepEqual(errors, []);

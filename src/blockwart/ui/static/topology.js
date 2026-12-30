@@ -82,5 +82,7 @@
     else if (anchor && scene.contains(anchor)) anchor.scrollIntoView({block: "center"});
   });
 
+  const restored = levels.indexOf(Number(scene.dataset.scale));
+  if (restored !== -1) setZoom(restored);
   controls.hidden = false;
 })();

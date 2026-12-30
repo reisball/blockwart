@@ -229,7 +229,7 @@ def test_language_cookie_covers_all_ui_surfaces(client: TestClient) -> None:
     assert "Schema-Einstellungen" in schema.text
     assert "CPU-Hersteller" in schema.text
     assert '<html lang="de" data-view="catalog" data-page="detail">' in detail.text
-    assert "Zurück zum Katalog" in detail.text
+    assert "Zurück zum Bestand" in detail.text
     assert "Netzwerk" in detail.text
     assert "Aktiv" in detail.text
 
@@ -1646,7 +1646,7 @@ def test_object_detail_shows_data_and_relationships(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert "n8n Web UI" in response.text
-    assert "Relationships" in response.text
+    assert 'id="relationships">Connections</h2>' in response.text
     assert "CREATED AT" in response.text
     assert "LAST CHANGED" in response.text
     assert re.search(
@@ -1692,7 +1692,7 @@ def test_object_detail_is_integrated_into_the_explorer_shell(
     assert 'class="asset-inspector"' in document
     assert 'class="integrated-detail"' in document
     assert 'href="/?view=catalog&q=&kind="' in document
-    assert "← Back to catalog" in document
+    assert "← Back to inventory" in document
     assert 'href="/settings"' in document
     assert 'data-theme-value="dark"' not in document
     assert 'data-theme-value="light"' not in document

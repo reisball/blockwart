@@ -14,6 +14,8 @@
   const close = panel.querySelector("[data-inspect-close]");
   let pending;
   let current;
+  let editorURL;
+  let activeGroup;
   let returnTo;
   let dirty = false;
   let saving = false;
@@ -91,11 +93,29 @@
     return url;
   }
 
+  // Only forms rendered for the selected object may use the inline save path.
+  function editorAction(form) {
+    const target = new URL(form.action, location.href);
+    const selected = objectURL(current);
+    if (!selected || target.origin !== selected.origin) return null;
+    const sections = {
+      overview: [""], hardware: [""], device: [""],
+      network: ["/network"], "installed-software": ["/installed-software"],
+      "relationship-add": ["/relationships", "/relationships/remove",
+        "/relationships/detach", "/relationships/remove-path"],
+    };
+    const editor = form.closest("[data-inspected]")?.dataset.editor;
+    return sections[editor]?.some(path => target.pathname === selected.pathname + path)
+      ? target : null;
+  }
+
   async function inspect(value, trigger, asset) {
     const url = objectURL(value);
     if (!url) return;
-    const editing = url.searchParams.get("edit") === "overview";
+    const editing = url.searchParams.has("edit");
+    editorURL = editing ? url.href : null;
     if (!editing) {
+      if (current !== url.href) activeGroup = null;
       current = url.href;
       if (trigger && !panel.contains(trigger)) returnTo = trigger;
     }
@@ -129,15 +149,30 @@
       kind.textContent = data.kind;
       switchLinks(id, data.graphHref);
       const form = article.querySelector("form");
-      if (data.editHref && !form) {
+      if (data.editHref && !data.editor) {
         edit.href = data.editHref;
         edit.hidden = false;
       }
       body.replaceChildren(article);
       message("");
       body.parentElement.scrollTop = 0;
-      if (form) form.querySelector("input:not([type=hidden])")?.focus({preventScroll: true});
-      else if (editing) close.focus({preventScroll: true});
+      if (data.editor) {
+        article.dispatchEvent(new CustomEvent("blockwart:editor", {bubbles: true}));
+        const first = activeGroup === "endpoints"
+          ? article.querySelector("[name=endpoint_type]") : null;
+        const field = first || article.querySelector("[data-cancel-edit]") ||
+          form?.querySelector("input:not([type=hidden],[readonly]),select,textarea");
+        if (field) {
+          field.focus({preventScroll: true});
+          if (first) first.scrollIntoView({block: "center"});
+        }
+      } else if (activeGroup) {
+        const group = article.querySelector('[data-inspect-group="' + activeGroup + '"]');
+        if (group) {
+          group.open = true;
+          group.querySelector("summary").focus();
+        }
+      } else if (editing) close.focus({preventScroll: true});
     } catch {
       if (pending !== request) return;
       reference.textContent = "";
@@ -168,10 +203,16 @@
   edit.addEventListener("click", event => {
     if (!ordinary(event)) return;
     event.preventDefault();
+    activeGroup = null;
     select(edit.href, returnTo);
   });
   body.addEventListener("click", event => {
-    if (event.target.closest("form a") && ordinary(event)) {
+    const link = event.target.closest("[data-section-edit]");
+    if (link && ordinary(event)) {
+      event.preventDefault();
+      activeGroup = link.dataset.sectionEdit;
+      select(link.href, returnTo);
+    } else if (event.target.closest("form a, [data-cancel-edit]") && ordinary(event)) {
       event.preventDefault();
       select(current, returnTo);
     }
@@ -180,14 +221,23 @@
     dirty = true;
     panel.setAttribute("data-dirty", "");
   });
+  // Target visibility can change independently of write access to this
+  // object. Do not redisplay removed candidates from a detached graph.
+  function relationshipTargets(form) {
+    const targets = form.closest("[data-inspected]").querySelectorAll(
+      "select[name=target_ref] option, input[type=hidden]:is([name=target_ref],[name=from_ref],[name=to_ref],[name=relation_type],[name=direction])"
+    );
+    return JSON.stringify([...targets].map(el => [el.name, el.value, el.textContent]));
+  }
+
   // A background graph tab must forget all paths. After a tab switch, only
   // reveal the outstanding form if the same session can still edit it.
   // Never rebase a draft onto a newer ETag, nor put fields in browser storage.
   panel.addEventListener("blockwart:resume", async () => {
     isolated = true;
     const draft = body.querySelector("form");
-    const url = objectURL(current);
-    url.searchParams.set("edit", "overview");
+    const url = objectURL(editorURL);
+    if (!url || !draft) { location.reload(); return; }
     url.searchParams.set("inspector", "1");
     try {
       const response = await fetch(url, {cache: "no-store", redirect: "error"});
@@ -195,7 +245,10 @@
         .querySelector("[data-inspected] form");
       if (!response.ok || !draft || !check ||
           check.elements.csrf_token.value !== draft.elements.csrf_token.value ||
-          objectURL(check.action)?.pathname !== url.pathname) throw Error();
+          !editorAction(draft) || check.action !== draft.action ||
+          check.closest("[data-inspected]").dataset.editor !== url.searchParams.get("edit")) throw Error();
+      if (url.searchParams.get("edit") === "relationship-add" &&
+          relationshipTargets(draft) !== relationshipTargets(check)) throw Error();
       const stale = draft.elements.if_match.value !== check.elements.if_match.value;
       document.querySelector("main").replaceChildren(panel);
       message(stale ? panel.dataset.conflict : panel.dataset.resume, stale);
@@ -208,7 +261,7 @@
   });
   panel.addEventListener("keydown", event => {
     if (event.key === "Escape") {
-      if (body.querySelector("form")) select(current, returnTo);
+      if (editorURL) select(current, returnTo);
       else dismiss();
     }
   });
@@ -218,8 +271,8 @@
   body.addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.target;
-    const action = objectURL(form.action);
-    if (saving || !action || action.pathname !== objectURL(current).pathname) return;
+    const action = editorAction(form);
+    if (saving || !action) return;
     const fields = new FormData(form);
     const controls = [...form.elements].filter(field => !field.disabled);
     controls.forEach(field => { field.disabled = true; });
@@ -228,7 +281,7 @@
     body.parentElement.scrollTop = 0;
     try {
       const response = await fetch(action, {method: "POST", body: fields, cache: "no-store"});
-      if (response.ok && response.redirected && new URL(response.url).pathname === action.pathname) {
+      if (response.ok && response.redirected && objectURL(response.url)?.pathname === objectURL(current).pathname) {
         dirty = false;
         saving = false;
         document.dispatchEvent(new CustomEvent("blockwart:saved"));
