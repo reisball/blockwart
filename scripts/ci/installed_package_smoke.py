@@ -374,7 +374,6 @@ async def check_mcp(
                 "service",
                 "credential_reference",
                 "runbook",
-                "decision",
                 "project",
             }
             project_contract = schema_kinds["project"]["project"]

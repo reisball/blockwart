@@ -11,8 +11,8 @@ const rendered = [
   "review_after",
   "related_projects",
   "project_status",
-  "decision_status",
-  "docs",
+  "risk_level",
+  "sources",
 ];
 
 assert.deepEqual(
@@ -28,8 +28,8 @@ assert.deepEqual(
     "review_after",
     "related_projects",
     "runbook_status",
-    "decision_status",
-    "docs",
+    "risk_level",
+    "sources",
   ],
 );
 
@@ -86,18 +86,18 @@ const container = {
 };
 
 reorderCreateFields(container, anchor, fields, [
-  { key: "decision_status" },
+  { key: "risk_level" },
   { key: "review_after" },
   { key: "related_projects" },
-  { key: "docs" },
+  { key: "sources" },
 ]);
 assert.deepEqual(
   container.children.map((field) => field.key),
   [
-    "decision_status",
+    "risk_level",
     "review_after",
     "related_projects",
-    "docs",
+    "sources",
     "runbook_status",
     "in_scope",
     "project_status",
@@ -107,16 +107,16 @@ assert.deepEqual(
 
 assert.deepEqual(
   createFieldOrder([
-    { key: "decision_status" },
+    { key: "risk_level" },
     { key: "review_after" },
     { key: "related_projects" },
-    { key: "docs" },
+    { key: "sources" },
   ], rendered),
   [
-    "decision_status",
+    "risk_level",
     "review_after",
     "related_projects",
-    "docs",
+    "sources",
     "runbook_status",
     "in_scope",
     "project_status",

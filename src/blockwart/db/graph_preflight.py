@@ -130,7 +130,7 @@ def _reference_paths(endpoint):
 def _references(endpoint, path, legacy):
     # The 0.2 knowledge reader allows free-form scalars and structured
     # entries in declared link fields. Do not scan unrelated prose.
-    loose = legacy and endpoint.kind in {"decision", "project", "runbook"} and "." not in path
+    loose = legacy and endpoint.kind in {"project", "runbook"} and "." not in path
     if loose and path.endswith("[]"):
         raw = endpoint.data.get(path.removesuffix("[]"))
         if not isinstance(raw, list):

@@ -4,7 +4,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle, OperatingEnvironment
 from blockwart.domain.auth import Permission
-from blockwart.domain.decisions import DecisionStatus
 from blockwart.domain.monitoring import (
     EffectiveHealthSource,
     MonitoringCollection,
@@ -191,8 +190,6 @@ class AgentCatalogObjectSummary(BaseModel):
     environment: OperatingEnvironment | None = Field(default=None, exclude_if=lambda v: v is None)
     lifecycle: AssetLifecycle | None = None
     health: AssetHealth | None = None
-    decision_status: DecisionStatus | None = None
-    applies_to: list[str] = Field(default_factory=list)
     project_category: ProjectCategory | None = None
     agent_instructions: str | None = None
     project_status: ProjectStatus | None = None
@@ -344,10 +341,6 @@ class AgentProjectedObject(_ProjectedRead):
     )
     # knowledge: canonical fields of this kind, including full Project instructions
     agent_instructions: str | None = Field(default=None, exclude_if=_omit_empty_projected_value)
-    decision_status: DecisionStatus | None = Field(
-        default=None, exclude_if=_omit_empty_projected_value
-    )
-    applies_to: list[str] | None = Field(default=None, exclude_if=_omit_empty_projected_value)
     project_category: ProjectCategory | None = Field(
         default=None, exclude_if=_omit_empty_projected_value
     )

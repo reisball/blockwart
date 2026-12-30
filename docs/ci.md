@@ -185,7 +185,7 @@ Run `python -m pytest -q -s tests/browser/guided_creation.py` with the same
 setup for guided catalog creation. It checks keyboard navigation, placement
 and ownership hints, local ID suggestions, duplicate recovery, cancellation
 and both write paths in English and German at 1280 and 320 CSS pixels.
-It also submits Runbook and Decision forms with untouched and incomplete
+It also submits Runbook forms with untouched and incomplete
 sources through both the dialog and the direct root form. It exercises
 direct Host and System creation without JavaScript, required categories,
 kind switches and a Network creation retry. Run

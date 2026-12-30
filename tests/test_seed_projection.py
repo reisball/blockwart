@@ -11,12 +11,11 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from blockwart.domain.decisions import DecisionIntegrityError
 from blockwart.domain.relationships import RelationshipIntegrityError
 from blockwart.domain.runbooks import RunbookIntegrityError
 from blockwart.models import AuditEvent, CatalogObject, ObjectGrant, Relationship
 from blockwart.schemas.catalog import CatalogObjectIn
-from blockwart.services import decision_migration, project_migration, runbook_migration
+from blockwart.services import project_migration, runbook_migration
 from blockwart.services.catalog import upsert_object
 from blockwart.services.seeds import SeedImportResult, import_seed_payload
 
@@ -46,8 +45,6 @@ def _seed(session, objects, *relationships):
 
 
 def _object(kind, name, **data):
-    if kind == "decision":
-        data.setdefault("decision_status", "proposed")
     if kind == "runbook":
         data.setdefault("runbook_status", "draft")
         data.setdefault("approval_required", False)
@@ -100,14 +97,14 @@ def test_seed_waiting_for_normalization_rechecks_new_project_reference(
 @pytest.mark.parametrize(
     "kind,change",
     [
-        ("decision", "cycle"), ("runbook", "cycle"), ("runbook", "notes"),
-        ("decision", "unchanged"), ("runbook", "unchanged"),
+        ("runbook", "cycle"), ("runbook", "notes"),
+        ("runbook", "unchanged"),
     ],
 )
 def test_normalization_rechecks_and_locks_indirect_supersession_peer(
     session, alembic_session_factory, kind, change
 ):
-    migration = decision_migration if kind == "decision" else runbook_migration
+    migration = runbook_migration
     before = {"schema_version": 1}
     session.add(CatalogObject(
         id="a", kind=kind, label="a", status="active", data_json=json.dumps(before),
@@ -143,11 +140,11 @@ def test_normalization_rechecks_and_locks_indirect_supersession_peer(
         assert error.value.orig.pgcode == "55P03"
 
 
-@pytest.mark.parametrize("kind", ["decision", "runbook"])
+@pytest.mark.parametrize("kind", ["runbook"])
 def test_normalization_sees_peer_inserted_while_waiting_for_seed(
     session, alembic_session_factory, kind
 ):
-    migration = decision_migration if kind == "decision" else runbook_migration
+    migration = runbook_migration
     before = {"schema_version": 1}
     session.add(CatalogObject(
         id="a", kind=kind, label="a", status="active", data_json=json.dumps(before),
@@ -218,19 +215,19 @@ def test_seed_project_references_effective_kind(session, project_first, preserve
 
 @pytest.mark.parametrize("direct", [False, True])
 def test_seed_validates_legacy_row_only_as_a_relationship_endpoint(session, direct):
-    decision = _object("decision", "legacy")
+    runbook = _object("runbook", "legacy")
     # Insert the pre-upgrade representation directly. Rewriting a modern
-    # decision would advance its revision before the seed even runs.
+    # runbook would advance its revision before the seed even runs.
     row = CatalogObject(
-        id="legacy", kind="decision", label="legacy", status="active",
+        id="legacy", kind="runbook", label="legacy", status="active",
         data_json='{"schema_version": 1}',
     )
     session.add(row)
     before = _snapshot(session)
-    objects = [decision, _object("host", "parent"), _object("service", "child")]
+    objects = [runbook, _object("host", "parent"), _object("service", "child")]
     edge = {"from_ref": "host:parent", "relation_type": "hosts", "to_ref": "service:child"}
     if direct:
-        edge.update(from_ref="decision:legacy", relation_type="related_to")
+        edge.update(from_ref="runbook:legacy", relation_type="related_to")
         with pytest.raises(RelationshipIntegrityError) as error:
             _seed(session, objects, edge)
         assert error.value.code == "invalid_endpoint_data"
@@ -242,7 +239,7 @@ def test_seed_validates_legacy_row_only_as_a_relationship_endpoint(session, dire
         assert row.revision == 1
 
 
-@pytest.mark.parametrize("kind", ["decision", "runbook"])
+@pytest.mark.parametrize("kind", ["runbook"])
 @pytest.mark.parametrize("case", ["self", "self-reversed", "cycle", "cycle-reversed"])
 def test_seed_rejects_supersession_before_writes(session, kind, case):
     objects = [
@@ -252,7 +249,7 @@ def test_seed_rejects_supersession_before_writes(session, kind, case):
     if case.endswith("reversed"):
         objects.reverse()
     before = _snapshot(session)
-    expected_error = DecisionIntegrityError if kind == "decision" else RunbookIntegrityError
+    expected_error = RunbookIntegrityError
     with pytest.raises(expected_error) as error:
         _seed(session, [_object("host", "extra"), *objects])
     suffix = "self_reference" if case.startswith("self") else "supersession_cycle"
@@ -260,14 +257,14 @@ def test_seed_rejects_supersession_before_writes(session, kind, case):
     assert _snapshot(session) == before
 
 
-@pytest.mark.parametrize("kind", ["decision", "runbook"])
+@pytest.mark.parametrize("kind", ["runbook"])
 def test_seed_forward_chain_and_cycle_through_unlisted_peer(session, kind):
     first = _object(kind, "a")
     last = _object(kind, "c")
     middle = _object(kind, "b", supersedes=[f"{kind}:a"], superseded_by=f"{kind}:c")
     assert _seed(session, [last, middle, first]) == SeedImportResult(3, 0)
     before = _snapshot(session)
-    expected_error = DecisionIntegrityError if kind == "decision" else RunbookIntegrityError
+    expected_error = RunbookIntegrityError
     with pytest.raises(expected_error) as error:
         _seed(session, [last, _object(kind, "a", supersedes=[f"{kind}:c"])])
     assert error.value.code == f"{kind}_supersession_cycle"
@@ -279,13 +276,13 @@ def test_seed_forward_chain_and_cycle_through_unlisted_peer(session, kind):
     ) == SeedImportResult(3, 0)
 
 
-@pytest.mark.parametrize("kind", ["decision", "runbook"])
+@pytest.mark.parametrize("kind", ["runbook"])
 def test_seed_checks_preserved_supersession_links(session, kind):
     _seed(session, [_object(kind, "a"), _object(kind, "b")])
     manual = _object(kind, "b", supersedes=[f"{kind}:a"])
     upsert_object(session, CatalogObjectIn.model_validate(manual))
     before = _snapshot(session)
-    expected_error = DecisionIntegrityError if kind == "decision" else RunbookIntegrityError
+    expected_error = RunbookIntegrityError
     with pytest.raises(expected_error, match="cycle"):
         _seed(session, [_object(kind, "b"), _object(kind, "a", supersedes=[f"{kind}:b"])])
     assert _snapshot(session) == before

@@ -134,7 +134,7 @@ def test_canonical_project_schema_is_closed_and_projected_once() -> None:
         "system",
     ]
     assert fields["related_runbooks[]"]["reference_kinds"] == ["runbook"]
-    assert fields["related_decisions[]"]["reference_kinds"] == ["decision"]
+    assert "related_decisions" not in fields and "related_decisions[]" not in fields
     assert fields["related_projects[]"]["reference_kinds"] == ["project"]
     assert projection["kind_class"] == "knowledge"
     assert projection["project"]["category"]["guessed_during_compatibility"] is False
@@ -151,47 +151,23 @@ def test_canonical_project_schema_is_closed_and_projected_once() -> None:
     assert ui_schema_payload()["project"]["object_schema"] == projection
 
 
-def test_project_source_contract_extends_decision_sources_without_weakening_them() -> (
-    None
-):
+def test_project_sources_extend_the_shared_runbook_source_contract() -> None:
     project_fields = {field.path: field for field in BUILTIN_SCHEMAS["project"].fields}
-    decision_fields = {field.path: field for field in BUILTIN_SCHEMAS["decision"].fields}
+    runbook_fields = {field.path: field for field in BUILTIN_SCHEMAS["runbook"].fields}
 
-    # The shared base entry shape is identical on both kinds.
-    for shared in ("source_type", "title", "url", "published_at"):
-        project_field = project_fields[f"sources[].{shared}"]
-        decision_field = decision_fields[f"docs[].{shared}"]
-        assert project_field.field_type == decision_field.field_type
-        assert project_field.required_in_item == decision_field.required_in_item
-        assert project_field.max_length == decision_field.max_length
-        assert (
-            project_field.forbid_url_credentials
-            == decision_field.forbid_url_credentials
-        )
-
-    # #144 stays closed on exactly its four accepted keys.
-    assert decision_fields["docs[]"].allowed_keys == frozenset(
-        {"source_type", "title", "url", "published_at"}
-    )
-    # #145 additively declares only the extra provenance it genuinely needs.
-    assert project_fields["sources[]"].allowed_keys == frozenset(
-        {
-            "id",
-            "source_type",
-            "title",
-            "url",
-            "published_at",
-            "author",
-            "publisher",
-            "retrieved_at",
-            "reference_kind",
-        }
-    )
+    shared_keys = {
+        "id", "source_type", "title", "url", "published_at", "author", "publisher", "retrieved_at",
+    }
+    assert runbook_fields["sources[]"].allowed_keys == shared_keys
+    assert project_fields["sources[]"].allowed_keys == shared_keys | {"reference_kind"}
+    for key in shared_keys:
+        path = f"sources[].{key}"
+        assert project_fields[path] == runbook_fields[path]
     assert project_fields["sources[].reference_kind"].enum_values == frozenset(
         {"document", "repository", "issue", "pull_request", "commit", "deployment"}
     )
     assert set(PROJECT_SOURCE_TYPE_VALUES) == set(
-        decision_fields["docs[].source_type"].enum_values
+        runbook_fields["sources[].source_type"].enum_values
     )
 
 
@@ -213,16 +189,16 @@ def test_project_ui_fields_derive_from_the_canonical_schema() -> None:
     }
     assert declared == expected
 
-    # Kind-scoped definitions must not overwrite the accepted Decision labels.
-    decision_labels = {
+    # Kind-scoped definitions must not overwrite Runbook labels.
+    runbook_labels = {
         field["key"]: field["label_key"]
-        for field in ui_schema_payload()["decision"]["schema_fields"]
+        for field in ui_schema_payload()["runbook"]["schema_fields"]
     }
     project_labels = {
         field["key"]: field["label_key"] for field in payload["schema_fields"]
     }
-    for shared in ("review_after", "related_runbooks", "related_decisions"):
-        assert decision_labels[shared] == f"decision.field.{shared}.label"
+    for shared in ("review_after", "related_runbooks", "related_projects"):
+        assert runbook_labels[shared] == f"runbook.field.{shared}.label"
         assert project_labels[shared] == f"project.field.{shared}.label"
 
 
@@ -1577,7 +1553,6 @@ def _browser_session(root_client, root_state) -> None:  # noqa: F811
 def _create_link_targets(root_client, root_state) -> None:  # noqa: F811
     for index, body in enumerate(
         (
-            minimal_object_example("decision") | {"id": "linked-decision"},
             minimal_object_example("runbook") | {"id": "linked-runbook"},
             minimal_object_example("project") | {"id": "linked-project"},
         )
@@ -1606,10 +1581,10 @@ def test_create_form_projection_keeps_one_control_per_canonical_path() -> None:
     paths = [str(definitions[key]["storage_path"]) for key in keys]
     assert len(paths) == len(set(paths))
     # Nested collections keep their dedicated table editor as their one control.
-    assert {"sources", "docs", "steps"} <= set(keys)
+    assert {"sources", "prerequisites", "steps"} <= set(keys)
     # Every Project create path, common and data alike, is projected once.
     assert set(payload["project"]["create_fields"]) <= set(keys)
-    for kind in ("runbook", "project", "decision"):
+    for kind in ("runbook", "project"):
         kind_keys = [
             str(field["key"]) for field in payload[kind]["create_field_definitions"]
         ]
@@ -1622,7 +1597,7 @@ def test_create_root_form_preserves_selected_kind_create_order(
 ) -> None:
     _browser_session(root_client, root_state)
     payload = ui_schema_payload()
-    for kind in ("project", "runbook", "decision"):
+    for kind in ("project", "runbook"):
         response = root_client.get(f"/?create_root=1&kind={kind}")
         assert response.status_code == 200
         assert _visible_create_field_keys(_create_root_form(response.text)) == payload[
@@ -1740,7 +1715,6 @@ def test_create_root_form_renders_each_project_path_once(
         "in_scope",
         "out_of_scope",
         "related_assets",
-        "related_decisions",
         "related_runbooks",
         "related_projects",
         "review_after",
@@ -1752,35 +1726,33 @@ def test_create_root_form_renders_each_project_path_once(
         assert opening is not None
         assert "hidden" not in opening.group(1)
 
-    # Decision and Runbook keep their own controls in the same shared form.
-    for key in ("decision", "rationale", "decision_status", "purpose", "runbook_status"):
+    assert "related_decisions" not in keys
+    # Runbook keeps its own controls in the same shared form.
+    for key in ("purpose", "runbook_status", "applies_to", "risk_level", "approval_required"):
         assert keys.count(key) == 1
 
 
-def test_create_root_form_keeps_other_kinds_complete(
+def test_create_root_form_keeps_runbook_complete(
     root_client,  # noqa: F811
     root_state,  # noqa: F811
 ) -> None:
-    """The deduplicated form still offers every Decision and Runbook control."""
+    """The deduplicated form still offers every Runbook control."""
     payload = ui_schema_payload()
     _browser_session(root_client, root_state)
-    for kind in ("decision", "runbook"):
-        form = _create_root_form(
-            root_client.get(f"/?create_root=1&kind={kind}").text
+    form = _create_root_form(root_client.get("/?create_root=1&kind=runbook").text)
+    keys = _create_field_keys(form)
+    assert len(keys) == len(set(keys))
+    for definition in payload["runbook"]["create_field_definitions"]:
+        key = str(definition["key"])
+        if not str(definition["storage_path"]).startswith("data_json."):
+            continue
+        assert keys.count(key) == 1, key
+        opening = re.search(
+            rf'<(?:label|fieldset) data-create-field="{key}"([^>]*)>',
+            form,
         )
-        keys = _create_field_keys(form)
-        assert len(keys) == len(set(keys))
-        for definition in payload[kind]["create_field_definitions"]:
-            key = str(definition["key"])
-            if not str(definition["storage_path"]).startswith("data_json."):
-                continue
-            assert keys.count(key) == 1, (kind, key)
-            opening = re.search(
-                rf'<(?:label|fieldset) data-create-field="{key}"([^>]*)>',
-                form,
-            )
-            assert opening is not None, (kind, key)
-            assert "hidden" not in opening.group(1), (kind, key)
+        assert opening is not None, key
+        assert "hidden" not in opening.group(1), key
 
 
 def test_create_root_form_keeps_project_and_runbook_help_apart(
@@ -1837,7 +1809,6 @@ def test_create_root_project_submit_round_trips_shared_paths(
                 "review_after": "2026-08-16T15:00:00Z",
                 "related_assets": related_assets,
                 "related_runbooks": "runbook:linked-runbook",
-                "related_decisions": "decision:linked-decision",
                 "related_projects": "project:linked-project",
                 "next_actions": "Enable the read path\nMeasure p99",
                 "idempotency_key": "project-ui-dedup-0001",
@@ -1858,7 +1829,7 @@ def test_create_root_project_submit_round_trips_shared_paths(
     assert stored["review_after"] == "2026-08-16T15:00:00Z"
     assert stored["related_assets"] == [related_assets]
     assert stored["related_runbooks"] == ["runbook:linked-runbook"]
-    assert stored["related_decisions"] == ["decision:linked-decision"]
+    assert "related_decisions" not in stored
     assert stored["related_projects"] == ["project:linked-project"]
     assert stored["next_actions"] == ["Enable the read path", "Measure p99"]
 
@@ -1890,7 +1861,6 @@ def test_create_root_project_submit_round_trips_shared_paths(
             "review_after": "2026-08-17T15:00:00Z",
             "related_assets": related_assets,
             "related_runbooks": "runbook:linked-runbook",
-            "related_decisions": "decision:linked-decision",
             "related_projects": "project:linked-project",
             "next_actions": "Enable the read path\nMeasure p99",
         },
@@ -1910,7 +1880,7 @@ def test_create_root_project_submit_round_trips_shared_paths(
     assert stored["review_after"] == "2026-08-17T15:00:00Z"
     assert stored["related_assets"] == [related_assets]
     assert stored["related_runbooks"] == ["runbook:linked-runbook"]
-    assert stored["related_decisions"] == ["decision:linked-decision"]
+    assert "related_decisions" not in stored
     assert stored["related_projects"] == ["project:linked-project"]
     assert stored["next_actions"] == ["Enable the read path", "Measure p99"]
 
@@ -1921,7 +1891,7 @@ def test_create_root_project_submit_round_trips_shared_paths(
     assert 'value="2026-08-17T15:00:00Z"' in readback
     assert f">{related_assets}</textarea>" in readback
     assert ">runbook:linked-runbook</textarea>" in readback
-    assert ">decision:linked-decision</textarea>" in readback
+    assert 'name="related_decisions"' not in readback
     assert ">project:linked-project</textarea>" in readback
 
 
@@ -1953,6 +1923,7 @@ def test_project_editor_renders_each_project_path_once(
         root_client.get("/objects/editor-uniqueness?edit=project").text
     )
     names = re.findall(r'name="([^"]+)"', editor)
+    assert "related_decisions" not in names
     for key in (
         "category",
         "project_status",
@@ -1964,7 +1935,6 @@ def test_project_editor_renders_each_project_path_once(
         "review_after",
         "related_assets",
         "related_runbooks",
-        "related_decisions",
         "related_projects",
         "current_summary",
         "next_actions",

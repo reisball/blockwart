@@ -52,7 +52,7 @@ from blockwart.ui.project_workspace import _hierarchy
 
 def test_workspace_budget_across_page_boundaries(alembic_session_factory):  # noqa: F811
     factory = alembic_session_factory
-    access = synthetic_read_access(SyntheticCatalog((), (), (), (), (), ("work",)))
+    access = synthetic_read_access(SyntheticCatalog((), (), (), (), ("work",)))
     now = datetime(2026, 1, 1)
     with factory.begin() as session:
         session.add(CatalogObject(id="work", instance_id="a" * 32, kind="project", label="Work"))
@@ -138,7 +138,7 @@ def test_fixed_catalog_neighborhood_and_permissions(alembic_session_factory):  #
                     ],
                 )
         access = synthetic_read_access(
-            SyntheticCatalog(ids + more, (), (), (), (), ()),
+            SyntheticCatalog(ids + more, (), (), (), ()),
             stub_ids=frozenset({"c-stub"}),
             concealed_ids=frozenset({"a-hidden"}),
         )
@@ -227,7 +227,7 @@ def test_exact_ref_loads_only_the_target_neighborhood(
                     for a, b in zip(more[::2], more[1::2], strict=True)
                 ])
         access = synthetic_read_access(
-            SyntheticCatalog(("root",), (), ("target", "peer", *more), (), (), ())
+            SyntheticCatalog(("root",), (), ("target", "peer", *more), (), ())
         )
         for term, hit in (
             ("  SERVICE:Ｔarget  ", True), ("TARGET", True), ("host:target", False),

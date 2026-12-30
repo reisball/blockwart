@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.domain.auth import Permission
 from blockwart.domain.provenance import is_stale, load_provenance
+from blockwart.domain.references import VALID_REFERENCE_KINDS
 from blockwart.domain.source_coverage import (
     COVERAGE_STATES,
     MAX_SNAPSHOT_ENTRIES,
@@ -278,9 +279,7 @@ def query_source_coverage_page(
         raise SourceCoverageError("unknown coverage ordering")
     normalized_source = normalize_source_uri(source) if source is not None else None
     normalized_target_kind = target_kind.strip() if target_kind is not None else None
-    if normalized_target_kind == "" or (
-        normalized_target_kind is not None and len(normalized_target_kind) > 64
-    ):
+    if normalized_target_kind is not None and normalized_target_kind not in VALID_REFERENCE_KINDS:
         raise SourceCoverageError("target kind is invalid")
     resolved = resolve_authorized_coverage(
         session,

@@ -229,9 +229,8 @@ saving.
 
 Create a draft Runbook root, fill its purpose/steps/verification, and enter
 `service:demo-service` in **Applies to** (replace that reference when recording
-your own service). For Runbooks and Decisions, you can leave the default
-source row untouched. If you start a source, enter its title and URL, plus a
-source ID for a Runbook, or remove that row.
+your own service). You can leave the default source row untouched.
+If you start a source, enter its title, URL and source ID, or remove that row.
 Reopen those records and confirm placement and references. The bootstrap human
 has these rights; other accounts need explicit object grants/root authority.
 

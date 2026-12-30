@@ -34,7 +34,6 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle
-from blockwart.domain.decisions import DecisionStatus
 from blockwart.domain.projects import ProjectCategory, ProjectStatus
 from blockwart.domain.provenance import SourceType
 from blockwart.domain.runbooks import RunbookRisk, RunbookStatus
@@ -83,7 +82,6 @@ _MAX_PROJECTED_VALUE_LENGTH = 4000
 # carries no top-level summary. Every entry is an authorized, bounded, curated
 # text field of that kind; no other data path may be added without review.
 KNOWLEDGE_SNIPPET_FIELDS: Mapping[str, str] = {
-    "decision": "decision",
     "project": "current_summary",
     "runbook": "purpose",
 }
@@ -125,7 +123,6 @@ _DOMAIN_FIELDS: Mapping[str, tuple[str, ...]] = {
     "service": _ASSET_DOMAIN_FIELDS,
     "network": _ASSET_DOMAIN_FIELDS,
     "device": _ASSET_DOMAIN_FIELDS,
-    "decision": ("decision",),
     "project": ("current_summary", "objective"),
     "runbook": ("purpose",),
 }
@@ -135,7 +132,6 @@ _SECONDARY_FIELDS: Mapping[str, tuple[str, ...]] = {
     "service": _ASSET_SECONDARY_FIELDS,
     "network": _ASSET_SECONDARY_FIELDS,
     "device": _ASSET_SECONDARY_FIELDS,
-    "decision": ("context", "rationale", "consequences[]", "alternatives[]"),
     "project": (
         "next_actions[]",
         "open_questions[]",
@@ -158,12 +154,10 @@ _SECONDARY_FIELDS: Mapping[str, tuple[str, ...]] = {
 NON_OPERATIONAL_STATUSES: frozenset[str] = frozenset({"inactive", "deleted"})
 NON_OPERATIONAL_LIFECYCLE: str = "retired"
 RETIRED_KNOWLEDGE_STATUSES: Mapping[str, frozenset[str]] = {
-    "decision": frozenset({"superseded", "deprecated"}),
     "project": frozenset({"archived"}),
     "runbook": frozenset({"retired", "superseded", "deprecated"}),
 }
 _KNOWLEDGE_STATUS_FIELDS: Mapping[str, str] = {
-    "decision": "decision_status",
     "project": "project_status",
     "runbook": "runbook_status",
 }
@@ -204,8 +198,6 @@ class SearchQuery:
     protocol: str | None = None
     exposure: str | None = None
     status: str | None = None
-    decision_status: DecisionStatus | None = None
-    applies_to: str | None = None
     runbook_status: RunbookStatus | None = None
     runbook_risk: RunbookRisk | None = None
     project_category: ProjectCategory | None = None
@@ -236,8 +228,6 @@ class SearchQuery:
         return bool(
             self.operational_only
             or self.status
-            or self.decision_status
-            or self.applies_to
             or self.runbook_status
             or self.runbook_risk
             or self.project_category
@@ -262,8 +252,6 @@ class SearchQuery:
         operational filter, or structured filter.
         """
         return {
-            "applies_to": self.applies_to,
-            "decision_status": self.decision_status,
             "endpoint_type": _normalized_filter(self.endpoint_type),
             "exposure": _normalized_filter(self.exposure),
             "health": self.health,
@@ -377,7 +365,7 @@ def search_snippet(
     """Return the bounded snippet of one detailed, authorized search summary.
 
     The top-level summary wins. Without one, exactly the canonical knowledge
-    field of the kind is used: Runbook `purpose`, Decision `decision`, or
+    field of the kind is used: Runbook `purpose` or
     Project `current_summary`. No other data path, no full document, no
     provenance value, and no diagnostic ever becomes a snippet, and the caller
     must pass an already authorized, secret-redacted projection.

@@ -16,6 +16,11 @@ ausgelieferte Migration und kein neuer Befehl.
 
 ## Ausgangszustand bestimmen
 
+Bei einem installierten Graphen der Generation 1 zuerst die
+[bisherigen Katalogentscheidungen klären](retiring-catalog-decisions.md).
+Das explizite Upgrade stellt ein bekanntes, bereinigtes Register auf Generation 2 um.
+Die Alembic-Revision bleibt 0034, mit und ohne Forschungslinks.
+
 Zuerst Identität, Suchpfad und Herkunft der Datenbank prüfen. Eine eigene
 PostgreSQL-Zieldatenbank verwenden und als Eigentümer des Schemas arbeiten.
 Für Installation, Upgrade und Prüfungen `BLOCKWART_DATABASE_URL` ausdrücklich

@@ -1,19 +1,14 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from blockwart.api.deps import get_session
+from blockwart.api.deps import get_session, reject_removed_search_filters
 from blockwart.api.errors import API_ERROR_RESPONSES
 from blockwart.api.routes.graph import router as graph_router
 from blockwart.api.routes.network_path import router as network_path_router
 from blockwart.api.security import require_api_read_access
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle
-from blockwart.domain.decisions import (
-    APPLIES_TO_MAX_LENGTH,
-    APPLIES_TO_PATTERN,
-    DecisionStatus,
-)
 from blockwart.domain.projects import (
     RELATED_OBJECT_MAX_LENGTH,
     RELATED_OBJECT_PATTERN,
@@ -54,6 +49,7 @@ router.include_router(graph_router)
 
 @router.get("/search", response_model=AgentSearchOut)
 def agent_search(
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
     q: Annotated[
@@ -79,15 +75,6 @@ def agent_search(
     protocol: str | None = None,
     exposure: str | None = None,
     status: str | None = None,
-    decision_status: DecisionStatus | None = None,
-    applies_to: Annotated[
-        str | None,
-        Query(
-            max_length=APPLIES_TO_MAX_LENGTH,
-            pattern=APPLIES_TO_PATTERN,
-            description="Exact authorized asset kind:id Decision scope",
-        ),
-    ] = None,
     runbook_status: RunbookStatus | None = None,
     runbook_risk: RunbookRisk | None = None,
     project_category: ProjectCategory | None = None,
@@ -109,6 +96,7 @@ def agent_search(
     ] = None,
     limit: Annotated[int, Query(ge=SEARCH_LIMIT_MIN, le=AGENT_SEARCH_LIMIT_MAX)] = 10,
 ) -> AgentSearchOut:
+    reject_removed_search_filters(request)
     filters = _active_filters(
         match=match,
         operational_only=operational_only,
@@ -119,8 +107,6 @@ def agent_search(
         protocol=protocol,
         exposure=exposure,
         status=status,
-        decision_status=decision_status,
-        applies_to=applies_to,
         runbook_status=runbook_status,
         runbook_risk=runbook_risk,
         project_category=project_category,
@@ -146,8 +132,6 @@ def agent_search(
             protocol=protocol,
             exposure=exposure,
             status=status,
-            decision_status=decision_status,
-            applies_to=applies_to,
             runbook_status=runbook_status,
             runbook_risk=runbook_risk,
             project_category=project_category,
@@ -203,6 +187,7 @@ def agent_network_topology(
 
 @router.get("/context", response_model=AgentContextOut)
 def agent_context(
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     access: Annotated[ReadAccess, Depends(require_api_read_access)],
     q: Annotated[
@@ -228,15 +213,6 @@ def agent_context(
     protocol: str | None = None,
     exposure: str | None = None,
     status: str | None = None,
-    decision_status: DecisionStatus | None = None,
-    applies_to: Annotated[
-        str | None,
-        Query(
-            max_length=APPLIES_TO_MAX_LENGTH,
-            pattern=APPLIES_TO_PATTERN,
-            description="Exact authorized asset kind:id Decision scope",
-        ),
-    ] = None,
     runbook_status: RunbookStatus | None = None,
     runbook_risk: RunbookRisk | None = None,
     project_category: ProjectCategory | None = None,
@@ -258,6 +234,7 @@ def agent_context(
     ] = None,
     limit: Annotated[int, Query(ge=SEARCH_LIMIT_MIN, le=CONTEXT_LIMIT_MAX)] = 5,
 ) -> AgentContextOut:
+    reject_removed_search_filters(request)
     filters = _active_filters(
         match=match,
         operational_only=operational_only,
@@ -268,8 +245,6 @@ def agent_context(
         protocol=protocol,
         exposure=exposure,
         status=status,
-        decision_status=decision_status,
-        applies_to=applies_to,
         runbook_status=runbook_status,
         runbook_risk=runbook_risk,
         project_category=project_category,
@@ -295,8 +270,6 @@ def agent_context(
             protocol=protocol,
             exposure=exposure,
             status=status,
-            decision_status=decision_status,
-            applies_to=applies_to,
             runbook_status=runbook_status,
             runbook_risk=runbook_risk,
             project_category=project_category,
@@ -329,8 +302,6 @@ def _active_filters(
     protocol: str | None,
     exposure: str | None,
     status: str | None,
-    decision_status: DecisionStatus | None,
-    applies_to: str | None,
     runbook_status: RunbookStatus | None,
     runbook_risk: RunbookRisk | None,
     project_category: ProjectCategory | None,
@@ -353,8 +324,6 @@ def _active_filters(
         "protocol": protocol,
         "exposure": exposure,
         "status": status,
-        "decision_status": decision_status,
-        "applies_to": applies_to,
         "runbook_status": runbook_status,
         "runbook_risk": runbook_risk,
         "project_category": project_category,

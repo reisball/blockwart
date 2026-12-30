@@ -25,11 +25,6 @@ from blockwart.domain.attention import (
 )
 from blockwart.domain.auth import GrantScope, Permission, Role, validate_grant_target
 from blockwart.domain.comment_markdown import render_comment_source
-from blockwart.domain.decisions import (
-    DECISION_SOURCE_TYPE_VALUES,
-    DECISION_STATUS_VALUES,
-    DecisionIntegrityError,
-)
 from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE, normalize_interface_data
 from blockwart.domain.network_profiles import NETWORK_ROLES, association
 from blockwart.domain.network_profiles import network_role as stored_network_role
@@ -142,7 +137,6 @@ from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.impact import Analysis, load_analysis
 from blockwart.ui.object_detail import (
-    _decision_has_legacy_docs,
     _detail_navigation_context,
     _detail_template_context,
     _fields_by_key,
@@ -156,11 +150,6 @@ from blockwart.ui.object_detail import (
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
     CATALOG_KINDS,
-    DECISION_KIND,
-    DECISION_REFERENCE_LIST_FIELDS,
-    DECISION_TEXT_FIELDS,
-    DECISION_TEXT_LIST_FIELDS,
-    DECISION_TIMESTAMP_FIELDS,
     DEVICE_OBJECT_KIND,
     HARDWARE_OBJECT_KINDS,
     NETWORK_ADDRESS_EDIT_KINDS,
@@ -180,21 +169,16 @@ from blockwart.ui.object_fields import (
     SERVICE_INFORMATION_OBJECT_KINDS,
 )
 from blockwart.ui.object_forms import (
-    DecisionForm,
     DeviceForm,
     _access_form_rows,
-    _apply_decision_form_data,
     _apply_device_fields,
     _apply_endpoint_rows,
     _apply_hardware_fields,
     _apply_service_information_fields,
-    _decision_submitted_docs,
     _editable_data_copy,
     _network_form_rows,
     _parse_object_form_data,
     _relationship_metadata_from_form,
-    _safe_decision_form_docs,
-    _safe_decision_form_values,
     _split_label_values,
     _submitted_form_rows,
     _submitted_gatus_document,
@@ -444,8 +428,6 @@ def _index_template_context(
         "platform_types": PLATFORM_TYPES,
         "environment_values": ENVIRONMENT_VALUES,
         "device_categories": sorted(DEVICE_CATEGORIES),
-        "decision_statuses": DECISION_STATUS_VALUES,
-        "decision_source_types": DECISION_SOURCE_TYPE_VALUES,
         "runbook_statuses": RUNBOOK_STATUS_OPTIONS,
         "runbook_risks": RUNBOOK_RISK_OPTIONS,
         "runbook_change_fallbacks": RUNBOOK_CHANGE_FALLBACK_OPTIONS,
@@ -668,8 +650,6 @@ def index(
         form["kind"] = "network"
     elif normalized_kind in OBJECT_KINDS:
         form["kind"] = normalized_kind
-    if normalized_kind == "decision":
-        form["decision_status"] = str(minimal_object_data("decision")["decision_status"])
     if normalized_kind == PROJECT_KIND:
         minimal_project = minimal_object_data(PROJECT_KIND)
         form["category"] = str(minimal_project["category"])
@@ -716,11 +696,7 @@ def _attention_href(item: AttentionItem) -> str | None:
         "placement": "relationships",
         "relationship_integrity": "relationships",
         "runbook": "relationships" if target.kind == "service" else "runbook-title",
-        "knowledge": (
-            "project-classification-title"
-            if target.kind == "project"
-            else "decision-validity-title"
-        ),
+        "knowledge": "project-classification-title",
     }.get(item.category)
     if item.detail_code == "adoption_available":
         section = "object-permissions-title"
@@ -990,7 +966,7 @@ def normalize_project_filter_submission(
 
 
 def _require_editable_links(kind: str, data: dict) -> None:
-    if kind in (PROJECT_KIND, DECISION_KIND, RUNBOOK_KIND) and not form_links_tag(kind, data):
+    if kind in (PROJECT_KIND, RUNBOOK_KIND) and not form_links_tag(kind, data):
         raise HTTPException(400, "Repair legacy references before using the structured editor.")
 
 
@@ -1672,7 +1648,7 @@ def _render_object_detail(
         if editor_if_match is None
         else _draft_etag(editor_if_match)
     )
-    if editor_if_match is not None and edit_section in {DECISION_KIND, PROJECT_KIND, RUNBOOK_KIND}:
+    if editor_if_match is not None and edit_section in {PROJECT_KIND, RUNBOOK_KIND}:
         context["links_tag"] = _draft_links_tag(editor_if_links_match)
     context.update(navigation)
     context["analysis"] = analysis
@@ -2237,9 +2213,7 @@ def save_object(
             request,
             session,
             form,
-            _decision_form_error(request, exc)
-            if kind == DECISION_KIND and not isinstance(exc, HTTPException)
-            else form_error(request, exc),
+            form_error(request, exc),
             exc.status_code if isinstance(exc, HTTPException) else 422,
             root=False,
         )
@@ -2288,53 +2262,11 @@ def save_root(
     device_model: Annotated[str | None, Form()] = None,
     status: Annotated[str, Form()] = "active",
     summary: Annotated[str, Form()] = "",
-    decision_status: Annotated[str | None, Form()] = None,
-    decision_context: Annotated[str | None, Form(alias="context")] = None,
-    decision: Annotated[str | None, Form()] = None,
-    rationale: Annotated[str | None, Form()] = None,
-    alternatives: Annotated[str | None, Form()] = None,
-    consequences: Annotated[str | None, Form()] = None,
-    decided_at: Annotated[str | None, Form()] = None,
-    effective_at: Annotated[str | None, Form()] = None,
-    review_after: Annotated[str | None, Form()] = None,
-    applies_to: Annotated[str | None, Form()] = None,
-    related_projects: Annotated[str | None, Form()] = None,
-    related_runbooks: Annotated[str | None, Form()] = None,
-    related_decisions: Annotated[str | None, Form()] = None,
-    supersedes: Annotated[str | None, Form()] = None,
-    superseded_by: Annotated[str | None, Form()] = None,
-    doc_source_type: Annotated[list[str] | None, Form()] = None,
-    doc_title: Annotated[list[str] | None, Form()] = None,
-    doc_url: Annotated[list[str] | None, Form()] = None,
-    doc_published_at: Annotated[list[str] | None, Form()] = None,
     idempotency_key: Annotated[str, Form(max_length=128)] = "",
 ):
     access = read_access_from_request(request)
     context = ui_write_context(request, access)
     can_create_root = access.principal.may_create_root_kind(kind)
-    decision_values = {
-        "decision_status": decision_status,
-        "context": decision_context,
-        "decision": decision,
-        "rationale": rationale,
-        "alternatives": alternatives,
-        "consequences": consequences,
-        "decided_at": decided_at,
-        "effective_at": effective_at,
-        "review_after": review_after,
-        "applies_to": applies_to,
-        "related_projects": related_projects,
-        "related_runbooks": related_runbooks,
-        "related_decisions": related_decisions,
-        "supersedes": supersedes,
-        "superseded_by": superseded_by,
-    }
-    decision_docs = _decision_submitted_docs(
-        doc_source_type,
-        doc_title,
-        doc_url,
-        doc_published_at,
-    )
     form: dict[str, Any] = {
         "id": object_id,
         "kind": kind,
@@ -2351,8 +2283,6 @@ def save_root(
         "status": status,
         "summary": summary,
         "idempotency_key": idempotency_key,
-        **{key: value or "" for key, value in decision_values.items()},
-        "decision_docs": decision_docs or _empty_form()["decision_docs"],
         **safe_runbook_form_values(runbook_form),
         "runbook_rows": {
             table: safe_runbook_form_rows(runbook_form, table) or blank_runbook_rows(table)
@@ -2372,9 +2302,6 @@ def save_root(
                 ),
             )
         data: dict[str, Any] = {}
-        if kind == DECISION_KIND:
-            _apply_decision_form_data(data, decision_values, _create_source_rows(decision_docs))
-            _reject_secret_shaped_form_data(data)
         if kind == PROJECT_KIND:
             apply_project_form_data(data, project_form)
             _reject_secret_shaped_form_data(data)
@@ -2434,9 +2361,6 @@ def save_root(
         if not can_create_root and request.query_params.get("add") != "1":
             # Preserve the direct endpoint's early denial response.
             raise
-        if kind == DECISION_KIND:
-            form.update(_safe_decision_form_values(decision_values))
-            form["decision_docs"] = _safe_decision_form_docs(decision_docs)
         if kind == PROJECT_KIND:
             form.update(safe_project_form_values(project_form))
         return _create_error_response(
@@ -2445,8 +2369,6 @@ def save_root(
             form,
             form_error(request, exc)
             if isinstance(exc, HTTPException)
-            else _decision_form_error(request, exc)
-            if kind == DECISION_KIND
             else _project_form_error(request, exc)
             if kind == PROJECT_KIND
             else _runbook_form_error(request, exc)
@@ -3016,7 +2938,6 @@ def update_object(
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
     device_form: Annotated[DeviceForm, Depends()],
-    decision_form: Annotated[DecisionForm, Depends()],
     project_form: Annotated[ProjectForm, Depends()],
     submitted_controls: Annotated[frozenset[str], Depends(submitted_project_controls)],
     runbook_form: Annotated[RunbookForm, Depends()],
@@ -3204,8 +3125,6 @@ def update_object(
                 runbook_form,
                 preserve_legacy_sources=runbook_has_legacy_rows(data, "sources"),
             )
-        if target_kind == DECISION_KIND and decision_form.submitted:
-            decision_form.apply(data, preserve_legacy_docs=_decision_has_legacy_docs(data))
         _reject_secret_shaped_form_data(data)
         payload = CatalogObjectIn(
             id=object_id,
@@ -3243,10 +3162,9 @@ def update_object(
         )
         if read_model is None:
             raise HTTPException(status_code=404, detail="Catalog object not found") from exc
-        # Shared controls (review_after, related_projects, ...) also populate
-        # the decision fields. Only reopen the stored object's own editor.
+        # Shared controls (review_after, related_projects, ...) populate both
+        # knowledge forms. Only reopen the stored object's own editor.
         stored_kind = read_model.catalog_object.kind
-        decision_edit = stored_kind == DECISION_KIND and decision_form.submitted
         project_edit = stored_kind == PROJECT_KIND and submitted_project
         runbook_edit = stored_kind == RUNBOOK_KIND and submitted_runbook
         return _render_object_detail(
@@ -3257,8 +3175,6 @@ def update_object(
             error=(
                 form_error(request, exc)
                 if isinstance(exc, HTTPException)
-                else _decision_form_error(request, exc)
-                if decision_edit
                 else _project_form_error(request, exc)
                 if project_edit
                 else _runbook_form_error(request, exc)
@@ -3268,9 +3184,7 @@ def update_object(
                 else form_error(request, exc)
             ),
             edit_section=(
-                "decision"
-                if decision_edit
-                else "project"
+                "project"
                 if project_edit
                 else "runbook"
                 if runbook_edit
@@ -3286,9 +3200,7 @@ def update_object(
             editor_if_match=if_match,
             editor_if_links_match=if_links_match,
             form_rows=(
-                decision_form.draft_rows()
-                if decision_edit
-                else {
+                {
                     "project_form": [
                         safe_project_form_values(
                             project_form, submitted_controls=submitted_controls
@@ -4245,22 +4157,6 @@ def _empty_form() -> dict[str, Any]:
         "relation_type": "hosts",
         "idempotency_key": uuid4().hex,
     }
-    form.update(
-        {
-            field_name: ""
-            for field_name in (
-                "decision_status",
-                *DECISION_TEXT_FIELDS,
-                *DECISION_TIMESTAMP_FIELDS,
-                *DECISION_TEXT_LIST_FIELDS,
-                *DECISION_REFERENCE_LIST_FIELDS,
-                "superseded_by",
-            )
-        }
-    )
-    form["decision_docs"] = [
-        {"source_type": "original", "title": "", "url": "", "published_at": ""}
-    ]
     form.update(dict.fromkeys(PROJECT_FORM_KEYS, ""))
     form.update(dict.fromkeys(RUNBOOK_FORM_KEYS, ""))
     form["runbook_status"] = "draft"
@@ -4288,34 +4184,6 @@ def _raise_command_denial(
         object_id=object_id,
         permission=permission,
     )
-
-
-def _concealed_decision_references(
-    data: Mapping[str, Any],
-    access: ReadAccess,
-) -> dict[str, list[str]]:
-    concealed: dict[str, list[str]] = {}
-    for field_name in DECISION_REFERENCE_LIST_FIELDS:
-        raw = data.get(field_name)
-        if not isinstance(raw, list):
-            continue
-        hidden = [
-            value
-            for value in raw
-            if isinstance(value, str)
-            and ":" in value
-            and not access.policy.can(Permission.DISCOVER, value.split(":", 1)[1])
-        ]
-        if hidden:
-            concealed[field_name] = hidden
-    successor = data.get("superseded_by")
-    if (
-        isinstance(successor, str)
-        and ":" in successor
-        and not access.policy.can(Permission.DISCOVER, successor.split(":", 1)[1])
-    ):
-        concealed["superseded_by"] = [successor]
-    return concealed
 
 
 def _concealed_runbook_references(
@@ -4410,18 +4278,6 @@ def _reject_secret_shaped_form_data(data: object) -> None:
     violations = find_secret_violations(data)
     if violations:
         raise ValueError("Catalog data contains secret-like content")
-
-
-def _decision_form_error(request: Request, exc: Exception) -> str:
-    translator = translation_context(request)["t"]
-    if isinstance(exc, DecisionIntegrityError):
-        return translator("decision.validation.supersession")
-    match = re.search(r"data\.([a-z_]+)", str(exc))
-    field_name = match.group(1) if match is not None else "decision_status"
-    field_label = translator(f"decision.field.{field_name}.label")
-    if field_label == f"decision.field.{field_name}.label":
-        field_label = translator("decision.panel.title")
-    return translator("decision.validation.field", field=field_label)
 
 
 def _apply_primary_name(data: dict[str, Any], schema: Any, value: str) -> None:

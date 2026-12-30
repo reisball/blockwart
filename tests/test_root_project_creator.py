@@ -92,7 +92,6 @@ DENIED_ROOT_KIND_DATA = {
         "runbook_status": "draft",
         "approval_required": False,
     },
-    "decision": {"schema_version": 1, "decision_status": "proposed"},
 }
 
 
@@ -993,7 +992,6 @@ def test_ui_project_creator_cannot_post_another_root_kind(
             "device_category": "adapter",
             "network_category": "access_point",
             "runbook_status": "draft",
-            "decision_status": "proposed",
             "status": "active",
         },
         follow_redirects=False,

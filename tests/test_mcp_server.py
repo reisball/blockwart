@@ -1245,6 +1245,18 @@ def test_mcp_rejects_oversized_token_file_without_an_upstream_request(
     ("name", "arguments"),
     [
         ("blockwart.search", {"kind": "definitely-not-valid"}),
+        ("blockwart.search", {"kind": "decision"}),
+        ("blockwart.search", {"decision_status": "accepted"}),
+        ("blockwart.search", {"applies_to": "service:example"}),
+        ("blockwart.search", {"related_object": "decision:example"}),
+        ("blockwart.get_context", {"kind": "decision"}),
+        ("blockwart.get_context", {"decision_status": "accepted"}),
+        ("blockwart.get_context", {"applies_to": "service:example"}),
+        ("blockwart.get_context", {"related_object": "decision:example"}),
+        ("blockwart.describe_schema", {"kind": "decision"}),
+        ("blockwart.get_activity", {"kind": "decision"}),
+        ("blockwart.get_attention", {"kind": "decision"}),
+        ("blockwart.get_source_coverage", {"target_kind": "decision"}),
         ("blockwart.search", {"limit": 0}),
         ("blockwart.search", {"limit": 51}),
         ("blockwart.search", {"unexpected": "ignored"}),
@@ -1544,10 +1556,15 @@ def test_mcp_search_and_context_support_host_and_structured_filters() -> None:
             "service",
             "credential_reference",
             "runbook",
-            "decision",
             "project",
         }
+        assert not {"decision_status", "applies_to"} & set(properties)
         assert set(properties) >= {
+            "runbook_status",
+            "runbook_risk",
+            "related_object",
+            "project_category",
+            "project_status",
             "q",
             "kind",
             "parent",
@@ -1569,7 +1586,7 @@ def test_mcp_search_and_context_support_host_and_structured_filters() -> None:
         }
 
 
-@pytest.mark.parametrize("kind", ["credential_reference", "runbook", "decision", "project"])
+@pytest.mark.parametrize("kind", ["credential_reference", "runbook", "project"])
 @pytest.mark.parametrize(
     ("tool_name", "endpoint", "items_field"),
     [

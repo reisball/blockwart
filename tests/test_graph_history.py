@@ -307,13 +307,19 @@ def test_feed_uses_bounded_page_not_per_event_lookups(graph_engine):  # noqa: F8
 
 
 def test_long_reference_keeps_full_private_peer_binding(graph_engine):  # noqa: F811
-    from test_decision_objects import _decision
+    from blockwart.schemas.catalog import CatalogObjectIn
+
+    def guide(key, status="draft", **data):
+        return CatalogObjectIn(
+            id=key, kind="runbook", label=key,
+            data={"runbook_status": status, "approval_required": False, **data},
+        )
 
     peer = "replacement-" + "a" * 75
     with Session(graph_engine) as session, session.begin():
-        upsert_object(session, _decision("first"), write_audit=False)
-        upsert_object(session, _decision(peer), write_audit=False)
-        upsert_object(session, _decision("first", "superseded", superseded_by=f"decision:{peer}"))
+        upsert_object(session, guide("first"), write_audit=False)
+        upsert_object(session, guide(peer), write_audit=False)
+        upsert_object(session, guide("first", "superseded", superseded_by=f"runbook:{peer}"))
         assert not _events(session, "first", _access(readable={"first"}))
         events = _events(session, "first", _access(readable={"first", peer}))
         assert len(events) == 1

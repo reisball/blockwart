@@ -119,7 +119,7 @@
         <h2>{{ t('ui06.project.linked') }}</h2>
         {% if can_write %}<a class="pw-quiet" href="{{ home }}?edit=true#project-links-editor" aria-label="{{ t('ui06.project.edit_links') }}" title="{{ t('ui06.project.edit_links') }}">{{ icon('edit') }}</a>{% endif %}
       </div>
-      {% set links = (project.related_assets_links or []) + (project.related_runbooks_links or []) + (project.related_projects_links or []) + (project.related_decisions_links or []) %}
+      {% set links = (project.related_assets_links or []) + (project.related_runbooks_links or []) + (project.related_projects_links or []) %}
       {% if links %}
         <ul class="pw-list">
           {% for item in links[:5] %}

@@ -40,7 +40,7 @@
     <details class="pw-more pw-fields"{% if error %} open{% endif %}>
       <summary>{{ t('project.workspace.typed_links') }}</summary>
       <fieldset id="project-links-editor"><legend>{{ t("project.workspace.typed_links") }}</legend>
-        {% for field in ["related_assets", "related_decisions", "related_runbooks", "related_projects"] %}
+        {% for field in ["related_assets", "related_runbooks", "related_projects"] %}
           <label>{{ t("project.field." ~ field ~ ".label") }}<textarea name="{{ field }}">{{ project_form[field] }}</textarea></label>
           {{ reference_picker(field, t("project.field." ~ field ~ ".label")) }}
         {% endfor %}

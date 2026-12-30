@@ -340,19 +340,19 @@ def test_service_component_api_errors_are_field_safe_and_secret_safe(
     assert "do-not-echo" not in secret.text
 
 
-def test_create_child_ignores_unrelated_legacy_decision_and_stays_atomic(
+def test_create_child_ignores_unrelated_legacy_runbook_and_stays_atomic(
     authorized_write_client: TestClient,
     authorized_write_state,
 ) -> None:
     session_factory, principal_id, token = authorized_write_state
-    legacy_data = {"schema_version": 1, "decision": "preserve without a status"}
+    legacy_data = {"schema_version": 1, "purpose": "preserve without a status"}
     with session_factory() as session:
         with transaction(session):
             session.add(
                 CatalogObject(
-                    id="unrelated-legacy-decision",
-                    kind="decision",
-                    label="Unrelated legacy Decision",
+                    id="unrelated-legacy-runbook",
+                    kind="runbook",
+                    label="Unrelated legacy Runbook",
                     status="active",
                     lifecycle=None,
                     health=None,
@@ -413,7 +413,7 @@ def test_create_child_ignores_unrelated_legacy_decision_and_stays_atomic(
         record = session.scalar(select(IdempotencyRecord))
         assert record is not None
         assert "create-child-key-0001" not in record.key_hash
-        legacy = session.get(CatalogObject, "unrelated-legacy-decision")
+        legacy = session.get(CatalogObject, "unrelated-legacy-runbook")
         assert legacy is not None
         assert json.loads(legacy.data_json) == legacy_data
     assert "create-child-key-0001" not in record.response_json

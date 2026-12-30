@@ -346,19 +346,19 @@ def test_create_attached_device_rolls_back_invalid_endpoint_atomically(
         )
 
 
-def test_relationship_create_and_metadata_replace_ignore_unrelated_legacy_decision(
+def test_relationship_create_and_metadata_replace_ignore_unrelated_legacy_runbook(
     device_command_client: TestClient,
     device_command_state,
 ) -> None:
     session_factory, _, token = device_command_state
-    legacy_data = {"schema_version": 1, "decision": "preserve without a status"}
+    legacy_data = {"schema_version": 1, "purpose": "preserve without a status"}
     with session_factory() as session:
         with transaction(session):
             session.add(
                 CatalogObject(
-                    id="unrelated-device-command-decision",
-                    kind="decision",
-                    label="Unrelated device command Decision",
+                    id="unrelated-device-command-runbook",
+                    kind="runbook",
+                    label="Unrelated device command Runbook",
                     status="active",
                     lifecycle=None,
                     health=None,
@@ -451,7 +451,7 @@ def test_relationship_create_and_metadata_replace_ignore_unrelated_legacy_decisi
             "link_kind": "wifi",
             "primary": True,
         }
-        legacy = session.get(CatalogObject, "unrelated-device-command-decision")
+        legacy = session.get(CatalogObject, "unrelated-device-command-runbook")
         assert legacy is not None
         assert json.loads(legacy.data_json) == legacy_data
 

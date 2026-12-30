@@ -214,7 +214,7 @@ On replay, a seed preserves manually maintained objects. It locks existing
 batch objects in ID order before checking preservation and kind changes.
 A waiting seed therefore sees references committed by a concurrent
 normalization. References must match
-the kinds that will actually remain in the catalog. Decisions and Runbooks
+the kinds that will actually remain in the catalog. Runbooks
 may refer forward within the seed, but self-links and supersession cycles
 through imported records reject the batch, including cycles via existing peers.
 

@@ -90,34 +90,29 @@ async function create(browser, language, width) {
   assert.deepEqual(errors, []);
   console.log("Guided creation", language, width, "keyboard, local preview, duplicate + retry, root");
   page.off("request", track);
-  for (const kind of ["runbook", "decision"]) {
-    await optionalSources(page, kind, language === "en");
-  }
+  await optionalSources(page, language === "en");
   assert.deepEqual(errors, []);
   await page.close();
 }
 
-async function optionalSources(page, kind, guided) {
+async function optionalSources(page, guided) {
   const mode = guided ? "add" : "create_root";
   const form = page.locator(guided ? "[data-add-dialog] form" : "[data-create-root-form]");
-  const prefix = kind === "runbook" ? "runbook_source" : "doc";
   const save = form.locator("[type=submit]");
-  for (const partial of [false, true]) {
-    const id = [kind, mode.replace("_", "-"), partial ? "partial" : "empty"].join("-");
-    await page.goto("/?" + mode + "=1&kind=" + kind);
+  for (const scenario of ["empty", "removed", "cleared"]) {
+    const id = ["runbook", mode.replace("_", "-"), scenario].join("-");
+    await page.goto("/?" + mode + "=1&kind=runbook");
     await form.locator("[name=primary_name]").fill(id);
     await form.locator("[name=object_id]").fill(id);
-    await form.locator("[name=" + kind + "_status]").selectOption(
-      kind === "runbook" ? "draft" : "proposed",
-    );
-    const title = form.locator("[name=" + prefix + "_title]");
+    await form.locator("[name=runbook_status]").selectOption("draft");
+    const title = form.locator("[name=runbook_source_title]");
     assert.equal(await title.inputValue(), "");
-    if (partial) {
+    if (scenario !== "empty") {
       await title.fill("Incomplete source");
       const [rejected] = await Promise.all([page.waitForNavigation(), save.click()]);
       assert.equal(rejected.status(), 422);
       assert.equal(await title.inputValue(), "Incomplete source");
-      if (kind === "runbook") {
+      if (scenario === "removed") {
         await form.locator('[data-row-list="runbook-sources-create"] [data-remove-row]').click();
         await form.locator("[name=object_id]").fill("invalid id");
         const [invalid] = await Promise.all([page.waitForNavigation(), save.click()]);
@@ -126,7 +121,7 @@ async function optionalSources(page, kind, guided) {
         await form.locator("[name=object_id]").fill(id);
       } else {
         await title.fill("");
-        await form.locator('[data-add-row="decision-docs-create"]').click();
+        await form.locator('[data-add-row="runbook-sources-create"]').click();
         assert.equal(await title.count(), 2);
       }
     }
@@ -134,7 +129,7 @@ async function optionalSources(page, kind, guided) {
     assert.equal(saved.status(), 200, id + " should save without a source");
     assert.equal(new URL(page.url()).pathname, "/objects/" + id);
   }
-  console.log("Optional sources", kind, mode, "untouched, incomplete and removed or cleared on retry");
+  console.log("Optional runbook sources", mode, "untouched, incomplete and removed or cleared on retry");
 }
 
 async function directCreation(browser, javaScriptEnabled) {

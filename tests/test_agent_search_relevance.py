@@ -107,13 +107,14 @@ def catalog_objects() -> list[CatalogObject]:
             },
         ),
         _object(
-            "north-south-decision",
-            "decision",
+            "north-south-project",
+            "project",
             "North-South Traffic",
             data={
-                "decision_status": "accepted",
-                "decision": "Route all north-south traffic through the gateway.",
-                "context": "Historical direct routes were unmanaged.",
+                "category": "implementation",
+                "project_status": "planned",
+                "current_summary": "Route all north-south traffic through the gateway.",
+                "objective": "Replace unmanaged direct routes.",
             },
         ),
         _object(
@@ -199,7 +200,7 @@ RANKED_GATEWAY_ORDER = [
     "gateway-relay",
     # structured domain fields
     "rollout-project",
-    "north-south-decision",
+    "north-south-project",
     "restart-runbook",
     # top-level summary
     "warehouse-node",
@@ -499,7 +500,7 @@ def test_search_snippet_uses_summary_then_the_authorized_knowledge_field(
         assert snippets["restart-runbook"] == (
             "Restart the gateway service without dropping sessions."
         )
-        assert snippets["north-south-decision"] == (
+        assert snippets["north-south-project"] == (
             "Route all north-south traffic through the gateway."
         )
         assert snippets["rollout-project"] == (

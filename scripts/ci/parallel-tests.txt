@@ -10,7 +10,7 @@ tests/test_catalog_owner_escalation.py
 tests/test_catalog_repair.py
 tests/test_catalog_role_admin.py
 tests/test_catalog_root_creation.py
-tests/test_decision_objects.py
+tests/test_retired_catalog_kind.py
 tests/test_device_ui.py
 tests/test_endpoint_alias_recovery.py
 tests/test_endpoint_host_roundtrip.py

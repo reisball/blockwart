@@ -81,7 +81,7 @@ visibility. Each request resolves current database role state, and cursor policy
 fingerprints reject reuse after assignment or revocation. Existing field-level
 secret redaction and no-discover concealment remain downstream of the same
 policy.
-For Project, Decision and Runbook replacements, submit the visible links
+For Project and Runbook replacements, submit the visible links
 unchanged when editing other fields. Preview and update restore filtered links
 from the ETag-matched record, preserving list order and scalar successors.
 An empty visible list may also be omitted. Changes to a filtered field or a
@@ -148,7 +148,7 @@ deployment-configured Gatus source; catalog data cannot choose the URL, file
 or credential. Raw bodies and token values are never stored or returned. See
 [Service monitoring](service-monitoring.md) and [Gatus pull](gatus-pull.md).
 
-For Project, Decision and Runbook replacements, use the full object read's
+For Project and Runbook replacements, use the full object read's
 `links_tag` as `If-Links-Match` (MCP: `if_links_match`) alongside its strong
 ETag on both preview and update. This additional condition covers the visible
 declared links, not hidden targets. It is required to remove or replace visible
@@ -191,7 +191,7 @@ For a full replacement:
 2. With object `write` permission, preview the validated same-kind replacement
    via `POST /api/v1/objects/{object_id}/update-preview`, then send the same
    body to `PUT /api/v1/objects/{object_id}`. Use the original ETag as
-   `If-Match` on both requests. For an unreadable project, decision or runbook,
+   `If-Match` on both requests. For an unreadable project or runbook,
    also send the current read response's `links_tag` as `If-Links-Match` on
    both requests to explicitly confirm replacing the unreadable document.
    Normal schema, target access and relationship

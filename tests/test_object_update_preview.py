@@ -79,7 +79,6 @@ KIND_DATA: dict[str, dict] = {
         "runbook_status": "draft",
         "approval_required": False,
     },
-    "decision": {"schema_version": 1, "decision_status": "proposed"},
     "project": {
         "schema_version": 1,
         "category": "implementation",
@@ -850,9 +849,10 @@ REJECTION_CASES: list[tuple[str, str, dict, int]] = [
         422,
     ),
     (
-        "decision_status",
-        "decision",
-        {"schema_version": 1, "decision_status": "not-a-status"},
+        "retired_link",
+        "project",
+        {"schema_version": 1, "category": "research", "project_status": "planned",
+         "related_decisions": ["decision:old"]},
         422,
     ),
     (
@@ -902,10 +902,10 @@ def test_asset_state_on_a_knowledge_kind_is_rejected_identically(
     preview_client: TestClient,
     preview_state,
 ) -> None:
-    object_id = _kind_object_id("decision")
+    object_id = _kind_object_id("runbook")
     etag = _etag(preview_client, preview_state, object_id)
     payload = {
-        **_raw(object_id, kind="decision"),
+        **_raw(object_id, kind="runbook"),
         "lifecycle": "active",
         "health": "healthy",
     }

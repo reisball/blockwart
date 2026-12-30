@@ -32,7 +32,6 @@ PLANNER_VERSION = "1"
 DISPOSITIONS = (
     "asset_fact",
     "runbook",
-    "decision",
     "project_research",
     "external_document",
     "historical",
@@ -40,9 +39,9 @@ DISPOSITIONS = (
     "migration",
     "ignored",
 )
-TARGET_KINDS = ("host", "system", "network", "device", "service", "runbook", "decision", "project")
+TARGET_KINDS = ("host", "system", "network", "device", "service", "runbook", "project")
 ASSET_KINDS = frozenset({"host", "system", "network", "device", "service"})
-ACTIONABLE_DISPOSITIONS = frozenset({"asset_fact", "runbook", "decision", "project_research"})
+ACTIONABLE_DISPOSITIONS = frozenset({"asset_fact", "runbook", "project_research"})
 NON_CURRENT_DISPOSITIONS = frozenset(
     {"external_document", "historical", "retired", "migration", "ignored"}
 )
@@ -188,9 +187,7 @@ class FieldMapping(_ContractModel):
 
 class PlannedTarget(_ContractModel):
     object_id: str
-    kind: Literal[
-        "host", "system", "network", "device", "service", "runbook", "decision", "project"
-    ]
+    kind: Literal["host", "system", "network", "device", "service", "runbook", "project"]
 
     @field_validator("object_id")
     @classmethod
@@ -246,7 +243,6 @@ class ClassificationEntry(_ContractModel):
     disposition: Literal[
         "asset_fact",
         "runbook",
-        "decision",
         "project_research",
         "external_document",
         "historical",
@@ -291,7 +287,6 @@ class ClassificationEntry(_ContractModel):
                 expected_kind: str | frozenset[str] = {
                     "asset_fact": ASSET_KINDS,
                     "runbook": "runbook",
-                    "decision": "decision",
                     "project_research": "project",
                 }[self.disposition]
                 if isinstance(expected_kind, str):

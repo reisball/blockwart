@@ -121,12 +121,11 @@ fields of its own kind (including full Project Instructions):
 
 | Kind | Fields |
 |---|---|
-| `decision` | `decision_status`, `applies_to` |
 | `project` | `agent_instructions`, `project_category`, `project_status`, `related_assets` |
 | `runbook` | `runbook_status`, `runbook_risk`, `runbook_applies_to` |
 
 An asset kind carries no knowledge block at all, and a Runbook never carries
-empty Decision or Project fields. Placement and operational state stay in the
+empty Project fields. Placement and operational state stay in the
 always-present `state` section.
 
 ### Project external-access context

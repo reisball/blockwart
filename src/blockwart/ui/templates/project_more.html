@@ -39,7 +39,7 @@
   <section class="pw-block" id="project-links">
     <h2>{{ t('project.workspace.typed_links') }}</h2>
     <div class="project-work-grid">
-      {% for field in ['related_assets', 'related_decisions', 'related_runbooks', 'related_projects'] %}
+      {% for field in ['related_assets', 'related_runbooks', 'related_projects'] %}
         <div>
           <h3>{{ t('project.field.' ~ field ~ '.label') }}</h3>
           {% if project[field ~ '_links'] %}
@@ -47,10 +47,10 @@
               <li>{% if item.id %}<a href="{{ object_href(item.id, object.id) }}">{{ item.label }}</a> {% endif %}<code>{{ item.ref }}</code></li>
             {% endfor %}</ul>
           {% else %}<p class="meta">{{ t("project.workspace.empty_value") }}</p>{% endif %}
-          {% if field == 'related_decisions' %}{{ decision_help() }}{% endif %}
         </div>
       {% endfor %}
     </div>
+    {{ decision_help() }}
     <h3>{{ t("project.field.sources.label") }}</h3>
     {% if project.sources %}
       <ul>{% for source in project.sources %}

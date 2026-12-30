@@ -60,7 +60,7 @@ to the lists on Project home. For example, suppose *When can we switch?* occurs 
 For a GitHub-led task, change the effective status on the leading issue. The local status
 remains editable on that same record but does not override the issue.
 See [canonical homes and explicit adoption](project-management.md#canonical-homes-and-explicit-legacy-adoption)
-for the authority rules, including how to link decisions.
+for the authority rules, including how to link a project decision to a service.
 
 ## Compatibility and persistence
 
@@ -101,7 +101,7 @@ rejected during argument validation, before any REST request or mutation.
   time but preserves prior completion in history. Parents must be items of the same Project;
   cycles and cross-Project edits/parents fail. Lists filter type, status and overdue state.
 - **Knowledge page:** title, Markdown body, optional timezone-aware `review_after`, typed object
-  references to existing Runbooks, Decisions or other relevant catalog objects. This is current
+  references to existing Runbooks or other relevant catalog objects. This is current
   documentation, separate from the append-only chronology. Each edit keeps the previous version.
 - **External access:** title/system name, safe HTTP(S) URL, purpose, descriptive account/role and
   optional `credential_reference:ID`. No Host or Service is required. Vaultwarden reference
@@ -238,7 +238,7 @@ lookups, assessment event loads and projections for bounded history and event re
 
 `tests/test_project_work_authority.py` follows English and German links through the project
 and catalog views and covers permissions, occurrence identity, source preservation, status
-authority and explicit decision references.
+authority and explicit object references on project decisions.
 
 `tests/test_project_records.py` covers lifecycles/reopening, stable IDs, status history, deadlines,
 filters, hierarchy cycles and cross-Project isolation, pages/version pagination, search,

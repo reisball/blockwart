@@ -211,7 +211,7 @@ change that audience. The sequence above does not authorize a write.
    Never submit a compact/context response wholesale as a write document.
    For assets, preserve `object.health` from `manual_health`, not `health`,
    which may reflect monitoring. Do not send `manual_health` itself.
-   For Project, Decision or Runbook replacements, pass `links_tag` from the
+   For Project or Runbook replacements, pass `links_tag` from the
    same full read as `if_links_match` (REST: `If-Links-Match`) on **both**
    preview and update. This is required to remove or replace visible links.
    Inspect `preview_object_update` or `preview_object_rename` when available;
@@ -249,7 +249,7 @@ Project records/actions, use the published tool input schemas instead.
 | Operation | Read first | Conditional write basis |
 | --- | --- | --- |
 | Object update, rename, delete or relationship change | Full object context | That object's current strong `etag` |
-| Removing or replacing visible links in a Project, Decision or Runbook update | Same full object context | Also send `links_tag` as `if_links_match` on preview and update |
+| Removing or replacing visible links in a Project or Runbook update | Same full object context | Also send `links_tag` as `if_links_match` on preview and update |
 | Grant change or ownerless adoption | Object access resource | Access resource ETag; inspect `owner_coverage` |
 | Legacy Project record create/replacement | Project/workspace read | Current **Project** ETag plus idempotency key |
 | Targeted Project record action | `get_project_record` | Exact **record** `record_etag` plus idempotency key |

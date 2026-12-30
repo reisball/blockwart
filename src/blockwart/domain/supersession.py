@@ -1,4 +1,4 @@
-"""Directed supersession links shared by Decision and Runbook writes."""
+"""Directed supersession links for Runbook writes."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from blockwart.domain.references import TypedReference
 
-type Kind = Literal["decision", "runbook"]
+type Kind = Literal["runbook"]
 type Edges = frozenset[tuple[str, str]]
 type Documents = Mapping[str, Mapping[str, Any]]
 

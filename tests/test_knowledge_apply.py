@@ -294,24 +294,20 @@ def _compact_target_batch(db, tmp_path: Path, *, mixed=False, new_edge=False):
     return _batch_args(db.database_url, protected / "before.zip", manifest_path, target_path)
 
 
-@pytest.mark.parametrize("kind", ["decision", "runbook"])
 @pytest.mark.parametrize("case", ["self", "cycle", "chain"])
 def test_apply_checks_supersession_even_for_unchanged_targets(
-    alembic_database, tmp_path, kind, case
+    alembic_database, tmp_path, case
 ):
     db = alembic_database
     _database(db)
-    fields = (
-        {"decision_status": "proposed"}
-        if kind == "decision" else {"runbook_status": "draft", "approval_required": False}
-    )
+    fields = {"runbook_status": "draft", "approval_required": False}
     manifest = json.loads(MANIFEST_PATH.read_text())
     asset, entry = manifest["entries"]
     asset.update(
         disposition="ignored", target=None, field_mappings=[], provenance_state="not_applicable"
     )
     entry.update(
-        disposition=kind, target={"object_id": "a", "kind": kind}, relations=[],
+        disposition="runbook", target={"object_id": "a", "kind": "runbook"}, relations=[],
         provenance_state="preserve_existing",
         field_mappings=[
             {
@@ -323,13 +319,13 @@ def test_apply_checks_supersession_even_for_unchanged_targets(
     snapshot = json.loads(TARGET_PATH.read_text())
     snapshot.update(objects=[], relationships=[])
     # Simulate rows imported before supersession checks were enforced. Only A is reviewed.
-    links = {"a": [f"{kind}:a"]} if case == "self" else {
-        "a": [f"{kind}:b"], "b": [f"{kind}:a"] if case == "cycle" else [],
+    links = {"a": ["runbook:a"]} if case == "self" else {
+        "a": ["runbook:b"], "b": ["runbook:a"] if case == "cycle" else [],
     }
     with db.sessions.begin() as session:
         for name, supersedes in links.items():
             row = CatalogObject(
-                id=name, label=name, kind=kind, status="active",
+                id=name, label=name, kind="runbook", status="active",
                 data_json=json.dumps(
                     {"schema_version": 1, **fields, "supersedes": supersedes}, separators=(",", ":")
                 ),
@@ -342,7 +338,7 @@ def test_apply_checks_supersession_even_for_unchanged_targets(
                 created_by_principal_id=OWNER_ID,
             ))
             snapshot["objects"].append({
-                "ref": f"{kind}:{name}", "state": "present", "revision": row.revision,
+                "ref": f"runbook:{name}", "state": "present", "revision": row.revision,
                 "object": knowledge_apply_service._catalog_payload(row),
             })
     snapshot["snapshot_digest"] = target_snapshot_digest(snapshot)

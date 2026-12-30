@@ -108,7 +108,6 @@ class ManifestMapping(_ContractModel):
         "service",
         "credential_reference",
         "runbook",
-        "decision",
         "project",
     ]
     role: Literal["primary", "derived"]

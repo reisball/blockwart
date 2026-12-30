@@ -299,6 +299,74 @@ def test_historical_project_override_loads_and_migrates_with_other_kinds(
     assert path.read_bytes() == migrated
 
 
+@pytest.mark.parametrize("version", [1, 2])
+def test_retired_catalog_layout_does_not_break_other_kinds(
+    root_client,  # noqa: F811
+    root_state,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    version,
+):
+    path = tmp_path / "overrides.json"
+    monkeypatch.setenv("BLOCKWART_SCHEMA_OVERRIDES_PATH", str(path))
+    kinds = {}
+    for kind in ("project", "runbook", "decision"):
+        if kind == "decision":
+            order = ["primary_name", "decision_status", "rationale"]
+        else:
+            order = list(reversed(UI_SCHEMAS[kind].fields))
+            order.insert(1, "related_decisions")
+        fields = {}
+        for key in order:
+            label = f"Saved {kind} {key}"
+            fields[key] = {
+                "required": False,
+                "visible_in_detail": True,
+                **(
+                    {"label": label, "placeholder": ""}
+                    if version == 1
+                    else {"labels": {"en": label}, "placeholders": {}}
+                ),
+            }
+        kinds[kind] = {"field_order": order, "fields": fields}
+    original = json.dumps({"version": version, "kinds": kinds}).encode()
+    path.write_bytes(original)
+
+    _login(root_client, root_state["owner_session"])
+    assert root_client.get("/?lang=en").status_code == 200
+    assert ui_schema.get_ui_schema("host").kind == "host"
+    plan = build_schema_overrides_migration_plan()
+    assert plan.changed and plan.kinds == ("project", "runbook")
+    assert path.read_bytes() == original
+    backup = apply_schema_overrides_migration()
+    assert backup is not None and backup.read_bytes() == original
+    saved = json.loads(path.read_bytes())
+    assert set(saved["kinds"]) == {"project", "runbook"}
+    for kind, layout in saved["kinds"].items():
+        assert layout["field_order"] == list(reversed(UI_SCHEMAS[kind].fields))
+        assert set(layout["fields"]) == set(UI_SCHEMAS[kind].fields)
+        assert layout["fields"]["primary_name"]["labels"]["en"] == f"Saved {kind} primary_name"
+    assert apply_schema_overrides_migration() is None
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize(("kind", "extra"), [("host", "related_decisions"), ("project", "other")])
+def test_retired_layout_migration_still_rejects_unrelated_fields(
+    tmp_path, monkeypatch, version, kind, extra
+):
+    path = tmp_path / "overrides.json"
+    monkeypatch.setenv("BLOCKWART_SCHEMA_OVERRIDES_PATH", str(path))
+    added = "environment" if kind == "host" else "agent_instructions"
+    layout = _historical_layout(kind, added, version)
+    layout["field_order"].append(extra)
+    layout["fields"][extra] = layout["fields"]["primary_name"]
+    original = json.dumps({"version": version, "kinds": {kind: layout}}).encode()
+    path.write_bytes(original)
+    with pytest.raises(ui_schema.SchemaOverridesError, match="field order"):
+        apply_schema_overrides_migration()
+    assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("unexpected", ["unknown", "primary_name", "agent_instructions"])
 def test_historical_project_override_rejects_bad_order(tmp_path, monkeypatch, unexpected):
     path = tmp_path / "overrides.json"

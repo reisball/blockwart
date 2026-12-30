@@ -25,7 +25,7 @@ def book(root_client, root_state):  # noqa: F811
             ("east", "host", Role.VIEWER, {}),
             ("stub", "host", Role.DISCOVERER, {}),
             ("concealed", "host", None, {}),
-            ("other", "decision", Role.VIEWER, {"decision_status": "proposed"}),
+            ("other", "project", Role.VIEWER, PROJECT),
             (
                 "book", "runbook", Role.EDITOR,
                 {**BASE, "approval_required": False, "applies_to": ["host:west"]},
@@ -62,7 +62,7 @@ def test_permitted_choices_and_reference_round_trip(book):
     picker = page.text.split('data-reference-for="applies_to"', 1)[1].split("</select>", 1)[0]
     for key in ("west", "east"):
         assert f'value="host:{key}">Same label · host:{key}' in picker
-    assert "host:stub" not in picker and "decision:other" not in picker
+    assert "host:stub" not in picker and "project:other" not in picker
     assert "host:concealed" not in page.text
 
     forbidden = form | _preconditions(page) | {"applies_to": "host:stub"}
@@ -134,7 +134,6 @@ PROJECT = {"category": "research", "project_status": "planned"}
 
 
 @pytest.mark.parametrize(("editor", "fields", "link"), [
-    ("decision", {"decision_status": "proposed"}, "applies_to"),
     ("runbook", {"runbook_status": "draft", "approval_required": False}, "applies_to"),
     ("project", PROJECT, "related_assets"),
     ("workspace", PROJECT, "related_assets"),

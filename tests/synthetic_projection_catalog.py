@@ -10,7 +10,7 @@ from a real catalog, a real host, or a real deployment: addresses use the RFC
 The shape is deliberately realistic rather than minimal, because a budget
 proven on empty objects would prove nothing: hosts carry addresses and
 hostnames, services carry endpoints and dependencies, and the canonical
-Runbook, Decision, and Project kinds carry their real required knowledge
+Runbook and Project kinds carry their real required knowledge
 fields and typed links.
 """
 
@@ -42,8 +42,7 @@ from blockwart.services.read_access import ReadAccess
 HOST_COUNT = 4
 SYSTEMS_PER_HOST = 2
 SERVICES_PER_SYSTEM = 3
-RUNBOOK_COUNT = 5
-DECISION_COUNT = 5
+RUNBOOK_COUNT = 10
 PROJECT_COUNT = 5
 # The published discovery page size of blockwart.search.
 SEARCH_HIT_COUNT = 50
@@ -64,7 +63,6 @@ class SyntheticCatalog:
     system_ids: tuple[str, ...]
     service_ids: tuple[str, ...]
     runbook_ids: tuple[str, ...]
-    decision_ids: tuple[str, ...]
     project_ids: tuple[str, ...]
 
     @property
@@ -74,7 +72,6 @@ class SyntheticCatalog:
             *self.system_ids,
             *self.service_ids,
             *self.runbook_ids,
-            *self.decision_ids,
             *self.project_ids,
         )
 
@@ -85,8 +82,7 @@ class SyntheticCatalog:
             *self.host_ids,
             *self.system_ids[:4],
             *self.service_ids[:5],
-            *self.runbook_ids[:3],
-            *self.decision_ids[:2],
+            *self.runbook_ids[:5],
             *self.project_ids[:2],
         ]
         assert len(mixed) == BATCH_OBJECT_COUNT
@@ -101,14 +97,12 @@ def build_synthetic_catalog(
     system_ids = _create_systems(session, host_ids)
     service_ids = _create_services(session, system_ids)
     runbook_ids = _create_runbooks(session, service_ids)
-    decision_ids = _create_decisions(session, service_ids)
     project_ids = _create_projects(session, service_ids, runbook_ids)
     catalog = SyntheticCatalog(
         host_ids=host_ids,
         system_ids=system_ids,
         service_ids=service_ids,
         runbook_ids=runbook_ids,
-        decision_ids=decision_ids,
         project_ids=project_ids,
     )
     assert len(catalog.all_ids) >= SEARCH_HIT_COUNT
@@ -358,46 +352,6 @@ def _create_runbooks(session: Session, service_ids: tuple[str, ...]) -> tuple[st
         )
         runbook_ids.append(runbook_id)
     return tuple(runbook_ids)
-
-
-def _create_decisions(session: Session, service_ids: tuple[str, ...]) -> tuple[str, ...]:
-    decision_ids: list[str] = []
-    for index in range(1, DECISION_COUNT + 1):
-        decision_id = f"synthetic-decision-{index:02d}"
-        target = service_ids[index % len(service_ids)]
-        upsert_object(
-            session,
-            CatalogObjectIn(
-                id=decision_id,
-                kind="decision",
-                label=f"Synthetic Platform Decision {index:02d}",
-                summary=f"Recorded platform decision {index:02d} of the synthetic estate.",
-                data={
-                    "schema_version": 1,
-                    "decision_status": "accepted",
-                    "applies_to": [f"service:{target}"],
-                    "decided_at": "2026-01-15T09:00:00Z",
-                    "context": (
-                        f"Synthetic decision {index:02d} records why the documentation "
-                        "estate standardized one delivery pattern for its services."
-                    ),
-                    "decision": (
-                        "Standardize on the published REST endpoint contract for every "
-                        "synthetic delivery service."
-                    ),
-                    "rationale": (
-                        "One endpoint contract keeps the synthetic estate reviewable "
-                        "without adding a second delivery pattern."
-                    ),
-                    "consequences": [
-                        "Existing synthetic services keep their endpoint contract.",
-                        "New synthetic services must publish the same shape before review.",
-                    ],
-                },
-            ),
-        )
-        decision_ids.append(decision_id)
-    return tuple(decision_ids)
 
 
 def _create_projects(

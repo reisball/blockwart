@@ -353,31 +353,29 @@ def test_the_compact_projection_publishes_only_its_own_kind_knowledge_block(
     items = _by_id(payload["items"])
 
     runbook = items[synthetic_catalog.runbook_ids[0]]
-    decision = items[synthetic_catalog.decision_ids[0]]
     project = items[synthetic_catalog.project_ids[0]]
     host = items[synthetic_catalog.host_ids[0]]
 
     assert runbook["runbook_status"] == "active"
     assert runbook["runbook_risk"] == "disruptive"
     assert runbook["runbook_applies_to"]
-    assert not {"decision_status", "project_status", "project_category"} & set(runbook)
-
-    assert decision["decision_status"] == "accepted"
-    assert decision["applies_to"]
-    assert not {"runbook_status", "project_status"} & set(decision)
+    assert not {"project_status", "project_category", "related_assets"} & set(runbook)
 
     assert project["project_category"] == "migration"
     assert project["project_status"] == "active"
     assert project["related_assets"]
-    assert not {"runbook_status", "decision_status"} & set(project)
+    assert not {"runbook_status", "runbook_risk", "runbook_applies_to"} & set(project)
+
+    for item in items.values():
+        assert not {"decision_status", "applies_to"} & set(item)
 
     # An asset kind carries no knowledge block at all.
     assert not {
-        "decision_status",
         "runbook_status",
+        "runbook_risk",
         "project_status",
         "project_category",
-        "applies_to",
+        "agent_instructions",
         "related_assets",
         "runbook_applies_to",
     } & set(host)

@@ -9,7 +9,6 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import Request
-from pydantic import ValidationError
 
 from blockwart.domain.asset_state import (
     ASSET_HEALTH_VALUES,
@@ -18,10 +17,6 @@ from blockwart.domain.asset_state import (
 )
 from blockwart.domain.auth import GrantScope, Permission, Role
 from blockwart.domain.comment_markdown import render_comment_source
-from blockwart.domain.decisions import (
-    DECISION_SOURCE_TYPE_VALUES,
-    DECISION_STATUS_VALUES,
-)
 from blockwart.domain.monitoring import MONITORING_PROVIDER_VALUES
 from blockwart.domain.network_profiles import NETWORK_ROLES, association, network_role
 from blockwart.domain.object_schema import (
@@ -45,7 +40,6 @@ from blockwart.domain.ui_schema import (
     ui_schema_payload,
 )
 from blockwart.schemas.catalog import (
-    CatalogObjectIn,
     CatalogObjectOut,
 )
 from blockwart.services.audit import UNKNOWN_AUDIT_SUMMARY
@@ -65,8 +59,6 @@ from blockwart.ui.link_coverage import link_coverage
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
     CATALOG_KINDS,
-    DECISION_KIND,
-    DECISION_REFERENCE_LIST_FIELDS,
     DEVICE_LINK_KINDS,
     DEVICE_OBJECT_KIND,
     ENDPOINT_TYPES,
@@ -83,7 +75,6 @@ from blockwart.ui.object_fields import (
     RELATION_TYPES,
     RUNBOOK_KIND,
     SERVICE_INFORMATION_OBJECT_KINDS,
-    _decision_form_values,
     _display_access_methods,
     _endpoint_form_type,
     _endpoint_type_options,
@@ -230,7 +221,6 @@ def _localized_audit_lines(
         "seed_relationship_create": "audit.seed_relationship_create",
         "seed_skip_manual_override": "audit.seed_skip_manual_override",
         "interface_normalize": "audit.interface_normalize",
-        "decision_normalize": "audit.decision_normalize",
         "project_normalize": "audit.project_normalize",
         "runbook_normalize": "audit.runbook_normalize",
         "placement_state_normalize": "audit.placement_state_normalize",
@@ -553,25 +543,6 @@ def _detail_template_context(
         )
         for table in PROJECT_TABLES
     }
-    decision_detail = _decision_detail_data(object_data, read_model.object_map)
-    decision_form = _decision_form_values(object_data)
-    submitted_decision_forms = submitted_rows.get("decision_form") or []
-    if submitted_decision_forms:
-        decision_form.update(
-            {str(key): str(value or "") for key, value in submitted_decision_forms[0].items()}
-        )
-    decision_docs_rows = _mapping_rows_override(
-        submitted_rows.get("decision_docs"),
-        _canonical_decision_docs(object_data)
-        or [
-            {
-                "source_type": "",
-                "title": "",
-                "url": "",
-                "published_at": "",
-            }
-        ],
-    )
     installed_software_rows = _mapping_rows_override(
         submitted_rows.get("installed_software"),
         installed_software or [{"name": "", "version": "", "url": ""}],
@@ -679,12 +650,6 @@ def _detail_template_context(
         "runbook_risks": RUNBOOK_RISK_OPTIONS,
         "runbook_change_fallbacks": RUNBOOK_CHANGE_FALLBACK_OPTIONS,
         "runbook_source_types": RUNBOOK_SOURCE_TYPE_OPTIONS,
-        "supports_decision": catalog_object.kind == DECISION_KIND,
-        "decision_detail": decision_detail,
-        "decision_form": decision_form,
-        "decision_docs_rows": decision_docs_rows,
-        "decision_statuses": DECISION_STATUS_VALUES,
-        "decision_source_types": DECISION_SOURCE_TYPE_VALUES,
         "supports_installed_software": (catalog_object.kind in INSTALLED_SOFTWARE_KINDS),
         "installed_software": installed_software,
         "installed_software_rows": installed_software_rows,
@@ -788,7 +753,7 @@ def _detail_template_context(
         "object_etag": revision_etag(catalog_object.revision),
         "reference_choices": (
             reference_choices(read_model)
-            if can_write_enabled and edit_section in {RUNBOOK_KIND, PROJECT_KIND, DECISION_KIND}
+            if can_write_enabled and edit_section in {RUNBOOK_KIND, PROJECT_KIND}
             else {}
         ),
         "links_tag": None if error else form_links_tag(catalog_object.kind, object_data),
@@ -869,7 +834,6 @@ def _detail_navigation_context(
         "installed-software",
         "device",
         "runbook",
-        "decision",
         "project",
         "network",
         "access",
@@ -938,43 +902,7 @@ def _new_owner_scope(object_kind: str) -> GrantScope:
     return GrantScope.SELF
 
 
-def _canonical_decision_doc(raw: Any) -> dict[str, str] | None:
-    try:
-        candidate = CatalogObjectIn(
-            id="decision-source-validation",
-            kind=DECISION_KIND,
-            label="Decision source validation",
-            data={"schema_version": 1, "decision_status": "proposed", "docs": [raw]},
-        )
-    except ValidationError:
-        return None
-    normalized = candidate.data["docs"][0]
-    return {
-        "source_type": str(normalized.get("source_type") or ""),
-        "title": str(normalized.get("title") or ""),
-        "url": str(normalized.get("url") or ""),
-        "published_at": str(normalized.get("published_at") or ""),
-        "safe_url": str(normalized.get("url") or ""),
-    }
-
-
-def _canonical_decision_docs(data: Mapping[str, Any]) -> list[dict[str, str]]:
-    rows: list[dict[str, str]] = []
-    raw_docs = data.get("docs")
-    if isinstance(raw_docs, list):
-        for raw in raw_docs:
-            canonical = _canonical_decision_doc(raw)
-            if canonical is not None:
-                rows.append(canonical)
-    return rows
-
-
-def _decision_has_legacy_docs(data: Mapping[str, Any]) -> bool:
-    raw_docs = data.get("docs")
-    return isinstance(raw_docs, list) and len(_canonical_decision_docs(data)) != len(raw_docs)
-
-
-def _decision_reference_display(
+def _reference_display(
     values: Any,
     object_map: Mapping[str, Any],
 ) -> list[dict[str, str]]:
@@ -997,29 +925,6 @@ def _decision_reference_display(
     return rendered
 
 
-def _decision_detail_data(
-    data: Mapping[str, Any],
-    object_map: Mapping[str, Any],
-) -> dict[str, Any]:
-    form_values = _decision_form_values(data)
-    result: dict[str, Any] = {
-        **form_values,
-        "alternatives_list": _split_form_lines(form_values["alternatives"]),
-        "consequences_list": _split_form_lines(form_values["consequences"]),
-        "docs": _canonical_decision_docs(data),
-        "legacy_docs_blocked": _decision_has_legacy_docs(data),
-    }
-    for field_name in DECISION_REFERENCE_LIST_FIELDS:
-        result[f"{field_name}_links"] = _decision_reference_display(
-            data.get(field_name),
-            object_map,
-        )
-    successor = data.get("superseded_by")
-    successor_links = _decision_reference_display([successor], object_map)
-    result["superseded_by_link"] = successor_links[0] if successor_links else None
-    return result
-
-
 def _runbook_detail_data(data: Mapping[str, Any], object_map: Mapping[str, Any]) -> dict[str, Any]:
     values = runbook_form_values(data)
     result: dict[str, Any] = {
@@ -1032,11 +937,11 @@ def _runbook_detail_data(data: Mapping[str, Any], object_map: Mapping[str, Any])
     for field_name in RUNBOOK_TEXT_LIST_FIELDS:
         result[f"{field_name}_list"] = _split_form_lines(values[field_name])
     for field_name in RUNBOOK_REFERENCE_LIST_FIELDS:
-        result[f"{field_name}_links"] = _decision_reference_display(
+        result[f"{field_name}_links"] = _reference_display(
             data.get(field_name), object_map
         )
     successor = data.get("superseded_by")
-    successor_links = _decision_reference_display([successor], object_map)
+    successor_links = _reference_display([successor], object_map)
     result["superseded_by_link"] = successor_links[0] if successor_links else None
     for table in RUNBOOK_TABLES:
         result[table] = canonical_runbook_rows(data, table)
@@ -1068,7 +973,7 @@ def _project_detail_data(
     for field_name in PROJECT_TEXT_LIST_FIELDS:
         result[f"{field_name}_list"] = split_form_lines(form_values[field_name])
     for field_name in PROJECT_REFERENCE_LIST_FIELDS:
-        result[f"{field_name}_links"] = _decision_reference_display(
+        result[f"{field_name}_links"] = _reference_display(
             data.get(field_name),
             object_map,
         )

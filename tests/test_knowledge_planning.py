@@ -192,6 +192,12 @@ def test_schemas_validate_synthetic_inputs_and_output() -> None:
 @pytest.mark.parametrize(
     ("mutation", "code"),
     [
+        (
+            lambda data: data["entries"][0].update(
+                disposition="decision", target={"kind": "decision", "object_id": "demo-policy"}
+            ),
+            "invalid_manifest",
+        ),
         (lambda data: data.update({"unknown": True}), "invalid_manifest"),
         (
             lambda data: data["entries"][0].update({"disposition": "comment_candidate"}),
@@ -414,17 +420,18 @@ def test_data_only_references_require_exact_evidence(tmp_path: Path, evidence: s
         assert plan["plan_digest"] is None
 
 
-def _new_knowledge_targets(decision_id: str):
+def _new_knowledge_targets(project_id: str):
     manifest, snapshot = _runbook_only()
-    decision, runbook = manifest["entries"]
-    decision.update(
-        disposition="decision",
-        target={"kind": "decision", "object_id": decision_id},
+    project, runbook = manifest["entries"]
+    project.update(
+        disposition="project_research",
+        target={"kind": "project", "object_id": project_id},
         field_mappings=[
-            _field("label", "A reviewed decision"),
+            _field("label", "A research project"),
             _field("status", "active"),
             _field("data.schema_version", 1),
-            _field("data.decision_status", "proposed"),
+            _field("data.category", "research"),
+            _field("data.project_status", "planned"),
             _field("provenance.source_type", "import"),
         ],
         provenance_state="explicit",
@@ -432,14 +439,14 @@ def _new_knowledge_targets(decision_id: str):
     runbook["field_mappings"] = [
         m for m in runbook["field_mappings"] if m["target_path"] != "data.applies_to"
     ]
-    snapshot["objects"][0] = {"ref": f"decision:{decision_id}", "state": "absent"}
+    snapshot["objects"][0] = {"ref": f"project:{project_id}", "state": "absent"}
     return manifest, snapshot
 
 
 def test_new_reference_target_is_resolved_in_either_order(tmp_path: Path) -> None:
     manifest, snapshot = _new_knowledge_targets("demo-policy")
     manifest["entries"][1]["field_mappings"].append(
-        _field("data.related_decisions", ["decision:demo-policy"])
+        _field("data.related_projects", ["project:demo-policy"])
     )
     plan = _reviewed_plan(tmp_path, manifest, snapshot)
     assert plan["apply_ready"]
@@ -455,7 +462,7 @@ def test_new_edge_can_point_to_another_creation(tmp_path: Path) -> None:
     edge = {
         "from_ref": "runbook:demo-diagnosis",
         "relation_type": "documents",
-        "to_ref": "decision:demo-policy",
+        "to_ref": "project:demo-policy",
     }
     manifest["entries"][1]["relations"] = [
         {**edge, "source_locator": "policy", "evidence": "explicit"}

@@ -155,18 +155,16 @@ for replay before contacting GitHub. Read the current record before making furth
 | Evidence and acceptance | Version-bound evidence and append-only review events |
 | Curated summary and narrative | Human/agent-curated text, never silently regenerated |
 | Historical chronology | Existing immutable project chronology |
-| Durable infrastructure decision and its scope | [Catalog Decision](decisions.md) and its decision status |
 | Project-specific choice and work status | Workspace item of type `decision` |
 | Non-adopted legacy list entry | Its original project list |
 | Explicitly adopted list entry | Linked structured record; original list is a source/reference |
 
-For example, record the rule “Use two deployment slots for this service” and its rationale
-in a catalog Decision. Track “Choose the pilot slot” as a project decision. To connect them,
-enter `decision:deployment-slots` (using the actual catalog ID) in the project item's
-**Object references** (`related_objects`). For project-wide context you can separately set
-`related_decisions` on the Project or `related_projects` on the catalog Decision.
-Each reference is explicit. Linking does not duplicate, convert, accept or synchronize either
-decision. Completing the project item does not change the catalog Decision's status.
+For example, record “Use two deployment slots for the pilot” and its rationale as a
+project decision (`item_type: decision`, short-code prefix `DEC`). Link the affected
+service in the item's **Object references** (`related_objects`), for example
+`service:catalog-api`. Completing the item does not change the service or prove that
+the slots were deployed. A `decision` entry in the project chronology records history;
+it does not create or update a workspace item.
 
 `import-legacy` requires field, occurrence index, exact original text and project revision.
 Only strings in a list are eligible, at their original indices even in mixed historical

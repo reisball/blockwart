@@ -12,18 +12,15 @@ from blockwart.schemas.catalog import CatalogObjectIn
 
 CONTROLS = {
     "project": {"category": "research", "project_status": "planned"},
-    "decision": {"decision_status": "proposed"},
     "runbook": {"runbook_status": "draft", "risk_level": "read-only", "approval_required": False},
 }
 ROWS = {
     "a-project": ("project", None),
     "b-category": ("project", "category"),
     "c-status": ("project", "project_status"),
-    "d-decision": ("decision", None),
-    "e-status": ("decision", "decision_status"),
-    "f-runbook": ("runbook", None),
-    "g-status": ("runbook", "runbook_status"),
-    "h-risk": ("runbook", "risk_level"),
+    "d-runbook": ("runbook", None),
+    "e-status": ("runbook", "runbook_status"),
+    "f-risk": ("runbook", "risk_level"),
 }
 
 

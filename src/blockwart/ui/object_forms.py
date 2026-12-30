@@ -16,20 +16,12 @@ from blockwart.domain.interfaces import (
     normalize_endpoint,
 )
 from blockwart.domain.network_routes import MAX_LINK_ENTRIES, Membership, Route
-from blockwart.domain.object_schema import (
-    BUILTIN_SCHEMAS,
-    is_safe_external_http_url,
-)
-from blockwart.domain.security import redact_secret_values
+from blockwart.domain.object_schema import BUILTIN_SCHEMAS
 from blockwart.domain.ui_schema import UiTypeSchema, schema_field_payload
 from blockwart.ui.form_errors import LocalizedFormError
-from blockwart.ui.forms import ParsedForm, unchanged_text_list
+from blockwart.ui.forms import ParsedForm
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
-    DECISION_REFERENCE_LIST_FIELDS,
-    DECISION_TEXT_FIELDS,
-    DECISION_TEXT_LIST_FIELDS,
-    DECISION_TIMESTAMP_FIELDS,
     PATH_RELATIONS,
     _display_access_methods,
     _endpoint_form_type,
@@ -373,174 +365,6 @@ def retain_omitted_references(
         if key in values and data.get(key) is not None and key not in submitted_controls:
             raw = data[key]
             values[key] = "\n".join(raw) if field.path.endswith("[]") else raw
-
-
-class DecisionForm:
-    """Bind the existing decision controls, keeping the browser's context alias."""
-
-    def __init__(
-        self,
-        form: ParsedForm,
-        decision_status: Annotated[str | None, Form()] = None,
-        decision_context: Annotated[str | None, Form(alias="context")] = None,
-        decision: Annotated[str | None, Form()] = None,
-        rationale: Annotated[str | None, Form()] = None,
-        alternatives: Annotated[str | None, Form()] = None,
-        consequences: Annotated[str | None, Form()] = None,
-        decided_at: Annotated[str | None, Form()] = None,
-        effective_at: Annotated[str | None, Form()] = None,
-        review_after: Annotated[str | None, Form()] = None,
-        applies_to: Annotated[str | None, Form()] = None,
-        related_projects: Annotated[str | None, Form()] = None,
-        related_runbooks: Annotated[str | None, Form()] = None,
-        related_decisions: Annotated[str | None, Form()] = None,
-        supersedes: Annotated[str | None, Form()] = None,
-        superseded_by: Annotated[str | None, Form()] = None,
-        doc_source_type: Annotated[list[str] | None, Form()] = None,
-        doc_title: Annotated[list[str] | None, Form()] = None,
-        doc_url: Annotated[list[str] | None, Form()] = None,
-        doc_published_at: Annotated[list[str] | None, Form()] = None,
-    ) -> None:
-        values = {
-            "decision_status": decision_status,
-            "context": decision_context,
-            "decision": decision,
-            "rationale": rationale,
-            "alternatives": alternatives,
-            "consequences": consequences,
-            "decided_at": decided_at,
-            "effective_at": effective_at,
-            "review_after": review_after,
-            "applies_to": applies_to,
-            "related_projects": related_projects,
-            "related_runbooks": related_runbooks,
-            "related_decisions": related_decisions,
-            "supersedes": supersedes,
-            "superseded_by": superseded_by,
-        }
-        # FastAPI maps an empty text input to None. Presence, not the parsed
-        # value, distinguishes a deliberate clear from a partial update.
-        self.values = {key: value for key, value in values.items() if key in form}
-        docs = _decision_submitted_docs(
-            doc_source_type,
-            doc_title,
-            doc_url,
-            doc_published_at,
-        )
-        # Removing the last row leaves only the collection marker in the form.
-        self.docs = docs if docs or form.get("decision_docs_submitted") == "1" else None
-        self.submitted = bool(self.values) or self.docs is not None
-
-    def apply(self, data: dict[str, Any], *, preserve_legacy_docs: bool) -> None:
-        _apply_decision_form_data(
-            data, self.values, self.docs, preserve_legacy_docs=preserve_legacy_docs,
-        )
-
-    def draft_rows(self) -> dict[str, list[dict[str, str]]]:
-        rows = {"decision_form": [_safe_decision_form_values(self.values)]}
-        if self.docs is not None:
-            rows["decision_docs"] = _safe_decision_form_docs(self.docs or [{}])
-        return rows
-
-
-def _decision_submitted_docs(
-    source_types: list[str] | None,
-    titles: list[str] | None,
-    urls: list[str] | None,
-    published_values: list[str] | None,
-) -> list[dict[str, str]]:
-    columns = [source_types or [], titles or [], urls or [], published_values or []]
-    count = max((len(column) for column in columns), default=0)
-    return [
-        {
-            "source_type": columns[0][index] if index < len(columns[0]) else "",
-            "title": columns[1][index] if index < len(columns[1]) else "",
-            "url": columns[2][index] if index < len(columns[2]) else "",
-            "published_at": columns[3][index] if index < len(columns[3]) else "",
-        }
-        for index in range(count)
-    ]
-
-
-def _safe_decision_form_values(
-    values: Mapping[str, str | None],
-) -> dict[str, str]:
-    return {key: str(redact_secret_values(value or "")) for key, value in values.items()}
-
-
-def _safe_decision_form_docs(
-    rows: list[Mapping[str, Any]],
-) -> list[dict[str, str]]:
-    safe_rows: list[dict[str, str]] = []
-    for row in rows:
-        url = str(redact_secret_values(row.get("url") or ""))
-        safe_rows.append(
-            {
-                "source_type": str(redact_secret_values(row.get("source_type") or "")),
-                "title": str(redact_secret_values(row.get("title") or "")),
-                "url": url if is_safe_external_http_url(url) else "",
-                "published_at": str(redact_secret_values(row.get("published_at") or "")),
-            }
-        )
-    return safe_rows
-
-
-def _apply_decision_form_data(
-    data: dict[str, Any],
-    values: Mapping[str, str | None],
-    docs_rows: list[Mapping[str, Any]] | None,
-    *,
-    concealed_references: Mapping[str, list[str]] | None = None,
-    preserve_legacy_docs: bool = False,
-) -> None:
-    data["schema_version"] = 1
-    for field_name in (
-        "decision_status", *DECISION_TEXT_FIELDS, *DECISION_TIMESTAMP_FIELDS, "superseded_by",
-    ):
-        if field_name not in values:
-            continue
-        value = str(values[field_name] or "").strip()
-        if value:
-            data[field_name] = value
-        else:
-            data.pop(field_name, None)
-    for field_name in (*DECISION_TEXT_LIST_FIELDS, *DECISION_REFERENCE_LIST_FIELDS):
-        if field_name not in values:
-            continue
-        raw = values[field_name]
-        if field_name in DECISION_TEXT_LIST_FIELDS and unchanged_text_list(
-            raw, data.get(field_name)
-        ):
-            continue
-        items = _split_form_lines(raw)
-        for reference in (concealed_references or {}).get(field_name, []):
-            if reference not in items:
-                items.append(reference)
-        if items:
-            data[field_name] = items
-        else:
-            data.pop(field_name, None)
-    concealed_successors = (concealed_references or {}).get("superseded_by", [])
-    if concealed_successors:
-        data["superseded_by"] = concealed_successors[0]
-    if docs_rows is None:
-        return
-    docs: list[dict[str, str]] = []
-    for row in docs_rows:
-        source_type = str(row.get("source_type") or "").strip()
-        title = str(row.get("title") or "").strip()
-        url = str(row.get("url") or "").strip()
-        published_at = str(row.get("published_at") or "").strip()
-        if not any((source_type, title, url, published_at)):
-            continue
-        entry = {"source_type": source_type, "title": title, "url": url}
-        if published_at:
-            entry["published_at"] = published_at
-        docs.append(entry)
-    if docs:
-        data["docs"] = docs
-    elif not preserve_legacy_docs:
-        data.pop("docs", None)
 
 
 def _apply_hardware_fields(

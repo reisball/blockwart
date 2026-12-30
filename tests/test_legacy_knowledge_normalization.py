@@ -16,16 +16,15 @@ from blockwart.cli import database
 from blockwart.db.graph_history import GRAPH_AUDIT
 from blockwart.db.graph_storage import install_graph_storage
 from blockwart.models import AuditEvent, CatalogObject
-from blockwart.services import decision_migration, project_migration, runbook_migration
+from blockwart.services import project_migration, runbook_migration
 
 
 @pytest.fixture(
     params=[
         ("project", project_migration, {"category": "implementation", "project_status": "planned"}),
-        ("decision", decision_migration, {"decision_status": "proposed"}),
         ("runbook", runbook_migration, {"runbook_status": "draft", "approval_required": False}),
     ],
-    ids=["project", "decision", "runbook"],
+    ids=["project", "runbook"],
 )
 def legacy_case(request, migrated_pg_engine):  # noqa: F811
     kind, service, patch = request.param

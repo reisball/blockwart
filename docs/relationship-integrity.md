@@ -11,7 +11,7 @@ Blockwart stores every cross-object graph edge as one directed relationship. The
 | `supports` | service → service |
 | `feeds` | service → service |
 | `exposes` | service → service |
-| `documents` | runbook, decision, or project → any catalog kind |
+| `documents` | runbook or project → any catalog kind |
 | `uses` | any catalog kind → any catalog kind |
 | `related_to` | any catalog kind → any catalog kind |
 | `attached_to` | host or system → network-device; device → host, system, network-device or device |

@@ -49,14 +49,14 @@ owns final validation and retirement of the runtime backend.
   peer checks. The 0.2 fixture records the input ambiguity, not a requirement
   to reproduce it in 0.3.
 - host, system, network, device and service are assets. credential_reference,
-  runbook, decision and project are distinct non-asset kinds. The existing
+  runbook and project are distinct non-asset kinds. The existing
   object row owns identity, state, revision and properties. A new node type is
   a versioned declaration, not a new table. Keep the meaning of absent vs null.
 - Project record key: (project instance, record UUID), not a short code. Keep
   item (task, question, blocker, use case, requirement group, requirement,
   decision, evidence), page, access and repository separate. Use the record
   version for citations; requirement revisions and criterion bindings remain
-  separate. A project decision is not a catalog decision.
+  separate. A project decision is a workspace item only.
 - Record parentage derives from parent_id; project membership from the owning
   instance. Comments, chronology, revisions, grants, audit events, assessments,
   idempotency records, monitoring observations and provider state stay with
@@ -157,9 +157,11 @@ fixed check with registry-backed integrity before new edge declarations can
 be persisted without a table migration.
 
 Pin records accepted only by the 0.2 stored-data reader to an immutable
-legacy declaration (legacy.v02.<kind>, version 1), separate from the write
-schema and the original payload's schema_version. This includes decisions
-and runbooks missing status and projects and networks missing category.
+legacy declaration (legacy.v02.<kind>, version 2), separate from the write
+schema and the original payload's schema_version. This includes runbooks
+missing status and projects and networks missing category. The frozen
+0.2 fixture describes the old input, not a way to import a
+[retired catalog kind](retiring-catalog-decisions.md).
 Preserve the original JSON and read semantics; never invent missing values.
 New writes use the current validators. Upgrade the pin only with a valid
 explicit conversion. Unreadable records require preflight diagnostics, not
@@ -224,7 +226,7 @@ write API. SQLite never executes this DDL.
   every installed version. A new declaration does not reinterpret existing
   rows. Legacy-only payloads have explicit read-only pins. Converting one
   requires a validated migration, not an ordinary property update.
-  All nine 0.2 catalog kinds can have stale access aliases: when a stored
+  All eight supported catalog kinds can have stale access aliases: when a stored
   endpoint ID still resolves, the reader uses its current URL without
   rewriting the original JSON. This does not relax validation on new writes.
   Under the target's exclusive lock, only the storage-pin backfill runs

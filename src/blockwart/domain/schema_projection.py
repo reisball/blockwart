@@ -25,7 +25,6 @@ from blockwart.domain.asset_state import (
     LegacyObjectStatus,
     is_asset_kind,
 )
-from blockwart.domain.decisions import decision_contract_projection
 from blockwart.domain.input_validation import INPUT_RULES
 from blockwart.domain.interfaces import INTERFACE_TYPE_RULES, interface_type_contract
 from blockwart.domain.monitoring import service_monitoring_contract_projection
@@ -60,6 +59,7 @@ from blockwart.domain.runbooks import runbook_contract_projection
 from blockwart.domain.security import FORBIDDEN_ACL_DATA_KEYS, FORBIDDEN_SECRET_KEYS
 from blockwart.domain.service_components import service_component_contract_projection
 
+# Version 14 removes standalone catalog decisions and their typed links.
 # Version 13 publishes the optional topology_v1 network extension.
 # Version 12 distinguishes global key restrictions from kind-specific ones.
 # Version 11 publishes per-target operating environments and their read default.
@@ -71,7 +71,7 @@ from blockwart.domain.service_components import service_component_contract_proje
 # observation vocabulary, and integer value bounds. Version 6 additively
 # published bounded service-local components and their directed dependency
 # graph.
-SCHEMA_PROJECTION_VERSION = 13
+SCHEMA_PROJECTION_VERSION = 14
 SCHEMA_DATA_VERSION = 1
 OBJECT_STATUS_VALUES: tuple[str, ...] = get_args(LegacyObjectStatus)
 DEFAULT_OBJECT_STATUS = "active"
@@ -137,7 +137,6 @@ _EXAMPLE_DATETIME = "2026-08-11T12:00:00Z"
 _HTTP_URL_PATTERN = r"^[Hh][Tt][Tt][Pp][Ss]?://"
 _PINNED_ENUM_EXAMPLES: Mapping[str, str] = {
     "runbook_status": "draft",
-    "decision_status": "proposed",
     "category": "implementation",
     "project_status": "planned",
 }
@@ -247,8 +246,6 @@ def kind_schema_projection(kind: str) -> dict[str, Any]:
     }
     if kind == "network":
         projection["network_topology_v1"] = network_profile_contract()
-    if kind == "decision":
-        projection["decision"] = decision_contract_projection()
     if kind == "project":
         projection["project"] = project_contract_projection()
     if kind == "runbook":

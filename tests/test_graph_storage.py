@@ -57,12 +57,12 @@ def test_upgrade_preserves_multiple_routes_and_legacy_properties(database):
             text(
                 "SELECT graph_type,graph_version,graph_properties FROM catalog_objects WHERE id='p'"
             )
-        ).one() == ("legacy.v02.project", 1, {})
+        ).one() == ("legacy.v02.project", 2, {})
         assert conn.execute(
             text(
                 "SELECT graph_type,graph_version,graph_properties FROM catalog_objects WHERE id='h'"
             )
-        ).one() == ("catalog.host", 1, {"extension": None})
+        ).one() == ("catalog.host", 2, {"extension": None})
         assert conn.execute(
             text(
                 "SELECT source_instance_id,target_instance_id,graph_type,graph_properties "
@@ -78,7 +78,7 @@ def test_upgrade_preserves_multiple_routes_and_legacy_properties(database):
     [
         "UPDATE graph_types SET definition='{}' WHERE type_key='catalog.host'",
         "DELETE FROM graph_types WHERE type_key='catalog.service'",
-        "UPDATE catalog_objects SET graph_version=2 WHERE id='h'",
+        "UPDATE catalog_objects SET graph_version=1 WHERE id='h'",
         "UPDATE catalog_objects SET graph_properties='{}' WHERE id='h'",
         "UPDATE relationships SET target_instance_id='h2'",
         "INSERT INTO relationships(from_ref,relation_type,to_ref)"
@@ -168,16 +168,16 @@ def test_declared_extension_does_not_require_new_tables(database):
         conn.execute(
             text(
                 "INSERT INTO catalog_objects(id,instance_id,kind"
-                ",label,status,data_json,graph_type) "
+                ",label,status,data_json,graph_type,graph_version) "
                 "VALUES ('l','l1','software_license','License','active',:payload,"
-                "'example.software_license')"
+                "'example.software_license',1)"
             ),
             {"payload": json.dumps({"product": "Example"})},
         )
         conn.execute(
             text(
-                "INSERT INTO relationships(from_ref,relation_type,to_ref,graph_type) "
-                "VALUES ('software_license:l','licenses','service:s','example.licenses')"
+                "INSERT INTO relationships(from_ref,relation_type,to_ref,graph_type,graph_version) "
+                "VALUES ('software_license:l','licenses','service:s','example.licenses',1)"
             )
         )
         assert conn.execute(
@@ -223,7 +223,7 @@ def test_current_reader_rejects_an_unknown_type_revision(database):
         conn.execute(
             text("""
             INSERT INTO graph_types
-            SELECT domain,name,type_key,2,definition FROM graph_types
+            SELECT domain,name,type_key,3,definition FROM graph_types
             WHERE type_key='catalog.host'
         """)
         )
@@ -267,7 +267,7 @@ def test_runbook_single_target_and_record_identity(database):
             SELECT graph_type,graph_version,graph_properties->>'title'
             FROM project_records WHERE id='a'
         """)
-        ).one() == ("project.item", 1, "Plan")
+        ).one() == ("project.item", 2, "Plan")
         with pytest.raises(IntegrityError), conn.begin_nested():
             conn.execute(text("UPDATE project_records SET project_instance_id='p2' WHERE id='a'"))
 

@@ -15,6 +15,11 @@ below is a **proposal**, not a shipping migration or a new command.
 
 ## Choose the starting state
 
+For an installed generation-1 graph, [reconcile retired catalog
+decisions](retiring-catalog-decisions.md) first. The explicit upgrade
+transitions a known clean registry to generation 2 at 0034, not a new
+Alembic revision. This applies with or without research links.
+
 Confirm database identity, search path and provenance first. Use a dedicated
 PostgreSQL target and its schema owner. For installation, upgrade and checks,
 set `BLOCKWART_DATABASE_URL` explicitly. For imports, use only the separate

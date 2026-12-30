@@ -416,16 +416,16 @@ def test_service_rejects_invalid_relationships_with_stable_codes(
     assert error.value.code == code
 
 
-def test_relationship_write_ignores_unrelated_legacy_decision_but_validates_direct_endpoint(
+def test_relationship_write_ignores_unrelated_legacy_runbook_but_validates_direct_endpoint(
     session: Session,
 ) -> None:
     _add_object(session, "hardware", "host")
     _add_object(session, "api", "service")
     _add_object(
         session,
-        "legacy-decision",
-        "decision",
-        {"schema_version": 1, "decision": "preserve without guessing a status"},
+        "legacy-runbook",
+        "runbook",
+        {"schema_version": 1, "purpose": "preserve without guessing a status"},
     )
     session.flush()
 
@@ -444,14 +444,14 @@ def test_relationship_write_ignores_unrelated_legacy_decision_but_validates_dire
     with pytest.raises(RelationshipIntegrityError) as error:
         create_relationship(
             session,
-            from_ref="decision:legacy-decision",
+            from_ref="runbook:legacy-runbook",
             relation_type="related_to",
             to_ref="service:api",
         )
     assert error.value.code == "invalid_endpoint_data"
-    assert json.loads(session.get(CatalogObject, "legacy-decision").data_json) == {
+    assert json.loads(session.get(CatalogObject, "legacy-runbook").data_json) == {
         "schema_version": 1,
-        "decision": "preserve without guessing a status",
+        "purpose": "preserve without guessing a status",
     }
 
 
@@ -733,10 +733,11 @@ def test_reference_shaped_prose_round_trips_but_exact_references_resolve(session
     _add_object(session, "web-1_a", "host")
     session.flush()
     docs = {
-        "decision": {
-            "decision_status": "proposed",
-            "context": prose,
-            "applies_to": ["host:web-1_a"],
+        "project": {
+            "project_status": "planned",
+            "category": "research",
+            "objective": prose,
+            "related_assets": ["host:web-1_a"],
         },
         "runbook": {
             "runbook_status": "draft",
@@ -760,9 +761,13 @@ def test_reference_shaped_prose_round_trips_but_exact_references_resolve(session
             session,
             CatalogObjectIn(
                 id="missing-ref",
-                kind="decision",
+                kind="runbook",
                 label="Missing",
-                data={"decision_status": "proposed", "context": "host:missing"},
+                data={
+                    "runbook_status": "draft",
+                    "approval_required": False,
+                    "purpose": "host:missing",
+                },
             ),
         )
     assert error.value.code == "dangling_typed_reference"
@@ -783,10 +788,10 @@ def test_reference_shaped_text_is_not_accepted_in_declared_fields(value):
     with pytest.raises(ValidationError, match="applies_to"):
         CatalogObjectIn(
             id="choice",
-            kind="decision",
+            kind="runbook",
             label="Choice",
             data={
-                "decision_status": "proposed",
+                "runbook_status": "draft", "approval_required": False,
                 "applies_to": [value],
             },
         )

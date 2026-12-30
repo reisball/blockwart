@@ -4,62 +4,35 @@ import json
 
 import pytest
 
-from blockwart.domain.decisions import DecisionIntegrityError, validate_decision_integrity
 from blockwart.domain.runbooks import RunbookIntegrityError, validate_runbook_integrity
 
 
-@pytest.mark.parametrize(
-    ("kind", "validate", "error"),
-    [
-        ("decision", validate_decision_integrity, DecisionIntegrityError),
-        ("runbook", validate_runbook_integrity, RunbookIntegrityError),
-    ],
-)
+def _row(name, target):
+    return {
+        "id": name,
+        "kind": "runbook",
+        "data_json": json.dumps({"superseded_by": f"runbook:{target}"}),
+    }
+
+
 @pytest.mark.parametrize("reverse_rows", [False, True])
 @pytest.mark.parametrize("direction", ["superseded_by", "supersedes"])
-def test_projected_cycle_is_not_masked_by_historical_cycle(
-    kind, validate, error, reverse_rows, direction
-):
-    def row(name, target):
-        return {
-            "id": name,
-            "kind": kind,
-            "data_json": json.dumps({"superseded_by": f"{kind}:{target}"}),
-        }
-
-    rows = [row("legacy-a", "legacy-b"), row("legacy-b", "legacy-a")]
+def test_projected_cycle_is_not_masked_by_historical_cycle(reverse_rows, direction):
+    rows = [_row("legacy-a", "legacy-b"), _row("legacy-b", "legacy-a")]
     if direction == "superseded_by":
-        rows.append(row("new-y", "new-x"))
-        candidate = {"superseded_by": f"{kind}:new-y"}
+        rows.append(_row("new-y", "new-x"))
+        candidate = {"superseded_by": "runbook:new-y"}
     else:
-        rows.append(row("new-x", "new-y"))  # Current projected record is ignored.
-        rows.append(row("new-y", "new-z"))
-        candidate = {"superseded_by": f"{kind}:new-y", "supersedes": [f"{kind}:new-z"]}
+        rows.append(_row("new-x", "new-y"))  # Current projected record is ignored.
+        rows.append(_row("new-y", "new-z"))
+        candidate = {"superseded_by": "runbook:new-y", "supersedes": ["runbook:new-z"]}
     if reverse_rows:
         rows.reverse()
-    with pytest.raises(error, match="would create a cycle"):
-        validate(rows, object_id="new-x", data=candidate)
+    with pytest.raises(RunbookIntegrityError, match="would create a cycle"):
+        validate_runbook_integrity(rows, object_id="new-x", data=candidate)
 
 
-@pytest.mark.parametrize(
-    ("kind", "validate"),
-    [
-        ("decision", validate_decision_integrity),
-        ("runbook", validate_runbook_integrity),
-    ],
-)
-def test_reachable_historical_cycle_without_return_path_does_not_block(kind, validate):
-    rows = [
-        {
-            "id": "legacy-a",
-            "kind": kind,
-            "data_json": json.dumps({"superseded_by": f"{kind}:legacy-b"}),
-        },
-        {
-            "id": "legacy-b",
-            "kind": kind,
-            "data_json": json.dumps({"superseded_by": f"{kind}:legacy-a"}),
-        },
-    ]
-    validate(rows, object_id="new-x", data={"superseded_by": f"{kind}:legacy-a"})
-    validate(rows, object_id="new-x", data={})
+def test_reachable_historical_cycle_without_return_path_does_not_block():
+    rows = [_row("legacy-a", "legacy-b"), _row("legacy-b", "legacy-a")]
+    validate_runbook_integrity(rows, object_id="new-x", data={"superseded_by": "runbook:legacy-a"})
+    validate_runbook_integrity(rows, object_id="new-x", data={})

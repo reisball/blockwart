@@ -37,10 +37,10 @@ browser or ask an AI assistant to look them up in the same catalog.
 - **[Dependencies and impact](docs/graph-explorer.md)** — Explore connections in a diagram or a text list. Follow each link to see why a change might affect another service.
 - **[Monitoring](docs/service-monitoring.md) and [release tracking](docs/release-monitoring.md)** — Track service health with HTTP or Gatus and spot new releases on GitHub. Find failed checks and overdue reviews in [Needs attention](docs/attention.md).
 
-### Document decisions and manage projects
+### Document procedures and manage projects
 
-- **[Runbooks](docs/runbooks.md) and [decisions](docs/decisions.md)** — Attach recovery steps and verification checks to a service. Record why you chose a particular design and which decision replaced it.
-- **[Projects and tasks](docs/project-management.md)** — Track requirements, blockers and evidence alongside the systems a project changes. [Search across projects](docs/project-workspace.md#cross-project-workspace-search) to find a task or a project milestone.
+- **[Runbooks](docs/runbooks.md)** — Attach recovery steps and verification checks to a service.
+- **[Projects and tasks](docs/project-management.md)** — Track requirements, project decisions, blockers and evidence alongside the systems a project changes. [Search across projects](docs/project-workspace.md#cross-project-workspace-search) to find a task or a project milestone.
 - **[Research](docs/project-research.md) and [experiments](docs/project-experiments.md)** — Connect a question to its sources, test runs and observations so others can see how you reached an answer.
 
 ### Work with people, agents and tools

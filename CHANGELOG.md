@@ -10,6 +10,12 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 
 ### Breaking changes and upgrade notes
 
+- **Catalog decisions retired.** Project decisions and chronology remain.
+  [Reconcile existing records and links with the old writer](docs/retiring-catalog-decisions.md)
+  before importing or upgrading. Installed development graphs need an
+  explicit registry upgrade even though the Alembic revision is unchanged.
+  ([#769](https://github.com/reisball/blockwart/issues/769))
+
 - **Offline upgrade from v0.2.0.** For SQLite or PostgreSQL at 0030–0033,
   [`blockwart-db prepare-legacy`](docs/graph-migration.md#prepare-a-0034-working-copy)
   verifies a separate working restore against the frozen source and independent
@@ -34,7 +40,7 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
   change the locator. Owners retain control; delegate [content access](docs/auth-rbac.md)
   separately. Check new Owner grants on hosts and systems: the UI now
   preselects the placement subtree. ([#316](https://github.com/reisball/blockwart/pull/316), [#354](https://github.com/reisball/blockwart/pull/354))
-- **Clients:** removing or replacing visible links on Projects, Decisions or
+- **Clients:** removing or replacing visible links on Projects or
   Runbooks requires [both conditions](docs/api-v1.md#put-apiv1objectsobject_id)
   on preview and update: the ETag and `If-Links-Match` (MCP: `if_links_match`).
   When replacing assets, copy `manual_health` into `health` rather than

@@ -7,7 +7,7 @@ sanitized target snapshot. It has no database, HTTP, authentication, runtime,
 subprocess, comment, audit, or apply integration and exposes no mutation flag.
 
 The source disposition vocabulary is closed:
-`asset_fact`, `runbook`, `decision`, `project_research`, `external_document`,
+`asset_fact`, `runbook`, `project_research`, `external_document`,
 `historical`, `retired`, `migration`, and `ignored`. Comments are absent from
 version 1; `comment_candidate` and every other unknown class are rejected.
 Historical, retired, migration, template, and general documentation entries

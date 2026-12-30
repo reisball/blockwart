@@ -30,10 +30,9 @@ from blockwart.schemas.agent import (
 )
 
 # The canonical fields of each knowledge kind, including full Project instructions.
-# A projected read publishes only its own kind's block, so a Runbook carries no Decision
-# or Project fields and an asset kind carries no knowledge block at all.
+# A projected read publishes only its own kind's block, so a Runbook carries no
+# Project fields and an asset kind carries no knowledge block at all.
 KNOWLEDGE_FIELDS: dict[str, tuple[str, ...]] = {
-    "decision": ("decision_status", "applies_to"),
     "project": ("agent_instructions", "project_category", "project_status", "related_assets"),
     "runbook": ("runbook_status", "runbook_risk", "runbook_applies_to"),
 }

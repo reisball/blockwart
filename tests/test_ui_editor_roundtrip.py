@@ -257,7 +257,6 @@ def test_renamed_command_row_survives_retry(editor, table, prefix):  # noqa: F81
         ("project", "project", PROJECT, "in_scope", "current_summary"),
         ("workspace", "project", PROJECT, "out_of_scope", "current_summary"),
         ("runbook", "runbook", RUNBOOK, "in_scope", "purpose"),
-        ("decision", "decision", {"decision_status": "proposed"}, "alternatives", "context"),
     ],
 )
 @pytest.mark.parametrize("items", [["One\nentry"], ["A", "B\r\nC", "A", "D\rE"]])

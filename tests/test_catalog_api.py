@@ -65,6 +65,19 @@ def test_get_missing_catalog_object_returns_404(client: TestClient) -> None:
     assert response.status_code == 404
 
 
+def test_catalog_input_rejects_decision_as_an_object_kind() -> None:
+    with pytest.raises(ValidationError) as rejected:
+        CatalogObjectIn.model_validate(
+            {
+                "id": "removed-kind",
+                "kind": "decision",
+                "label": "Not a catalog object",
+                "data": {"schema_version": 1, "decision_status": "proposed"},
+            }
+        )
+    assert [error["loc"] for error in rejected.value.errors()] == [("kind",)]
+
+
 def test_catalog_input_rejects_unsupported_status() -> None:
     with pytest.raises(ValidationError):
         CatalogObjectIn.model_validate(

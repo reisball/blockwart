@@ -10,7 +10,8 @@ from sqlalchemy import inspect, make_url
 
 from blockwart.config import get_settings
 from blockwart.db.graph_research import check_research_links, install_research_links
-from blockwart.db.graph_storage import SOURCE_REVISION, check_graph_types, install_graph_storage
+from blockwart.db.graph_storage import SOURCE_REVISION, install_graph_storage
+from blockwart.db.graph_upgrade import RetiredDataError, upgrade_graph_registry
 from blockwart.db.session import build_engine, build_read_only_engine
 
 BASELINE_REVISION = "20260516_0001"
@@ -41,7 +42,9 @@ def _initialize_postgres(engine, config: Config, *, import_target: bool = False)
         if tables:
             if import_target or "graph_types" not in tables:
                 raise OfflineMigrationRequired("Use migrate-graph with a verified backup")
-            check_graph_types(conn)
+            if MigrationContext.configure(conn).get_current_heads() != (SOURCE_REVISION,):
+                raise DatabaseMigrationError("Unexpected database revision")
+            upgrade_graph_registry(conn)
         else:
             config.attributes["connection"] = conn
             command.upgrade(config, SOURCE_REVISION)
@@ -76,7 +79,7 @@ def upgrade_database(database_url: str | None = None) -> str:
         effective_url = str(config.attributes["database_url"])
         engine = build_engine(effective_url)
         return _initialize_postgres(engine, config)
-    except DatabaseMigrationError:
+    except (DatabaseMigrationError, RetiredDataError):
         raise
     except Exception as exc:
         raise DatabaseMigrationError("Database migration failed") from exc

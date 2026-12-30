@@ -315,7 +315,7 @@ def test_legacy_references_use_catalog_paths_and_readable_targets(migrated_pg_en
     }
     sources = {
         "work": ("project", {"related_assets": links}),
-        "choice": ("decision", {"applies_to": links}),
+        "alternate": ("runbook", {"applies_to": links}),
         "guide": ("runbook", {"applies_to": links}),
         "alias": ("project", stale),
         "free": ("runbook", {"applies_to": "free text"}),
@@ -350,7 +350,7 @@ def test_legacy_references_use_catalog_paths_and_readable_targets(migrated_pg_en
     assert {(e.source.ref, e.field) for e in incoming} == {
         ("project:work", "data.related_assets[0]"),
         ("project:alias", "data.related_assets[0]"),
-        ("decision:choice", "data.applies_to[0]"),
+        ("runbook:alternate", "data.applies_to[0]"),
         ("runbook:guide", "data.applies_to[0]"),
     }
     assert len(graph.edges) == 4 and len(authorized_graph(db, owner).edges) == 8
@@ -373,7 +373,6 @@ def test_legacy_scalar_and_nested_backlinks_keep_paths_and_permissions(migrated_
         sources = []
         for kind, field in (
             ("project", "related_assets"),
-            ("decision", "applies_to"),
             ("runbook", "applies_to"),
         ):
             for shape, value, suffix in (
@@ -406,8 +405,8 @@ def test_legacy_scalar_and_nested_backlinks_keep_paths_and_permissions(migrated_
     target = next(n for n in limited.nodes if n.ref == "service:svc")
     incoming = limited.incident(target, incoming=True)
     assert {(e.source.ref, e.field) for e in incoming} == expected
-    assert len(limited.edges) == len(expected) == 6
+    assert len(limited.edges) == len(expected) == 4
     assert all(e in limited.incident(e.source) for e in incoming)
     full = authorized_graph(db, owner)
-    assert len(full.edges) == 12
+    assert len(full.edges) == 8
     assert full.incident(target, incoming=True) == incoming

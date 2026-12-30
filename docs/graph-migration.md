@@ -4,6 +4,8 @@
 0.3 graph here means a database created by an earlier development build.
 For v0.2.0, [prepare a separate 0034 working copy](#prepare-a-0034-working-copy)
 before importing. Never upgrade the original in place.
+[Reconcile retired catalog decisions](retiring-catalog-decisions.md)
+with the previous writer before freezing the import source.
 
 This offline operation prepares a dedicated PostgreSQL target. It is not
 called by server startup or a normal schema upgrade. It does **not** switch
@@ -37,8 +39,11 @@ rehearse on an isolated restoration. With `BLOCKWART_DATABASE_URL` pointing
 at the intended graph, run **`blockwart-db upgrade`** as the schema owner.
 It verifies the registry and base revision and adds the empty
 `project_research_links` table, indexes and triggers in one transaction.
-It does not rewrite records, history or graph declarations. A failure rolls
-back the extension. Resolve the cause before retrying. Repeating the command
+The research-link extension itself does not rewrite records or history.
+For a generation 1 registry the same command also performs the
+[registry transition](retiring-catalog-decisions.md#which-operation-to-run),
+updating declarations and repinning surviving records. A failure rolls
+back the transaction. Resolve the cause before retrying. Repeating the command
 preserves any links. Both the upgrade and the release target probe check the
 existing table layout, both history foreign keys, the partial unique index
 for task creation and the active instance and immutability triggers. An

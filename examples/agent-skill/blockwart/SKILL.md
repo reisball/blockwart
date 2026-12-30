@@ -144,7 +144,7 @@ as replacement data. For assets, preserve `object.health` from `manual_health`,
 not `health`, which may reflect monitoring. Do not submit `manual_health`
 itself. Check that `/health` stays unchanged in a summary-only preview.
 
-For Project, Decision and Runbook replacements, send the same full read's
+For Project and Runbook replacements, send the same full read's
 `links_tag` as `if_links_match` on **both** preview and update. It is required
 to remove or replace visible links, even when the object ETag has not changed.
 
@@ -165,7 +165,7 @@ procedure for the target; do not infer provider commands or secret-store access.
 | Operation | Required write basis |
 | --- | --- |
 | Object update/rename/delete; relationship change | Target object's current strong `etag` as `if_match` |
-| Removing or replacing visible Project, Decision or Runbook links | Also send `links_tag` from that full read as `if_links_match` on preview and update |
+| Removing or replacing visible Project or Runbook links | Also send `links_tag` from that full read as `if_links_match` on preview and update |
 | Grant create/update/revoke; ownerless adoption | Current access-resource ETag; inspect Owner coverage and exact authority |
 | Root, child or attached-device creation | Intent-specific authority and idempotency key; these tools have no `if_match` |
 | Service-bound credential-reference creation | Service ETag, revision-bound zero-based `access_method_index`, idempotency key and `create_credential_reference` on that service |

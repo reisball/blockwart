@@ -20,7 +20,6 @@ KNOWLEDGE = [
         "purpose",
         "runbook_source",
     ),
-    ("decision", {"decision_status": "proposed"}, "context", "doc"),
 ]
 
 

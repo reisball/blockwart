@@ -592,17 +592,28 @@ def test_provenance_runbook_and_knowledge_states_are_independent_and_deduplicate
                 data={"runbook_status": "draft", "approval_required": False},
             ),
         )
+        project = {
+            "category": "implementation",
+            "project_status": "active",
+            "started_at": "2024-01-01T00:00:00Z",
+        }
         upsert_object(
             session,
-            _knowledge("accepted-overdue", "decision", data={"decision_status": "proposed"}),
+            _knowledge("active-overdue", "project", data={**project, "review_after": PAST}),
         )
+        upsert_object(session, _knowledge("active-unscheduled", "project", data=project))
         upsert_object(
             session,
-            _knowledge("accepted-unscheduled", "decision", data={"decision_status": "proposed"}),
-        )
-        upsert_object(
-            session,
-            _knowledge("finished-decision", "decision", data={"decision_status": "proposed"}),
+            _knowledge(
+                "finished-project",
+                "project",
+                data={
+                    **project,
+                    "project_status": "completed",
+                    "completed_at": "2024-02-01T00:00:00Z",
+                    "review_after": PAST,
+                },
+            ),
         )
         mutations = {
             "legacy-runbook": {
@@ -613,20 +624,6 @@ def test_provenance_runbook_and_knowledge_states_are_independent_and_deduplicate
             "deprecated-runbook": {
                 "schema_version": 1,
                 "runbook_status": "deprecated",
-            },
-            "accepted-overdue": {
-                "schema_version": 1,
-                "decision_status": "accepted",
-                "review_after": PAST,
-            },
-            "accepted-unscheduled": {
-                "schema_version": 1,
-                "decision_status": "accepted",
-            },
-            "finished-decision": {
-                "schema_version": 1,
-                "decision_status": "rejected",
-                "review_after": PAST,
             },
         }
         for object_id, document in mutations.items():
@@ -641,9 +638,9 @@ def test_provenance_runbook_and_knowledge_states_are_independent_and_deduplicate
         "overdue-runbook",
         "legacy-runbook",
         "deprecated-runbook",
-        "accepted-overdue",
-        "accepted-unscheduled",
-        "finished-decision",
+        "active-overdue",
+        "active-unscheduled",
+        "finished-project",
     }
     access = _access(readable=ids)
     with alembic_session_factory() as session:
@@ -653,10 +650,10 @@ def test_provenance_runbook_and_knowledge_states_are_independent_and_deduplicate
 
     assert _reasons(provenance) == [
         ("host:stale-provenance", "provenance_stale"),
-        ("decision:accepted-overdue", "provenance_unverified"),
-        ("decision:accepted-unscheduled", "provenance_unverified"),
         ("host:observed-unverified", "provenance_unverified"),
         ("host:unknown-provenance", "provenance_unverified"),
+        ("project:active-overdue", "provenance_unverified"),
+        ("project:active-unscheduled", "provenance_unverified"),
         ("runbook:deprecated-runbook", "provenance_unverified"),
         ("runbook:legacy-runbook", "provenance_unverified"),
         ("runbook:overdue-runbook", "provenance_unverified"),
@@ -672,8 +669,8 @@ def test_provenance_runbook_and_knowledge_states_are_independent_and_deduplicate
         for item in runbook.items
     )
     assert _reasons(knowledge) == [
-        ("decision:accepted-overdue", "knowledge_review_overdue"),
-        ("decision:accepted-unscheduled", "knowledge_review_unscheduled"),
+        ("project:active-overdue", "knowledge_review_overdue"),
+        ("project:active-unscheduled", "knowledge_review_unscheduled"),
     ]
 
 

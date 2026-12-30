@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session
 from blockwart.db.migrations import check_database_revision
 from blockwart.db.session import build_engine, build_read_only_engine
 from blockwart.domain.auth import CatalogRole, Permission
-from blockwart.domain.decisions import DecisionIntegrityError
 from blockwart.domain.provenance import load_provenance
 from blockwart.domain.relationships import (
     canonical_relationship_metadata_json,
@@ -71,7 +70,7 @@ ROLLBACK_SCHEMA_VERSION = 1
 _HEX64 = frozenset("0123456789abcdef")
 _APPLY_ACTION = "knowledge_apply"
 _ROLLBACK_ACTION = "knowledge_rollback"
-_ALLOWED_KINDS = frozenset({"runbook", "decision", "project", *ASSET_KINDS})
+_ALLOWED_KINDS = frozenset({"runbook", "project", *ASSET_KINDS})
 _MAX_SOURCE_ENTRIES = 1000
 _MAX_TARGETS = 500
 _MAX_RELATIONSHIPS = 1000
@@ -648,7 +647,7 @@ def _transaction_preflight(
         validate_batch_supersession(
             session, {target.object_id: target.candidate for target in contract.targets}
         )
-    except (DecisionIntegrityError, RunbookIntegrityError) as exc:
+    except RunbookIntegrityError as exc:
         raise KnowledgeApplyError("integrity_failure") from exc
     return prior
 

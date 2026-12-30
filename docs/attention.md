@@ -30,7 +30,7 @@ and are corrected in different places:
 | `relationship_integrity` | Do authorized relationships and typed references satisfy the domain rules? | canonical relationship diagnostics |
 | `provenance` | Is the recorded provenance still fresh? | `provenance.md` |
 | `runbook` | Is the Runbook reviewed and verified, and does a critical service have one? | `runbooks.md` and explicit service criticality |
-| `knowledge` | Is the Decision/Project review current? | canonical review timestamps |
+| `knowledge` | Is the Project review current? | canonical review timestamps |
 | `source_coverage` | Does the mapped inventory still match? | `source-coverage.md` |
 | `task_deadline` | Which unfinished project tasks passed their deadline? | structured task due dates and canonical effective status |
 
@@ -229,8 +229,8 @@ The saved status for older clients is read-only here: both **Maintenance** and
 
 An intentional state must never be published as a problem:
 
-- planned and retired assets, and finished or withdrawn Runbooks, Decisions,
-  and Projects, still undergo record integrity and authorized Owner checks
+- planned and retired assets, and finished or withdrawn Runbooks and
+  Projects, still undergo record integrity and authorized Owner checks
   (`access_owner_missing`) before the lifecycle filter excludes other signals;
 - an active asset whose manual health has never been assessed remains
   `unknown`; this is distinct from disabled monitoring and from an observed

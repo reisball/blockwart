@@ -1,7 +1,7 @@
 """Versioned graph declarations derived from Blockwart's domain validators.
 
 These are descriptions, not another write validator. Inverses are query names,
-not additional types. The four legacy node declarations are read-only pins.
+not additional types. The legacy node declarations are read-only pins.
 """
 
 from copy import deepcopy
@@ -31,11 +31,14 @@ from blockwart.schemas.project_workspace import (
     RelationIn,
 )
 
+# The second registry generation drops a catalog kind and narrows reference
+# domains. The generation belongs to the graph, not to object schema_version.
+REGISTRY_VERSION = 2
+
 # The 0.2 reader can resolve old access aliases on any built-in kind.
 # Keep the historical inventory explicit rather than extending it to new types.
 _LEGACY_KINDS = (
     "credential_reference",
-    "decision",
     "device",
     "host",
     "network",
@@ -114,7 +117,7 @@ def _node(kind: str, *, legacy: bool = False) -> dict:
         fields = tuple(
             replace(f, required=False) if f.path == "network.category" else f for f in fields
         )
-    elif legacy and kind in ("decision", "project", "runbook"):
+    elif legacy and kind in ("project", "runbook"):
         fields = tuple(f for f in fields if f.path in LEGACY_KNOWLEDGE_READ_FIELD_PATHS)
         rules = ()
     return {
@@ -171,7 +174,7 @@ def _row(domain: str, namespace: str, name: str, definition: dict) -> dict:
         "domain": domain,
         "name": name,
         "type_key": f"{namespace}.{name}",
-        "version": 1,
+        "version": REGISTRY_VERSION,
         "definition": definition,
     }
 

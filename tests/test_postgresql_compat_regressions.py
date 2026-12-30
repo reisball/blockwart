@@ -39,11 +39,6 @@ from blockwart.models import (
 )
 from blockwart.services.agent import query_agent_objects_page
 from blockwart.services.catalog import _endpoint_descriptor_rows_statement
-from blockwart.services.decision_migration import (
-    apply_decision_migration_plan,
-    build_decision_migration_plan,
-    decision_data_sha256,
-)
 from blockwart.services.project_migration import (
     apply_project_migration_plan,
     build_project_migration_plan,
@@ -1064,47 +1059,6 @@ def test_postgresql_seeded_migration_upgrades_cleanly(
             assert rel_count >= 1
     finally:
         engine.dispose()
-
-
-def test_postgresql_decision_plan_preserves_legacy_data_and_applies_explicitly(
-    runtime_pg_engine: Engine,
-) -> None:
-    before = {"schema_version": 1, "decision": "Preserve PostgreSQL data."}
-    with Session(runtime_pg_engine) as session:
-        with session.begin():
-            session.add(
-                CatalogObject(
-                    id="legacy-pg-decision",
-                    kind="decision",
-                    label="Legacy PG Decision",
-                    status="active",
-                    lifecycle=None,
-                    health=None,
-                    data_json=json.dumps(before, sort_keys=True),
-                )
-            )
-        plan = build_decision_migration_plan(
-            session,
-            {
-                "legacy-pg-decision": {
-                    "expected_data_sha256": decision_data_sha256(before),
-                    "data_patch": {"decision_status": "proposed"},
-                }
-            },
-        )
-        assert plan.diagnostics == ()
-        assert json.loads(
-            session.get(CatalogObject, "legacy-pg-decision").data_json
-        ) == before
-        assert apply_decision_migration_plan(session, plan) == 1
-        session.commit()
-        row = session.get(CatalogObject, "legacy-pg-decision")
-        assert row is not None
-        assert row.revision == 2
-        assert json.loads(row.data_json) == {
-            **before,
-            "decision_status": "proposed",
-        }
 
 
 def test_postgresql_project_plan_preserves_identity_links_and_legacy_data(

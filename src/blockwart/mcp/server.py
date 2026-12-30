@@ -42,11 +42,6 @@ from blockwart.domain.auth import (
     Permission,
     roles_for_permission,
 )
-from blockwart.domain.decisions import (
-    APPLIES_TO_MAX_LENGTH,
-    APPLIES_TO_PATTERN,
-    DECISION_STATUS_VALUES,
-)
 from blockwart.domain.object_schema import (
     GENERIC_SCHEMA_VIOLATION,
     VIOLATION_FIELD_NOT_ALLOWED,
@@ -516,7 +511,7 @@ QUERY_FILTER_PROPERTIES: JSON = {
         "default": False,
         "description": (
             "Exclude inactive and deleted status, retired lifecycle, and the "
-            "retired canonical Runbook, Decision, and Project states"
+            "retired canonical Runbook and Project states"
         ),
     },
     "kind": {
@@ -533,17 +528,6 @@ QUERY_FILTER_PROPERTIES: JSON = {
         "enum": ["loopback", "lan", "vpn", "internal", "public", "unknown"],
     },
     "status": {"type": "string", "enum": ["active", "inactive", "deleted"]},
-    "decision_status": {
-        "type": "string",
-        "enum": list(DECISION_STATUS_VALUES),
-        "description": "Exact canonical Decision status",
-    },
-    "applies_to": {
-        "type": "string",
-        "maxLength": APPLIES_TO_MAX_LENGTH,
-        "pattern": APPLIES_TO_PATTERN,
-        "description": "Exact authorized asset kind:id Decision scope",
-    },
     "runbook_status": {
         "type": "string",
         "enum": list(RUNBOOK_STATUSES),
@@ -643,8 +627,7 @@ TOOLS: list[JSON] = [
             "Find search summaries, not full object details. Projection defaults to full. Use "
             "projection=compact with capability_sets for discovery, projection=context for "
             "more. Use get_context for details, search_workspaces for project content. "
-            "Runbooks: runbook_status + related_object; decisions: decision_status + "
-            "applies_to."
+            "Runbooks: runbook_status + related_object."
         ),
         "inputSchema": {
             "type": "object",
@@ -1115,7 +1098,7 @@ TOOLS: list[JSON] = [
                     "pattern": "^[a-f0-9]{64}$",
                     "description": (
                         "Pass links_tag from the same full object read when removing or "
-                        "replacing project, decision or runbook links."
+                        "replacing project or runbook links."
                     ),
                 },
                 "object": OBJECT_WRITE_SCHEMA,
@@ -1142,7 +1125,7 @@ TOOLS: list[JSON] = [
                     "pattern": "^[a-f0-9]{64}$",
                     "description": (
                         "Pass links_tag from the same full object read when removing or "
-                        "replacing project, decision or runbook links."
+                        "replacing project or runbook links."
                     ),
                 },
                 "object": OBJECT_WRITE_SCHEMA,

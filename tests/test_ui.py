@@ -341,7 +341,7 @@ def test_index_shows_kind_counts(client: TestClient) -> None:
     assert "network" in response.text
     assert "service" in response.text
     assert "host" in response.text
-    assert "kind=decision" in response.text
+    assert "kind=decision" not in response.text
     assert 'value="project"' not in response.text
     assert 'value="runbook"' not in response.text
     assert "Add asset" in response.text
@@ -644,7 +644,6 @@ def test_create_form_schema_gates_fields_by_type(client: TestClient) -> None:
         "device",
         "service",
         "runbook",
-        "decision",
         "project",
     }
     assert "platform" in UI_SCHEMAS["system"].create_fields
@@ -656,6 +655,7 @@ def test_create_form_schema_gates_fields_by_type(client: TestClient) -> None:
         assert "object_id" in schema.create_fields
         assert "primary_name" in schema.create_fields
         assert "summary" in schema.create_fields
+        assert "related_decisions" not in schema.fields
 
 
 def _kind_option_attributes(document: str, kind: str) -> str:
@@ -986,7 +986,7 @@ def test_schema_settings_type_matrix(
 
 
 def test_ui_schema_payload_matches_ui_object_kinds() -> None:
-    ui_kinds = {*PUBLIC_OBJECT_KINDS, "runbook", "decision", "project"}
+    ui_kinds = {*PUBLIC_OBJECT_KINDS, "runbook", "project"}
     assert set(UI_SCHEMAS) == ui_kinds
     assert set(ui_schema_payload()) == ui_kinds
     for schema in UI_SCHEMAS.values():

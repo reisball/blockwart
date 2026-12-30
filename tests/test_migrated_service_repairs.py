@@ -126,7 +126,7 @@ def test_service_plan_rejects_later_revision(migrated_pg_engine, operation):  # 
             apply(session, plan)
 
 
-@pytest.mark.parametrize("kind", ["network", "project", "decision", "runbook"])
+@pytest.mark.parametrize("kind", ["network", "project", "runbook"])
 def test_interfaces_reports_nonpromotable_row_but_repairs_service(
     migrated_pg_engine,  # noqa: F811
     kind,

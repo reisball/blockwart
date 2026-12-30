@@ -21,13 +21,9 @@ A service may additionally contain bounded local components and directed local
 dependencies. They are embedded parts of that parent service rather than catalog
 objects; see [Service-local components](service-components.md).
 
-Decision is a structured knowledge object rather than an asset or placement level. Its separate
-closed lifecycle, typed links, and cycle-safe supersession graph are documented in
-[Canonical Decision objects](decisions.md).
-
 Project is the compatible structured container for reviewed implementation, migration,
 research, experiment, incident-review, and other work knowledge. Its current results, evidence,
-safe sources, lifecycle, and typed Decision/Runbook/asset links are documented in
+safe sources, lifecycle, and typed links to Projects, Runbooks and assets are documented in
 [Canonical Project knowledge](projects.md). Project comments remain separate chronology.
 
 Runbook is the canonical reviewed current operating or recovery instruction. It
@@ -48,9 +44,8 @@ Infrastructure assets use two independent, closed dimensions:
 - `health`: `unknown`, `healthy`, `degraded`, `down`, or `maintenance`
 
 The values are stored in dedicated `catalog_objects` columns for `host`, `system`, `network`,
-`device`, and `service`. They are absent for knowledge objects such as runbooks, decisions, and
-projects. Free-form
-`data.lifecycle` and `data.health` fields are rejected.
+`device`, and `service`. They are absent for knowledge objects such as runbooks and
+projects. Free-form `data.lifecycle` and `data.health` fields are rejected.
 
 The legacy `status` column remains a derived compatibility field:
 `retired` maps to `deleted`; `planned`, `down`, and `maintenance` map to `inactive`; all other
