@@ -12,13 +12,19 @@ The table and map use the same authorized catalog. Expand a site to see its
 local networks. A device in two LANs and an overlay appears three times, but
 all occurrences open the **same record**. The map can fold sites, list
 connections, and highlight a documented route. The physical network paths view
-remains separate. The graph shows the underlying directed catalog links and
-labels their network meaning; site assignment is not containment or ownership.
+remains separate. Switching from Sites to Placement or Network keeps the
+search without limiting it to network objects. From a member's details,
+open Graph to start at that member. Overlay lines identify the same member
+at a site, not connections between overlays. The graph shows the underlying
+directed catalog links and labels their network meaning; site assignment is
+not containment or ownership.
 
 1. With permission to create roots, add a Network and choose **Site** in the
    network profile group. Add each LAN, overlay and VPN access point as its own
    Network in the same way. To classify an existing segment, edit its overview.
-   A profile is optional. Do not copy credentials or VPN keys into the catalog.
+   A profile is optional. To change an eligible segment to a different object
+   type, clear its profile in the same form. Do not copy credentials or VPN
+   keys into the catalog.
 2. On the LAN, add a relationship assigning it to the site. On a network
    device (such as a switch or router), assign its LAN or site. These are
    directed `related_to` links from LAN to site, device to LAN, or device to

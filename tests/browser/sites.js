@@ -55,6 +55,28 @@ async function main() {
       await editor.locator('button[type="submit"]').click();
       await page.locator('tr[data-asset-ref="network:remote"] .asset-name strong')
         .filter({hasText: "Access " + width}).waitFor({state: "attached"});
+      if (width === 1440) {
+        const sites = "/?view=topology&topology_mode=network&network_view=sites";
+        for (const origin of [sites, "/?view=catalog&kind=network"]) {
+          await page.goto(origin + "&selected=relay");
+          await page.locator('[data-inspected="host:relay"]').waitFor();
+          await page.locator("[data-inspector-details]").click();
+          await page.locator("[data-detail-heading]").waitFor();
+          const graph = page.locator('[data-lens="graph"]');
+          assert.equal(await graph.getAttribute("href"), "/objects/graph/explore?start_ref=host%3Arelay");
+        }
+        await page.goto(sites + "&selected=desk");
+        await page.locator('[data-inspected="host:desk"]').waitFor();
+        await page.locator(".overlay-wire").first().waitFor({state: "attached"});
+        // One LAN copy of Desktop on each of two overlays, two LAN copies of
+        // Relay on one overlay. Never connect two overlay copies to each other.
+        const wires = await page.locator(".overlay-wire").evaluateAll(paths =>
+          paths.map(path => path.getAttribute("d")));
+        assert.equal(wires.length, 4);
+        assert.equal(new Set(wires).size, 4);
+        await page.locator('.topology-mode-switch [href*="topology_mode=network"]').click();
+        await page.locator('[data-inspected="host:desk"]').waitFor();
+      }
       assert.deepEqual(errors, []);
       await page.close();
     }

@@ -337,7 +337,7 @@ def _index_template_context(
             next(iter(explorer["assets"]), ""),
         ),
     )
-    if sites := explorer.get("sites"):
+    if not selected_asset_ref_override and (sites := explorer.get("sites")):
         if selected_asset_ref not in sites.refs or not normalized_query:
             selected_asset_ref = next(
                 (root.ref or root.children[0].ref for root in sites.roots), ""
@@ -641,8 +641,10 @@ def index(
         selected_view == "topology" and selected_topology_mode == "network"
         and request.query_params.get("network_view") == "sites"
     )
+    # The site map includes members of different types. Its creation default
+    # must not turn into a hidden filter when switching topology modes.
     if site_map:
-        normalized_kind = "network"
+        normalized_kind = ""
     selected_network_category = network_category if network_category in NETWORK_CATEGORIES else ""
     include_inherited_services = services in {"1", "true"}
     read_model = query_catalog_browse(
@@ -662,7 +664,9 @@ def index(
         Permission.CREATE_CHILD in target.capabilities for target in read_model.relation_targets
     )
     form = _empty_form()
-    if normalized_kind in OBJECT_KINDS:
+    if site_map:
+        form["kind"] = "network"
+    elif normalized_kind in OBJECT_KINDS:
         form["kind"] = normalized_kind
     if normalized_kind == "decision":
         form["decision_status"] = str(minimal_object_data("decision")["decision_status"])
@@ -682,6 +686,7 @@ def index(
             read_model,
             q=q,
             kind=normalized_kind,
+            form_kind="network" if site_map else None,
             view=selected_view,
             form=form,
             error=None,
@@ -1536,6 +1541,12 @@ def _render_object_detail(
         query=str(navigation["q"]),
         kind=str(navigation["kind"]) or None,
         include_references=navigation["view"] == "catalog",
+        include_sites=(
+            navigation["view"] == "catalog" and navigation["kind"] == "network"
+        ) or (
+            navigation["view"] == "topology" and navigation["topology_mode"] == "network"
+            and request.query_params.get("network_view") == "sites"
+        ),
     )
     object_ref = f"{detail_read_model.catalog_object.kind}:{detail_read_model.catalog_object.id}"
     if detail_read_model.catalog_object.visibility == "stub":
@@ -3077,13 +3088,13 @@ def update_object(
             _require_editable_links(existing_object.kind, data)
         if "network_role" in submitted_controls:
             network = data.get("network")
-            if (
-                existing_object.kind != "network" or target_kind != "network"
-                or not isinstance(network, dict) or network.get("category") != "segment"
-                or (network_role and network_role not in NETWORK_ROLES)
-            ):
-                raise ValueError("Invalid network profile")
             if network_role:
+                if (
+                    existing_object.kind != "network" or target_kind != "network"
+                    or not isinstance(network, dict) or network.get("category") != "segment"
+                    or network_role not in NETWORK_ROLES
+                ):
+                    raise ValueError("Invalid network profile")
                 network["topology_v1"] = {"role": network_role}
             elif stored_network_role(data):
                 network.pop("topology_v1", None)

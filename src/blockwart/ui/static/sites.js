@@ -71,12 +71,12 @@
         for (const peer of source === selected ? b : a) peer.classList.add("neighbor");
       }
       if (overlay) {
-        const peer = a.find(card => card.closest(".cross"));
+        // A member can occur under several overlays. Only join this
+        // overlay's occurrence to local copies, never to another overlay.
+        const branch = b[0].closest(".site-branch");
+        const peer = a.find(card => branch?.contains(card));
         for (const twin of a) {
-          if (twin !== peer) {
-            if (adjacent) twin.classList.add("neighbor");
-            connect(peer, twin, "overlay-wire");
-          }
+          if (!twin.closest(".cross")) connect(peer, twin, "overlay-wire");
         }
       } else if (["attached_to", "uplinks_to"].includes(edgeKind)) {
         connect(a[0], b[0], adjacent ? "active-wire" : "cable");

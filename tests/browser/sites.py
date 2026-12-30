@@ -11,12 +11,22 @@ from network_sites_support import add_sites
 
 from blockwart.config import Settings
 from blockwart.main import create_app
+from blockwart.schemas.catalog import CatalogObjectIn
+from blockwart.services.catalog import create_relationship, upsert_object
 
 
 def test_site_browser(alembic_database):
     with alembic_database.sessions.begin() as session:
         seed(session)
         add_sites(session)
+        upsert_object(session, CatalogObjectIn(
+            id="extra", kind="network", label="Second overlay",
+            data={"network": {"category": "segment", "topology_v1": {"role": "overlay"}}},
+        ))
+        create_relationship(
+            session, from_ref="host:desk", relation_type="member_of", to_ref="network:extra",
+            metadata={"memberships": [{"kind": "overlay", "interface": "vpn1"}]},
+        )
     app = create_app(
         Settings(
             _env_file=None,

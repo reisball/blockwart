@@ -3,6 +3,8 @@
     {{ detail_return_href }}
   {%- elif explorer is defined and view == section -%}
     /?{{ detail_query_string }}
+  {%- elif section == "catalog" and sites -%}
+    /?view=catalog&kind=network&q={{ q|urlencode }}
   {%- elif section == "topology" and view == "catalog" and kind == "network" -%}
     /?view=topology&topology_mode=network&network_view=sites&q={{ q|urlencode }}
   {%- else -%}

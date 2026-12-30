@@ -115,6 +115,33 @@ def test_profile_opt_in_change_clear_and_stale_write(catalog, root_state):
     assert catalog.post(path, data=fields | {"network_role": "site"}).status_code == 422
 
 
+def test_sites_defaults_to_network_creation_without_filtering_other_views(catalog):
+    sites = "/?view=topology&topology_mode=network&network_view=sites"
+    for action in ("add", "create_root"):
+        page = catalog.get(f"{sites}&{action}=1")
+        assert page.status_code == 200
+        options = page.text.split('name="kind" data-kind-select', 1)[1].split("</select>", 1)[0]
+        assert 'value="network" selected' in options
+
+
+@pytest.mark.parametrize("key", ["plain", "lan"])
+def test_change_segment_kind_with_empty_profile(catalog, root_state, key):
+    path, fields, form = _overview(catalog, key)
+    assert 'name="network_role"' in form
+    # The browser submits the empty control even for an unprofiled segment.
+    if key == "lan":
+        rejected = catalog.post(path, data=fields | {"kind": "host", "network_role": "lan"})
+        assert rejected.status_code == 422
+        assert _network(root_state, key)["topology_v1"] == {"role": "lan"}
+    converted = catalog.post(
+        path, data=fields | {"kind": "host", "network_role": ""}, follow_redirects=False
+    )
+    assert converted.status_code == 303
+    with root_state["session_factory"]() as session:
+        assert session.get(CatalogObject, key).kind == "host"
+    assert _network(root_state, key) == {"category": "segment", "location": "Example"}
+
+
 def _assignments(client, key):
     path = "/objects/" + key
     page = client.get(path + "?edit=relationship-add")

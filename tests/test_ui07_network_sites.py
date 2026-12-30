@@ -1,6 +1,9 @@
 """Projection tests for the site table, connection list and focusable routes."""
 
 import json
+import re
+from html import unescape
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from catalog_root_support import _login, root_client, root_state  # noqa: F401
@@ -50,6 +53,31 @@ def test_occurrences_and_route_semantics(inventory):
     assert board.text.count('data-destination=""') == 1
     assert "198.51.100.0/24" in board.text and "192.0.2.42/32" in board.text
     assert 'data-site-board' not in inventory.get("/?view=topology&topology_mode=network").text
+
+
+@pytest.mark.parametrize("mode", ["placement", "network"])
+def test_site_switch_preserves_host_paths_without_implicit_type_filter(inventory, mode):
+    board = inventory.get(MAP + "&q=Desktop")
+    switcher = board.text.split('class="topology-mode-switch"', 1)[1].split("</nav>", 1)[0]
+    href = next(
+        unescape(link) for link in re.findall(r'href="([^"]+)"', switcher)
+        if f"topology_mode={mode}" in link
+    )
+    assert "host:desk" in visible_assets(inventory.get(href))
+    assert parse_qs(urlsplit(href).query) == {
+        "view": ["topology"], "topology_mode": [mode], "q": ["Desktop"],
+    }
+
+
+@pytest.mark.parametrize("source", [TABLE, MAP])
+def test_network_member_detail_keeps_site_context_and_graph_selection(inventory, source):
+    page = inventory.get("/objects/relay" + source[1:])
+    assert "host:relay" in visible_assets(page)
+    assert 'selectedRef: "host:relay"' in page.text
+    if source == MAP:
+        assert 'data-lens="sites" aria-current="page"' in page.text
+        assert 'class="network-filter-toolbar"' not in page.text
+        assert 'class="topology-types"' not in page.text
 
 
 def test_search_keeps_only_relevant_context(inventory):
