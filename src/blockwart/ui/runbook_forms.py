@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Annotated, Any
 
-from fastapi import Form
+from fastapi import Form, Request
 from pydantic import ValidationError
 
 from blockwart.domain.object_schema import (
@@ -261,6 +261,36 @@ def apply_runbook_form_data(
             data[table] = entries
         elif table != "sources" or not preserve_legacy_sources:
             data.pop(table, None)
+
+
+async def submitted_runbook_step(request: Request) -> dict[str, str]:
+    """Distinguish omitted fields from intentional clears. IDs are never editable here."""
+    form = await request.form()
+    return {
+        column: value
+        for column in RUNBOOK_PROCEDURE_COLUMNS
+        if column != "id" and isinstance(value := form.get(f"step_{column}"), str)
+    }
+
+
+def apply_runbook_step(
+    data: dict[str, Any], step_number: int, fields: Mapping[str, str]
+) -> None:
+    """Update one position in the revision-bound copy; leave all other fields intact."""
+    steps = data.get("steps")
+    if (
+        not isinstance(steps, list)
+        or not 1 <= step_number <= len(steps)
+        or runbook_has_legacy_rows(data, "steps")
+    ):
+        raise ValueError("Invalid runbook step")
+    step = steps[step_number - 1]
+    for key, raw in fields.items():
+        value = raw if key == "command" else raw.strip()
+        # Browser textareas submit CRLF even when the stored text uses LF.
+        if key in step and normalize_newlines(step[key]) == normalize_newlines(value):
+            continue
+        _assign(step, key, value)
 
 
 def runbook_form_values(data: Mapping[str, Any]) -> dict[str, str]:

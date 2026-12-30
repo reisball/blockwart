@@ -12,6 +12,11 @@
     {% elif edit_section != "overview" and object.summary %}
       <p>{{ object.summary }}</p>
     {% endif %}
+    {% if not is_stub and object.kind in ("project", "runbook") and edit_section != "overview" %}
+      <a class="primary-button inspect-open" href="/{{ object.kind }}s/{{ object.id|urlencode|replace('/', '%2F') }}">
+        {{ t("nav.open_" ~ object.kind) }} <span aria-hidden="true">→</span>
+      </a>
+    {% endif %}
   </header>
   {% if not is_stub %}
     {% if edit_section == "overview" and can_write %}
@@ -29,7 +34,13 @@
             {% endif %}
             <dt>{{ t("asset.lifecycle") }}</dt><dd>{{ t("lifecycle." ~ object.lifecycle) }}</dd>
           {% else %}
-            <dt>{{ t("asset.status") }}</dt><dd>{{ t("status." ~ object.status) }}</dd>
+            {% if object.kind in ("project", "runbook") %}
+              {% set workflow = object.data.get(object.kind ~ "_status") %}
+              {% if workflow %}
+                <dt>{{ t(object.kind ~ ".field." ~ object.kind ~ "_status.label") }}</dt><dd>{{ t(object.kind ~ ".status." ~ workflow) }}</dd>
+              {% endif %}
+            {% endif %}
+            <dt>{{ t("nav.record_status" if object.kind in ("project", "runbook") else "asset.status") }}</dt><dd>{{ t("status." ~ object.status) }}</dd>
           {% endif %}
           {% if object.environment and schema_fields_by_key.environment.visible_in_detail %}
             <dt>{{ schema_fields_by_key.environment.label }}</dt><dd>{{ t("environment." ~ object.environment) }}</dd>

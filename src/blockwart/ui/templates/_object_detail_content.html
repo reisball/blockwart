@@ -57,7 +57,7 @@
 {%- endmacro %}
 
 {% macro runbook_edit_table(table, columns, prefix) -%}
-  <fieldset><legend>{{ schema_fields_by_key[table].label }}</legend>
+  <fieldset{% if table == "steps" %} id="runbook-steps-editor"{% endif %}><legend>{{ schema_fields_by_key[table].label }}</legend>
     <div class="table-wrap"><table class="table edit-table"><thead><tr>{% for column in columns %}<th>{{ t("runbook.entry." ~ column) }}</th>{% endfor %}<th><span class="visually-hidden">{{ t("runbook.collection.actions") }}</span></th></tr></thead><tbody data-row-list="runbook-{{ table }}-edit">
     {# HTML consumes one initial line break in a textarea. Give commands a sacrificial LF. #}
     {% for row in runbook_table_rows[table] %}<tr>{% for column in columns %}<td>{% if column == "source_type" %}<select name="{{ prefix }}_{{ column }}"><option value="">{{ t("asset.no_value") }}</option>{% for source_type in runbook_source_types %}<option value="{{ source_type }}"{% if row[column] == source_type %} selected{% endif %}>{{ t("runbook.source_type." ~ source_type) }}</option>{% endfor %}</select>{% elif column in ["description", "command", "expected_effect", "success_expectation"] %}<textarea name="{{ prefix }}_{{ column }}" spellcheck="false">{{ "\n" if column == "command" else "" }}{{ row[column] }}</textarea>{% else %}<input name="{{ prefix }}_{{ column }}" value="{{ row[column] }}" autocomplete="off" />{% endif %}</td>{% endfor %}<td>

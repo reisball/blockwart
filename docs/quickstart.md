@@ -157,7 +157,7 @@ UI, **Hardware** means the catalog kind `host` (physical machine), and **Host**
 means `system` (runtime such as a VM/container). The example names make that
 distinction explicit.
 
-1. Start in **Table**. Search for **Example service** and select its row
+1. Start in **Inventory → Table**. Search for **Example service** and select its row
    (Enter or Space also works). The panel on the right, or at the bottom on a
    phone, shows **Example runtime** on **Example host** and the visible links.
    Close it with × to get the full table back. With no search, sort siblings by
@@ -189,6 +189,20 @@ distinction explicit.
 ![Draft inspection runbook linked to Example service](images/quickstart-runbook.png)
 
 *How is it inspected? A linked, inert procedure, with separate expected effects and verification.*
+
+### Navigate the inventory and knowledge workspaces
+
+**Inventory** keeps **Table**, **Topology** and **Graph** together. **More types**
+lists the remaining object kinds and counts; **Overview** shows connections
+and health totals. Health is an asset property, not the progress of a project
+or the approval state of a runbook.
+
+Select **Projects** or **Runbooks** in the top navigation to browse those
+areas directly. In the table, follow a project or runbook **name** to open
+its contents. The **eye** or selecting the row instead opens a quick preview
+without leaving the list. Use **Open project** or **Open runbook** in the
+preview to continue. **Open details** still opens the full catalog object.
+Visibility and edit actions depend on your permissions.
 
 ### Add your own first useful knowledge
 

@@ -1,0 +1,16 @@
+<div class="project-work-grid" id="work-lists">
+  {% for field in ['open_questions', 'blockers', 'next_actions'] %}
+    <div>
+      <h3>{{ t("project.field." ~ field ~ ".label") }}</h3>
+      {% for entry in item_summary.legacy if entry.field == field %}
+        <article id="legacy-{{ field }}-{{ entry.index }}">
+          <p class="preserve-lines">{{ entry.text }}</p>
+          {{ authority(entry, object.id, item_summary.adopted) }}
+          {% if can_write and entry.authority == 'legacy' %}
+            · <a href="/projects/{{ object.id }}/workspace?kind=item#legacy-{{ field }}-{{ entry.index }}">{{ t('project.nav.review_import') }}</a>
+          {% endif %}
+        </article>
+      {% else %}<p class="meta">{{ t("project.workspace.empty_value") }}</p>{% endfor %}
+    </div>
+  {% endfor %}
+</div>

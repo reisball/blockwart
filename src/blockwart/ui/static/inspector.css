@@ -13,6 +13,12 @@ body [data-inspector][inert]:has([data-inspect-body]) {
   display: flex; align-items: center; justify-content: space-between;
   flex: none; gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--border);
 }
+[data-inspect-body] a.inspect-open {
+  display: inline-flex; gap: 8px; margin-top: 12px; padding: 6px 12px;
+  min-height: 32px; font-size: 13px; text-decoration: none; font-weight: 600;
+  color: #fff; background: var(--action); border-radius: 6px; align-items: center;
+}
+[data-inspect-body] a.inspect-open:hover { background: var(--action-hover); }
 .inspect-toolbar strong { font-size: 13px; margin-right: auto; color: var(--primary); }
 .inspect-toolbar .button { font-size: 12px; min-height: 30px; background: var(--active-bg); color: var(--primary); }
 .inspect-close { font-size: 21px; padding: 0; min-width: 32px; min-height: 31px;

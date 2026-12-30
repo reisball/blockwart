@@ -8,6 +8,14 @@ returns command text exactly as supplied, but never invokes a shell, expands a
 placeholder, resolves a credential, retrieves a URL, deploys anything, or
 otherwise performs a Runbook step.
 
+Open **Runbooks** (`/runbooks`) and search by text, status or related object.
+The eye previews a runbook; its name opens `/runbooks/{id}`. Review instructions,
+verification and recovery separately. With write access, choose the pencil
+beside one step to edit it and its expected effect. The step's identity and
+the surrounding procedure stay intact. The original revision is required:
+if another editor has saved changes, compare them before resubmitting.
+**Runbook data** opens the full editor for metadata and structural changes.
+
 In the browser editor, an unchanged command keeps its original line endings
 and whitespace, including leading and trailing newlines. The editor matches
 steps, rollback and recovery entries by their original ID within each list,
@@ -288,6 +296,13 @@ the approved plan digest once and includes it in every event for that batch.
 Reapplying an already materialized mapping is an audit-free no-op.
 
 ## Deutscher Vertrag
+
+Unter **Runbooks** nach Text, Status oder verknüpftem Objekt filtern.
+Das Auge zeigt eine Vorschau, der Name öffnet die Anleitung. **Prüfung**
+und **Rückweg** sind eigene Ansichten. Mit Schreibrecht lässt sich über den
+Stift ein einzelner Schritt samt erwarteter Wirkung ändern. Bei einem
+Versionskonflikt zuerst den neuen Stand vergleichen. Die **Stammdaten**
+führen zum vollständigen Editor. Befehle sind Text und werden nicht ausgeführt.
 
 Ein Blockwart-Runbook ist die geprüfte aktuelle Wahrheit für einen Betriebs-
 oder Recovery-Ablauf. Es ist ein Wissensobjekt und niemals ein Executor.

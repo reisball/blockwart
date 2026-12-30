@@ -212,6 +212,7 @@ from blockwart.ui.project_forms import (
     PROJECT_STATUS_OPTIONS,
     PROJECT_TABLES,
     PROJECT_TIMELINE_TYPE_OPTIONS,
+    ProjectEditSection,
     ProjectForm,
     apply_project_form_data,
     apply_project_workspace_form_data,
@@ -223,6 +224,7 @@ from blockwart.ui.project_forms import (
     safe_project_form_values,
     submitted_project_controls,
 )
+from blockwart.ui.project_sections import ProjectSection, project_groups, project_section_records
 from blockwart.ui.relationships import (
     REMOVABLE_RELATIONS,
     placement_targets,
@@ -239,11 +241,14 @@ from blockwart.ui.runbook_forms import (
     RUNBOOK_TABLES,
     RunbookForm,
     apply_runbook_form_data,
+    apply_runbook_step,
     blank_runbook_rows,
     runbook_has_legacy_rows,
     safe_runbook_form_rows,
     safe_runbook_form_values,
+    submitted_runbook_step,
 )
+from blockwart.ui.runbook_workspace import runbook_context, runbook_query
 from blockwart.ui.security import (
     AUTH_CSRF_COOKIE_NAME,
     read_access_from_request,
@@ -975,6 +980,135 @@ def _draft_links_tag(submitted: str | None) -> str | None:
     return submitted if submitted and re.fullmatch(r"[a-f0-9]{64}", submitted) else None
 
 
+def _runbook_response(
+    request: Request,
+    session: Session,
+    object_id: str | None,
+    *,
+    tab: str = "instructions",
+    edit_step: int | None = None,
+    draft: dict[str, str] | None = None,
+    submitted_etag: str = "",
+    submitted_links_tag: str | None = None,
+    error: str | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    context = runbook_context(request, session, read_access_from_request(request), object_id)
+    selected = context["selected"]
+    i18n = translation_context(request)
+    context.update(
+        i18n,
+        title=f"{selected.label if selected else i18n['t']('context.runbooks')} - Blockwart",
+        tab=tab if tab in ("verification", "fallback") else "instructions",
+        csrf_token=request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
+    )
+    if selected and selected.visibility == "detail":
+        context.update(
+            object_etag=(
+                revision_etag(selected.revision) if draft is None else _draft_etag(submitted_etag)
+            ),
+            links_tag=(
+                form_links_tag(selected.kind, selected.data)
+                if draft is None else _draft_links_tag(submitted_links_tag)
+            ),
+        )
+        if context["can_write"] and edit_step is not None:
+            context.update(edit_step=edit_step, draft=redact_secret_values(draft), error=error)
+    response = templates.TemplateResponse(
+        request, "runbook_workspace.html", context=context, status_code=status_code,
+    )
+    if selected and selected.visibility == "detail":
+        response.headers["ETag"] = revision_etag(selected.revision)
+    return response
+
+
+@router.get("/runbooks", response_class=HTMLResponse)
+def runbook_overview(request: Request, session: Annotated[Session, Depends(get_session)]):
+    return _runbook_response(request, session, None)
+
+
+@router.get("/runbooks/{object_id}", response_class=HTMLResponse)
+def runbook_workspace(
+    request: Request,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    tab: str = "instructions",
+    edit_step: int | None = None,
+):
+    return _runbook_response(request, session, object_id, tab=tab, edit_step=edit_step)
+
+
+@router.post(
+    "/runbooks/{object_id}/steps/{step_number}",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def update_runbook_step(
+    request: Request,
+    object_id: str,
+    step_number: int,
+    session: Annotated[Session, Depends(get_session)],
+    fields: Annotated[dict[str, str], Depends(submitted_runbook_step)],
+    if_match: Annotated[str, Form()] = "",
+    if_links_match: Annotated[str | None, Form()] = None,
+):
+    access = read_access_from_request(request)
+    context = ui_write_context(request, access)
+    execute_ui_command(
+        session,
+        context,
+        lambda: authorize_object_command(
+            session, context, object_id=object_id, permission=Permission.WRITE,
+        ),
+    )
+    existing = get_object(session, object_id)
+    if existing is None or existing.kind != RUNBOOK_KIND:
+        raise HTTPException(404, "Catalog object not found")
+    try:
+        data = visible_knowledge_data(existing.kind, existing.data, access.policy)
+        _require_editable_links(existing.kind, data)
+        apply_runbook_step(data, step_number, fields)
+        _reject_secret_shaped_form_data(data)
+        payload = CatalogObjectIn(
+            id=object_id,
+            kind=RUNBOOK_KIND,
+            label=existing.label,
+            status=existing.status,
+            summary=existing.summary,
+            data=data,
+        )
+        execute_ui_command(
+            session,
+            context,
+            lambda: update_catalog_object(
+                session,
+                context,
+                object_id=object_id,
+                payload=payload,
+                expected_revision=_ui_expected_revision(request, if_match, existing.revision),
+                if_links_match=if_links_match,
+            ),
+        )
+    except (HTTPException, ValueError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code == 403:
+            raise
+        return _runbook_response(
+            request,
+            session,
+            object_id,
+            edit_step=step_number,
+            draft=fields,
+            submitted_etag=if_match,
+            submitted_links_tag=if_links_match,
+            error=form_error(request, exc, fallback="ui06.runbook.invalid"),
+            status_code=exc.status_code if isinstance(exc, HTTPException) else 400,
+        )
+    return RedirectResponse(
+        f"/runbooks/{object_id}{runbook_query(request)}#runbook-step-{step_number}",
+        status_code=303,
+    )
+
+
 def _project_workspace_response(
     request: Request,
     session: Session,
@@ -982,6 +1116,11 @@ def _project_workspace_response(
     *,
     error: str | None = None,
     edit: bool = False,
+    edit_section: ProjectEditSection | None = None,
+    section: ProjectSection = "overview",
+    section_cursor: str | None = None,
+    chronology_body: str = "",
+    chronology_kind: str = "",
     submitted_form: ProjectForm | None = None,
     submitted_controls: frozenset[str] | None = None,
     submitted_etag: str = "",
@@ -1005,7 +1144,18 @@ def _project_workspace_response(
         }
     else:
         can_write = Permission.WRITE in project.capabilities
+        if not can_write:
+            edit = False
+            edit_section = None
+        if edit or edit_section:
+            section = "overview"
+        groups = project_groups(read_model)
         try:
+            records = (
+                project_section_records(session, access, object_id, section, section_cursor)
+                if not edit
+                else None
+            )
             chronology_page = query_project_chronology_page(
                 session, access, object_id=object_id, limit=100,
                 cursor=request.query_params.get("chronology_cursor"), include_total=False,
@@ -1038,7 +1188,15 @@ def _project_workspace_response(
             "object": project,
             "is_stub": False,
             "can_write": can_write,
-            "edit": edit and can_write,
+            "edit": edit,
+            "edit_section": edit_section if not edit else None,
+            "section": section,
+            "section_records": records,
+            "project_groups": groups,
+            "project_count": sum(map(len, groups.values())),
+            "can_create_root": access.principal.may_create_root_kind(PROJECT_KIND),
+            "chronology_body": redact_secret_values(chronology_body),
+            "chronology_kind": chronology_kind,
             "error": error,
             "project": detail,
             "external_access": project_access_previews(
@@ -1093,12 +1251,18 @@ def project_workspace(
     object_id: str,
     session: Annotated[Session, Depends(get_session)],
     edit: bool = False,
+    edit_section: ProjectEditSection | None = None,
+    section: ProjectSection = "overview",
+    section_cursor: str | None = None,
 ):
     return _project_workspace_response(
         request,
         session,
         object_id,
         edit=edit,
+        edit_section=edit_section,
+        section=section,
+        section_cursor=section_cursor,
     )
 
 
@@ -1113,6 +1277,7 @@ def update_project_workspace(
     session: Annotated[Session, Depends(get_session)],
     project_form: Annotated[ProjectForm, Depends()],
     submitted_controls: Annotated[frozenset[str], Depends(submitted_project_controls)],
+    edit_section: Annotated[ProjectEditSection | None, Form()] = None,
     if_links_match: Annotated[str | None, Form()] = None,
     if_match: Annotated[str, Form()] = "",
 ):
@@ -1138,6 +1303,7 @@ def update_project_workspace(
         apply_project_workspace_form_data(
             data,
             project_form,
+            edit_section=edit_section,
             submitted_controls=submitted_controls,
             preserve_legacy_sources=project_has_legacy_rows(data, "sources"),
         )
@@ -1176,7 +1342,8 @@ def update_project_workspace(
                 if isinstance(exc, HTTPException)
                 else _project_form_error(request, exc)
             ),
-            edit=True,
+            edit=edit_section is None,
+            edit_section=edit_section,
             submitted_form=project_form,
             submitted_controls=submitted_controls,
             submitted_etag=if_match,
@@ -1213,6 +1380,8 @@ def append_project_chronology_from_ui(
             session,
             object_id,
             error=translation_context(request)["t"]("validation.chronology"),
+            section="chronology",
+            chronology_body=body,
             status_code=400,
         )
     access = read_access_from_request(request)
@@ -1238,6 +1407,9 @@ def append_project_chronology_from_ui(
             session,
             object_id,
             error=form_error(request, exc),
+            section="chronology",
+            chronology_body=body,
+            chronology_kind=chronology_kind,
             status_code=400,
         )
     return RedirectResponse(f"/projects/{object_id}#chronology", status_code=303)

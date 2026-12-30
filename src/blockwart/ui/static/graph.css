@@ -93,12 +93,16 @@
 }
 
 .graph-head {
+  flex-wrap: wrap;
   min-height: 56px;
   gap: clamp(14px, 3vw, 40px);
   position: relative;
   z-index: 4;
 }
 
+.graph-head .graph-spaces { display: flex; gap: 16px; }
+.graph-head .graph-spaces a { font-weight: 550; color: var(--muted); padding-block: 6px; }
+.graph-head .graph-spaces a:hover { color: var(--primary); }
 .graph-head a,
 .graph a {
   text-decoration: none;

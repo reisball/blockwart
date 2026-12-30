@@ -11,7 +11,7 @@ on what is accepted.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Form, Request
 from pydantic import ValidationError
@@ -35,6 +35,7 @@ from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.ui.forms import line_field_text, normalize_newlines, unchanged_text_list
 
 PROJECT_KIND = "project"
+ProjectEditSection = Literal["objective", "current_summary"]
 
 PROJECT_TEXT_FIELDS = (
     "objective",
@@ -362,6 +363,7 @@ def apply_project_workspace_form_data(
     form: ProjectForm,
     *,
     submitted_controls: frozenset[str],
+    edit_section: ProjectEditSection | None = None,
     concealed_references: Mapping[str, list[str]] | None = None,
     preserve_legacy_sources: bool = False,
 ) -> None:
@@ -371,6 +373,15 @@ def apply_project_workspace_form_data(
     remain untouched. Concealed typed references are retained because a reader
     cannot safely confirm or remove a target they cannot discover.
     """
+    if edit_section is not None:
+        # A section form owns one field only. Omission is not a request to
+        # clear it, and an extra control must never expand that scope.
+        if edit_section not in submitted_controls:
+            raise ValueError(f"data.{edit_section} was not submitted")
+        value = normalize_newlines(form.values[edit_section] or "").strip()
+        _assign(data, edit_section, value)
+        return
+
     data["schema_version"] = 1
     for field_name in ("project_status", *PROJECT_TIMESTAMP_FIELDS):
         if field_name in submitted_controls:
