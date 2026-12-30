@@ -1,0 +1,145 @@
+/* Desktop work surface. Keep existing full editors and the topology independent. */
+:root .explorer-body {
+  --explorer-bg: var(--bg); --explorer-panel: var(--surface);
+  --explorer-panel-2: var(--surface-raised); --explorer-panel-3: var(--surface-muted);
+  --explorer-border: var(--border); --explorer-text: var(--text); --explorer-muted: var(--muted);
+  --explorer-faint: var(--muted); --explorer-blue: var(--primary); --explorer-cyan: var(--accent);
+  --explorer-green: var(--accent); --explorer-red: var(--danger);
+  --violet: #b399ff; background: var(--bg); color: var(--text);
+}
+:root[data-theme=light] .explorer-body { --violet: #7951b5; }
+.explorer-body .catalog-shell {
+  display: grid; width: 100%; max-width: none; margin: 0; padding: 0; gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0,1fr);
+  grid-template-areas: "overview" "inventory";
+  min-height: 0; height: calc(100dvh - var(--mast-height)); align-items: stretch;
+}
+@media (min-width: 901px) {
+  .explorer-body.has-selection .catalog-shell, [data-page=detail] .catalog-shell {
+    grid-template-columns: minmax(0,1fr) var(--side-width);
+    grid-template-areas: "overview overview" "inventory inspector";
+  }
+}
+.catalog-shell > .asset-inspector:not([inert]) { grid-area: inspector; }
+.explorer-body .filter-rail {
+  grid-area: overview; display: flex; flex-direction: row; align-items: center;
+  width: 100%; min-width: 0; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px;
+  padding: 7px 15px; border: 0; border-bottom: 1px solid var(--border);
+  background: var(--surface); height: auto;
+}
+.catalog-shell :is(.rail-nav,.health-list) {
+  display: flex; width: auto; margin: 0; padding: 0; gap: 4px; flex-wrap: wrap;
+  white-space: normal; border: 0; align-items: center;
+}
+.catalog-shell .rail-nav a, .catalog-shell .health-list button {
+  display: inline-flex; gap: 6px; align-items: center; padding: 5px 8px; margin: 0;
+  font-size: 12px; font-weight: 500; border-radius: 6px; height: auto; width: auto; min-height: 28px;
+  border: 0; background: transparent; color: var(--muted); line-height: 1.2;
+}
+.catalog-shell .rail-nav a:is(.active,:hover), .catalog-shell .health-list button:is([aria-pressed=true],:hover) {
+  color: var(--primary); background: var(--active-bg); box-shadow: none;
+}
+.catalog-shell .rail-nav b,.catalog-shell .health-list b {
+  color: var(--text); font-size: inherit; margin: 0; padding: 0; background: none;
+}
+.catalog-shell .catalog-main {
+  grid-area: inventory; display: flex; flex-direction: column; min-width: 0;
+  min-height: 0; margin: 0; padding: 0; gap: 0; overflow: hidden;
+}
+.catalog-shell .catalog-main-detail { display: block; padding: 16px; overflow-y: auto; scroll-padding-block: 16px; }
+.catalog-main-detail :is(a, button, input, select, textarea) { scroll-margin-block: 8px; }
+.catalog-main > .query-bar {
+  display: flex; padding: 8px 17px; margin: 0; min-height: 44px; height: auto;
+  align-items: center; justify-content: flex-start; gap: 6px 12px; flex-wrap: wrap;
+  border: 0; border-bottom: 1px solid var(--border); background: var(--bg);
+}
+.query-bar h1 { margin: 0 auto 0 0; font-size: 14px; letter-spacing: -.3px; }
+.query-bar select { min-height: 28px; margin: 0; width: auto; height: 29px; font-size: 12px; padding: 3px 8px; }
+.query-bar .tree-controls { display: flex; gap: 4px; flex-wrap: wrap; margin: 0; }
+.query-bar .tree-controls button {
+  display: inline-flex; align-items: center; min-height: 29px; padding: 4px 8px;
+  font-size: 11.5px; font-weight: 500; line-height: 1.2; white-space: normal;
+}
+.catalog-main > .table-wrap {
+  flex: 1; min-height: 0; overflow: auto; box-shadow: none; border: 0;
+  border-radius: 0; background: var(--bg); width: 100%; scroll-padding-top: 40px;
+}
+.catalog-shell .asset-table { min-width: 890px; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.catalog-shell .asset-table th {
+  position: sticky; top: 0; z-index: 1; color: var(--muted); text-transform: none;
+  background: var(--surface-raised); letter-spacing: 0; font-size: 12px;
+}
+.catalog-shell .asset-table th button {
+  color: inherit; padding: 0; min-height: 26px; border: 0; font-weight: 600;
+  font-size: 12px; line-height: 1.2; text-align: left; background: transparent;
+}
+.catalog-shell .asset-table th[aria-sort] button { color: var(--primary); }
+.asset-table th[aria-sort=ascending] button::after { content: " ↑"; }
+.asset-table th[aria-sort=descending] button::after { content: " ↓"; }
+.catalog-shell .asset-table th:last-child { z-index: 2; }
+.catalog-shell .asset-table tr.asset-row td {
+  height: 37px; padding-block: 4px; font-size: 12.5px; line-height: 1.28;
+  background: var(--bg); border-bottom: 1px solid var(--border); color: var(--text);
+}
+.catalog-shell .asset-table tr.depth-0 td { background: var(--surface); }
+.catalog-shell .asset-table tr.asset-row:hover td { background: var(--surface-muted); }
+.catalog-shell .asset-table tr.asset-row.selected td { background: var(--active-bg); }
+.catalog-shell .asset-table tr.selected td:first-child { box-shadow: inset 3px 0 var(--primary); }
+.catalog-shell .asset-table tr.selected .asset-name { color: var(--primary); }
+.catalog-shell .asset-table .filter-context .asset-name { color: var(--muted); }
+.catalog-shell .asset-table .asset-row td:first-child { position: relative; }
+.catalog-shell .asset-name {
+  display: inline-block; vertical-align: middle; max-width: calc(100% - 58px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.catalog-shell .asset-name strong { display: inline; font-size: 13px; font-weight: 500; }
+.catalog-shell .depth-0 .asset-name strong { font-weight: 650; }
+.catalog-shell .asset-name small { display: inline; margin-left: 4px; }
+.catalog-shell .node-icon {
+  display: inline-flex; vertical-align: middle; min-width: 0; height: auto; width: auto;
+  margin: 0 4px 0 0; color: var(--primary); border: 0; background: none; font-size: 15px;
+}
+.catalog-shell .node-icon.service,.catalog-shell .type-tag.service { color: var(--violet); }
+.catalog-shell .node-icon.device,.catalog-shell .type-tag.device { color: var(--accent); }
+.catalog-shell .type-tag { background: var(--surface-muted); font-weight: 500; color: var(--primary); }
+.catalog-shell .type-tag,.catalog-shell .state-badge { font-size: 11.5px; }
+.catalog-shell .asset-table code { color: var(--text); font: 11.5px var(--mono); white-space: normal; }
+.catalog-shell .table-footer {
+  display: flex; gap: 14px; align-items: center; margin: 0; padding: 8px 16px;
+  font-size: 11.5px; color: var(--muted); background: var(--surface); border-top: 1px solid var(--border);
+}
+.catalog-shell .asset-inspector:has(.section-links) {
+  position: static; overflow: auto; padding: 12px; border-radius: 0;
+  border: 0; border-left: 1px solid var(--border); height: auto;
+}
+.section-links { display: grid; gap: 2px; }
+.section-links a { display: block; font-size: 13px; padding: 8px; border-radius: 6px; }
+.section-links a:hover { background: var(--active-bg); }
+.connection-count { padding: 3px 8px; border-left: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+@media (min-width: 901px) {
+  body.explorer-catalog { display: flex; flex-direction: column; height: 100dvh; }
+  body.explorer-catalog .explorer-topbar { flex: none; }
+  body.explorer-catalog .catalog-shell { height: auto; flex: 1 1 0; }
+  /* Use document scrolling for deep links, native Back and reload on long objects. */
+  [data-page=detail] body.explorer-catalog { height: auto; }
+  [data-page=detail] .catalog-shell { grid-template-rows: auto auto; }
+  [data-page=detail] .catalog-main-detail { overflow: visible; }
+  [data-page=detail] .asset-inspector:has(.section-links) {
+    position: sticky; top: 0; align-self: start; max-height: 100dvh;
+  }
+}
+@media (max-width: 900px) {
+  .explorer-body .catalog-shell { height: auto; min-height: 0; display: flex; flex-direction: column; }
+  .catalog-shell .asset-inspector:has(.section-links) { width: 100%; border-left: none; }
+  .catalog-shell .catalog-main { width: 100%; overflow: visible; }
+  .catalog-shell .catalog-main-detail { padding: 8px; }
+  .catalog-main > .table-wrap { flex: auto; overflow-x: auto; width: 100%; }
+  .catalog-shell .asset-table th.tree-column { width: 222px; }
+  .catalog-shell .asset-table tr.asset-row td { height: 41px; }
+  .explorer-body .filter-rail { padding: 6px 8px; }
+  .catalog-shell .rail-nav a,.catalog-shell .health-list button { gap: 4px; font-size: 11.5px; padding: 4px; }
+  .catalog-shell .rail-nav .node-icon { display: none; }
+  .catalog-main > .query-bar { padding: 6px 10px; }
+  .query-bar .tree-controls button { font-size: 11px; padding-inline: 5px; }
+}

@@ -1,6 +1,5 @@
 (() => {
   const assets = window.BLOCKWART_EXPLORER_ASSETS || {};
-  const kindLabels = window.BLOCKWART_KIND_LABELS || {};
   const copy = window.BLOCKWART_UI_COPY || {};
   const uiSchemas = window.BLOCKWART_UI_SCHEMAS || {};
   const explorerContext = window.BLOCKWART_EXPLORER_CONTEXT || {};
@@ -9,63 +8,76 @@
   const stateStoragePrefix = "blockwart-explorer-state:";
   let selectedAssetRef = "";
 
-  function setInspectorValue(root, selector, value) {
-    const target = root.querySelector(selector);
-    if (target) {
-      target.textContent = value || copy.noValue || "—";
+  const catalog = document.querySelector(".asset-table");
+  const isCompact = matchMedia("(max-width: 900px)");
+  const sectionLinks = document.querySelector("[data-section-links]");
+  if (sectionLinks) {
+    for (const heading of document.querySelectorAll(".integrated-detail h2[id]")) {
+      const link = document.createElement("a");
+      link.textContent = heading.textContent;
+      link.href = "#" + heading.id;
+      sectionLinks.append(link);
     }
   }
 
-  function updateHealth(root, health) {
-    const target = root.querySelector("[data-inspector-health]");
-    if (!target) {
-      return;
-    }
-    const normalizedHealth = health || "unknown";
-    const badge = document.createElement("span");
-    const dot = document.createElement("i");
-    badge.className = `state-badge state-${normalizedHealth}`;
-    badge.append(dot, document.createTextNode(
-      copy.health?.[normalizedHealth] || normalizedHealth,
-    ));
-    target.replaceChildren(badge);
-  }
-
-  function updateInspector(root, asset) {
-    if (!root || !asset) {
-      return;
-    }
-    setInspectorValue(root, "[data-inspector-kind]", kindLabels[asset.kind] || asset.kind);
-    setInspectorValue(root, "[data-inspector-title]", asset.label);
-    setInspectorValue(root, "[data-inspector-summary]", asset.summary);
-    setInspectorValue(root, "[data-inspector-address]", asset.address);
-    setInspectorValue(root, "[data-inspector-platform]", asset.platform);
-    const lifecycle = asset.lifecycle
-      ? (copy.lifecycle?.[asset.lifecycle] || asset.lifecycle)
-      : (copy.status?.[asset.status] || asset.status);
-    setInspectorValue(root, "[data-inspector-lifecycle]", lifecycle);
-    setInspectorValue(root, "[data-inspector-endpoint]", asset.endpoint);
-    setInspectorValue(root, "[data-inspector-ref]", asset.ref);
-    updateHealth(root, asset.health);
-    const detailsLink = root.querySelector("[data-inspector-details]");
-    if (detailsLink) {
-      detailsLink.href = `/objects/${encodeURIComponent(asset.id)}?${detailQuery}`;
+  // Reveal the name, not the midpoint of the horizontally scrollable row.
+  // Don't call scrollIntoView on the default selection: it would make the
+  // next Tab start at that row rather than the skip link.
+  function revealRow(row) {
+    if (!catalog || !row || row.hidden) return;
+    const table = catalog.parentElement;
+    const name = row.querySelector(".asset-name");
+    if (!name) return;
+    table.scrollLeft = 0;
+    const box = name.getBoundingClientRect();
+    if (isCompact.matches) {
+      const bottom = document.querySelector("[data-inspector]:not([inert])")?.getBoundingClientRect().top || innerHeight;
+      if (box.bottom > bottom - 24) window.scrollBy({top: box.bottom - bottom + 24, behavior: "instant"});
+      else if (box.top < 12) window.scrollBy({top: box.top - 12, behavior: "instant"});
+    } else {
+      const bounds = table.getBoundingClientRect();
+      if (box.bottom > bounds.bottom) table.scrollTop += box.bottom - bounds.bottom + 16;
+      else if (box.top < bounds.top + 40) table.scrollTop += box.top - bounds.top - 56;
     }
   }
+  catalog?.addEventListener("focusin", event => {
+    if (event.target.matches("tr[data-asset-ref], .row-detail")) revealRow(event.target.closest("tr"));
+  });
 
-  function selectAsset(ref) {
-    const asset = assets[ref];
-    if (!asset) {
-      return;
-    }
+  function markSelected(ref) {
     selectedAssetRef = ref;
-    for (const node of selectableNodes) {
-      node.classList.toggle("selected", node.dataset.assetRef === ref);
-    }
-    for (const inspector of document.querySelectorAll("[data-inspector]")) {
-      updateInspector(inspector, asset);
-    }
+    for (const el of selectableNodes) el.classList.toggle("selected", el.dataset.assetRef === ref);
   }
+
+  function selectAsset(ref, node = null) {
+    const asset = assets[ref];
+    if (!asset || !document.querySelector("[data-inspect-body]")) return;
+    const url = "/objects/" + encodeURIComponent(asset.id) + "?" + detailQuery;
+    document.dispatchEvent(new CustomEvent("blockwart:select", {detail: {asset, url, node}}));
+  }
+
+  document.addEventListener("blockwart:inspecting", event => {
+    const match = Object.values(assets).find(asset => asset.id === event.detail.id);
+    markSelected(match?.ref || "");
+    if (match && catalog) {
+      const row = selectableNodes.find(node => node.dataset.assetRef === match.ref);
+      for (let parent = row?.dataset.treeParent; parent; parent = treeNodes.get(parent)?.dataset.treeParent) {
+        treeExpanded.set(parent, true);
+      }
+      applyTreeState();
+      revealRow(row);
+    }
+  });
+  document.addEventListener("blockwart:dismiss", () => {
+    markSelected("");
+    const url = new URL(location.href);
+    url.searchParams.delete("selected");
+    history.replaceState(history.state, "", url);
+    captureExplorerState(document.querySelector("[data-inspect-close]"));
+  });
+  document.addEventListener("blockwart:saved", () => {
+    captureExplorerState(document.querySelector("[data-inspector-details]"));
+  });
 
   for (const node of selectableNodes) {
     node.addEventListener("click", (event) => {
@@ -73,7 +85,7 @@
       if (interactiveTarget && interactiveTarget !== node) {
         return;
       }
-      selectAsset(node.dataset.assetRef);
+      selectAsset(node.dataset.assetRef, node);
     });
     if (node.tagName !== "BUTTON") {
       node.addEventListener("keydown", (event) => {
@@ -81,12 +93,11 @@
           return;
         }
         event.preventDefault();
-        selectAsset(node.dataset.assetRef);
+        selectAsset(node.dataset.assetRef, node);
       });
     }
   }
 
-  const treeRows = Array.from(document.querySelectorAll("[data-tree-row]"));
   const treeNodes = new Map(
     Array.from(document.querySelectorAll("[data-tree-node]")).map((node) => [
       node.dataset.treeNode,
@@ -99,6 +110,66 @@
   const treeToggles = Array.from(document.querySelectorAll("[data-tree-toggle]"));
   const treeLevelButtons = Array.from(document.querySelectorAll("[data-tree-level]"));
   let maximumTreeDepth = 0;
+  let sortColumn = -1;
+  let ascending = true;
+  const statusFilter = document.querySelector("[data-status-select]");
+  const healthLinks = document.querySelectorAll("[data-filter-health]");
+  const result = document.querySelector("[data-results]");
+  const rows = [...(catalog?.tBodies[0].rows || [])];
+  const groups = new Map();
+  for (const row of rows) {
+    const key = row.dataset.treeParent || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+
+  // Sort siblings, not the flattened DOM: a service always follows its parent.
+  const collator = new Intl.Collator(document.documentElement.lang, {numeric: true});
+  const headings = [...(catalog?.tHead.rows[0].cells || [])].slice(0, -1);
+  function sortRows(index, forward) {
+    if (!headings[index]) return;
+    sortColumn = index;
+    ascending = forward;
+    headings.forEach(h => h.removeAttribute("aria-sort"));
+    headings[index].setAttribute("aria-sort", forward ? "ascending" : "descending");
+    function value(row) {
+      if (!index) return assets[row.dataset.assetRef]?.label || row.dataset.treeLabel || "";
+      return row.cells[index]?.textContent.trim() || "";
+    }
+    const ordered = document.createDocumentFragment();
+    function visit(parent) {
+      const siblings = [...(groups.get(parent) || [])];
+      siblings.sort((a, b) => collator.compare(value(a), value(b)) * (forward ? 1 : -1));
+      for (const row of siblings) {
+        ordered.append(row);
+        if (row.dataset.treeNode) visit(row.dataset.treeNode);
+      }
+    }
+    visit("");
+    catalog.tBodies[0].append(ordered);
+  }
+  headings.forEach((heading, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = heading.textContent;
+    button.addEventListener("click", () => sortRows(index, index !== sortColumn || !ascending));
+    heading.replaceChildren(button);
+  });
+  function filterStatus(value) {
+    if (!statusFilter) return;
+    statusFilter.value = value;
+    for (const button of healthLinks) {
+      button.setAttribute("aria-pressed", String(button.dataset.filterHealth === value));
+    }
+    applyTreeState();
+  }
+  statusFilter?.addEventListener("change", () => filterStatus(statusFilter.value));
+  for (const button of healthLinks) {
+    button.addEventListener("click", () => {
+      if (!statusFilter) return;
+      filterStatus(button.getAttribute("aria-pressed") === "true" ? "" : button.dataset.filterHealth);
+    });
+  }
 
   function treeNodeIsExpanded(treeNode) {
     return treeExpanded.get(treeNode) === true;
@@ -132,9 +203,32 @@
   }
 
   function applyTreeState() {
-    for (const row of treeRows) {
-      row.hidden = !treeRowIsVisible(row);
+    const health = statusFilter?.value;
+    const matches = health
+      ? rows.filter(row => assets[row.dataset.assetRef]?.health === health)
+      : rows.filter(row => row.dataset.assetRef);
+    if (health) {
+      const direct = new Set(matches);
+      const shown = new Set(direct);
+      for (const row of matches) {
+        let parent = treeNodes.get(row.dataset.treeParent);
+        while (parent && !shown.has(parent)) {
+          shown.add(parent);
+          parent = treeNodes.get(parent.dataset.treeParent);
+        }
+      }
+      for (const row of rows) {
+        row.hidden = !shown.has(row);
+        row.classList.toggle("filter-context", !direct.has(row));
+      }
+    } else {
+      for (const row of rows) {
+        row.hidden = row.hasAttribute("data-tree-row") && !treeRowIsVisible(row);
+        row.classList.remove("filter-context");
+      }
     }
+    if (result) result.textContent = result.dataset.pattern.replace("{count}", matches.length);
+    for (const control of [...treeToggles, ...treeLevelButtons]) control.disabled = !!health;
     for (const toggle of treeToggles) {
       updateTreeToggle(toggle);
     }
@@ -168,7 +262,7 @@
     button.addEventListener("click", () => setTreeLevel(Number(button.dataset.treeLevel)));
   }
   if (treeNodes.size) {
-    setTreeLevel(0);
+    setTreeLevel(2);
   }
 
   function readStoredState(token) {
@@ -197,11 +291,8 @@
   function captureExplorerState(trigger) {
     const triggerAsset = trigger.closest("[data-asset-ref]")?.dataset.assetRef
       || selectedAssetRef
-      || explorerContext.selectedRef
       || "";
-    if (triggerAsset && assets[triggerAsset]) {
-      selectAsset(triggerAsset);
-    }
+    const table = catalog?.parentElement;
     const token = stateToken();
     const mainScroll = document.querySelector("[data-main-scroll]");
     const state = {
@@ -210,6 +301,8 @@
       query: explorerContext.query || "",
       kind: explorerContext.kind || "",
       selectedRef: triggerAsset,
+      status: statusFilter?.value, sortColumn, ascending,
+      tableTop: table?.scrollTop, tableLeft: table?.scrollLeft,
       navigationIndex: navigationLinks.indexOf(trigger),
       scrollTop: Number(mainScroll?.scrollTop || 0),
       windowScrollY: Number(window.scrollY || 0),
@@ -264,8 +357,12 @@
       }
       applyTreeState();
     }
+    if (Number.isInteger(state.sortColumn)) sortRows(state.sortColumn, !!state.ascending);
+    if (state.status) filterStatus(state.status);
     if (typeof state.selectedRef === "string" && assets[state.selectedRef]) {
       selectAsset(state.selectedRef);
+    } else {
+      markSelected("");
     }
     history.replaceState(
       {...(history.state || {}), blockwartExplorerState: token},
@@ -281,6 +378,10 @@
       if (mainScroll && Number.isFinite(Number(state.scrollTop))) {
         mainScroll.scrollTop = Math.max(0, Number(state.scrollTop));
       }
+      if (catalog) {
+        catalog.parentElement.scrollTop = state.tableTop || 0;
+        catalog.parentElement.scrollLeft = state.tableLeft || 0;
+      }
       if (Number.isFinite(Number(state.windowScrollY))) {
         window.scrollTo({top: Math.max(0, Number(state.windowScrollY))});
       }
@@ -293,7 +394,10 @@
           : document.querySelector("[data-inspector-details]"));
       focusTarget?.focus({preventScroll: true});
       // Keep the trigger visible even when the inspector moved below the table.
-      focusTarget?.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
+      if (focusTarget?.matches(".row-detail")) revealRow(focusTarget.closest("tr"));
+      else if (focusTarget && !focusTarget.closest("[inert]")) {
+        focusTarget.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
+      }
     });
     return true;
   }
@@ -339,10 +443,23 @@
     const initiallySelected = selectableNodes.find((node) => (
       !node.hidden && node.classList.contains("selected") && assets[node.dataset.assetRef]
     )) || selectableNodes.find((node) => !node.hidden && assets[node.dataset.assetRef]);
-    if (contextSelected) {
-      selectAsset(contextSelected);
-    } else if (initiallySelected) {
-      selectAsset(initiallySelected.dataset.assetRef);
+    const requested = new URL(location.href).searchParams.get("selected");
+    const chosen = Object.values(assets).find(asset => asset.id === requested);
+    if (isDetailPage) {
+      const graph = document.querySelector('[data-lens="graph"]');
+      const asset = assets[contextSelected];
+      if (asset && asset.visibility === "detail" && graph) {
+        graph.href = "/objects/graph/explore?start_ref=" + encodeURIComponent(asset.ref);
+        graph.removeAttribute("aria-disabled");
+      }
+    } else if (chosen) {
+      selectAsset(chosen.ref);
+    } else if (requested) {
+      markSelected("");
+    } else if (!isCompact.matches) {
+      selectAsset(explorerContext.query ? contextSelected : initiallySelected?.dataset.assetRef || contextSelected);
+    } else {
+      markSelected("");
     }
   }
 

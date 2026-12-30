@@ -1,0 +1,61 @@
+/* Same object card and editor for every lens. */
+body [data-inspector]:has([data-inspect-body]) {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; width: 100%; height: 100%;
+  padding: 0; gap: 0; position: relative; inset: auto; align-self: stretch; overflow: hidden;
+  background: var(--surface); border: 0; border-left: 1px solid var(--border);
+  border-radius: 0; color: var(--text); font-size: 13px; line-height: 1.45; box-shadow: none;
+  overflow-wrap: anywhere;
+}
+body [data-inspector][inert]:has([data-inspect-body]) {
+  visibility: hidden; position: fixed; top: 0; left: 0; height: 0; width: 100%;
+}
+.inspect-toolbar,.inspect-footer {
+  display: flex; align-items: center; justify-content: space-between;
+  flex: none; gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--border);
+}
+.inspect-toolbar strong { font-size: 13px; margin-right: auto; color: var(--primary); }
+.inspect-toolbar .button { font-size: 12px; min-height: 30px; background: var(--active-bg); color: var(--primary); }
+.inspect-close { font-size: 21px; padding: 0; min-width: 32px; min-height: 31px;
+  color: var(--muted); background: transparent; border: 1px solid transparent; }
+.inspect-close:hover { background: var(--surface-muted); color: var(--text); }
+.inspect-footer { border-top: 1px solid var(--border); border-bottom: 0; min-height: 44px; }
+.inspect-footer a { flex: none; font-weight: 600; }
+.inspect-footer code { font-size: 11px; text-align: right; color: var(--muted); max-height: 3em; overflow: auto; }
+.inspect-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+[data-inspect-status] { padding: 12px 17px; color: var(--muted); }
+[data-inspect-status] button { margin: 6px 0; }
+[data-inspected] :is(header,section,form) { display: block; padding: 16px 18px; border-bottom: 1px solid var(--border); }
+[data-inspected] section:last-child { border: 0; }
+[data-inspected] header h2 { font-size: 19px; line-height: 1.23; margin: 0 0 6px; letter-spacing: -.45px; }
+[data-inspected] p { margin: 8px 0 0; color: var(--muted); white-space: pre-line; }
+[data-inspected] h3 { font-size: 13px; margin: 0 0 12px; letter-spacing: 0; color: var(--text); }
+[data-inspected] dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 9px; margin: 0; }
+[data-inspected] dt { color: var(--muted); }
+[data-inspected] dd { margin: 0; text-align: right; }
+[data-inspected] .inspect-endpoint { background: var(--bg); border: 1px solid var(--border); padding: 10px; border-radius: 7px; margin-top: 6px; }
+.inspect-endpoint code { display: block; color: var(--primary); white-space: normal; }
+[data-inspected] a.inspect-connection { display: flex; align-items: center; gap: 11px; padding: 8px 0;
+  color: var(--text); border-bottom: 1px solid var(--border); text-decoration: none; }
+.inspect-connection span:first-child { color: var(--accent); font-size: 17px; }
+.inspect-connection small { display: block; color: var(--muted); font-size: 11px; }
+.inspect-connection:hover span:last-child { color: var(--primary); }
+.inspect-graph { display: inline-block; margin: 14px 0 0; font-weight: 600; }
+[data-inspected] form.form-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+[data-inspected] form :is(input,textarea,select,label,small,.fact,.button-row) {
+  grid-column: 1 / -1; min-width: 0; max-width: 100%; font-size: 13px;
+}
+[data-inspected] form :is(input,textarea,select) { width: 100%; }
+[data-inspected] form .button-row { position: sticky; bottom: 0; margin: 0; padding: 9px 0; background: var(--surface); }
+[data-inspected] form .overview-times { display: none; }
+@media (max-width: 900px) {
+  body.has-selection [data-inspector]:has([data-inspect-body]) {
+    position: fixed; z-index: 8; top: auto; bottom: 0; left: 0; right: 0; padding-bottom: env(safe-area-inset-bottom);
+    border: 1px solid var(--border-strong); border-radius: 14px 14px 0 0;
+    height: min(52dvh, 500px); box-shadow: 0 -7px 28px #0002;
+  }
+  body.has-selection [data-inspector]:has([data-inspect-body] form) { height: min(85dvh, 720px); }
+  .inspect-toolbar,.inspect-footer { padding: 6px 12px; }
+  [data-inspected] :is(header,section,form) { padding: 12px; }
+  html:has(.has-selection) { scroll-padding-bottom: min(52dvh, 500px); }
+  body.has-selection { padding-bottom: min(52dvh, 500px); }
+}

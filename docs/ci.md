@@ -192,6 +192,12 @@ kind switches and a Network creation retry. Run
 `python -m pytest -q tests/test_guided_creation.py` for database checks of
 parent replacement and permission changes during submission.
 
+For the combined table, topology and graph, run
+`python -m pytest -q -s tests/browser/explorer.py` in the same setup.
+This exercises keyboard selection, mobile details, the two themes and languages,
+read-only vs writable access, draft cancellation, retaining the selection across
+views and a concurrent edit rejected with the original draft intact.
+
 For shared navigation, run `python -m pytest -q -s tests/browser/navigation.py`
 in the same setup. It follows catalog → attention → object → projects → project
 workspace → activity and back with both languages and both themes. It checks

@@ -1,14 +1,18 @@
 # Exploring a visible neighborhood
 
-From **Maintenance planning** on an object, or the project workspace header,
-choose **Explore connections**. Nothing loads until you follow the link.
+Select an object in **Table** or **Topology** and choose **Graph**.
+You can also choose **Explore connections** from **Maintenance planning**
+on an object or from the project workspace header.
 The catalog, project workspace and [maintenance and prerequisite lists](graph-queries.md)
 remain available independently.
 
 1. Start with one hop in both directions. Choose incoming or outgoing and,
    optionally, one relationship that must hold at **each** hop. Apply the
    filters or expand the radius. Use **Visible destinations** to skip the controls.
-2. Follow a diagram row from left to right, or top to bottom on small screens.
+2. Select a node in the diagram to highlight the shortest paths and inspect
+   that object. The center is the start, not necessarily the source of each
+   arrow. Use the zoom buttons for a dense neighborhood. Project records link
+   to the record itself. Each diagram has a corresponding readable list below.
    Arrows point from the canonical source to the target, even on a **Reverse**
    step. For example, walking from a provider to an incoming consumer follows
    the reverse of the recorded dependency: the consumer requires the provider.
@@ -37,15 +41,19 @@ unknown start both return 404.
 
 Responses are private and marked no-store. Only navigation parameters go
 in URLs, not path data. The local script clears the view when leaving or
-hiding it and reloads a restored view. It stores no graph in browser storage
-or history state. There is no live grant push or polling: use **Refresh access
+hiding it and reloads a restored view. An unsaved edit stays only in memory:
+after switching tabs, Blockwart verifies the editable object and session
+again before showing just that form. Finish or discard it to reload the graph.
+It stores no graph in browser storage or history state. There is no live grant push or polling: use **Refresh access
 and paths** after a permission change in an open view. Without JavaScript,
 use the ordinary links, browser Back and manual refresh.
 
-Each step to a new view costs one HTML GET and one bounded graph traversal,
-not one request per node. A cold view also links two local stylesheets and
-three local scripts: `theme.js`, `navigation.js` and `graph.js`. There are
-no background graph requests while browsing a visible page. The default
+Each graph navigation costs one HTML GET and one bounded traversal.
+Diagram labels come from a single lookup of visible object revisions, not
+one request per node. Selecting an object loads one authorized HTML fragment
+from the ordinary object route, as does opening its overview editor. On larger
+screens the initial object panel opens automatically. All scripts and styles
+are local. There are no background graph traversals. The default
 filters correspond to the following REST request or the same arguments to
 `blockwart.query_graph`:
 
@@ -65,16 +73,9 @@ empty answer concerns only visible paths with the chosen filters.
 
 Run `python -m pytest -q tests/test_graph_explorer.py` with the
 [disposable PostgreSQL 17 prerequisite](ci.md) and Node.js. The English
-one-hop fixtures measured the following uncompressed HTML bytes and element
-counts (including controls, excluding external assets):
-
-| Fixture | Destinations | Diagram bytes / elements | Text bytes / elements |
-| --- | ---: | ---: | ---: |
-| Isolated host | 0 | 7,216 / 74 | 7,036 / 73 |
-| Service with 1,000 incoming dependencies | 12, partial | 27,666 / 244 | 26,466 / 243 |
-
-The diagram regression budgets are under 12,000 and 45,000 bytes for those
-fixtures, respectively, with one graph start and no global catalog-ID scan.
+one-hop diagram regression budgets are under 12,000 uncompressed HTML bytes
+for an isolated host and 45,000 for a service with 1,000 incoming dependencies
+(12 destinations, partial result), with one graph start and no global catalog-ID scan.
 These are fixture budgets, not universal byte bounds. The restricted provider
 example also compares visible results across UI, REST and MCP. To check a
 browser, open that example at 320 and 1280 CSS pixels in both layouts,

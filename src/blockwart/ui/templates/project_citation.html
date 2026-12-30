@@ -5,8 +5,8 @@
 <body>
   {% set nav_section = "projects" %}
   {% include "_navigation.html" %}
-  <main id="main-content" tabindex="-1" class="page stack">
-  <header>
+  <main id="main-content" tabindex="-1" class="page stack work-page work-project-citation">
+  <header class="work-heading">
     <a href="/projects/{{ object.id }}/workspace/record/{{ record.id }}">← {{ object.label }} · {{ t('project.pm.current_version') }} {{ record.version }}</a>
     <h1>{{ record.short_code }} · {{ pinned.data.title }} · v{{ pinned.version }}</h1>
     <p>{{ pinned.author_label }} · {{ pinned.created_at }}</p>

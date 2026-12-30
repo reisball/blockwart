@@ -1,6 +1,6 @@
 {% macro project_nav(project_id, current, kind='item') -%}
   {% set home = '/projects/' ~ project_id %}
-  <nav class="button-row" aria-label="{{ t('project.nav.views', project=project_id) }}">
+  <nav class="button-row work-switcher" aria-label="{{ t('project.nav.views', project=project_id) }}">
     {% for name, path, key in [
       ('home', home, 'project.nav.home'),
       ('workspace', home ~ '/workspace?kind=' ~ kind, 'project.records.title'),
@@ -9,7 +9,7 @@
       ('catalog', '/objects/' ~ project_id, 'project.workspace.full_record')
     ] %}
       <a class="button button-small{% if name != current %} button-muted{% endif %}"
-         href="{{ path }}"{% if name == current %} aria-current="page"{% endif %}>{{ t(key) }}</a>
+         href="{{ path }}"{% if name == current %} aria-current="page"{% elif (name, current) in [('workspace', 'record'), ('context', 'record_context')] %} aria-current="location"{% endif %}>{{ t(key) }}</a>
     {% endfor %}
   </nav>
 {%- endmacro %}

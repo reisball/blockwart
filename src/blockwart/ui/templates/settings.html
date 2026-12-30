@@ -8,12 +8,12 @@
     <title>{{ title }}</title>
     {% include "_app_stylesheet.html" %}
   </head>
-  <body>
+  <body class="settings-page">
     {% set nav_section = "settings" %}
     {% include "_navigation.html" %}
     <div class="topbar">
       <div class="topbar-inner">
-        <a class="breadcrumb" href="/">{{ t("detail.back") }}</a>
+        <a class="breadcrumb" href="/">← {{ t("detail.back") }}</a>
         <div class="title-row">
           <div>
             <h1>{{ t("settings.title") }}</h1>
@@ -24,19 +24,19 @@
     </div>
 
     <main id="main-content" tabindex="-1" class="page">
-      <div class="stack">
+      <div class="stack settings-list">
         <section class="panel" aria-labelledby="settings-appearance-title">
           <div class="panel-head">
             <div>
               <h2 class="section-title" id="settings-appearance-title">{{ t("settings.appearance") }}</h2>
               <p class="meta">{{ t("settings.appearance_description") }}</p>
             </div>
-          </div>
-          <div class="top-actions">
-            {% include "_language_switcher.html" %}
-            <div class="theme-toggle" role="group" aria-label="{{ t('nav.theme') }}">
-              <button class="theme-option" type="button" data-theme-value="dark">{{ t("nav.dark") }}</button>
-              <button class="theme-option" type="button" data-theme-value="light">{{ t("nav.light") }}</button>
+            <div class="top-actions">
+              {% include "_language_switcher.html" %}
+              <div class="theme-toggle" role="group" aria-label="{{ t('nav.theme') }}">
+                <button class="theme-option" type="button" data-theme-value="dark">{{ t("nav.dark") }}</button>
+                <button class="theme-option" type="button" data-theme-value="light">{{ t("nav.light") }}</button>
+              </div>
             </div>
           </div>
         </section>
@@ -48,7 +48,7 @@
                 <h2 class="section-title" id="settings-password-title">{{ t("settings.password.title") }}</h2>
                 <p class="meta">{{ t("settings.password.sessions") }}</p>
               </div>
-              <a class="button button-small" href="/settings/password">{{ t("settings.open") }}</a>
+              <a class="button button-small button-muted" aria-describedby="settings-password-title" href="/settings/password">{{ t("settings.open") }}</a>
             </div>
           </section>
         {% endif %}
@@ -59,7 +59,7 @@
               <h2 class="section-title" id="settings-schema-title">{{ t("schema.title") }}</h2>
               <p class="meta">{{ t("settings.schema_description") }}</p>
             </div>
-            <a class="button button-small" href="/settings/schema">{{ t("settings.open") }}</a>
+            <a class="button button-small button-muted" aria-describedby="settings-schema-title" href="/settings/schema">{{ t("settings.open") }}</a>
           </div>
         </section>
 
@@ -70,7 +70,7 @@
                 <h2 class="section-title" id="settings-principals-title">{{ t("admin.principals.title") }}</h2>
                 <p class="meta">{{ t("settings.principals_description") }}</p>
               </div>
-              <a class="button button-small" href="/admin/principals">{{ t("settings.open") }}</a>
+              <a class="button button-small button-muted" aria-describedby="settings-principals-title" href="/admin/principals">{{ t("settings.open") }}</a>
             </div>
           </section>
         {% endif %}

@@ -1,11 +1,12 @@
-"""One authorized neighborhood per browser navigation; no client-side graph."""
+"""One authorized neighborhood per navigation; only its shortest proofs feed the map."""
 
+from collections import Counter
 from hashlib import sha256
 from typing import Annotated, Literal
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from blockwart.api.deps import get_session
@@ -31,6 +32,31 @@ _MAX_PATHS = 20
 def _key(node: Node) -> str:
     """A stable selection across reordering, not a grant or an exposed instance ID."""
     return sha256(f"{node.instance}:{node.record_id}".encode()).hexdigest()
+
+
+def _detail_url(node: Node) -> str:
+    key = quote(node.ref.partition(":")[2], safe="")
+    if node.record_id:
+        return f"/projects/{key}/workspace/record/{quote(node.record_id, safe='')}"
+    return f"/objects/{key}"
+
+
+def _captions(session: Session, nodes: tuple[Node, ...]) -> dict[Node, str]:
+    """One bounded lookup of public labels for *exact* authorized object revisions.
+
+    Never open record data. A changed or ambiguously named object keeps its ID.
+    """
+    objects = {(n.instance, n.revision): n for n in nodes if not n.record_id}
+    if not objects:
+        return {}
+    rows = session.execute(
+        select(CatalogObject.instance_id, CatalogObject.revision, CatalogObject.label).where(
+            tuple_(CatalogObject.instance_id, CatalogObject.revision).in_(list(objects))
+        )
+    )
+    labels = {objects[instance, revision]: label for instance, revision, label in rows}
+    counts = Counter(labels.values())
+    return {node: label for node, label in labels.items() if counts[label] == 1}
 
 
 def _start(session: Session, access: ReadAccess, ref: str, record: str) -> Node:
@@ -105,6 +131,8 @@ def graph_explorer(
 
     paths = paths_by_destination(result.paths)
     choice = next((node for node in paths if _key(node) == selected), None)
+    nodes = (start, *paths)
+    captions = _captions(session, nodes) if layout == "map" and paths else {}
 
     def link(node=start, **changes):
         options = {
@@ -126,6 +154,9 @@ def graph_explorer(
         {
             **language,
             "start": start,
+            "detail_url": _detail_url,
+            "captions": captions,
+            "indices": {node: index for index, node in enumerate(nodes)},
             "key": _key,
             "link": link,
             "language_url": lambda lang: link(lang=lang),

@@ -157,18 +157,27 @@ UI, **Hardware** means the catalog kind `host` (physical machine), and **Host**
 means `system` (runtime such as a VM/container). The example names make that
 distinction explicit.
 
-1. In **Catalog**, search for **Example service** and open it. Its summary explains
-   the example; its placement identifies **Example runtime** on **Example host**.
-2. Open **Topology** (`/?view=topology`). Follow the placement chain:
+1. Start in **Table**. Search for **Example service** and select its row
+   (Enter or Space also works). The panel on the right, or at the bottom on a
+   phone, shows **Example runtime** on **Example host** and the visible links.
+   Close it with × to get the full table back. With no search, sort siblings by
+   clicking a column heading or narrow the tree by health.
+2. Clear the search to see the whole example, select the service and switch to
+   **Topology** (`/?view=topology`). Follow the placement chain:
    **Example host → Example runtime → Example service**. Health stays **unknown**:
    importing a record is not evidence that a real service is healthy.
-3. Open **Inspect Example service** from the catalog or the service's relationship
-   links. Read its purpose, inspection step, expected effect and verification.
-   It is deliberately a **draft**. Blockwart stores the instruction but does not
-   execute it, request a secret, or inspect your actual service.
-4. Return to **Example service**, choose **Edit** in **Overview**, change
-   **Summary** and save. Reload and check the new summary in the right sidebar.
-   This changes the catalog, not the service itself.
+3. Switch to [**Graph**](graph-explorer.md). The runtime hosts the service;
+   the runbook documents it. These arrows have different meanings. Neither
+   means that the service depends on the runbook.
+4. Select **Inspect Example service** and choose **Open details**. Read its
+   purpose, inspection step, expected effect and verification. It is a **draft**.
+   Blockwart stores the instruction but does not execute it, request a secret,
+   or inspect your actual service.
+5. Return to **Table**, select **Example service**, choose **Edit** in the
+   panel, change **Summary** and save. Reload and check the new summary.
+   This changes the catalog, not the service itself. For more than the overview,
+   follow **Open details** or the arrow at the end of the row. These links also
+   work without the interactive panel.
 
 ![Fictional host, runtime and service in the placement view](images/quickstart-topology.png)
 

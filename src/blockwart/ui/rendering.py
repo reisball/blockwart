@@ -13,6 +13,11 @@ def _build_templates(static_dir: Path) -> Jinja2Templates:
     # Packaged assets change on upgrade, not per request.
     version = sha256((static_dir / "app.css").read_bytes()).hexdigest()[:16]
     renderer.env.globals["app_css_url"] = f"/static/app.css?v={version}"
+    renderer.env.globals["asset_urls"] = {
+        asset.name: f"/static/{asset.name}?v={sha256(asset.read_bytes()).hexdigest()[:16]}"
+        for asset in static_dir.iterdir()
+        if asset.suffix in {".css", ".js"}
+    }
     return renderer
 
 

@@ -13,9 +13,9 @@
       <strong>{{ t("role." ~ role) }} · {{ t("scope." ~ scope) }}</strong>
       <div class="meta">{% for permission in permissions[role] %}{{ t("permission." ~ permission.value) }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
     {% endmacro %}
-    <main class="page">
+    <main id="main-content" tabindex="-1" class="page stack work-page work-review work-principal-grant-preview">
       <section class="panel">
-        <h1>{{ t("admin.assignments.review_revoke" if operation == "revoke" else "grant.preview") }}</h1>
+        <h1 class="work-confirm-title">{% include "_brand_mark.html" %}{{ t("admin.assignments.review_revoke" if operation == "revoke" else "grant.preview") }}</h1>
         <p>{{ principal.display_name }} (<code>{{ principal.login }}</code>) · {{ anchor.label }} (<code>{{ anchor.kind }}:{{ anchor.id }}</code>)</p>
         <dl class="detail-list">
           {% if previous %}
@@ -34,20 +34,20 @@
         <p><span class="badge">{{ t("admin.assignments.global") }}:</span> {{ t("admin.catalog_role." ~ authority.source) }}</p>
         {% endfor %}
         <div class="table-wrap">
-          <table>
+          <table class="table work-table">
             <thead><tr>
-              <th>{{ t("admin.assignments.object") }}</th>
-              <th>{{ t("admin.assignments.source") }}</th>
-              {% if previous %}<th>{{ t("admin.assignments.before") }}</th>{% endif %}
-              <th>{{ t("admin.assignments.after") }}</th>
+              <th scope="col">{{ t("admin.assignments.object") }}</th>
+              <th scope="col">{{ t("admin.assignments.source") }}</th>
+              {% if previous %}<th scope="col">{{ t("admin.assignments.before") }}</th>{% endif %}
+              <th scope="col">{{ t("admin.assignments.after") }}</th>
             </tr></thead>
             <tbody>
               {% for item, before, after in reach %}
               <tr>
                 <td>{{ item.label }}<br /><code>{{ item.kind }}:{{ item.id }}</code></td>
-                <td>{{ t("grant.direct_source" if item.id == anchor.id else "grant.inherited_source") }}</td>
-                {% if previous %}<td>{{ t("role." ~ before.value) if before else t("asset.no_value") }}</td>{% endif %}
-                <td>{{ t("role." ~ after.value) if after else t("asset.no_value") }}</td>
+                <td class="work-wide" data-label="{{ t('admin.assignments.source') }}">{{ t("grant.direct_source" if item.id == anchor.id else "grant.inherited_source") }}</td>
+                {% if previous %}<td data-label="{{ t('admin.assignments.before') }}">{{ t("role." ~ before.value) if before else t("asset.no_value") }}</td>{% endif %}
+                <td data-label="{{ t('admin.assignments.after') }}">{{ t("role." ~ after.value) if after else t("asset.no_value") }}</td>
               </tr>
               {% endfor %}
             </tbody>

@@ -40,15 +40,15 @@
 <body>
   {% set nav_section = "projects" %}
   {% include "_navigation.html" %}
-  <main id="main-content" tabindex="-1" class="page stack">
-  <header>
+  <main id="main-content" tabindex="-1" class="page stack work-page work-project-context">
+  <header class="work-heading">
     <a href="/projects/{{ object_id }}">← {{ label }}</a>
     <h1>{{ t("context.title") }}</h1>
     {% if record_id %}<a href="/projects/{{ object_id }}/workspace/record/{{ record_id }}">{{ t("context.focus") }}: {{ focus_label }}</a>{% endif %}
     {% if focus_proof %}{{ binding(focus_proof) }}{% endif %}
   </header>
   {{ project_nav(object_id, 'record_context' if record_id else 'context') }}
-  <nav class="button-row" aria-label="{{ t('context.title') }}">
+  <nav class="button-row work-collections" aria-label="{{ t('context.title') }}">
     {% for mode in ["outgoing", "incoming"] %}
       <a class="button button-small{% if mode != direction or objects_only %} button-muted{% endif %}"
          href="?direction={{ mode }}{% if record_id %}&amp;record_id={{ record_id }}{% endif %}"
