@@ -216,6 +216,7 @@ from blockwart.ui.project_forms import (
     submitted_project_controls,
 )
 from blockwart.ui.project_sections import ProjectSection, project_groups, project_section_records
+from blockwart.ui.publications import apply_publication, publication_context, publication_draft
 from blockwart.ui.relationships import (
     REMOVABLE_RELATIONS,
     placement_targets,
@@ -1682,6 +1683,12 @@ def _render_object_detail(
     context.update(navigation)
     context["analysis"] = analysis
     obj = detail_read_model.catalog_object
+    if obj.visibility == "detail" and obj.kind == "service":
+        context["detail_edit_hrefs"]["publications"] = context["detail_href"] + "&edit=publications"
+        context["publication"] = publication_context(
+            detail_read_model, request.query_params.get("publication", "new"),
+            (form_rows or {}).get("publications"),
+        )
     if request.method == "GET" and obj.visibility == "detail":
         context["project_return"] = project_return(
             request, session, access, detail_read_model.object_map
@@ -3852,6 +3859,79 @@ def _execute_service_component_ui_update(
         )
     return RedirectResponse(
         url=_detail_redirect_url(request, object_id),
+        status_code=303,
+    )
+
+
+@router.post(
+    "/objects/{object_id}/publications",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def update_service_publication_from_ui(
+    request: Request,
+    form: ParsedForm,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
+):
+    access = read_access_from_request(request)
+    context = ui_write_context(request, access)
+    execute_ui_command(
+        session,
+        context,
+        lambda: authorize_object_command(
+            session, context, object_id=object_id, permission=Permission.WRITE,
+        ),
+    )
+    existing = get_object(session, object_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Catalog object not found")
+    if existing.kind != "service":
+        raise HTTPException(status_code=422, detail="Publications require a service")
+    if_match = str(form.get("if_match") or "")
+    draft = publication_draft(form)
+    try:
+        # Row indices and proposed endpoint IDs belong to this exact revision.
+        # The command checks the same precondition again atomically on write.
+        if not if_match:
+            raise HTTPException(status_code=428, detail="If-Match is required")
+        if if_match.strip() != revision_etag(existing.revision):
+            raise HTTPException(status_code=412, detail="object revision changed")
+        data = _editable_data_copy(existing.data)
+        apply_publication(data, draft, translation_context(request)["t"])
+        _reject_secret_shaped_form_data(data)
+        payload = CatalogObjectIn(
+            id=existing.id,
+            kind=existing.kind,
+            label=existing.label,
+            status=existing.status,
+            lifecycle=existing.lifecycle,
+            health=existing.health,
+            summary=existing.summary,
+            data=data,
+        )
+        execute_ui_command(
+            session,
+            context,
+            lambda: update_catalog_object(
+                session, context, object_id=object_id, payload=payload, expected_revision=if_match,
+            ),
+        )
+    except (HTTPException, ValueError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code in {403, 404}:
+            raise
+        return _detail_form_error_response(
+            request,
+            session,
+            object_id,
+            error=form_error(request, exc, fallback="publication.invalid"),
+            edit_section="publications",
+            editor_if_match=if_match,
+            form_rows={"publications": [redact_secret_values(draft, replacement="")]},
+            status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
+        )
+    return RedirectResponse(
+        url=f"{_detail_redirect_url(request, object_id)}#publications",
         status_code=303,
     )
 

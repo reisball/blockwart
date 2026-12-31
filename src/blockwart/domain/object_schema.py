@@ -34,6 +34,16 @@ from blockwart.domain.monitoring import (
     service_monitoring_violations,
     valid_gatus_source_name,
 )
+from blockwart.domain.publications import (
+    MAX_PUBLICATION_PATH,
+    MAX_PUBLICATIONS,
+    PUBLICATION_AUTH,
+    PUBLICATION_ENDPOINTS,
+    PUBLICATION_KEYS,
+    PUBLICATION_PATHS,
+    PUBLICATION_TLS,
+    publication_violation,
+)
 from blockwart.domain.references import TypedReference
 from blockwart.domain.release_monitoring import (
     GITHUB_DOCUMENT_KEYS,
@@ -1190,6 +1200,25 @@ SERVICE_FIELDS = (
         min_length=1,
         max_length=512,
     ),
+)
+
+SERVICE_PUBLICATION_FIELDS = (
+    _field("publications", "array", max_items=MAX_PUBLICATIONS),
+    _field("publications[]", "object", allowed_keys=PUBLICATION_KEYS),
+    *(
+        _field(f"publications[].{key}", "string", required_in_item=True, min_length=1)
+        for key in PUBLICATION_ENDPOINTS
+    ),
+    *(
+        _field(f"publications[].{key}", "string", min_length=1, max_length=MAX_PUBLICATION_PATH)
+        for key in PUBLICATION_PATHS
+    ),
+    _field("publications[].tls", "enum", enum_values=PUBLICATION_TLS),
+    _field("publications[].auth", "enum", enum_values=PUBLICATION_AUTH),
+)
+
+SERVICE_PUBLICATION_FORBIDDEN_FIELDS = (
+    _field("publications", "array", forbidden_message="is supported only for service objects"),
 )
 
 SERVICE_MONITORING_FIELDS = (
@@ -2438,6 +2467,15 @@ def _reject_invalid_gatus_identity(data: Mapping[str, Any]) -> None:
         )
 
 
+def _validate_service_publications(data: Mapping[str, Any]) -> None:
+    if issue := publication_violation(data):
+        raise ObjectSchemaError(
+            *issue,
+            violation=VIOLATION_VALUE_NOT_ALLOWED,
+            rule=public_rule_name(_validate_service_publications),
+        )
+
+
 def _validate_service_components(data: Mapping[str, Any]) -> None:
     """Enforce local identity and graph integrity after field-shape checks."""
 
@@ -2543,6 +2581,12 @@ SCHEMA_RULE_CONTRACTS: Mapping[str, str] = MappingProxyType(
             "lowercase name and the endpoint must not be empty; no URL, host, "
             "port, or credential is expressible here."
         ),
+        "_validate_service_publications": (
+            "Each rule pairs two distinct, unique, explicitly stored endpoints[].id values "
+            "of this target service. Public endpoint and optional match_path must be unique "
+            "together. Paths are absolute ASCII unreserved segments, without dot segments, "
+            "URL, credentials, query or fragment. No proxy identity or live check is implied."
+        ),
         "_validate_service_components": (
             "data.components is a closed service-only document with required items "
             "and dependencies arrays. Component ids are unique lowercase local ids; "
@@ -2571,6 +2615,7 @@ SCHEMA_RULE_VIOLATIONS: Mapping[str, str] = MappingProxyType(
         "_require_installed_software_fields": VIOLATION_REQUIRED_FIELD_MISSING,
         "_reject_empty_installed_software_fields": VIOLATION_VALUE_TOO_SHORT,
         "_reject_installed_software_extra_fields": VIOLATION_FIELD_NOT_ALLOWED,
+        "_validate_service_publications": VIOLATION_VALUE_NOT_ALLOWED,
         "_validate_service_components": VIOLATION_VALUE_NOT_ALLOWED,
         "_validate_service_monitoring": VIOLATION_REQUIRED_FIELD_MISSING,
         "_validate_service_release_monitoring": VIOLATION_REQUIRED_FIELD_MISSING,
@@ -2634,6 +2679,7 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             *NETWORK_FIELDS,
             *INSTALLED_SOFTWARE_FIELDS,
             *SERVICE_COMPONENTS_FORBIDDEN_FIELDS,
+            *SERVICE_PUBLICATION_FORBIDDEN_FIELDS,
             *SERVICE_MONITORING_FORBIDDEN_FIELDS,
             *SERVICE_RELEASE_MONITORING_FORBIDDEN_FIELDS,
             *REFERENCE_FIELDS,
@@ -2649,6 +2695,7 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             *NETWORK_FIELDS,
             *INSTALLED_SOFTWARE_FIELDS,
             *SERVICE_COMPONENTS_FORBIDDEN_FIELDS,
+            *SERVICE_PUBLICATION_FORBIDDEN_FIELDS,
             *SERVICE_MONITORING_FORBIDDEN_FIELDS,
             *SERVICE_RELEASE_MONITORING_FORBIDDEN_FIELDS,
             *REFERENCE_FIELDS,
@@ -2665,6 +2712,7 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             *NETWORK_FIELDS,
             *NETWORK_OBJECT_FIELDS,
             *SERVICE_COMPONENTS_FORBIDDEN_FIELDS,
+            *SERVICE_PUBLICATION_FORBIDDEN_FIELDS,
             *SERVICE_MONITORING_FORBIDDEN_FIELDS,
             *SERVICE_RELEASE_MONITORING_FORBIDDEN_FIELDS,
         ),
@@ -2676,6 +2724,7 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             *NETWORK_FIELDS,
             *REFERENCE_FIELDS,
             *SERVICE_COMPONENTS_FORBIDDEN_FIELDS,
+            *SERVICE_PUBLICATION_FORBIDDEN_FIELDS,
             *SERVICE_MONITORING_FORBIDDEN_FIELDS,
             *SERVICE_RELEASE_MONITORING_FORBIDDEN_FIELDS,
         ),
@@ -2683,12 +2732,14 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             "service",
             *INTERFACE_FIELDS,
             *SERVICE_FIELDS,
+            *SERVICE_PUBLICATION_FIELDS,
             *SERVICE_MONITORING_FIELDS,
             *SERVICE_RELEASE_MONITORING_FIELDS,
             *REFERENCE_FIELDS,
             *INSTALLED_SOFTWARE_FORBIDDEN_FIELDS,
             rules=(
                 _validate_service_components,
+                _validate_service_publications,
                 _validate_service_monitoring,
                 _validate_service_release_monitoring,
                 _reject_invalid_public_github_identity,
@@ -2700,6 +2751,7 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             *CREDENTIAL_REFERENCE_FIELDS,
             *INSTALLED_SOFTWARE_FORBIDDEN_FIELDS,
             *SERVICE_COMPONENTS_FORBIDDEN_FIELDS,
+            *SERVICE_PUBLICATION_FORBIDDEN_FIELDS,
             *SERVICE_MONITORING_FORBIDDEN_FIELDS,
             *SERVICE_RELEASE_MONITORING_FORBIDDEN_FIELDS,
             rules=(_reject_credential_value_keys, _reject_safe_reference_locator),
@@ -2709,6 +2761,7 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             *RUNBOOK_FIELDS,
             *INSTALLED_SOFTWARE_FORBIDDEN_FIELDS,
             *SERVICE_COMPONENTS_FORBIDDEN_FIELDS,
+            *SERVICE_PUBLICATION_FORBIDDEN_FIELDS,
             *SERVICE_MONITORING_FORBIDDEN_FIELDS,
             *SERVICE_RELEASE_MONITORING_FORBIDDEN_FIELDS,
             rules=(
@@ -2724,6 +2777,7 @@ BUILTIN_SCHEMAS: Mapping[str, TypeSchema] = MappingProxyType(
             *INSTALLED_SOFTWARE_FORBIDDEN_FIELDS,
             *PROJECT_FIELDS,
             *SERVICE_COMPONENTS_FORBIDDEN_FIELDS,
+            *SERVICE_PUBLICATION_FORBIDDEN_FIELDS,
             *SERVICE_MONITORING_FORBIDDEN_FIELDS,
             *SERVICE_RELEASE_MONITORING_FORBIDDEN_FIELDS,
             rules=(
