@@ -129,7 +129,7 @@
     if (asset) details.setAttribute("href", asset.workspace_url || current);
     else details.setAttribute("aria-disabled", "true");
     reference.textContent = ref || id;
-    kind.textContent = asset ? window.BLOCKWART_KIND_LABELS[asset.kind] : "";
+    kind.textContent = asset ? window.BLOCKWART_KIND_LABELS?.[asset.kind] || asset.kind : "";
     switchLinks(id, ref && asset.visibility === "detail"
       ? "/objects/graph/explore?start_ref=" + encodeURIComponent(ref) : null);
     for (const el of document.querySelectorAll("[data-inspect-url]")) {
@@ -148,7 +148,14 @@
       const article = new DOMParser().parseFromString(html, "text/html").querySelector("[data-inspected]");
       if (!article || article.dataset.inspected.split(":").slice(1).join(":") !== id) throw Error();
       const data = article.dataset;
-      details.setAttribute("href", data.workspace || current);
+      const listed = asset?.workspace_url;
+      // Preserve list filters only for the corresponding authorized link.
+      // A restricted runbook has its own identity-only document.
+      const workspace = listed && (asset.visibility === "stub" || listed.split("?")[0] === data.workspace)
+        ? listed : data.workspace;
+      details.setAttribute("href", workspace || current);
+      const open = article.querySelector(".inspect-open");
+      if (open && workspace) open.setAttribute("href", workspace);
       details.removeAttribute("aria-disabled");
       reference.textContent = data.inspected;
       kind.textContent = data.kind;

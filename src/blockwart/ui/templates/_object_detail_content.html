@@ -75,19 +75,23 @@
   data-return-state="{{ return_state }}"
   data-return-view="{{ view }}"
 >
-  <header class="integrated-detail-heading">
+  {% from "_heading.html" import document_heading with context %}
+  {% call document_heading("integrated-detail-heading") %}
     <a
       class="detail-back-button button button-small button-muted"
       href="{{ detail_return_href }}"
       data-detail-back
       data-graph-label="← {{ t('detail.back_graph') }}"
     >← {{ detail_back_label }}</a>
-    <div>
-      <p class="eyebrow">{{ t("detail.asset_details") }}</p>
-      <h1 id="asset-detail-title" tabindex="-1"{% if edit_section not in detail_edit_hrefs %} data-detail-heading{% endif %}>{{ object_icon(object) }} {{ object.label }}</h1>
+    <div class="shell-title">
+      <h1 aria-description="{{ t('detail.asset_details') }}" id="asset-detail-title" tabindex="-1"{% if edit_section not in detail_edit_hrefs %} data-detail-heading{% endif %}>{{ object_icon(object) }} {{ object.label }}</h1>
       <span>{{ object.kind }}:{{ object.id }}</span>
     </div>
-  </header>
+  {% endcall %}
+  <details class="shell-switcher">
+    <summary>{{ t("nav.view") }} · {{ t("lens.list") }}</summary>
+    {{ context_tools }}
+  </details>
   {% if project_return %}
     {% set return_to_project %}
       <a href="/projects/{{ project_return.project.id }}{% if project_return.record %}/workspace/record/{{ project_return.record.id }}{% endif %}">← {{ project_return.project.label }}{% if project_return.record %} · {{ project_return.record.short_code or project_return.record.id }}{% endif %}</a>

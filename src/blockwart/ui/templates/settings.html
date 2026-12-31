@@ -1,15 +1,15 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "settings" %}
 {% set body_class = "settings-page" %}
 {% set page_class = "work-settings" %}
 
 {% block metadata %}<meta name="referrer" content="no-referrer" />{% endblock %}
 
-{% block content %}
-      <header class="integrated-detail-heading work-heading">
-        <a class="detail-back-button" href="/">← {{ t("detail.back") }}</a>
-        <div><h1>{{ t("settings.title") }}</h1><div class="subtle">{{ t("settings.subtitle") }}</div></div>
-      </header>
+{% block heading %}
+  <a data-document-parent class="detail-back-button" href="/">← {{ t("detail.back") }}</a>
+  <div><h1>{{ t("settings.title") }}</h1><div class="subtle">{{ t("settings.subtitle") }}</div></div>
+{% endblock %}
+{% block document %}
 
       <div class="stack settings-list">
         <section class="panel" aria-labelledby="settings-appearance-title">

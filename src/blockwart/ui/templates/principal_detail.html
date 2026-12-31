@@ -1,19 +1,19 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "settings" %}
 {% set page_class = "work-admin work-principal-detail" %}
 
 {% block metadata %}<meta name="referrer" content="no-referrer" />{% endblock %}
 
-{% block content %}
-      <header class="integrated-detail-heading work-heading">
-        <a class="detail-back-button" href="/admin/principals">← {{ t("admin.principals.back") }}</a>
-        <div><h1>{{ detail.principal.display_name }}</h1><div class="subtle"><code>{{ detail.principal.login }}</code> · {{ t("admin.type." ~ detail.principal.principal_type.value) }}</div></div>
-      </header>
+{% block heading %}
+  <a data-document-parent class="detail-back-button" href="/admin/principals">← {{ t("admin.principals.back") }}</a>
+  <div><h1>{{ detail.principal.display_name }}</h1><div class="subtle"><code>{{ detail.principal.login }}</code> · {{ t("admin.type." ~ detail.principal.principal_type.value) }}</div></div>
+{% endblock %}
+{% block document %}
 
       {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
       {% if one_time_token %}<section class="panel" role="status" aria-live="polite"><h2 class="section-title">{{ t("admin.token.one_time_title") }}</h2><p class="error">{{ t("admin.token.one_time_hint") }}</p><pre><code>{{ one_time_token }}</code></pre></section>{% endif %}
 
-      <nav class="button-row work-switcher" aria-label="{{ t('admin.principals.title') }}">
+      <nav class="shell-tabs" aria-label="{{ t('admin.principals.title') }}">
         <a href="#account">{{ t("admin.principal.account_title") }}</a>
         <a href="#assignments">{{ t("admin.assignments.direct_title") }}</a>
         <a href="#effective-access">{{ t("admin.assignments.effective_title") }}</a>

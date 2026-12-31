@@ -107,8 +107,6 @@ def runbook_context(
             groups[state if state in _STATUS_ORDER else ""].append(obj)
 
     ordered = [(s, groups[s]) for s in (*_STATUS_ORDER, "") if s in groups]
-    if selected is None and ordered:
-        selected = ordered[0][1][0]
 
     context = {
         "q": q,

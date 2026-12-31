@@ -3,9 +3,10 @@
 
 {% block title %}{{ t("placement.preview") }} · {{ preview.child_ref }}{% endblock %}
 
-{% block surface %}
-    <main class="panel">
-      <h1>{{ t("placement.preview") }} · {{ preview.child_ref }}</h1>
+{% set page_class = "work-review" %}
+{% block content %}
+    <section class="panel">
+      <h1 class="work-confirm-title">{% include "_brand_mark.html" %}{{ t("placement.preview") }} · {{ preview.child_ref }}</h1>
       <p>{{ t("placement.record_only") }}</p>
       <p>{{ t("placement.current") }}: <strong>{{ preview.current_parent }}</strong></p>
       <p>{{ t("placement.proposed") }}: <strong>{{ preview.proposed_parent }}</strong></p>
@@ -32,5 +33,5 @@
           <a class="button button-muted" href="{{ detail_href }}#relationships">{{ t("detail.cancel") }}</a>
         </div>
       </form>
-    </main>
+    </section>
 {% endblock %}

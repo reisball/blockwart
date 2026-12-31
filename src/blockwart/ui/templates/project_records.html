@@ -1,4 +1,4 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "projects" %}
 {% set page_class = "work-records" %}
 {% from "_project_navigation.html" import project_nav, object_href, authority, decision_help with context %}
@@ -10,8 +10,10 @@
 
 {% block title %}{{ object.label }} · {{ t('project.records.title') }}{% endblock %}
 
-{% block content %}
-<header class="work-heading"><a href="/projects/{{ object.id }}">← {{ object.label }}</a><h1>{{ t('project.records.title') }}</h1></header>
+{% block heading %}
+  <a data-document-parent href="/projects/{{ object.id }}">← {{ object.label }}</a><h1>{{ t('project.records.title') }}</h1>
+{% endblock %}
+{% block document %}
 {{ project_nav(object.id, 'workspace', kind) }}
 {% set show_records = not review_view or editing or history or research_type %}
 {% if answer_rejected %}

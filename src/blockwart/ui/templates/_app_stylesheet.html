@@ -3,7 +3,7 @@
 {% if request is defined %}
   <link rel="stylesheet" href="{{ asset_urls['workspaces.css'] }}" />
   <link rel="stylesheet" href="{{ asset_urls['shell.css'] }}" />
-  {% if view is defined or request.url.path == "/objects/graph/explore" %}
+  {% if object_list or view is defined or request.url.path == "/objects/graph/explore" %}
     <link rel="stylesheet" href="{{ asset_urls['inspector.css'] }}" />
     <script src="{{ asset_urls['inspector.js'] }}" defer></script>
   {% endif %}

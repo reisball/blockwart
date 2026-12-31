@@ -1,4 +1,4 @@
-{% extends "_layout.html" %}
+{% extends "_workspace.html" %}
 {% set nav_section = "runbooks" %}
 {% macro icon(key) -%}
   {% set paths = {
@@ -122,9 +122,15 @@
   <script defer src="{{ asset_urls['runbook06.js'] }}"></script>
 {% endblock %}
 
-{% set split = 'rb-workspace ' ~ ('rb-detail' if is_detail else 'rb-list') %}
-{% set rail_primary = not is_detail %}
-{% block rail %}
+{% set entry = selected %}
+{% set entry_restricted = selected.visibility == "stub" %}
+{% set workspace_class = "rb-workspace rb-view" %}
+{% set parent_url = "/runbooks" ~ filters %}
+{% set collection_name = t("nav.runbooks") %}
+{% set has_switcher = true %}
+{% set switch_label = t("ui06.runbook.all") %}
+{% set sections_label = t("ui06.runbook.sections") %}
+{% block picker %}
   <aside class="rb-rail" aria-label="{{ t('context.runbooks') }}">
     <div class="rb-row">
       <h2>{{ t("context.runbooks") }} <span class="rb-count">{{ count }}</span></h2>
@@ -152,8 +158,8 @@
     {% if filters %}<a class="rb-reset" href="/runbooks">{{ t("ui06.runbook.clear") }}</a>{% endif %}
     <nav aria-label="{{ t('ui06.runbook.all') }}">
       {% for status, items in groups %}
-        <h3 class="rb-group rb-{{ status }}">{{ t("runbook.status." ~ status) if status else t("ui06.runbook.unclassified") }} <span>{{ items|length }}</span></h3>
-        <ul>{% for item in items %}{{ menu_item(item) }}{% endfor %}</ul>
+        <section><h3 class="rb-group rb-{{ status }}">{{ t("runbook.status." ~ status) if status else t("ui06.runbook.unclassified") }} <span>{{ items|length }}</span></h3>
+        <ul>{% for item in items %}{{ menu_item(item) }}{% endfor %}</ul></section>
       {% else %}
         <p class="meta">{{ t("ui06.runbook.empty") }}</p>
       {% endfor %}
@@ -161,93 +167,81 @@
     <small>{{ icon("eye") }} {{ t("ui06.runbook.preview_hint") }}</small>
   </aside>
 {% endblock %}
-{% block content %}
-  {% if selected %}
-    <article class="shell-document rb-view" aria-labelledby="runbook-title">
-      <a class="rb-back" href="/runbooks{{ filters }}">← {{ t("ui06.runbook.all") }}</a>
-      <header class="shell-heading">
-        <div class="shell-title">
-          <h1 id="runbook-title">{{ selected.label }}</h1>
-          {% if book is defined %}{{ status_badge(book.runbook_status) }}{% endif %}
-        </div>
-        {% if can_write %}
-          <a class="button button-small button-muted" href="{{ advanced }}#runbook-editor-title" title="{{ t('ui06.runbook.advanced') }}">{{ icon("edit") }} {{ t("ui06.runbook.metadata") }}</a>
-        {% endif %}
-      </header>
-      {% if selected.visibility == "stub" %}
-        <p>{{ t("auth.stub_notice_short") }}</p>
-      {% else %}
-        <nav class="shell-tabs" aria-label="{{ t('ui06.runbook.sections') }}">
-          {% for section in ("instructions", "verification", "fallback") %}
-            <a href="{{ base }}{% if not loop.first %}{{ join }}tab={{ section }}{% endif %}"{% if tab == section %} aria-current="page"{% endif %}>{{ t("ui06.runbook." ~ section) }}</a>
+{% block status %}{% if book is defined %}{{ status_badge(book.runbook_status) }}{% endif %}{% endblock %}
+{% block actions %}
+  {% if can_write %}
+    <a class="button button-small button-muted" href="{{ advanced }}#runbook-editor-title" title="{{ t('ui06.runbook.advanced') }}">{{ icon("edit") }} {{ t("ui06.runbook.metadata") }}</a>
+  {% endif %}
+{% endblock %}
+{% block tabs %}
+  {% for section in ("instructions", "verification", "fallback") %}
+    <a href="{{ base }}{% if not loop.first %}{{ join }}tab={{ section }}{% endif %}"{% if tab == section %} aria-current="page"{% endif %}>{{ t("ui06.runbook." ~ section) }}</a>
+  {% endfor %}
+{% endblock %}
+{% block workspace %}
+  <div class="shell-columns">
+    <div class="rb-main">
+      {% for field in book.legacy_rows_blocked %}
+        <p class="error">{{ t("runbook.validation.legacy_rows", section=t("runbook.field." ~ field ~ ".label")) }}</p>
+      {% endfor %}
+      {% if tab == "instructions" %}
+        <section>
+          <h2>{{ t("runbook.field.prerequisites.label") }}</h2>
+          {% for requirement in book.prerequisites %}
+            <p>{{ requirement.description }}</p>
+          {% else %}
+            <p class="meta">{{ t("runbook.empty.collection") }}</p>
           {% endfor %}
-        </nav>
-        <div class="shell-columns">
-          <div class="rb-main">
-            {% for field in book.legacy_rows_blocked %}
-              <p class="error">{{ t("runbook.validation.legacy_rows", section=t("runbook.field." ~ field ~ ".label")) }}</p>
-            {% endfor %}
-            {% if tab == "instructions" %}
-              <section>
-                <h2>{{ t("runbook.field.prerequisites.label") }}</h2>
-                {% for requirement in book.prerequisites %}
-                  <p>{{ requirement.description }}</p>
-                {% else %}
-                  <p class="meta">{{ t("runbook.empty.collection") }}</p>
-                {% endfor %}
-              </section>
-              <section>
-                <div class="rb-row">
-                  <h2>{{ t("runbook.field.steps.label") }} <span class="rb-count">{{ book.steps|length }}</span></h2>
-                  {% if can_write %}
-                    <a href="{{ advanced }}#runbook-steps-editor" title="{{ t('ui06.runbook.manage_steps') }}" aria-label="{{ t('ui06.runbook.manage_steps') }}">＋ {{ t("ui06.runbook.step") }}</a>
-                  {% endif %}
-                </div>
-                {% set editable = can_write and "steps" not in book.legacy_rows_blocked %}
-                {{ procedure(book.steps, editable) }}
-                {% if error and (not editable or edit_step < 1 or edit_step > book.steps|length) %}
-                  {{ step_editor({}, edit_step) }}
-                {% endif %}
-              </section>
-            {% elif tab == "verification" %}
-              <section>
-                <h2>{{ t("runbook.field.verification.label") }}</h2>
-                {{ procedure(book.verification) }}
-              </section>
-            {% else %}
-              {% if book.change_fallback %}
-                <section>
-                  <h2>{{ t("runbook.field.change_fallback.label") }}</h2>
-                  <p>{{ t("runbook.fallback." ~ book.change_fallback) }}</p>
-                  {% if book.change_fallback_rationale %}<p>{{ book.change_fallback_rationale }}</p>{% endif %}
-                </section>
-              {% endif %}
-              {% for field in ["rollback", "recovery"] %}
-                <section>
-                  <h2>{{ t("runbook.field." ~ field ~ ".label") }}</h2>
-                  {{ procedure(book[field], section=field) }}
-                </section>
-              {% endfor %}
+        </section>
+        <section>
+          <div class="rb-row">
+            <h2>{{ t("runbook.field.steps.label") }} <span class="rb-count">{{ book.steps|length }}</span></h2>
+            {% if can_write %}
+              <a href="{{ advanced }}#runbook-steps-editor" title="{{ t('ui06.runbook.manage_steps') }}" aria-label="{{ t('ui06.runbook.manage_steps') }}">＋ {{ t("ui06.runbook.step") }}</a>
             {% endif %}
           </div>
-
-          <aside class="rb-side" aria-label="{{ t('ui06.runbook.details') }}">
-            <section>
-              <h2>{{ t("runbook.field.purpose.label") }}</h2>
-              <p>{{ book.purpose or selected.summary or t("runbook.empty.text") }}</p>
-              {% if book.risk_level %}<span class="rb-tag rb-{{ book.risk_level }}">{{ t("runbook.risk." ~ book.risk_level) }}</span>{% endif %}
-              {% if book.approval_required %}<strong>{{ t("runbook.approval.yes") }}</strong>{% endif %}
-              {% for field in ["approval_requirement", "deprecation_rationale", "successor_recommendation"] %}
-                {% if book[field] %}<p>{{ book[field] }}</p>{% endif %}
-              {% endfor %}
-            </section>
-            {{ related_links(t("runbook.field.applies_to.label"), applies_to) }}
-            {{ related_links(t("project.workspace.overview_title"), projects) }}
-            {{ related_links(t("ui06.runbook.links"), other_links) }}
-            <a href="/objects/{{ selected.id }}#runbook-title">{{ t("ui06.runbook.details") }} →</a>
-          </aside>
-        </div>
+          {% set editable = can_write and "steps" not in book.legacy_rows_blocked %}
+          {{ procedure(book.steps, editable) }}
+          {% if error and (not editable or edit_step < 1 or edit_step > book.steps|length) %}
+            {{ step_editor({}, edit_step) }}
+          {% endif %}
+        </section>
+      {% elif tab == "verification" %}
+        <section>
+          <h2>{{ t("runbook.field.verification.label") }}</h2>
+          {{ procedure(book.verification) }}
+        </section>
+      {% else %}
+        {% if book.change_fallback %}
+          <section>
+            <h2>{{ t("runbook.field.change_fallback.label") }}</h2>
+            <p>{{ t("runbook.fallback." ~ book.change_fallback) }}</p>
+            {% if book.change_fallback_rationale %}<p>{{ book.change_fallback_rationale }}</p>{% endif %}
+          </section>
+        {% endif %}
+        {% for field in ["rollback", "recovery"] %}
+          <section>
+            <h2>{{ t("runbook.field." ~ field ~ ".label") }}</h2>
+            {{ procedure(book[field], section=field) }}
+          </section>
+        {% endfor %}
       {% endif %}
-    </article>
-  {% endif %}
+    </div>
+
+    <aside class="rb-side" aria-label="{{ t('ui06.runbook.details') }}">
+      <section>
+        <h2>{{ t("runbook.field.purpose.label") }}</h2>
+        <p>{{ book.purpose or selected.summary or t("runbook.empty.text") }}</p>
+        {% if book.risk_level %}<span class="rb-tag rb-{{ book.risk_level }}">{{ t("runbook.risk." ~ book.risk_level) }}</span>{% endif %}
+        {% if book.approval_required %}<strong>{{ t("runbook.approval.yes") }}</strong>{% endif %}
+        {% for field in ["approval_requirement", "deprecation_rationale", "successor_recommendation"] %}
+          {% if book[field] %}<p>{{ book[field] }}</p>{% endif %}
+        {% endfor %}
+      </section>
+      {{ related_links(t("runbook.field.applies_to.label"), applies_to) }}
+      {{ related_links(t("project.workspace.overview_title"), projects) }}
+      {{ related_links(t("ui06.runbook.links"), other_links) }}
+      <a href="/objects/{{ selected.id }}#runbook-title">{{ t("ui06.runbook.details") }} →</a>
+    </aside>
+  </div>
 {% endblock %}

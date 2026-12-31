@@ -1,24 +1,3 @@
-/* The project picker and preview use only the shared theme palette. */
-.pw-rail {
-  min-width: 0;
-  background: var(--surface);
-  border-inline-end: 1px solid var(--border);
-}
-.pw-rail details {
-  position: sticky;
-  top: 0;
-  padding: 20px 10px 0;
-  height: calc(100dvh - var(--mast-height));
-  display: flex;
-  flex-direction: column;
-}
-.pw-rail details::details-content {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-}
-.pw-rail summary { display: none; }
 .pw-rail .pw-between { padding: 0 7px; }
 .pw-rail h2 { font-size: 18px; }
 .pw-rail h2 a { color: var(--text); text-decoration: none; }
@@ -109,19 +88,6 @@
   flex-wrap: wrap;
 }
 .pw-foot a { margin-inline-start: auto; }
-.pw-dialog {
-  padding: 20px;
-  width: min(440px, 94vw);
-  max-height: 90dvh;
-  overflow-wrap: anywhere;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-}
-.pw-dialog::backdrop { background: rgb(0 0 0 / 48%); }
-.pw-dialog h2 { margin: 14px 0 4px; font-size: 21px; }
 .pw-dialog code { color: var(--muted); }
 
 .pw-sheet { color: var(--body); }
@@ -154,18 +120,12 @@
 }
 .pw-tools a:hover, .pw-quiet:hover { color: var(--primary); }
 
-.pw-side {
-  border-inline-start: 1px solid var(--border);
-  padding-inline-start: clamp(18px, 2vw, 32px);
-  font-size: 13px;
-}
 .pw-block { padding-block: 22px; border-top: 1px solid var(--border); }
 .pw-block:first-child { padding-top: 0; border-top: none; }
 .pw-block .pw-between { margin-bottom: 12px; }
 .pw-block .pw-between > a { font-size: 13px; text-decoration: none; }
 .pw-block .pw-between > a:hover { text-decoration: underline; }
 .pw-block .preserve-lines { line-height: 1.65; }
-.pw-side h2 { font-size: 14px; }
 .pw-quiet { gap: 5px; font-size: 13px; min-height: 28px; padding: 3px 6px; }
 .pw-list { padding: 0; margin: 0; list-style: none; }
 .pw-list li + li { border-top: 1px solid var(--border); }
@@ -220,13 +180,7 @@
 .pw-more code { color: var(--muted); }
 .pw-sheet .project-state { min-width: 0; }
 
-@media (max-width: 1000px) {
-  .pw-side { border: 0; border-top: 1px solid var(--border); padding: 20px 0 0; }
-}
 @media (max-width: 760px) {
-  .pw-rail { border: 0; border-bottom: 1px solid var(--border); }
-  .pw-rail details { display: block; position: static; height: auto; padding: 0 10px; }
-  .pw-rail summary { display: list-item; padding: 12px 6px; color: var(--primary); cursor: pointer; }
   .pw-rail .pw-groups { max-height: 45dvh; flex: none; }
   .pw-rail .pw-pick > a { padding-block: 12px; }
   .pw-rail .pw-eye { min-width: 40px; min-height: 40px; }

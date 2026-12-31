@@ -262,8 +262,8 @@
 <main class="topology-shell">
   <section class="map-workbench" aria-labelledby="topology-title">
     <div class="topology-column">
-      {{ inventory_views() }}
-      {{ map_controls() }}
+      {% set context_tools %}{{ inventory_views() }}{{ map_controls() }}{% endset %}
+      {% if not detail_mode %}{{ context_tools }}{% endif %}
       {% if detail_mode %}
         <div class="map-inspector">
           <div class="topology-detail-main" data-main-scroll id="main-content" tabindex="-1">

@@ -1,8 +1,11 @@
-{% extends "_layout.html" %}
+{% extends "_collection.html" %}
 {% set nav_section = view %}
 {% set body_class = "explorer-body explorer-" ~ view %}
 {% from "_object_icon.html" import object_icon %}
 
+{% set object_list = true %}
+{% set collection_title = t("lens.list") %}
+{% set result_count = objects|length %}
 {% set knowledge = kind in ("project", "runbook") %}
 {% macro kind_filter(object_kind, quick=false) -%}
   <a class="{{ 'query-pill' if quick else 'type-option' }}{% if kind == object_kind %} active{% endif %}"
@@ -200,17 +203,11 @@
   {% endfor %}
 {% endmacro %}
 
-{% macro preview_action(asset, workspace) -%}
-  {% set preview = t('nav.preview', name=asset.label) %}
-  <a class="row-detail quick-preview" href="{{ workspace }}"
-     data-inspect-url="/objects/{{ asset.id }}?{{ detail_query_string }}" title="{{ preview }}" aria-label="{{ preview }}">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-  </a>
-{%- endmacro %}
+{% from "_collection_row.html" import preview_action with context %}
 
 {% macro asset_row(asset, depth=0, tree_parent="", tree_depth=0, has_children=false, count=0, occurrence="", interfaces="") -%}
   <tr
-    class="asset-row depth-{{ depth }} {% if asset.ref == selected_asset_ref %}selected{% endif %}"
+    class="asset-row depth-{{ depth }} {% if asset.ref == selected_asset_ref and (detail_mode or request.query_params.get("selected") in (asset.id, asset.ref)) %}selected{% endif %}"
     tabindex="0"
     data-asset-ref="{{ asset.ref }}"
     {% if tree_parent %}data-tree-row data-tree-parent="{{ tree_parent }}" data-tree-depth="{{ tree_depth }}" hidden{% endif %}
@@ -344,12 +341,12 @@
     {% endif %}
 
     {% if show_create_root_form %}
-      <div class="modal-overlay explorer-modal" role="presentation">
-        <a class="modal-backdrop" href="/?{{ detail_query_string }}" aria-label="{{ t('asset.close_create') }}"></a>
-        <section class="panel modal-window" role="dialog" aria-modal="true" aria-labelledby="create-root-title">
+      <dialog open class="modal-overlay explorer-modal" role="dialog" aria-modal="true" aria-labelledby="create-root-title">
+        <a class="modal-backdrop" tabindex="-1" href="/?{{ detail_query_string }}" aria-label="{{ t('asset.close_create') }}"></a>
+        <section class="panel modal-window">
           <div class="modal-head">
             <h2 class="section-title" id="create-root-title">{{ t("asset.create_root_title") }}</h2>
-            <a class="button button-small button-muted" href="/?{{ detail_query_string }}">{{ t("asset.close") }}</a>
+            <a data-create-exit class="button button-small button-muted" href="/?{{ detail_query_string }}">{{ t("asset.close") }}</a>
           </div>
           <p class="muted">{{ t("asset.create_root_hint") }}</p>
           {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
@@ -363,20 +360,20 @@
             {% if "network" in root_kind_options %}{{ network_category_control() }}{% endif %}
             <div class="button-row">
               <button type="submit">{{ t("asset.save") }}</button>
-              <a class="button button-muted" href="/?{{ detail_query_string }}">{{ t("asset.cancel") }}</a>
+              <a data-create-exit class="button button-muted" href="/?{{ detail_query_string }}">{{ t("asset.cancel") }}</a>
             </div>
           </form>
         </section>
-      </div>
+      </dialog>
     {% endif %}
 
     {% if show_create_form %}
-      <div class="modal-overlay explorer-modal" role="presentation">
-        <a class="modal-backdrop" href="/?{{ detail_query_string }}" aria-label="{{ t('asset.close_create') }}"></a>
-        <section class="panel modal-window" role="dialog" aria-modal="true" aria-labelledby="create-object-title">
+      <dialog open class="modal-overlay explorer-modal" role="dialog" aria-modal="true" aria-labelledby="create-object-title">
+        <a class="modal-backdrop" tabindex="-1" href="/?{{ detail_query_string }}" aria-label="{{ t('asset.close_create') }}"></a>
+        <section class="panel modal-window">
           <div class="modal-head">
             <h2 class="section-title" id="create-object-title">{{ t("asset.create_title") }}</h2>
-            <a class="button button-small button-muted" href="/?{{ detail_query_string }}">{{ t("asset.close") }}</a>
+            <a data-create-exit class="button button-small button-muted" href="/?{{ detail_query_string }}">{{ t("asset.close") }}</a>
           </div>
           {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
           <form class="form-grid" method="post" action="/objects">
@@ -433,211 +430,200 @@
             </label>
             <div class="button-row">
               <button type="submit">{{ t("asset.save") }}</button>
-              <a class="button button-muted" href="/?{{ detail_query_string }}">{{ t("asset.cancel") }}</a>
+              <a data-create-exit class="button button-muted" href="/?{{ detail_query_string }}">{{ t("asset.cancel") }}</a>
             </div>
           </form>
         </section>
-      </div>
+      </dialog>
     {% endif %}
 
     {% if view == "catalog" %}
-      <main class="catalog-shell">
-        <aside class="filter-rail">
-          <div class="catalog-filters">
-            <nav class="rail-nav" aria-label="{{ t('lens.list') }}">
-              <a class="query-pill {% if not kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}">
-                {{ t("catalog.all") }}<b>{{ total_objects }}</b>
-              </a>
-              {% for object_kind in object_kinds if object_kind in ("host", kind) %}
-                {{ kind_filter(object_kind, true) }}
-              {% endfor %}
-            </nav>
-            <details class="filter-menu" name="inventory-filters">
-              <summary>{{ t("nav.kinds") }}</summary>
-              <nav class="filter-options" aria-label="{{ t('nav.kinds') }}">
-                {% for object_kind in object_kinds if object_kind not in ("host", kind) %}
-                  {{ kind_filter(object_kind) }}
-                {% endfor %}
-              </nav>
-            </details>
-            <details class="filter-menu" name="inventory-filters">
-              <summary>{{ t("lens.summary") }}</summary>
-              <div class="filter-options">
-                {% if not detail_mode and not knowledge %}
-                  <div class="health-list">
-                    {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") if health_counts[health] %}
-                      <button type="button" data-filter-health="{{ health }}" aria-pressed="false">
-                        <i class="status-dot {{ health }}"></i>{{ t("health." ~ health) }} <b>{{ health_counts[health] }}</b>
-                      </button>
-                    {% endfor %}
-                  </div>
-                {% endif %}
-                <span class="connection-count">{{ t("lens.connections") }} <b>{{ relationship_count }}</b></span>
-              </div>
-            </details>
-          </div>
-          {% from "_inventory_views.html" import inventory_views with context %}
-          {{ inventory_views() }}
-        </aside>
-
-        <section class="catalog-main {% if detail_mode %}catalog-main-detail{% endif %}" data-main-scroll id="main-content" tabindex="-1">
-          {% if detail_mode %}
-            {% include "_object_detail_content.html" %}
-          {% else %}
-          {% if request.query_params.get("notice") == "object-deleted" %}
-            <p class="notice" role="status">{{ t("delete.success") }}</p>
-          {% endif %}
-          <div class="query-bar">
-            <h1 title="{{ t('catalog.title') }}">{{ t("lens.list") }}</h1>
-            {% if kind == "credential_reference" %}
-              <span class="meta">{{ t("reference_metadata.search_help") }}</span>
-            {% endif %}
-            {% if not knowledge %}
-            <select data-status-select aria-label="{{ t('asset.health') }}">
-              <option value="">{{ t("lens.status") }}</option>
-              {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") %}
-                <option value="{{ health }}">{{ t("health." ~ health) }} ({{ health_counts[health] or 0 }})</option>
-              {% endfor %}
-            </select>
-            {% endif %}
-            {% if sites and sites.roots %}
-              <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
-                <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
-                <button type="button" data-tree-level="1">{{ t("sites.networks") }}</button>
-                <button type="button" data-tree-level="3">{{ t("sites.expand") }}</button>
-              </div>
-            {% elif objects and not is_filtered %}
-              <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
-                <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
-                <button type="button" data-tree-level="1">{{ t("tree.expand_hosts") }}</button>
-                <button type="button" data-tree-level="2">{{ t("tree.expand_services") }}</button>
-              </div>
-            {% endif %}
-          </div>
-
-          <div class="table-wrap" role="region" aria-label="{{ t('catalog.title') }}" tabindex="0">
-            <table class="asset-table"{% if sites %} data-sites{% endif %}{% if knowledge %} data-knowledge{% endif %}>
-              <thead>
-                <tr>
-                  <th class="tree-column">{{ t("catalog.all") }}</th>
-                  <th>{{ t("asset.type") }}</th>
-                  {% if knowledge %}
-                    <th>{{ t("asset.status") }}</th>
-                    <th>{{ t("project.field.category.label" if kind == "project" else "runbook.field.risk_level.label") }}</th>
-                    <th>{{ t("asset.summary") }}</th>
-                  {% else %}
-                    <th>{{ t("asset.health") }}</th>
-                    <th>{{ t("asset.address") }}</th>
-                    <th>{{ t("asset.platform_or_model") }}</th>
-                    <th>{{ t("asset.endpoint") }}</th>
-                  {% endif %}
-                  <th class="updated-column">{{ t("asset.updated") }}</th>
-                  {% if knowledge %}<th aria-label="{{ t('catalog.inspector') }}"></th>{% endif %}
-                </tr>
-              </thead>
-              <tbody>
-                {% if sites and sites.roots %}
-                  {{ site_rows(sites.roots) }}
-                {% elif objects %}
-                  {% if is_filtered %}
-                    {% for object in objects %}
-                      {% set ref = object.kind ~ ":" ~ object.id %}
-                      {{ asset_row(explorer.assets[ref]) }}
-                    {% endfor %}
-                  {% else %}
-                    {% for cluster in explorer.clusters %}
-                      {% set service_counter = namespace(value=cluster.direct_services|length) %}
-                      {% for branch in cluster.systems %}{% set service_counter.value = service_counter.value + branch.services|length %}{% endfor %}
-                      {{ asset_row(cluster.host, has_children=true, count=service_counter.value) }}
-                      {% for branch in cluster.systems %}
-                        {{ asset_row(branch.system, 1, cluster.host.ref, 1, branch.services|length > 0) }}
-                        {% for service in branch.services %}{{ asset_row(service, 2, branch.system.ref, 2) }}{% endfor %}
-                      {% endfor %}
-                      {% for service in cluster.direct_services %}{{ asset_row(service, 1, cluster.host.ref, 2) }}{% endfor %}
-                    {% endfor %}
-                    {% if explorer.standalone_systems or explorer.standalone_services %}
-                      <tr class="group-row unassigned-group" data-tree-node="unassigned" data-tree-label="{{ t('catalog.unassigned') }}" data-tree-depth="0">
-                        <td colspan="7">
-                          {{ tree_toggle("unassigned", t("catalog.unassigned")) }}
-                          <span class="node-icon unknown">{{ object_icon("unknown") }}</span>
-                          <strong>{{ t("catalog.unassigned") }}</strong>
-                          <span class="path-copy">{{ t("catalog.placement_missing") }}</span>
-                          <span class="group-count warning-count">{{ t("catalog.asset_count", count=unassigned_count) }}</span>
-                        </td>
-                      </tr>
-                      {% for branch in explorer.standalone_systems %}
-                        {{ asset_row(branch.system, 1, "unassigned", 1, branch.services|length > 0) }}
-                        {% for service in branch.services %}{{ asset_row(service, 2, branch.system.ref, 2) }}{% endfor %}
-                      {% endfor %}
-                      {% for service in explorer.standalone_services %}{{ asset_row(service, 1, "unassigned", 2) }}{% endfor %}
-                    {% endif %}
-                    {% if explorer.networks %}
-                      <tr class="group-row secondary-group" data-tree-node="networks" data-tree-label="{{ t('catalog.networks') }}" data-tree-depth="0">
-                        <td colspan="7">
-                          {{ tree_toggle("networks", t("catalog.networks")) }}
-                          <span class="node-icon network">{{ object_icon("network") }}</span>
-                          <strong>{{ t("catalog.networks") }}</strong>
-                          <span class="group-count">{{ t("catalog.asset_count", count=explorer.networks|length) }}</span>
-                        </td>
-                      </tr>
-                      {% for network in explorer.networks %}{{ asset_row(network, 1, "networks", 1) }}{% endfor %}
-                    {% endif %}
-                    {% if explorer.devices %}
-                      <tr class="group-row secondary-group" data-tree-node="devices" data-tree-label="{{ t('catalog.devices') }}" data-tree-depth="0">
-                        <td colspan="7">
-                          {{ tree_toggle("devices", t("catalog.devices")) }}
-                          <span class="node-icon device">{{ object_icon("device") }}</span>
-                          <strong>{{ t("catalog.devices") }}</strong>
-                          <span class="group-count">{{ t("catalog.asset_count", count=explorer.devices|length) }}</span>
-                        </td>
-                      </tr>
-                      {% for device in explorer.devices %}{{ asset_row(device, 1, "devices", 1) }}{% endfor %}
-                    {% endif %}
-                    {% if explorer.runbooks %}
-                      <tr class="group-row secondary-group" data-tree-node="runbooks" data-tree-label="{{ t('kind.runbook') }}" data-tree-depth="0">
-                        <td colspan="7">{{ tree_toggle("runbooks", t("kind.runbook")) }}<span class="node-icon runbook">{{ object_icon("runbook") }}</span><strong>{{ t("kind.runbook") }}</strong><span class="group-count">{{ t("catalog.asset_count", count=explorer.runbooks|length) }}</span></td>
-                      </tr>
-                      {% for runbook in explorer.runbooks %}{{ asset_row(runbook, 1, "runbooks", 1) }}{% endfor %}
-                    {% endif %}
-                    {% if explorer.projects %}
-                      <tr class="group-row secondary-group" data-tree-node="projects" data-tree-label="{{ t('kind.project') }}" data-tree-depth="0">
-                        <td colspan="7">
-                          {{ tree_toggle("projects", t("kind.project")) }}
-                          <span class="node-icon project">{{ object_icon("project") }}</span>
-                          <strong>{{ t("kind.project") }}</strong>
-                          <span class="group-count">{{ t("catalog.asset_count", count=explorer.projects|length) }}</span>
-                        </td>
-                      </tr>
-                      {% for project in explorer.projects %}{{ asset_row(project, 1, "projects", 1) }}{% endfor %}
-                    {% endif %}
-                    {% if explorer.credential_references %}
-                      <tr class="group-row secondary-group" data-tree-node="references" data-tree-label="{{ t('reference_metadata.title') }}" data-tree-depth="0">
-                        <td colspan="7">
-                          {{ tree_toggle("references", t("reference_metadata.title")) }}
-                          <span class="node-icon credential_reference">{{ object_icon("credential_reference") }}</span>
-                          <strong>{{ t("reference_metadata.title") }}</strong>
-                          <span class="group-count">{{ explorer.credential_references|length }}</span>
-                        </td>
-                      </tr>
-                      {% for entry in explorer.credential_references %}{{ asset_row(entry, 1, "references", 1) }}{% endfor %}
-                    {% endif %}
-                  {% endif %}
-                {% else %}
-                  <tr class="empty-row"><td colspan="7">{{ t("catalog.empty") }}</td></tr>
-                {% endif %}
-              </tbody>
-            </table>
-          </div>
-          <footer class="table-footer">
-            <span data-results data-pattern="{{ t('catalog.results', count='{count}') }}" aria-live="polite">{{ t("catalog.results", count=objects|length) }}</span>
-            {% if not is_filtered %}<span>{{ t("lens.layout") }}</span>{% endif %}
-          </footer>
-          {% endif %}
-        </section>
-
-        {% if not detail_mode %}{% include "_inspector.html" %}{% endif %}
-      </main>
+      {{ super() }}
     {% else %}
       {% include "_topology.html" %}
     {% endif %}
+{% endblock %}
+
+{% block filters %}
+  <div class="catalog-filters">
+    <nav class="rail-nav" aria-label="{{ t('lens.list') }}">
+      <a class="query-pill {% if not kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}">
+        {{ t("catalog.all") }}<b>{{ total_objects }}</b>
+      </a>
+      {% for object_kind in object_kinds if object_kind in ("host", kind) %}
+        {{ kind_filter(object_kind, true) }}
+      {% endfor %}
+    </nav>
+    <details class="filter-menu" name="inventory-filters">
+      <summary>{{ t("nav.kinds") }}</summary>
+      <nav class="filter-options" aria-label="{{ t('nav.kinds') }}">
+        {% for object_kind in object_kinds if object_kind not in ("host", kind) %}
+          {{ kind_filter(object_kind) }}
+        {% endfor %}
+      </nav>
+    </details>
+    <details class="filter-menu" name="inventory-filters">
+      <summary>{{ t("lens.summary") }}</summary>
+      <div class="filter-options">
+        {% if not detail_mode and not knowledge %}
+          <div class="health-list">
+            {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") if health_counts[health] %}
+              <button type="button" data-filter-health="{{ health }}" aria-pressed="false">
+                <i class="status-dot {{ health }}"></i>{{ t("health." ~ health) }} <b>{{ health_counts[health] }}</b>
+              </button>
+            {% endfor %}
+          </div>
+        {% endif %}
+        <span class="connection-count">{{ t("lens.connections") }} <b>{{ relationship_count }}</b></span>
+      </div>
+    </details>
+  </div>
+  {% from "_inventory_views.html" import inventory_views with context %}
+  {{ inventory_views() }}
+{% endblock %}
+
+{% block notices %}
+  {% if request.query_params.get("notice") == "object-deleted" %}
+    <p class="notice" role="status">{{ t("delete.success") }}</p>
+  {% endif %}
+{% endblock %}
+
+{% block actions %}
+  {% if kind == "credential_reference" %}
+    <span class="meta">{{ t("reference_metadata.search_help") }}</span>
+  {% endif %}
+  {% if not knowledge %}
+  <select data-status-select aria-label="{{ t('asset.health') }}">
+    <option value="">{{ t("lens.status") }}</option>
+    {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") %}
+      <option value="{{ health }}">{{ t("health." ~ health) }} ({{ health_counts[health] or 0 }})</option>
+    {% endfor %}
+  </select>
+  {% endif %}
+  {% if sites and sites.roots %}
+    <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
+      <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
+      <button type="button" data-tree-level="1">{{ t("sites.networks") }}</button>
+      <button type="button" data-tree-level="3">{{ t("sites.expand") }}</button>
+    </div>
+  {% elif objects and not is_filtered %}
+    <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
+      <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
+      <button type="button" data-tree-level="1">{{ t("tree.expand_hosts") }}</button>
+      <button type="button" data-tree-level="2">{{ t("tree.expand_services") }}</button>
+    </div>
+  {% endif %}
+{% endblock %}
+
+{% block columns %}
+  <th class="tree-column">{{ t("catalog.all") }}</th>
+  <th>{{ t("asset.type") }}</th>
+  {% if knowledge %}
+    <th>{{ t("asset.status") }}</th>
+    <th>{{ t("project.field.category.label" if kind == "project" else "runbook.field.risk_level.label") }}</th>
+    <th>{{ t("asset.summary") }}</th>
+  {% else %}
+    <th>{{ t("asset.health") }}</th>
+    <th>{{ t("asset.address") }}</th>
+    <th>{{ t("asset.platform_or_model") }}</th>
+    <th>{{ t("asset.endpoint") }}</th>
+  {% endif %}
+  <th class="updated-column">{{ t("asset.updated") }}</th>
+  {% if knowledge %}<th aria-label="{{ t('catalog.inspector') }}"></th>{% endif %}
+{% endblock %}
+
+{% block rows %}
+  {% if sites and sites.roots %}
+    {{ site_rows(sites.roots) }}
+  {% elif objects %}
+    {% if is_filtered %}
+      {% for object in objects %}
+        {% set ref = object.kind ~ ":" ~ object.id %}
+        {{ asset_row(explorer.assets[ref]) }}
+      {% endfor %}
+    {% else %}
+      {% for cluster in explorer.clusters %}
+        {% set service_counter = namespace(value=cluster.direct_services|length) %}
+        {% for branch in cluster.systems %}{% set service_counter.value = service_counter.value + branch.services|length %}{% endfor %}
+        {{ asset_row(cluster.host, has_children=true, count=service_counter.value) }}
+        {% for branch in cluster.systems %}
+          {{ asset_row(branch.system, 1, cluster.host.ref, 1, branch.services|length > 0) }}
+          {% for service in branch.services %}{{ asset_row(service, 2, branch.system.ref, 2) }}{% endfor %}
+        {% endfor %}
+        {% for service in cluster.direct_services %}{{ asset_row(service, 1, cluster.host.ref, 2) }}{% endfor %}
+      {% endfor %}
+      {% if explorer.standalone_systems or explorer.standalone_services %}
+        <tr class="group-row unassigned-group" data-tree-node="unassigned" data-tree-label="{{ t('catalog.unassigned') }}" data-tree-depth="0">
+          <td colspan="7">
+            {{ tree_toggle("unassigned", t("catalog.unassigned")) }}
+            <span class="node-icon unknown">{{ object_icon("unknown") }}</span>
+            <strong>{{ t("catalog.unassigned") }}</strong>
+            <span class="path-copy">{{ t("catalog.placement_missing") }}</span>
+            <span class="group-count warning-count">{{ t("catalog.asset_count", count=unassigned_count) }}</span>
+          </td>
+        </tr>
+        {% for branch in explorer.standalone_systems %}
+          {{ asset_row(branch.system, 1, "unassigned", 1, branch.services|length > 0) }}
+          {% for service in branch.services %}{{ asset_row(service, 2, branch.system.ref, 2) }}{% endfor %}
+        {% endfor %}
+        {% for service in explorer.standalone_services %}{{ asset_row(service, 1, "unassigned", 2) }}{% endfor %}
+      {% endif %}
+      {% if explorer.networks %}
+        <tr class="group-row secondary-group" data-tree-node="networks" data-tree-label="{{ t('catalog.networks') }}" data-tree-depth="0">
+          <td colspan="7">
+            {{ tree_toggle("networks", t("catalog.networks")) }}
+            <span class="node-icon network">{{ object_icon("network") }}</span>
+            <strong>{{ t("catalog.networks") }}</strong>
+            <span class="group-count">{{ t("catalog.asset_count", count=explorer.networks|length) }}</span>
+          </td>
+        </tr>
+        {% for network in explorer.networks %}{{ asset_row(network, 1, "networks", 1) }}{% endfor %}
+      {% endif %}
+      {% if explorer.devices %}
+        <tr class="group-row secondary-group" data-tree-node="devices" data-tree-label="{{ t('catalog.devices') }}" data-tree-depth="0">
+          <td colspan="7">
+            {{ tree_toggle("devices", t("catalog.devices")) }}
+            <span class="node-icon device">{{ object_icon("device") }}</span>
+            <strong>{{ t("catalog.devices") }}</strong>
+            <span class="group-count">{{ t("catalog.asset_count", count=explorer.devices|length) }}</span>
+          </td>
+        </tr>
+        {% for device in explorer.devices %}{{ asset_row(device, 1, "devices", 1) }}{% endfor %}
+      {% endif %}
+      {% if explorer.runbooks %}
+        <tr class="group-row secondary-group" data-tree-node="runbooks" data-tree-label="{{ t('kind.runbook') }}" data-tree-depth="0">
+          <td colspan="7">{{ tree_toggle("runbooks", t("kind.runbook")) }}<span class="node-icon runbook">{{ object_icon("runbook") }}</span><strong>{{ t("kind.runbook") }}</strong><span class="group-count">{{ t("catalog.asset_count", count=explorer.runbooks|length) }}</span></td>
+        </tr>
+        {% for runbook in explorer.runbooks %}{{ asset_row(runbook, 1, "runbooks", 1) }}{% endfor %}
+      {% endif %}
+      {% if explorer.projects %}
+        <tr class="group-row secondary-group" data-tree-node="projects" data-tree-label="{{ t('kind.project') }}" data-tree-depth="0">
+          <td colspan="7">
+            {{ tree_toggle("projects", t("kind.project")) }}
+            <span class="node-icon project">{{ object_icon("project") }}</span>
+            <strong>{{ t("kind.project") }}</strong>
+            <span class="group-count">{{ t("catalog.asset_count", count=explorer.projects|length) }}</span>
+          </td>
+        </tr>
+        {% for project in explorer.projects %}{{ asset_row(project, 1, "projects", 1) }}{% endfor %}
+      {% endif %}
+      {% if explorer.credential_references %}
+        <tr class="group-row secondary-group" data-tree-node="references" data-tree-label="{{ t('reference_metadata.title') }}" data-tree-depth="0">
+          <td colspan="7">
+            {{ tree_toggle("references", t("reference_metadata.title")) }}
+            <span class="node-icon credential_reference">{{ object_icon("credential_reference") }}</span>
+            <strong>{{ t("reference_metadata.title") }}</strong>
+            <span class="group-count">{{ explorer.credential_references|length }}</span>
+          </td>
+        </tr>
+        {% for entry in explorer.credential_references %}{{ asset_row(entry, 1, "references", 1) }}{% endfor %}
+      {% endif %}
+    {% endif %}
+  {% else %}
+    <tr class="empty-row"><td colspan="7"><span>{{ t("catalog.empty") }}</span></td></tr>
+  {% endif %}
+{% endblock %}
+
+{% block footer %}
+  {% if not is_filtered %}<span>{{ t("lens.layout") }}</span>{% endif %}
 {% endblock %}

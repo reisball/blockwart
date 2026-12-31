@@ -4,6 +4,24 @@
   const uiSchemas = window.BLOCKWART_UI_SCHEMAS || {};
   const explorerContext = window.BLOCKWART_EXPLORER_CONTEXT || {};
   const detailQuery = window.BLOCKWART_DETAIL_QUERY || "";
+  // Workspace lists expose just the rows already in the document. Their
+  // inspector content comes from the same authorized endpoint as inventory.
+  const collection = document.querySelector("[data-workspace-list]");
+  if (collection) {
+    collection.querySelectorAll(".quick-preview").forEach(button => { button.hidden = false; });
+    explorerContext.view = collection.dataset.workspaceList;
+    explorerContext.kind = collection.dataset.kind;
+    explorerContext.query = document.querySelector(".top-search input[type=search]").value;
+    for (const row of collection.querySelectorAll("tr[data-asset-ref]")) {
+      const ref = row.dataset.assetRef;
+      const link = row.querySelector(".workspace-link");
+      assets[ref] = {
+        ref, id: ref.slice(ref.indexOf(":") + 1), kind: explorerContext.kind,
+        label: link.textContent.trim(), visibility: row.dataset.visibility,
+        workspace_url: link.getAttribute("href"),
+      };
+    }
+  }
   const selectableNodes = Array.from(document.querySelectorAll("[data-asset-ref]"));
   const stateStoragePrefix = "blockwart-explorer-state:";
   // Graph shares the explorer's opaque per-tab return token, but not its
@@ -97,6 +115,12 @@
     node.addEventListener("click", (event) => {
       const interactiveTarget = event.target.closest("a, button");
       if (interactiveTarget && interactiveTarget !== node) {
+        // Use the row's authorized destination (including workspace filters)
+        // for its preview control as well as for Space/Enter on the row.
+        if (interactiveTarget.matches(".quick-preview") && ordinaryClick(event)) {
+          event.preventDefault();
+          selectAsset(node.dataset.assetRef, interactiveTarget);
+        }
         return;
       }
       selectAsset(node.dataset.assetRef, node);
@@ -583,7 +607,7 @@
       selectAsset(chosen.ref);
     } else if (requested) {
       markSelected("");
-    } else if (!isCompact.matches) {
+    } else if (!catalog && !isCompact.matches) {
       selectAsset(explorerContext.query ? contextSelected : initiallySelected?.dataset.assetRef || contextSelected);
     } else {
       markSelected("");
@@ -643,6 +667,17 @@
     }
   });
 
+  // Keep the open, server-rendered form for non-scripted clients and
+  // validation failures. Native modals provide focus containment and Escape.
+  for (const modal of document.querySelectorAll("dialog.modal-overlay[open]")) {
+    if (!modal.showModal) continue;
+    modal.close();
+    modal.addEventListener("cancel", event => {
+      event.preventDefault();
+      modal.querySelector("[data-create-exit]").click();
+    });
+    modal.showModal();
+  }
   const addObject = document.querySelector("[data-add-object]");
   if (addObject) addObject.hidden = false;
   const addDialog = document.querySelector("[data-add-dialog]");

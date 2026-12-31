@@ -1,4 +1,4 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "settings" %}
 {% set page_class = "work-schema-settings" %}
 
@@ -6,22 +6,22 @@
   <script src="{{ asset_urls['schema.js'] }}" defer></script>
 {% endblock %}
 
-{% block content %}
-      <header class="integrated-detail-heading work-heading">
-        <a class="detail-back-button" href="/settings">← {{ t("settings.back") }}</a>
-        <div><h1>{{ t("schema.title") }}</h1><div class="subtle">{{ t("schema.subtitle") }}</div></div>
-        <form class="toolbar" method="get" action="/settings/schema">
-          <label>
-            {{ t("schema.kind") }}
-            <select name="kind" aria-label="{{ t('schema.kind') }}">
-              {% for object_kind in object_kinds %}
-                <option value="{{ object_kind }}" {% if object_kind == selected_kind %}selected{% endif %}>{{ t("kind." ~ object_kind) }}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <button type="submit">{{ t("schema.show") }}</button>
-        </form>
-      </header>
+{% block heading %}
+  <a data-document-parent class="detail-back-button" href="/settings">← {{ t("settings.back") }}</a>
+  <div><h1>{{ t("schema.title") }}</h1><div class="subtle">{{ t("schema.subtitle") }}</div></div>
+  <form class="toolbar" method="get" action="/settings/schema">
+    <label>
+      {{ t("schema.kind") }}
+      <select name="kind" aria-label="{{ t('schema.kind') }}">
+        {% for object_kind in object_kinds %}
+          <option value="{{ object_kind }}" {% if object_kind == selected_kind %}selected{% endif %}>{{ t("kind." ~ object_kind) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">{{ t("schema.show") }}</button>
+  </form>
+{% endblock %}
+{% block document %}
 
       <section class="stack">
         <section class="panel">

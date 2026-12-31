@@ -903,14 +903,17 @@ def project_overview(
     project_category: ProjectCategory | None = None,
     project_status: ProjectStatus | None = None,
     cursor: str | None = None,
+    q: str = "",
 ):
     access = read_access_from_request(request)
+    q = q.strip()
     try:
         page = query_project_overview_page(
             session,
             access,
             project_category=project_category,
             project_status=project_status,
+            search=q,
             limit=100,
             cursor=cursor,
             sort="last_activity",
@@ -922,6 +925,7 @@ def project_overview(
     params = {
         "project_category": project_category,
         "project_status": project_status,
+        "q": q,
         "cursor": page.next_cursor,
     }
     next_url = (
@@ -936,10 +940,15 @@ def project_overview(
         context={
             "title": i18n["t"]("project.workspace.overview_title"),
             "projects": page.items,
+            "q": q,
             "selected_category": project_category or "",
             "selected_status": project_status or "",
-            "project_categories": PROJECT_CATEGORY_OPTIONS,
-            "project_statuses": PROJECT_STATUS_OPTIONS,
+            "category_choices": [
+                (key, i18n["t"](f"project.category.{key}")) for key in PROJECT_CATEGORY_OPTIONS
+            ],
+            "status_choices": [
+                (key, i18n["t"](f"project.status.{key}")) for key in PROJECT_STATUS_OPTIONS
+            ],
             "next_url": next_url,
             "can_create_root": access.principal.may_create_root_kind(PROJECT_KIND),
             **i18n,
@@ -951,6 +960,7 @@ def project_overview(
 def normalize_project_filter_submission(
     project_category: str | None = None,
     project_status: str | None = None,
+    q: str = "",
 ) -> RedirectResponse:
     """Redirect a native Project filter form to its canonical typed URL."""
     parameters = [
@@ -958,6 +968,7 @@ def normalize_project_filter_submission(
         for name, value in (
             ("project_category", project_category),
             ("project_status", project_status),
+            ("q", q.strip()),
         )
         if value not in (None, "")
     ]
@@ -1007,6 +1018,13 @@ def _runbook_response(
         tab=tab if tab in ("verification", "fallback") else "instructions",
         csrf_token=request.cookies.get(AUTH_CSRF_COOKIE_NAME, ""),
     )
+    if not selected:
+        context["status_choices"] = [
+            (key, i18n["t"](f"runbook.status.{key}")) for key in context["statuses"]
+        ]
+        context["target_choices"] = [
+            (ref, f"{obj.label} · {ref}") for ref, obj in context["targets"]
+        ]
     if selected and selected.visibility == "detail":
         context.update(
             object_etag=(
@@ -1020,7 +1038,10 @@ def _runbook_response(
         if context["can_write"] and edit_step is not None:
             context.update(edit_step=edit_step, draft=redact_secret_values(draft), error=error)
     response = templates.TemplateResponse(
-        request, "runbook_workspace.html", context=context, status_code=status_code,
+        request,
+        "runbook_workspace.html" if selected else "runbooks.html",
+        context=context,
+        status_code=status_code,
     )
     if selected and selected.visibility == "detail":
         response.headers["ETag"] = revision_etag(selected.revision)

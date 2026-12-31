@@ -43,8 +43,6 @@
 
 {% macro project_switcher() -%}
   <aside class="pw-rail" aria-label="{{ t('project.workspace.overview_title') }}">
-    <details open data-project-rail>
-      <summary>{{ t('ui06.project.switch') }}</summary>
       <div class="pw-between">
         <h2><a href="/projects">{{ t('project.workspace.overview_title') }}</a> <span class="pw-count" data-project-count>{{ project_count }}</span></h2>
         {% if can_create_root %}
@@ -67,6 +65,5 @@
         <p class="meta" data-project-empty role="status" hidden>{{ t('ui06.project.empty') }}</p>
       </div>
       <div class="pw-foot">{{ icon('eye') }} {{ t('ui06.project.preview') }} <a href="/projects">{{ t('project.workspace.back') }}</a></div>
-    </details>
   </aside>
 {%- endmacro %}

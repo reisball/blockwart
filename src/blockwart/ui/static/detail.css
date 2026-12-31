@@ -4,11 +4,15 @@
   margin-inline: auto;
 }
 
-.topology-column .topology-detail-main {
-  padding: 16px;
-  scroll-padding-block: 16px;
+[data-page="detail"] .catalog-shell {
+  grid-template-areas: "inventory"; grid-template-rows: minmax(0, 1fr);
 }
-
+[data-page="detail"] :is(.catalog-main-detail, .topology-detail-main) {
+  padding: var(--page-gutter); scroll-padding-block: var(--page-gutter);
+}
+.integrated-detail .shell-switcher { margin-bottom: 12px; }
+.integrated-detail .shell-switcher .filter-rail { flex-wrap: wrap; height: auto; }
+.integrated-detail .shell-heading .shell-title { display: flex; flex-wrap: wrap; }
 :is(.catalog-main-detail, .topology-detail-main) .integrated-detail {
   padding: 0 0 24px;
 }
@@ -125,7 +129,6 @@
 }
 
 @media (max-width: 900px) {
-  .topology-column .topology-detail-main { padding: 8px; }
   .integrated-detail .panel { padding: 12px; }
   .detail-overview .overview-card { grid-template-columns: minmax(0, 1fr); }
   .detail-overview .overview-labels {

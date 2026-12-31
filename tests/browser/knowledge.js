@@ -81,11 +81,63 @@ async function noOverflow(page) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width, page.url());
 }
 
+async function collectionJourney(page, kind, id, term) {
+  const path = "/" + kind + "s";
+  await page.locator('[data-area="' + kind + 's"]').click();
+  await page.waitForURL(path);
+  const surface = page.locator("main.catalog-shell");
+  assert.equal(await surface.locator(".asset-row.selected, [data-inspected], dialog").count(), 0);
+  assert.ok(await surface.locator("[data-inspector]").isHidden());
+  const search = page.locator('.top-search input[type="search"]');
+  await search.fill("missingcollectionitem");
+  await search.press("Enter");
+  await page.waitForURL(url => url.searchParams.get("q") === "missingcollectionitem");
+  const empty = await surface.locator(".empty-row span").boundingBox();
+  assert.ok(empty && empty.x >= 0 && empty.x + empty.width <= page.viewportSize().width);
+  assert.ok(await surface.locator("[data-inspector]").isHidden());
+  await search.fill(term);
+  await search.press("Enter");
+  await page.waitForURL(url => url.pathname === path && url.searchParams.get("q") === term);
+  const current = page.url();
+  await page.locator('.explorer-top-actions [href*="create_root=1"]').click();
+  const create = page.locator('[aria-labelledby="create-root-title"]');
+  await create.waitFor();
+  assert.ok(await create.evaluate(el => el.matches(":modal") && el.contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  await page.waitForURL(current);
+  assert.equal(await search.inputValue(), term);
+  const row = surface.locator('tr[data-asset-ref="' + kind + ':' + id + '"]');
+  const name = row.locator(".workspace-link");
+  const destination = await name.getAttribute("href");
+  assert.equal(new URL(destination, current).pathname, path + "/" + id);
+  const card = page.locator('[data-inspected="' + kind + ':' + id + '"]');
+  await row.locator(".quick-preview").press("Enter");
+  await card.waitFor();
+  assert.equal(page.url(), current);
+  assert.equal(await card.locator(".inspect-open").getAttribute("href"), destination);
+  await page.locator("[data-inspect-close]").click();
+  await row.press("Space");
+  await card.waitFor();
+  const open = page.locator("[data-inspector-details]");
+  assert.equal(await open.getAttribute("href"), destination);
+  await open.click();
+  await page.waitForURL(destination);
+  await page.locator(".shell-tabs a").nth(1).click();
+  await page.waitForURL(url => url.searchParams.has("section") || url.searchParams.has("tab"));
+  await page.locator("[data-document-parent]").click();
+  await page.waitForURL(current);
+  await card.waitFor();
+  assert.equal(await search.inputValue(), term);
+  assert.ok(await row.evaluate(node => node.classList.contains("selected")));
+  await noOverflow(page);
+  await page.locator("[data-inspect-close]").click();
+}
+
 async function editProject(page, width) {
   const objective = page.locator('[data-project-field="objective"]');
   await noOverflow(page);
   const rail = page.locator("[data-project-rail]");
-  if (width === 320) await rail.locator("summary").click();
+  await rail.locator("summary").click();
   const search = rail.locator("[data-project-search]");
   await search.fill("missing");
   assert.equal(await rail.locator("[data-project-row]:visible").count(), 0);
@@ -94,7 +146,7 @@ async function editProject(page, width) {
   await page.locator("[data-project-dialog][open]").waitFor();
   assert.equal(await page.locator("[data-project-open]").getAttribute("href"), "/projects/plan");
   await page.keyboard.press("Escape");
-  if (width === 320) await rail.locator("summary").click();
+  await rail.locator("summary").click();
   await objective.locator('[href*="edit_section=objective"]').click();
   const field = objective.locator("textarea");
   await field.fill("Storage inventory " + width);
@@ -122,12 +174,15 @@ async function editProject(page, width) {
   }
   await page.locator('[data-area="runbooks"]').click();
   await page.waitForURL("/runbooks");
+  await page.locator(".workspace-link").click();
+  await page.waitForURL("/runbooks/check");
+  await page.locator(".shell-switcher > summary").click();
   await page.locator("[data-runbook-preview]").press("Enter");
   const preview = page.locator("dialog[open] [data-runbook-open]");
   await preview.waitFor();
   assert.equal(await preview.getAttribute("href"), "/runbooks/check");
   await page.keyboard.press("Escape");
-  assert.equal(new URL(page.url()).pathname, "/runbooks");
+  assert.equal(new URL(page.url()).pathname, "/runbooks/check");
   await noOverflow(page);
 }
 
@@ -162,9 +217,11 @@ async function main() {
       if (width === 1440) {
         await page.setViewportSize({width: 2560, height: 900});
         const tracks = [];
-        for (const url of ["/objects/edge-a", "/objects/edge-a?view=topology", "/projects"]) {
+        for (const url of ["/objects/edge-a", "/objects/edge-a?view=topology", "/projects/plan", "/runbooks/check"]) {
           await page.goto(url);
           tracks.push(await page.locator("main").evaluate(el => el.clientWidth));
+          assert.equal(await page.locator("main .shell-heading").count(), 1);
+          assert.equal(await page.locator("main .shell-switcher:not([open])").count(), 1);
         }
         assert.ok(tracks[0] > 900 && tracks[0] < 1600);
         assert.equal(new Set(tracks).size, 1, "same reading width in all three views");
@@ -175,6 +232,15 @@ async function main() {
         await page.waitForURL(url => url.pathname === "/");
         await page.setViewportSize({width, height: 800});
       }
+      await page.goto("/settings");
+      await page.locator('a[href="/settings/password"]').click();
+      await page.waitForURL("/settings/password");
+      await page.locator("[data-document-parent]").click();
+      await page.waitForURL("/settings");
+      assert.deepEqual(errors, []);
+      await collectionJourney(page, "project", "plan", "Rollout");
+      await collectionJourney(page, "runbook", "check", "storage");
+      await page.goto("/");
       await inventory(page, "project", "plan");
       await editProject(page, width);
       await page.locator('[data-area="inventory"]').click();

@@ -1,0 +1,56 @@
+{% extends "_layout.html" %}
+{# One work surface. Object collections use the same keyboard, row, sort,
+   history and inspector implementation. Reports have links, not selections. #}
+{% set body_class = "explorer-body explorer-catalog" %}
+{% block assets %}
+  {% if object_list %}
+    <link rel="stylesheet" href="/static/explorer.css?v=012" />
+    <link rel="stylesheet" href="{{ asset_urls['object_icons.css'] }}" />
+    <script defer src="{{ asset_urls['index.js'] }}"></script>
+    <script defer src="{{ asset_urls['detail.js'] }}"></script>
+  {% endif %}
+  <link rel="stylesheet" href="{{ asset_urls['catalog.css'] }}" />
+{% endblock %}
+
+{% block surface %}
+  <main class="catalog-shell{% if page_class %} {{ page_class }}{% endif %}" data-collection="{{ nav_section }}">
+    {% set context_tools %}
+      <aside class="filter-rail">
+        {% block filters %}<div class="collection-tools">{% block tools %}{% endblock %}</div>{% endblock %}
+      </aside>
+    {% endset %}
+    {% if not detail_mode %}{{ context_tools }}{% endif %}
+    <section class="catalog-main {% if detail_mode %}catalog-main-detail{% endif %}" data-main-scroll id="main-content" tabindex="-1">
+      {% if detail_mode %}
+        {% include "_object_detail_content.html" %}
+      {% else %}
+        {% block notices %}{% endblock %}
+        <div class="query-bar"{% if collection_parent and request.method == 'GET' %} data-back-label="{{ t('nav.back') }}"{% endif %}>
+          {% if collection_parent %}
+            <a class="button button-muted" data-document-parent href="{{ collection_parent }}">← {{ parent_label }}</a>
+          {% endif %}
+          <h1{% if explorer is defined %} title="{{ t('catalog.title') }}"{% endif %}>{{ collection_title }}</h1>
+          {% block actions %}{% endblock %}
+        </div>
+        {% if object_list %}
+          <div class="table-wrap" role="region" aria-label="{{ t('catalog.title') if explorer is defined else collection_title }}" tabindex="0">
+            <table class="asset-table"{% if list_kind %} data-workspace-list="{{ nav_section }}" data-kind="{{ list_kind }}"{% endif %}{% if sites %} data-sites{% endif %}{% if knowledge %} data-knowledge{% endif %}>
+              <thead><tr>{% block columns %}{% endblock %}</tr></thead>
+              <tbody>{% block rows %}{% endblock %}</tbody>
+            </table>
+          </div>
+          <footer class="table-footer">
+            <span data-results data-pattern="{{ t('catalog.results', count='{count}') }}" aria-live="polite">{{ t("catalog.results", count=result_count) }}</span>
+            {% block footer %}{% endblock %}
+          </footer>
+        {% else %}
+          <div class="collection-scroll">
+            <div class="collection-summary">{% block summary %}{% endblock %}</div>
+            {% block results %}{% endblock %}
+          </div>
+        {% endif %}
+      {% endif %}
+    </section>
+    {% if object_list and not detail_mode %}{% include "_inspector.html" %}{% endif %}
+  </main>
+{% endblock %}

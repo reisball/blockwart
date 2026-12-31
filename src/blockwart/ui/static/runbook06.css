@@ -36,12 +36,6 @@
   padding: 3px 8px; border-radius: 6px;
 }
 
-/* The index remains reachable even with many runbooks or a short viewport. */
-.rb-rail {
-  display: flex; flex-direction: column; min-width: 0; padding: 18px 10px 0;
-  background: var(--surface); border-right: 1px solid var(--border);
-  position: sticky; top: 0; max-height: calc(100dvh - var(--mast-height)); overflow-y: auto;
-}
 .rb-rail > .rb-row { margin: 0 6px 12px; }
 .rb-search {
   display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
@@ -71,19 +65,9 @@
   display: flex; align-items: center; gap: 8px;
   padding: 17px; margin: 0 -10px; border-top: 1px solid var(--border);
 }
-.rb-peek {
-  background: var(--surface); color: var(--text); width: min(410px, 90vw);
-  max-height: 85dvh; border: 1px solid var(--border); border-radius: var(--radius);
-  box-shadow: var(--shadow); padding: 18px 22px 24px;
-}
-.rb-peek::backdrop { background: #020713a3; }
-.rb-peek h2 { font-size: 20px; margin: 12px 0; }
 .rb-peek p { margin: 14px 0 19px; }
 
 /* Instructions and supporting information. */
-.rb-back { display: none; }
-.rb-side { padding-left: 26px; border-left: 1px solid var(--border); }
-.rb-side h2 { font-size: 14px; }
 .rb-side .rb-tag { margin: 12px 6px 0 0; }
 .rb-view section { padding-bottom: 21px; }
 .rb-view section + section { padding-top: 21px; border-top: 1px solid var(--border); }
@@ -119,13 +103,7 @@
 .rb-editor [name="step_command"] { font: 13px/1.5 var(--mono); }
 .rb-editor summary { cursor: pointer; color: var(--primary); }
 
-@media (max-width: 1000px) {
-  .rb-side { border: 0; border-top: 1px solid var(--border); padding: 22px 0 0; }
-}
 @media (max-width: 760px) {
-  .rb-list .rb-view, .rb-detail .rb-rail { display: none; }
-  .rb-rail { max-height: none; border: 0; position: static; }
-  .rb-back { display: inline-block; margin-bottom: 18px; }
   .rb-steps li { gap: 7px; }
   .rb-steps li:has(.rb-editor) { display: block; }
   .rb-steps li:has(.rb-editor) .rb-number { display: none; }

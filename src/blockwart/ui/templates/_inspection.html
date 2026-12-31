@@ -75,6 +75,13 @@
               {% if workflow %}
                 <dt>{{ t(object.kind ~ ".field." ~ object.kind ~ "_status.label") }}</dt><dd>{{ t(object.kind ~ ".status." ~ workflow) }}</dd>
               {% endif %}
+              {% if object.kind == "project" %}
+                {% if object.data.category %}<dt>{{ t("project.field.category.label") }}</dt><dd>{{ t("project.category." ~ object.data.category) }}</dd>{% endif %}
+                {% if object.data.current_summary %}<dt>{{ t("project.field.current_summary.label") }}</dt><dd class="preserve-lines">{{ object.data.current_summary }}</dd>{% endif %}
+              {% else %}
+                {% if object.data.risk_level %}<dt>{{ t("runbook.field.risk_level.label") }}</dt><dd>{{ t("runbook.risk." ~ object.data.risk_level) }}</dd>{% endif %}
+                {% if object.data.purpose %}<dt>{{ t("runbook.field.purpose.label") }}</dt><dd>{{ object.data.purpose }}</dd>{% endif %}
+              {% endif %}
             {% endif %}
             <dt>{{ t("nav.record_status" if object.kind in ("project", "runbook") else "asset.status") }}</dt><dd>{{ t("status." ~ object.status) }}</dd>
           {% endif %}

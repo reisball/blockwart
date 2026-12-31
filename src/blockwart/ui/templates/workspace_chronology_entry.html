@@ -1,14 +1,14 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "projects" %}
 {% set page_class = "work-workspace-chronology-entry" %}
 
 {% block title %}{{ project.label }} - Blockwart{% endblock %}
 
-{% block content %}
-      <header class="work-heading">
-        <a href="/projects/{{ project.id|urlencode }}#chronology">← {{ project.label }}</a>
-        <h1>{{ t('project.workspace.chronology') }}</h1>
-      </header>
+{% block heading %}
+  <a data-document-parent href="/projects/{{ project.id|urlencode }}#chronology">← {{ project.label }}</a>
+  <h1>{{ t('project.workspace.chronology') }}</h1>
+{% endblock %}
+{% block document %}
       <article class="panel" id="chronology-{{ entry.id }}">
         <h2>{{ t('project.chronology.kind.' ~ entry.kind) }}</h2>
         <p class="meta">{{ entry.created_at }} · {{ entry.author_display_name or t('comment.legacy_author') }}</p>

@@ -1,6 +1,6 @@
-{% extends "_layout.html" %}
+{% extends "_workspace.html" %}
 {% set nav_section = "projects" %}
-{% from "_project_navigation.html" import project_nav, object_href, authority, decision_help with context %}
+{% from "_project_navigation.html" import object_href, authority, decision_help with context %}
 {% from "project_switcher.html" import icon, project_switcher, project_preview with context %}
 {% set home = '/projects/' ~ object.id %}
 {% set section = section|default('overview') %}
@@ -156,53 +156,53 @@
   <script defer src="{{ asset_urls['project06.js'] }}"></script>
 {% endblock %}
 
-{% set split = 'work-home' if not is_stub and project_groups else none %}
-{% block rail %}{{ project_switcher() }}{% endblock %}
-{% block content %}
-  {% if is_stub %}
-    <a href="/projects">← {{ t('project.workspace.back') }}</a>
-    <h1>{{ object.label }}</h1><code>project:{{ object.id }}</code>
-    <section class="panel"><p>{{ t("auth.stub_notice_short") }}</p></section>
-  {% else %}
-    <article class="{% if split %}shell-document {% endif %}work-page pw-sheet">
-      <header class="shell-heading">
-        <div class="shell-title">
-          <h1>{{ object.label }}</h1>
-          <span class="pw-status" data-status="{{ project.project_status }}">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span>
-        </div>
-        {% if can_write and not edit %}
-          <a class="button button-small button-muted" href="{{ home }}?edit=true">{{ icon('edit') }} {{ t('ui06.project.details') }}</a>
-        {% endif %}
-      </header>
-      <nav class="shell-tabs" aria-label="{{ t('project.nav.views', project=object.id) }}">
-        {% for name in ['overview', 'tasks', 'documentation', 'decisions', 'chronology'] %}
-          <a href="{{ home }}{% if name != 'overview' %}?section={{ name }}{% endif %}"{% if name == section %} aria-current="page"{% endif %} data-project-section="{{ name }}">
-            {{ t('ui06.project.' ~ name) }}
-          </a>
-        {% endfor %}
-      </nav>
-      {% if error %}<p class="error" role="alert" data-project-error>{{ error }}</p>{% endif %}
-      {% if edit %}
-        {% include "project_editor.html" %}
-      {% else %}
-        <div class="shell-columns">
-          <div>
-            {% if section == 'overview' %}{{ overview() }}
-            {% elif section == 'chronology' %}{% include "project_chronology.html" %}
-            {% else %}{{ collection() }}{% endif %}
-          </div>
-          {{ project_side() }}
-        </div>
-      {% endif %}
-      {% include "project_more.html" %}
-      {% if section != 'chronology' %}
-        <details class="pw-more">
-          <summary>{{ t('project.workspace.chronology') }}</summary>
-          {% include "project_chronology.html" %}
-        </details>
-      {% endif %}
-      {{ project_preview() }}
-    </article>
+{% set entry = object %}
+{% set entry_restricted = is_stub %}
+{% set workspace_class = "work-home pw-sheet" %}
+{% set parent_url = "/projects" %}
+{% set collection_name = t("project.workspace.overview_title") %}
+{% set has_switcher = project_groups %}
+{% set switch_label = t("ui06.project.switch") %}
+{% set sections_label = t("project.nav.views", project=object.id) %}
+
+{% block status %}
+  {% if not is_stub %}
+    <span class="pw-status" data-status="{{ project.project_status }}">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span>
   {% endif %}
-  <script src="/static/detail.js?v=006" defer></script>
+{% endblock %}
+{% block actions %}
+  {% if not is_stub and can_write and not edit %}
+    <a class="button button-small button-muted" href="{{ home }}?edit=true">{{ icon('edit') }} {{ t('ui06.project.details') }}</a>
+  {% endif %}
+{% endblock %}
+{% block picker %}{{ project_switcher() }}{% endblock %}
+{% block tabs %}
+  {% for name in ['overview', 'tasks', 'documentation', 'decisions', 'chronology'] %}
+    <a href="{{ home }}{% if name != 'overview' %}?section={{ name }}{% endif %}"{% if name == section %} aria-current="page"{% endif %} data-project-section="{{ name }}">
+      {{ t('ui06.project.' ~ name) }}
+    </a>
+  {% endfor %}
+{% endblock %}
+{% block workspace %}
+  {% if error %}<p class="error" role="alert" data-project-error>{{ error }}</p>{% endif %}
+  {% if edit %}
+    {% include "project_editor.html" %}
+  {% else %}
+    <div class="shell-columns">
+      <div>
+        {% if section == 'overview' %}{{ overview() }}
+        {% elif section == 'chronology' %}{% include "project_chronology.html" %}
+        {% else %}{{ collection() }}{% endif %}
+      </div>
+      {{ project_side() }}
+    </div>
+  {% endif %}
+  {% include "project_more.html" %}
+  {% if section != 'chronology' %}
+    <details class="pw-more">
+      <summary>{{ t('project.workspace.chronology') }}</summary>
+      {% include "project_chronology.html" %}
+    </details>
+  {% endif %}
+  {{ project_preview() }}
 {% endblock %}

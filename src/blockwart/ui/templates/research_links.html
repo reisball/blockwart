@@ -1,4 +1,4 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "projects" %}
 {% set page_class = "work-research-links" %}
 {% from "_research_link_endpoint.html" import endpoint with context %}
@@ -8,18 +8,18 @@
   <script src="/static/research-links.js" defer></script>
 {% endblock %}
 
-{% block content %}
-  <header class="work-heading">
-    {% if record_id %}
-    <a class="preserve-lines" href="/projects/{{ project_id }}/workspace/record/{{ record_id }}">← {{ t('research.links.record') }} · {{ project_id }} / {{ record_id }}</a>
-    <h1>{{ t('research.links.title') }}</h1>
-    <a href="/projects/{{ project_id }}/workspace/research-links">{{ t('research.links.queue') }}</a>
-    {% else %}
-    <a href="/projects/{{ project_id }}/workspace">← {{ t('project.records.title') }} · {{ project_id }}</a>
-    <h1>{{ t('research.links.queue') }}</h1>
-    <p>{{ t('research.links.queue_help') }}</p>
-    {% endif %}
-  </header>
+{% block heading %}
+  {% if record_id %}
+  <a data-document-parent class="preserve-lines" href="/projects/{{ project_id }}/workspace/record/{{ record_id }}">← {{ t('research.links.record') }} · {{ project_id }} / {{ record_id }}</a>
+  <h1>{{ t('research.links.title') }}</h1>
+  <a href="/projects/{{ project_id }}/workspace/research-links">{{ t('research.links.queue') }}</a>
+  {% else %}
+  <a data-document-parent href="/projects/{{ project_id }}/workspace">← {{ t('project.records.title') }} · {{ project_id }}</a>
+  <h1>{{ t('research.links.queue') }}</h1>
+  <p>{{ t('research.links.queue_help') }}</p>
+  {% endif %}
+{% endblock %}
+{% block document %}
   {% if record_id %}
   <nav class="button-row work-collections" aria-label="{{ t('research.links.title') }}">
     {% for choice in ['incoming', 'outgoing'] %}

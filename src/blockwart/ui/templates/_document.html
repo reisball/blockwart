@@ -1,0 +1,9 @@
+{% extends "_layout.html" %}
+{# Document hierarchy does not depend on its entry route. A parent link works
+   on direct loads; navigation.js can return to the exact originating list. #}
+{% set document_page = true %}
+{% from "_heading.html" import document_heading with context %}
+{% block content %}
+  {% call document_heading() %}{% block heading %}{% endblock %}{% endcall %}
+  {% block document %}{% endblock %}
+{% endblock %}

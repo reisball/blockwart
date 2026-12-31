@@ -26,13 +26,14 @@ the issue.
 
 ## Browser UI
 
-Extend `src/blockwart/ui/templates/_layout.html`. It owns the document,
-theme, assets and the single primary navigation. Set `nav_section` and use the
-`content` block for documents. For a workspace with a sidebar, set `split`
-and fill the `rail` block. Use `surface` for interactive canvases, not a
-second application header. Only isolated account and confirmation flows opt
-out of navigation. Keep contextual actions within the page and use the
-existing shell styles for headings, tabs, columns and widths.
+Use the [shared surfaces and acceptance matrix](docs/browser-ui.md) under
+`src/blockwart/ui/templates/`. Extend `_collection.html` for results,
+`_workspace_list.html` for knowledge collections, `_document.html` for
+readable pages and `_workspace.html` for sectioned work. They inherit
+the one document, theme and navigation from `_layout.html`. Supply content
+and authorized actions, not a private page frame, selection or history
+implementation. Check actual entries, transitions and return paths side by
+side on desktop and mobile, not just the presence of the masthead.
 
 Use `workspace_url` for normal links to readable projects and runbooks.
 The object endpoint still serves previews, explicit catalog metadata, editor
