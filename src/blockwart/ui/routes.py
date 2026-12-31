@@ -187,6 +187,7 @@ from blockwart.ui.object_forms import (
     path_field_errors,
     retain_omitted_references,
 )
+from blockwart.ui.object_icons import object_icon_key
 from blockwart.ui.project_context import project_return
 from blockwart.ui.project_forms import (
     PROJECT_CATEGORY_OPTIONS,
@@ -478,6 +479,7 @@ def _index_template_context(
         "relation_types": RELATION_TYPES,
         "show_create_form": show_create_form,
         "explorer": explorer,
+        "icon_keys": {obj.id: object_icon_key(obj) for obj in read_model.all_objects},
         "sites": explorer.get("sites"),
         "selected_asset_ref": selected_asset_ref,
         "detail_mode": detail_mode,
@@ -1631,11 +1633,7 @@ def _render_object_detail(
         context["removal_actions"] = removal_actions(write_context, detail_read_model)
         context["placement_targets"] = placement_targets(write_context, detail_read_model)
         if edit_section == "relationship-add":
-            editors = relationship_editors(session, write_context, detail_read_model)
-            context["path_editors"] = [e for e in editors if e.relation in PATH_RELATIONS]
-            context["relationship_editors"] = [
-                e for e in editors if e.relation not in PATH_RELATIONS
-            ]
+            _add_relationship_editors(context, session, write_context, detail_read_model)
     if (detail_read_model.catalog_object.kind == "project"
             and detail_read_model.catalog_object.visibility == "detail"):
         context["external_access"] = project_access_previews(
@@ -1685,15 +1683,21 @@ def _detail_redirect_url(request: Request, object_id: str) -> str:
     return str(_detail_navigation_context(request, object_id)["detail_href"])
 
 
+def _add_relationship_editors(context, session, write_context, read_model) -> None:
+    editors = relationship_editors(session, write_context, read_model)
+    context["path_editors"] = [e for e in editors if e.relation in PATH_RELATIONS]
+    context["relationship_editors"] = [e for e in editors if e.relation not in PATH_RELATIONS]
+
+
 def _inspection_response(
-    request: Request, read_model: Any, *, writable: bool, editing: bool
+    request: Request, session: Session, read_model: Any, *, writable: bool, edit: str
 ) -> HTMLResponse:
     """Render one permission-filtered selection without rendering a second explorer."""
     i18n = translation_context(request)
     context = _detail_template_context(
         request, read_model,
         ui_schemas=_localized_ui_schema_payload(str(i18n["locale"]), i18n["t"]),
-        error=None, notice=None, edit_section="overview" if writable and editing else "",
+        error=None, notice=None, edit_section=edit if writable else "",
         can_write_enabled=writable, can_manage_access_enabled=False,
         can_manage_owner_grants=False, grant_access=None, grant_scope_preview=None,
         principal_results=(), principal_query="",
@@ -1701,6 +1705,26 @@ def _inspection_response(
     obj = read_model.catalog_object
     context.update(_detail_navigation_context(request, obj.id))
     context["editor_etag"] = context.get("object_etag")
+    titles = {
+        "overview": "detail.overview",
+        "hardware": "detail.hardware" if context.get("supports_hardware") else "",
+        "device": "panel.device" if context.get("can_edit_device") else "",
+        "installed-software": (
+            "software.title" if context.get("supports_installed_software") else ""
+        ),
+        "network": "panel.network" if context.get("can_edit_network") else "",
+        "relationship-add": "lens.connections",
+    }
+    context["inspector_title"] = titles.get(edit, "") if writable else ""
+    if not context["inspector_title"]:
+        context["edit_section"] = ""
+    if writable and edit == "relationship-add":
+        writer = ui_write_context(request, read_access_from_request(request))
+        _add_relationship_editors(context, session, writer, read_model)
+        context["removal_actions"] = removal_actions(writer, read_model)
+        context["display_names"] = {
+            peer.id: peer.label for peer in read_model.object_map.values()
+        }
     return templates.TemplateResponse(
         request, "_inspection.html", context=context,
         headers={"Cache-Control": "private, no-store"},
@@ -1727,7 +1751,7 @@ def object_detail(
     )
     if request.query_params.get("inspector") == "1":
         return _inspection_response(
-            request, read_model, writable=write_enabled, editing=edit == "overview"
+            request, session, read_model, writable=write_enabled, edit=edit
         )
     manage_access_enabled = (
         read_model.catalog_object.visibility == "detail"

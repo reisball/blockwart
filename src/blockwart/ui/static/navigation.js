@@ -1,7 +1,8 @@
 (() => {
-  // Only GET pages render this control. Never replay a form submission.
+  // GET pages without a global Back still participate in language changes
+  // and must remain reachable from the next page. Never mark a POST.
   const back = document.querySelector("[data-page-back]");
-  if (!back) return;
+  if (!back && !document.querySelector(".explorer-top-actions .language-switcher")) return;
 
   const cookieLocale = () => document.cookie.match(/(?:^|;\s*)blockwart-language=([^;]+)/)?.[1];
   const locale = document.documentElement.lang;
@@ -40,7 +41,7 @@
   markPage();
   navigation.addEventListener("currententrychange", markPage);
   const previous = navigation.entries()[navigation.currentEntry.index - 1];
-  if (previous?.getState()?.blockwartPage && !document.querySelector("#graph-back")) {
+  if (back && back.id !== "graph-back" && previous?.getState()?.blockwartPage) {
     back.hidden = false;
     back.addEventListener("click", () => navigation.traverseTo(previous.key));
   }

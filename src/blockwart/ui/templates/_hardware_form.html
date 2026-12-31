@@ -1,0 +1,17 @@
+{% if error %}
+  <div class="error">{{ error }}</div>
+{% endif %}
+<form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
+{% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+  <input type="hidden" name="if_match" value="{{ object_etag }}" />
+  {% for field in hardware_fields %}
+    <label>{{ field.label }}
+      <input {% if field.key in structured_hardware %}readonly{% else %}name="{{ field.key }}"{% endif %} value="{{ field.value }}" autocomplete="off" placeholder="{{ field.placeholder }}" />
+    </label>
+  {% endfor %}
+  <div class="button-row">
+    <button type="submit">{{ t("detail.save") }}</button>
+    <a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
+  </div>
+</form>

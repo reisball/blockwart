@@ -1,3 +1,7 @@
+{% from "_object_icon.html" import object_icon %}
+{% macro graph_icon(node) -%}
+  {{ object_icon("record" if node.record_id else icon_keys.get(node, node.ref.split(":", 1)[0])) }}
+{%- endmacro %}
 {% macro name(node) -%}
   {{ node.ref }}{% if node.record_id %} · {{ t("project.records.kind." ~ node.record_kind) }} {{ node.record_id }}{% endif %}
 {%- endmacro %}
@@ -38,8 +42,11 @@
     <title>{{ t("graph.title") }} · Blockwart</title>
     {% include "_app_stylesheet.html" %}
     <link rel="stylesheet" href="{{ asset_urls['graph.css'] }}">
+    <link rel="stylesheet" href="{{ asset_urls['object_icons.css'] }}">
     <script src="{{ asset_urls['navigation.js'] }}" defer></script>
+    <script src="{{ asset_urls['detail.js'] }}" defer></script>
     <script src="{{ asset_urls['graph.js'] }}" defer></script>
+    <script src="{{ asset_urls['index.js'] }}" defer></script>
   </head>
   <body class="graph-page">
     {% set current = choice or start %}
@@ -95,7 +102,7 @@
           </div>
           <div class="graph-bar">
             <div class="graph-start" {{ vertex(start, 0) }}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg>
+              {{ graph_icon(start) }}
               <h1>{{ name(start) }}</h1>
               {{ network_actions(start) }}
               {{ detail(start) }}
@@ -158,7 +165,10 @@
           <ul class="results" id="results" tabindex="-1" aria-label="{{ t('graph.results') }}">
             {% for node, proofs in paths.items() %}
               <li data-choice="{{ key(node) }}" {{ vertex(node, proofs[0]|length) }}{% if choice == node %} id="selected" class="is-current" tabindex="-1"{% endif %}>
-                <h2 class="section-title">{{ name(node) }}</h2>
+                <div class="graph-object-title">
+                  {{ graph_icon(node) }}
+                  <h2 class="section-title">{{ name(node) }}</h2>
+                </div>
                 <div class="graph-actions">
                   {{ network_actions(node) }}
                   <span>{{ t("impact.proofs", count=proofs|length, hops=proofs[0]|length) }}</span>

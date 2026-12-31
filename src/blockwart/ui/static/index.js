@@ -6,7 +6,15 @@
   const detailQuery = window.BLOCKWART_DETAIL_QUERY || "";
   const selectableNodes = Array.from(document.querySelectorAll("[data-asset-ref]"));
   const stateStoragePrefix = "blockwart-explorer-state:";
+  // Graph shares the explorer's opaque per-tab return token, but not its
+  // catalog data, creation forms or selection handlers.
+  if (document.body.classList.contains("graph-page")) {
+    const graph = document.querySelector(".graph");
+    if (graph) setupGraphReturn(graph);
+    return;
+  }
   let selectedAssetRef = "";
+  let restoringSelection = false;
 
   const catalog = document.querySelector(".asset-table");
   const isCompact = matchMedia("(max-width: 900px)");
@@ -59,7 +67,7 @@
   document.addEventListener("blockwart:inspecting", event => {
     const match = Object.values(assets).find(asset => asset.id === event.detail.id);
     markSelected(match?.ref || "");
-    if (match && catalog) {
+    if (match && catalog && !restoringSelection) {
       const row = selectableNodes.find(node => node.dataset.assetRef === match.ref && node === document.activeElement)
         || selectableNodes.find(node => node.dataset.assetRef === match.ref && !node.hidden)
         || selectableNodes.find(node => node.dataset.assetRef === match.ref);
@@ -132,7 +140,9 @@
 
   // Sort siblings, not the flattened DOM: a service always follows its parent.
   const collator = new Intl.Collator(document.documentElement.lang, {numeric: true});
-  const headings = [...(catalog?.tHead.rows[0].cells || [])].slice(0, -1);
+  const headings = [...(catalog?.tHead.rows[0].cells || [])];
+  // Only the project/runbook lists have a trailing preview column.
+  if (catalog?.hasAttribute("data-knowledge")) headings.pop();
   function sortRows(index, forward) {
     if (!headings[index]) return;
     sortColumn = index;
@@ -329,7 +339,6 @@
       || selectedAssetRef
       || "";
     const table = catalog?.parentElement;
-    const token = stateToken();
     const mainScroll = document.querySelector("[data-main-scroll]");
     const state = {
       version: 1,
@@ -341,6 +350,8 @@
       tableTop: table?.scrollTop, tableLeft: table?.scrollLeft,
       navigationIndex: navigationLinks.indexOf(trigger),
       scrollTop: Number(mainScroll?.scrollTop || 0),
+      scrollLeft: Number(mainScroll?.scrollLeft || 0),
+      topologyScale: document.getElementById("topology-scene")?.dataset.scale,
       windowScrollY: Number(window.scrollY || 0),
       maximumTreeDepth,
       expandedTreeNodes: Array.from(treeExpanded)
@@ -348,6 +359,19 @@
         .map(([treeNode]) => treeNode),
       triggerKind: trigger.classList.contains("row-detail") ? "row-detail" : "inspector",
     };
+    if (mainScroll?.matches(".site-view")) {
+      state.sites = {
+        folded: Array.from(mainScroll.querySelectorAll('[data-fold-site][aria-expanded="false"]'),
+          button => button.dataset.foldSite),
+        links: mainScroll.querySelector("[data-site-board]").hidden,
+        route: mainScroll.querySelector("[data-site-route]")?.value,
+      };
+    }
+    return storeState(state);
+  }
+
+  function storeState(state) {
+    const token = stateToken();
     try {
       sessionStorage.setItem(`${stateStoragePrefix}${token}`, JSON.stringify(state));
       history.replaceState(
@@ -368,6 +392,66 @@
       || "";
   }
 
+  function markRestored(token) {
+    const url = new URL(location.href);
+    url.searchParams.delete("restore");
+    history.replaceState({...history.state, blockwartExplorerState: token}, "", url);
+  }
+
+  function setupGraphReturn(graph) {
+    // Use the canonical refresh parameters (including the opaque selection
+    // and instance anchor). Never cache paths, objects or editable fields.
+    const refresh = graph.querySelector(".graph-refresh");
+    // Discard the listener with the results when the graph is hidden.
+    graph.parentElement.addEventListener("click", event => {
+      const trigger = event.target.closest("[data-detail-trigger]");
+      if (!trigger || !ordinaryClick(event)) return;
+      const viewport = graph.querySelector(".graph-viewport");
+      openDetail(event, trigger, storeState({
+        version: 1, view: "graph", query: refresh.search,
+        scrollTop: graph.scrollTop, scrollLeft: graph.scrollLeft,
+        zoom: parseInt(graph.querySelector(".graph-zoom output")?.value, 10),
+        mapLeft: viewport?.scrollLeft, mapTop: viewport?.scrollTop,
+      }));
+    });
+
+    const token = restoredStateToken();
+    const state = readStoredState(token);
+    if (state?.version !== 1 || state.view !== "graph" || state.query !== refresh.search) return;
+    markRestored(token);
+    document.addEventListener("DOMContentLoaded", () => {
+      if (!graph.isConnected) return;
+      const main = document.querySelector("[data-default-inspect]");
+      if (main && !document.body.classList.contains("has-selection")) {
+        document.dispatchEvent(new CustomEvent("blockwart:select", {
+          detail: {url: main.dataset.defaultInspect, node: main},
+        }));
+      }
+      graph.dispatchEvent(new CustomEvent("blockwart:restore-graph", {detail: state}));
+      requestAnimationFrame(() => {
+        graph.scrollTop = state.scrollTop;
+        graph.scrollLeft = state.scrollLeft;
+        document.querySelector("[data-inspector-details]")?.focus({preventScroll: true});
+      });
+    }, {once: true});
+  }
+
+  function setGraphReturn() {
+    const detail = document.querySelector("[data-integrated-detail]");
+    const token = detail?.dataset.returnState;
+    const state = readStoredState(token);
+    if (state?.version !== 1 || state.view !== "graph" || typeof state.query !== "string") return;
+    // The destination is fixed, never a URL from storage or the request.
+    const url = new URL("/objects/graph/explore", location.origin);
+    url.search = state.query;
+    if (!url.searchParams.get("start_ref") || !url.searchParams.get("anchor")) return;
+    url.searchParams.set("restore", token);
+    const back = document.querySelector("[data-detail-back]");
+    detail.dataset.returnView = "graph";
+    back.href = url.href;
+    back.textContent = back.dataset.graphLabel;
+  }
+
   function restoreExplorerState() {
     const token = restoredStateToken();
     const state = readStoredState(token);
@@ -382,8 +466,11 @@
     }
     if (treeNodes.size) {
       const restoredDepth = Number(state.maximumTreeDepth);
+      // A linked selection can have revealed rows below the last preset.
+      const deepest = rows.reduce((depth, row) =>
+        Math.max(depth, Number(row.dataset.treeDepth || 0)), treeLimit);
       maximumTreeDepth = Number.isInteger(restoredDepth)
-        ? Math.max(0, Math.min(treeLimit, restoredDepth))
+        ? Math.max(0, Math.min(deepest, restoredDepth))
         : 0;
       const expandedNodes = new Set(
         Array.isArray(state.expandedTreeNodes) ? state.expandedTreeNodes : [],
@@ -396,30 +483,35 @@
     if (Number.isInteger(state.sortColumn)) sortRows(state.sortColumn, !!state.ascending);
     if (state.status) filterStatus(state.status);
     if (typeof state.selectedRef === "string" && assets[state.selectedRef]) {
+      // Selecting a hidden child must not re-open a branch the user folded.
+      restoringSelection = true;
       selectAsset(state.selectedRef);
+      restoringSelection = false;
     } else {
       markSelected("");
     }
-    history.replaceState(
-      {...(history.state || {}), blockwartExplorerState: token},
-      "",
-      (() => {
-        const cleanUrl = new URL(location.href);
-        cleanUrl.searchParams.delete("restore");
-        return `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`;
-      })(),
-    );
+    markRestored(token);
+    const scene = document.getElementById("topology-scene");
+    if (scene && state.topologyScale) scene.dataset.scale = state.topologyScale;
+    if (state.sites) {
+      document.addEventListener("DOMContentLoaded", () => {
+        document.querySelector(".site-view")?.dispatchEvent(
+          new CustomEvent("blockwart:restore-sites", {detail: state.sites}),
+        );
+      }, {once: true});
+    }
     requestAnimationFrame(() => {
       const mainScroll = document.querySelector("[data-main-scroll]");
       if (mainScroll && Number.isFinite(Number(state.scrollTop))) {
         mainScroll.scrollTop = Math.max(0, Number(state.scrollTop));
+        mainScroll.scrollLeft = state.scrollLeft || 0;
       }
       if (catalog) {
         catalog.parentElement.scrollTop = state.tableTop || 0;
         catalog.parentElement.scrollLeft = state.tableLeft || 0;
       }
       if (Number.isFinite(Number(state.windowScrollY))) {
-        window.scrollTo({top: Math.max(0, Number(state.windowScrollY))});
+        window.scrollTo({top: Math.max(0, Number(state.windowScrollY)), behavior: "instant"});
       }
       const selectedSelector = state.selectedRef
         ? `[data-asset-ref="${CSS.escape(state.selectedRef)}"]`
@@ -447,7 +539,8 @@
     }
     requestAnimationFrame(() => {
       const impact = location.hash === "#impact-analysis";
-      const heading = document.querySelector(impact ? "#impact-title" : "[data-detail-heading]");
+      const heading = document.querySelector(impact ? "#impact-title"
+        : location.hash === "#endpoints-title" ? "#endpoints-title" : "[data-detail-heading]");
       heading?.focus({preventScroll: Boolean(location.hash) && !impact});
     });
   }
@@ -495,20 +588,28 @@
     }
   }
 
+  function ordinaryClick(event) {
+    return !event.defaultPrevented && event.button === 0 && !event.metaKey &&
+      !event.ctrlKey && !event.shiftKey && !event.altKey;
+  }
+
+  function openDetail(event, trigger, token) {
+    const target = new URL(trigger.href, location.href);
+    if (!token || target.origin !== location.origin || !/^\/objects\/[^/]+$/.test(target.pathname)) return;
+    event.preventDefault();
+    target.searchParams.set("return_state", token);
+    location.assign(target.href);
+  }
+
   if (!isDetailPage) {
-    for (const trigger of [...navigationLinks, ...document.querySelectorAll("[data-detail-trigger]")]) {
+    // Inspector sections can be replaced asynchronously.
+    document.addEventListener("click", event => {
+      const trigger = event.target.closest("[data-detail-trigger]");
+      if (trigger && ordinaryClick(event)) openDetail(event, trigger, captureExplorerState(trigger));
+    });
+    for (const trigger of navigationLinks) {
       trigger.addEventListener("click", (event) => {
-        if (
-          event.defaultPrevented
-          || event.button !== 0
-          || event.metaKey
-          || event.ctrlKey
-          || event.shiftKey
-          || event.altKey
-          || trigger.lang === document.documentElement.lang
-        ) {
-          return;
-        }
+        if (!ordinaryClick(event) || trigger.lang === document.documentElement.lang) return;
         const token = captureExplorerState(trigger);
         if (!token) {
           return;
@@ -521,15 +622,11 @@
           // Same view, possibly in another language. Reuse the normal restore path.
           target.searchParams.set("restore", token);
           trigger.href = target.href;
-          return;
         }
-        if (!trigger.hasAttribute("data-detail-trigger")) return;
-        event.preventDefault();
-        target.searchParams.set("return_state", token);
-        location.assign(target.href);
       });
     }
   } else {
+    setGraphReturn();
     focusDetailHeading();
   }
 

@@ -101,16 +101,26 @@
     }
     redraw();
   }
-  for (const button of view.querySelectorAll("[data-site-view]")) {
-    button.addEventListener("click", () => {
-      board.hidden = button.dataset.siteView !== "map";
-      links.hidden = !board.hidden;
-      for (const control of view.querySelectorAll("[data-site-view]")) {
-        control.setAttribute("aria-pressed", String(control === button));
-      }
-      refreshRoutes();
-    });
+  const modes = view.querySelectorAll("[data-site-view]");
+  function show(mode) {
+    board.hidden = mode !== "map";
+    links.hidden = !board.hidden;
+    for (const control of modes) {
+      control.setAttribute("aria-pressed", String(control.dataset.siteView === mode));
+    }
+    refreshRoutes();
   }
+  for (const button of modes) {
+    button.addEventListener("click", () => show(button.dataset.siteView));
+  }
+  view.addEventListener("blockwart:restore-sites", ({detail}) => {
+    const folded = new Set(Array.isArray(detail.folded) ? detail.folded : []);
+    for (const button of board.querySelectorAll("[data-fold-site]")) {
+      if (folded.has(button.dataset.foldSite)) fold(button, false);
+    }
+    if (route && detail.route) route.value = detail.route;
+    show(detail.links ? "links" : "map");
+  });
   route?.addEventListener("change", () => {
     const {source, via, destination} = route.selectedOptions[0].dataset;
     for (const card of cards) {

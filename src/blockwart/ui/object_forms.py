@@ -408,8 +408,8 @@ def _apply_hardware_fields(
             cpu.pop(key, None)
     if cpu:
         hardware["cpu"] = cpu
-    else:
-        hardware.pop("cpu", None)
+    elif isinstance(hardware.get("cpu"), Mapping):
+        hardware.pop("cpu")
     if hardware:
         data["hardware"] = hardware
     else:

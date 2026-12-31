@@ -437,6 +437,30 @@ def _detail_template_context(
                 if code:
                     profile_links[direction, edge["relation_type"], edge["other_ref"]] = code
     hardware = _hardware_summary(object_data)
+    # The inventory may carry richer device observations than the scalar
+    # hardware editor. Do not send a stringified dictionary back as a change.
+    raw = object_data.get("hardware")
+    parts = raw if isinstance(raw, Mapping) else {}
+    cpu = parts.get("cpu")
+    structured_hardware = {
+        f"hardware_{key}" for key in ("model", "memory", "gpu", "storage")
+        if isinstance(parts.get(key), (Mapping, list))
+    }
+    if cpu is not None and not isinstance(cpu, Mapping):
+        # The three subfields cannot represent an imported text or list value.
+        structured_hardware.update(
+            ("hardware_cpu_vendor", "hardware_cpu_name", "hardware_cpu_cores")
+        )
+        if isinstance(cpu, str):
+            hardware["cpu_name"] = cpu
+    memory = parts.get("memory")
+    if isinstance(memory, Mapping):
+        hardware["memory"] = str(memory.get("installed_capacity") or "")
+    os_info = object_data.get("os")
+    if isinstance(os_info, Mapping):
+        os_info = " ".join(str(os_info[k]) for k in ("name", "version") if os_info.get(k))
+    net = object_data.get("network")
+    gateway = net.get("default_gateway") if isinstance(net, Mapping) else None
     hardware_fields = _hardware_schema_fields(schema_fields, hardware)
     device = _device_summary(object_data)
     device_fields = _device_schema_fields(schema_fields, device)
@@ -613,6 +637,12 @@ def _detail_template_context(
             else ()
         ),
         "hardware": hardware,
+        "structured_hardware": structured_hardware,
+        "cpu_model": cpu.get("model") if isinstance(cpu, Mapping) else None,
+        "drives": _list_of_mappings(parts.get("drives")),
+        "adapters": _list_of_mappings(parts.get("network_adapters")),
+        "operating_system": os_info if isinstance(os_info, str) else "",
+        "default_gateway": gateway if isinstance(gateway, str) else "",
         "hardware_fields": hardware_fields,
         "supports_hardware": catalog_object.kind in HARDWARE_OBJECT_KINDS,
         "container": _container_summary(object_data),

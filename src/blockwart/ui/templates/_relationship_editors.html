@@ -90,4 +90,4 @@
     {% if not dependency and not editor.profile_link %}</details>{% endif %}
   {% endfor %}
 {% endif %}
-<a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
+{% if not inspector_title %}<a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>{% endif %}

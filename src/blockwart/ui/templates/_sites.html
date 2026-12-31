@@ -4,7 +4,7 @@
   {% set role = sites.roles.get(ref, "") %}
   <button type="button" class="site-pick{% if ref == selected_asset_ref %} selected{% endif %}{% if role %} role-{{ role }}{% endif %}{% if compact %} compact{% endif %}"
           data-asset-ref="{{ ref }}" title="{{ asset.label }} · {{ ref }}">
-    {{ topology_icon(asset.kind) }}
+    {{ topology_icon(asset.kind, icon_keys.get(asset.id)) }}
     <span>
       <strong>{{ asset.label }}</strong>
       {% if not compact %}
@@ -63,7 +63,7 @@
       <section class="site-card {{ root.group }}" {% if root.group %}data-site-group="{{ root.group }}"{% endif %}>
         <header>
           {% if root.ref %}{{ pick(root.ref, compact=true) }}{% else %}<strong>{{ t("sites." ~ root.group) }}</strong>{% endif %}
-          <button type="button" data-fold-site aria-controls="site-body-{{ loop.index }}" aria-expanded="true"
+          <button type="button" data-fold-site="{{ root.ref or root.group }}" aria-controls="site-body-{{ loop.index }}" aria-expanded="true"
                   aria-label="{{ t('sites.fold') }}: {{ explorer.assets[root.ref].label if root.ref else t('sites.' ~ root.group) }}">
             <span aria-hidden="true">⌃</span>
           </button>

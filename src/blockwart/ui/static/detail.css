@@ -1,0 +1,145 @@
+/* Detail uses the whole inventory track; the live inspector stays on the list. */
+[data-page="detail"] .catalog-shell {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "overview" "inventory";
+}
+
+.topology-column .topology-detail-main {
+  padding: 16px;
+  scroll-padding-block: 16px;
+}
+
+:is(.catalog-main-detail, .topology-detail-main) .integrated-detail {
+  padding: 0 0 24px;
+}
+
+/* The topology wrapper also styles inspector sections. Keep both origins alike. */
+.integrated-detail .integrated-detail-heading,
+.integrated-detail .integrated-detail-grid > .stack {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.integrated-detail .integrated-detail-heading {
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.integrated-detail .integrated-detail-grid > .stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.integrated-detail .panel {
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.integrated-detail .panel-head {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.integrated-detail h2.section-title {
+  margin: 0 0 10px;
+  font-size: 17px;
+  letter-spacing: -.2px;
+}
+
+.integrated-detail .panel-head .section-title {
+  margin: 0;
+}
+
+.integrated-detail .panel h3 {
+  font-size: 14px;
+}
+
+.integrated-detail :is(h2[id], #relationship-editor) {
+  scroll-margin-block: 20px;
+}
+
+.integrated-detail h2:target {
+  color: var(--primary);
+}
+
+/* Identity and timestamps share the lead column. Facts flow across the rest. */
+.detail-overview .overview-card {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.detail-overview .overview-primary {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+}
+
+.detail-overview .overview-hostname {
+  font-size: clamp(18px, 1.65vw, 24px);
+  margin-bottom: 12px;
+}
+
+.detail-overview .overview-times {
+  margin-top: auto;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.detail-overview .overview-times .fact {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.detail-overview .overview-labels {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+.detail-overview .overview-label {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 3px;
+  padding: 9px 11px;
+}
+
+.detail-overview .section-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+
+.detail-overview .section-links:empty {
+  display: none;
+}
+
+.detail-overview .section-links a {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+}
+
+.detail-overview .section-links a:is(:hover, :focus-visible) {
+  border-color: var(--primary);
+  background: var(--active-bg);
+}
+
+@media (max-width: 900px) {
+  .topology-column .topology-detail-main { padding: 8px; }
+  .integrated-detail .panel { padding: 12px; }
+  .detail-overview .overview-card { grid-template-columns: minmax(0, 1fr); }
+  .detail-overview .overview-labels {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  }
+}
+
+.integrated-detail .inventory-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+}
+
+.inventory-facts dt { color: var(--muted); }
+.inventory-facts dd { margin: 0; }
+.detail-overview .overview-primary p { margin: 0 0 12px; }

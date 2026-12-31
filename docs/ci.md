@@ -196,7 +196,12 @@ For the combined table, topology and graph, run
 `python -m pytest -q -s tests/browser/explorer.py` in the same setup.
 This exercises keyboard selection, mobile details, the two themes and languages,
 read-only vs writable access, draft cancellation, retaining the selection across
-views and a concurrent edit rejected with the original draft intact.
+views and a concurrent edit rejected with the original draft intact. It checks
+contextual return from details, including filtered table state, topology and
+graph selection, zoom and scroll. Run
+`python -m pytest -q -s tests/browser/inspector.py` for the counted sections,
+fixed action bar, inline hardware, software, network and connection forms,
+including both read-only and writable sessions.
 
 For the inventory and the Projects and Runbooks workspaces, run
 `python -m pytest -q -s tests/browser/knowledge.py` with that setup. It checks

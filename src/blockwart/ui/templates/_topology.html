@@ -1,22 +1,10 @@
 {# Only the server-projected placement, chain and network rows are edges. #}
 {% set sites = sites|default(none) %}
 {% from "_inventory_views.html" import inventory_views with context %}
-{% macro topology_icon(kind) -%}
-  <svg class="topology-icon topology-icon-{{ kind }}" viewBox="0 0 24 24" aria-hidden="true">
-    {% if kind == "host" %}
-      <rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/>
-      <path d="M6 7h1m-1 10h1"/>
-    {% elif kind == "system" %}
-      <rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 9h18M8 21h8M12 18v3"/>
-    {% elif kind == "service" %}
-      <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>
-    {% elif kind == "network" %}
-      <rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/>
-      <rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/>
-    {% elif kind == "device" %}
-      <rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/>
-    {% endif %}
-  </svg>
+{% from "_object_icon.html" import object_icon %}
+{% set icon_keys = icon_keys|default({}) %}
+{% macro topology_icon(kind, key=none) -%}
+  {{ object_icon(key or kind, "topology-icon topology-icon-" ~ kind) }}
 {%- endmacro %}
 
 {% macro topology_node(asset, class_name) -%}
@@ -29,7 +17,7 @@
     data-inspect-url="/objects/{{ asset.id|urlencode|replace('/', '%2F') }}{% if detail_query_string %}?{{ detail_query_string }}{% endif %}"
     title="{{ asset.label }} · {{ asset.ref }} · {{ state }}{% if restricted %} · {{ t('auth.stub_notice_short') }}{% else %}{% if asset.summary %} · {{ asset.summary }}{% endif %}{% if asset.address or asset.endpoint %} · {{ asset.address or asset.endpoint }}{% endif %}{% endif %}"
   >
-    {{ topology_icon(asset.kind) }}
+    {{ topology_icon(asset.kind, icon_keys.get(asset.id)) }}
     <strong>{{ asset.label }}</strong>
     <span class="topology-sr">{{ t("kind." ~ asset.kind) }} · {{ asset.ref }}</span>
     {% if restricted %}

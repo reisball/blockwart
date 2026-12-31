@@ -50,6 +50,12 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 
 ### New
 
+- **Inventory and object details.** Select a row to inspect counted sections
+  and edit them in place. Compact type icons also appear in topology and graph.
+  Open full details from the fixed action bar and return to the same view
+  from the full-width overview.
+  ([#771](https://github.com/reisball/blockwart/issues/771))
+
 - [Service health evidence](docs/attention.md) shows manual and observed health,
   freshness and effective state together. Fresh opposing healthy/down verdicts
   are flagged, not counted as another incident (#758).

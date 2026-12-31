@@ -1,0 +1,23 @@
+{% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+<form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+  <input type="hidden" name="if_match" value="{{ editor_etag }}" />
+  {% for field in device_fields %}
+    <label>{{ field.label }}{% if field.key == "device_category" %} <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">{{ t("form.required") }}</span>{% endif %}
+      {% if field.key == "device_category" %}
+        <select name="device_category" required>
+          <option value="">{{ t("device.none_category") }}</option>
+          {% for category in device_categories %}
+            <option value="{{ category }}" {% if category == field.value %}selected{% endif %}>{{ t("device.category." ~ category) }}</option>
+          {% endfor %}
+        </select>
+      {% else %}
+        <input name="{{ field.key }}" value="{{ field.value }}" maxlength="128" autocomplete="off" placeholder="{{ field.placeholder }}" />
+      {% endif %}
+    </label>
+  {% endfor %}
+  <div class="button-row">
+    <button type="submit">{{ t("detail.save") }}</button>
+    <a class="button button-muted" href="{{ detail_href }}">{{ t("detail.cancel") }}</a>
+  </div>
+</form>
