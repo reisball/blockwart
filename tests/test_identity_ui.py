@@ -461,6 +461,7 @@ def test_settings_change_only_own_password_and_end_all_sessions(
     assert 'href="/admin/principals"' not in settings.text
     form = client.get("/settings/password")
     assert title in form.text and warning in form.text
+    assert form.text.count('class="language-switcher"') == 1
     assert 'method="post" action="/settings/password"' in form.text
     assert form.text.count('type="password"') == 2
     assert 'autocomplete="current-password"' in form.text
@@ -546,6 +547,7 @@ def test_cancel_and_reject_password_change_without_disclosure(
         rejected = client.post("/settings/password", data=data, follow_redirects=False)
         assert rejected.status_code == status
         if message:
+            assert rejected.text.count('class="language-switcher"') == 1
             alert = re.search(r'role="alert">([^<]+)</div>', rejected.text)
             assert alert and message in alert[1]
         _assert_private_passwords(
@@ -563,6 +565,23 @@ def test_cancel_and_reject_password_change_without_disclosure(
             e.event_type == "password_authentication" and e.outcome == "failure" for e in events
         )
         assert not any(e.event_type == "password_credential_rotated" for e in events)
+
+
+def test_invalid_form_has_only_public_navigation(identity_client):
+    client = identity_client
+    assert _sign_in(client).status_code == 303
+    csrf = _hidden(client.get("/settings/password"), "csrf_token")
+    rejected = client.post(
+        "/settings/password?next=untrusted-destination",
+        data={"csrf_token": csrf, "current_password": "discard-this-input"},
+        follow_redirects=False,
+    )
+    assert rejected.status_code == 422
+    assert 'role="alert"' in rejected.text and 'content="no-referrer"' in rejected.text
+    for private in (csrf, "untrusted-destination", "discard-this-input", "/settings/password"):
+        assert private not in rejected.text
+    assert 'class="explorer-topbar"' not in rejected.text
+    assert 'href="/?lang=de"' in rejected.text and 'href="/?lang=en"' in rejected.text
 
 
 def test_password_settings_require_local_human_browser_session(

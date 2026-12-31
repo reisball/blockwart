@@ -1,11 +1,10 @@
 """Translate browser form failures without rendering command or validator details."""
 
-from html import escape
 from json import JSONDecodeError
 
 from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import Response
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
@@ -14,6 +13,7 @@ from blockwart.domain.object_schema import ObjectSchemaError
 from blockwart.domain.placement import PlacementParentConflict
 from blockwart.services.identity import MIN_PASSWORD_LENGTH
 from blockwart.ui.i18n import translation_context
+from blockwart.ui.rendering import templates
 from blockwart.ui.security import read_access_from_request
 
 
@@ -125,8 +125,19 @@ class FormRoute(APIRoute):
             except RequestValidationError as exc:
                 missing = any(error["type"] == "missing" for error in exc.errors())
                 key = "validation.missing" if missing else "validation.invalid"
-                message = translation_context(request)["t"](key)
-                return HTMLResponse(f'<div role="alert">{escape(message)}</div>', status_code=422)
+                # Validation can fail before the handler has an authorized page
+                # context. Offer a fresh GET, never a link to a write endpoint
+                # or a URL derived from the rejected payload or query string.
+                return templates.TemplateResponse(
+                    request,
+                    "form_error.html",
+                    context={
+                        **translation_context(request),
+                        "message_key": key,
+                        "language_url": lambda lang: f"/?lang={lang}",
+                    },
+                    status_code=422,
+                )
             except HTTPException as exc:
                 # A few writes (e.g. network edits) run outside the form's render-on-error
                 # block. Preserve their HTTP status and JSON detail envelope.

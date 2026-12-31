@@ -48,6 +48,13 @@ async function inventory(page, kind, id) {
   await page.locator('main a[href="' + path + '"]:visible').first().click();
   await page.waitForURL(path);
   assert.equal(await page.locator("main h1").innerText(), heading);
+  // A keyboard user must reach the document without traversing the switcher.
+  const skip = page.locator(".skip-link");
+  await skip.focus();
+  await skip.press("Enter");
+  await page.locator("#main-content:focus").waitFor();
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(".shell-document :focus").count(), 1);
 }
 
 async function noOverflow(page) {

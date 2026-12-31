@@ -15,8 +15,8 @@
 {%- endmacro %}
 {% macro inventory_views(graph_href=none, selected=none) -%}
   <nav class="inventory-views" aria-label="{{ t('nav.view') }}">
-    <a {% if view == "catalog" %}class="active" aria-current="true"{% endif %} href="{{ explorer_url('catalog', selected) }}" data-lens="catalog" title="{{ t("nav.catalog") }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M3 9h18 M3 14h18 M9 9v11"/></svg><span>{{ t("lens.table") }}</span></a>
-    <a {% if view == "topology" %}class="active" aria-current="true"{% endif %} href="{{ explorer_url('topology', selected) }}" data-lens="topology" title="{{ t("nav.topology") }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4"/></svg><span>{{ t("nav.topology") }}</span></a>
-    <a {% if graph_href %}class="active" aria-current="page" data-keep-choice href="{{ graph_href }}"{% else %}data-lens="graph" aria-disabled="true" title="{{ t('lens.choose') }}"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a2.5 2.5 0 1 0 .1 0 M18 3a2.5 2.5 0 1 0 .1 0 M18 16a2.5 2.5 0 1 0 .1 0 M6 11l10-5 M6 14l10 4"/></svg><span>{{ t("lens.graph") }}</span></a>
+    <a {% if view == "catalog" %}class="active" aria-current="true"{% endif %} href="{{ explorer_url('catalog', selected) }}" data-lens="catalog" title="{{ t("nav.catalog") }}"><span>{{ t("lens.table") }}</span></a>
+    <a {% if view == "topology" %}class="active" aria-current="true"{% endif %} href="{{ explorer_url('topology', selected) }}" data-lens="topology" title="{{ t("nav.topology") }}"><span>{{ t("nav.topology") }}</span></a>
+    <a {% if graph_href %}class="active" aria-current="page" data-keep-choice href="{{ graph_href }}"{% else %}data-lens="graph" aria-disabled="true" title="{{ t('lens.choose') }}"{% endif %}><span>{{ t("lens.graph") }}</span></a>
   </nav>
 {%- endmacro %}

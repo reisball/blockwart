@@ -123,6 +123,7 @@
 {% endblock %}
 
 {% set split = 'rb-workspace ' ~ ('rb-detail' if is_detail else 'rb-list') %}
+{% set rail_primary = not is_detail %}
 {% block rail %}
   <aside class="rb-rail" aria-label="{{ t('context.runbooks') }}">
     <div class="rb-row">

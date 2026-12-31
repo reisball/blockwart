@@ -60,6 +60,15 @@ def test_empty_and_unavailable_are_distinct(work, monkeypatch):
     assert "Project context unavailable" in out and "No visible links" not in out
 
 
+def test_record_context_opens_related_project_workspace(work):
+    client, state = work
+    _create_project(client, state["owner_token"], "second")
+    task = make(client, state, "Coordinate", related_objects=["project:second"])
+    context = client.get(BASE, params={"record_id": task["id"]})
+    assert context.status_code == 200
+    assert 'href="/projects/second">project:second</a>' in context.text
+
+
 def test_project_and_record_explanations_with_historical_citation(work):
     client, state = work
     blocker = make(client, state, "Needs a decision", item_type="blocker")

@@ -183,6 +183,12 @@
       reference.textContent = "";
       kind.textContent = "";
       switchLinks(null, null);
+      // A failed preview must not strand the user. The same-origin object
+      // endpoint still checks access independently on every full request.
+      if (current && !details.hasAttribute("href")) {
+        details.setAttribute("href", current);
+        details.removeAttribute("aria-disabled");
+      }
       message(panel.dataset.missing, true);
     }
   }

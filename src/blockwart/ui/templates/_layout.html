@@ -14,10 +14,17 @@
   <body{% if body_class %} class="{{ body_class }}"{% endif %}>
     {% if not standalone %}{% include "_navigation.html" %}{% endif %}
     {% block surface %}
-      <main id="main-content" tabindex="-1" class="{% if split %}shell-split {{ split }}{% else %}page stack work-page {{ page_class }}{% endif %}">
-        {% if split %}{% block rail %}{% endblock %}{% endif %}
+      {# Skip a workspace switcher, but not a list that is itself the destination. #}
+      {% set skip_rail = split and not rail_primary %}
+      {% if skip_rail %}
+        <div class="shell-split {{ split }}">
+          {{ self.rail() }}
+      {% endif %}
+      <main id="main-content" tabindex="-1" class="{% if skip_rail %}shell-pane{% elif split %}shell-split {{ split }}{% else %}page stack work-page {{ page_class }}{% endif %}">
+        {% if split and rail_primary %}{% block rail %}{% endblock %}{% endif %}
         {% block content %}{% endblock %}
       </main>
+      {% if skip_rail %}</div>{% endif %}
     {% endblock %}
   </body>
 </html>
