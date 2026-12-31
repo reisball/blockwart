@@ -57,6 +57,26 @@ async function inventory(page, kind, id) {
   assert.equal(await page.locator(".shell-document :focus").count(), 1);
 }
 
+async function checkContrastIcons(page) {
+  await page.emulateMedia({forcedColors: "active"});
+  try {
+    const icons = await page.locator(".explorer-topbar").evaluate(header => {
+      const canvas = getComputedStyle(header).backgroundColor;
+      return [...header.querySelectorAll(".utility-nav a, a.icon-button")].map(link => {
+        const glyph = getComputedStyle(link, "::before");
+        return {name: link.title, mask: glyph.maskImage, ink: glyph.backgroundColor, canvas};
+      });
+    });
+    assert.equal(icons.length, 6);
+    for (const {name, mask, ink, canvas} of icons) {
+      assert.notEqual(mask, "none", name);
+      assert.notEqual(ink, canvas, name + " disappears in forced colors");
+    }
+  } finally {
+    await page.emulateMedia({forcedColors: null});
+  }
+}
+
 async function noOverflow(page) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width, page.url());
 }
@@ -138,6 +158,7 @@ async function main() {
       await page.locator("[name=password]").fill("synthetic-browser-password");
       await page.keyboard.press("Enter");
       await page.waitForURL("/");
+      await checkContrastIcons(page);
       if (width === 1440) {
         await page.setViewportSize({width: 2560, height: 900});
         const tracks = [];
