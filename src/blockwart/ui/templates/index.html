@@ -4,8 +4,8 @@
 {% from "_object_icon.html" import object_icon %}
 
 {% set object_list = view == "catalog" %}
-{% set collection_title = t("lens.list") %}
-{% set result_count = objects|length %}
+{% set collection_title = t("inventory." ~ inventory_query.inventory) if inventory_query else t("lens.list") %}
+{% set result_count = inventory_rows|length if inventory_query else objects|length %}
 {% set knowledge = kind in ("project", "runbook") %}
 {% macro kind_filter(object_kind, quick=false) -%}
   <a class="{{ 'query-pill' if quick else 'type-option' }}{% if kind == object_kind %} active{% endif %}"
@@ -455,6 +455,7 @@
         {{ kind_filter(object_kind, true) }}
       {% endfor %}
     </nav>
+    {% include "_inventory_shortcuts.html" %}
     <details class="filter-menu" name="inventory-filters">
       <summary>{{ t("nav.kinds") }}</summary>
       <nav class="filter-options" aria-label="{{ t('nav.kinds') }}">

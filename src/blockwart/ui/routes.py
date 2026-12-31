@@ -25,6 +25,7 @@ from blockwart.domain.attention import (
 )
 from blockwart.domain.auth import GrantScope, Permission, Role, validate_grant_target
 from blockwart.domain.comment_markdown import render_comment_source
+from blockwart.domain.equipment import ROLE_KEYS, set_equipment_labels
 from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE, normalize_interface_data
 from blockwart.domain.network_profiles import NETWORK_ROLES, association
 from blockwart.domain.network_profiles import network_role as stored_network_role
@@ -136,6 +137,7 @@ from blockwart.ui.form_errors import FormRoute, LocalizedFormError, form_error
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.impact import Analysis, load_analysis
+from blockwart.ui.inventory import inventory_context, inventory_query
 from blockwart.ui.object_detail import (
     _detail_navigation_context,
     _detail_template_context,
@@ -422,6 +424,7 @@ def _index_template_context(
         "network_category": network_category,
         "network_categories": tuple(sorted(NETWORK_CATEGORIES)),
         "segment_profiles": _SEGMENT_PROFILES,
+        "role_keys": ROLE_KEYS,
         "include_inherited_services": include_inherited_services,
         "is_filtered": bool(q or kind),
         "object_kinds": CATALOG_KINDS if view == "catalog" else OBJECT_KINDS,
@@ -615,6 +618,8 @@ def index(
     network_category: str = "",
     services: str = "",
 ):
+    inventory = inventory_query(request)
+    access = read_access_from_request(request)
     selected_view = view if view in {"catalog", "topology"} else "catalog"
     kinds = CATALOG_KINDS if selected_view == "catalog" else OBJECT_KINDS
     normalized_kind = kind if kind in kinds else ""
@@ -633,11 +638,13 @@ def index(
     include_inherited_services = services in {"1", "true"}
     read_model = query_catalog_browse(
         session,
-        read_access_from_request(request),
-        query=q,
-        kind=normalized_kind or None,
-        include_references=selected_view == "catalog",
-        include_sites=site_map or (selected_view == "catalog" and normalized_kind == "network"),
+        access,
+        query="" if inventory else q,
+        kind=None if inventory else normalized_kind or None,
+        include_references=selected_view == "catalog" and not inventory,
+        include_sites=not inventory and (
+            site_map or (selected_view == "catalog" and normalized_kind == "network")
+        ),
         include_network_topology=(
             selected_view == "topology" and selected_topology_mode == "network" and not site_map
         ),
@@ -660,26 +667,27 @@ def index(
         minimal_runbook = minimal_object_data(RUNBOOK_KIND)
         form["runbook_status"] = str(minimal_runbook["runbook_status"])
         form["approval_required"] = "false"
-    return templates.TemplateResponse(
+    context = _index_template_context(
         request,
-        "index.html",
-        context=_index_template_context(
-            request,
-            read_model,
-            q=q,
-            kind=normalized_kind,
-            form_kind="network" if site_map else None,
-            view=selected_view,
-            form=form,
-            error=None,
-            show_create_form=create_enabled and create == "1",
-            show_create_root_form=create_root == "1",
-            guided=request.query_params.get("add") == "1",
-            can_write_enabled=False,
-            topology_mode=selected_topology_mode,
-            network_category=selected_network_category,
-            include_inherited_services=include_inherited_services,
-        ),
+        read_model,
+        q=q,
+        kind=normalized_kind,
+        form_kind="network" if site_map else None,
+        view=selected_view,
+        form=form,
+        error=None,
+        show_create_form=create_enabled and create == "1",
+        show_create_root_form=create_root == "1",
+        guided=request.query_params.get("add") == "1",
+        can_write_enabled=False,
+        topology_mode=selected_topology_mode,
+        network_category=selected_network_category,
+        include_inherited_services=include_inherited_services,
+    )
+    if inventory:
+        context.update(inventory_context(session, access, inventory))
+    return templates.TemplateResponse(
+        request, "inventory.html" if inventory else "index.html", context=context
     )
 
 
@@ -2102,6 +2110,8 @@ def save_object(
     label: Annotated[str | None, Form()] = None,
     primary_name: Annotated[str | None, Form()] = None,
     labels: Annotated[str, Form()] = "",
+    equipment_role: Annotated[str, Form()] = "",
+    equipment_room: Annotated[str, Form()] = "",
     platform: Annotated[str, Form()] = "",
     environment: Annotated[str | None, Form()] = None,
     hostname: Annotated[str | None, Form()] = None,
@@ -2126,6 +2136,8 @@ def save_object(
         "label": label or "",
         "primary_name": primary_name or hostname or label or "",
         "labels": labels,
+        "equipment_role": equipment_role,
+        "equipment_room": equipment_room,
         "platform": platform,
         "environment": environment or DEFAULT_ENVIRONMENT,
         "hostname": hostname or "",
@@ -2159,6 +2171,10 @@ def save_object(
             data["labels"] = label_values
         else:
             data.pop("labels", None)
+        if kind in {"host", "device"}:
+            set_equipment_labels(data, {
+                k: v for k, v in (("role", equipment_role), ("room", equipment_room)) if v
+            })
         if ui_schema.supports_platform:
             if platform and platform not in PLATFORM_TYPES:
                 raise ValueError("Unsupported platform")
@@ -2298,6 +2314,8 @@ def save_root(
     label: Annotated[str | None, Form()] = None,
     primary_name: Annotated[str | None, Form()] = None,
     labels: Annotated[str, Form()] = "",
+    equipment_role: Annotated[str, Form()] = "",
+    equipment_room: Annotated[str, Form()] = "",
     platform: Annotated[str, Form()] = "",
     environment: Annotated[str | None, Form()] = None,
     hostname: Annotated[str | None, Form()] = None,
@@ -2318,6 +2336,8 @@ def save_root(
         "label": label or "",
         "primary_name": primary_name or hostname or label or "",
         "labels": labels,
+        "equipment_role": equipment_role,
+        "equipment_room": equipment_room,
         "platform": platform,
         "environment": environment or DEFAULT_ENVIRONMENT,
         "hostname": hostname or "",
@@ -2361,6 +2381,10 @@ def save_root(
         label_values = _split_label_values(labels)
         if label_values:
             data["labels"] = label_values
+        if kind in {"host", "device"}:
+            set_equipment_labels(data, {
+                k: v for k, v in (("role", equipment_role), ("room", equipment_room)) if v
+            })
         if ui_schema.supports_platform:
             if platform and platform not in PLATFORM_TYPES:
                 raise ValueError("Unsupported platform")
@@ -2993,6 +3017,8 @@ def update_object(
     lifecycle: Annotated[str | None, Form()] = None,
     health: Annotated[str | None, Form()] = None,
     network_role: Annotated[str | None, Form()] = None,
+    equipment_role: Annotated[str | None, Form()] = None,
+    equipment_room: Annotated[str | None, Form()] = None,
     platform: Annotated[str | None, Form()] = None,
     environment: Annotated[str | None, Form()] = None,
     summary: Annotated[str | None, Form()] = None,
@@ -3052,6 +3078,11 @@ def update_object(
         )
         if data_json is None:
             _require_editable_links(existing_object.kind, data)
+        if existing_object.kind == target_kind and target_kind in {"host", "device"}:
+            set_equipment_labels(data, {
+                key: value for key, value in (("role", equipment_role), ("room", equipment_room))
+                if f"equipment_{key}" in submitted_controls
+            })
         if "network_role" in submitted_controls:
             network = data.get("network")
             if network_role:

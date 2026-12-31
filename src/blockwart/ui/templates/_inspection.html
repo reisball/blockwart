@@ -85,6 +85,9 @@
             {% endif %}
             <dt>{{ t("nav.record_status" if object.kind in ("project", "runbook") else "asset.status") }}</dt><dd>{{ t("status." ~ object.status) }}</dd>
           {% endif %}
+          {% for field, value in (equipment or {}).items() if value %}
+            <dt>{{ t("inventory." ~ field) }}</dt><dd>{{ t("inventory.role." ~ value) if field == "role" and value in role_keys else value }}</dd>
+          {% endfor %}
           {% if object.environment and schema_fields_by_key.environment.visible_in_detail %}
             <dt>{{ schema_fields_by_key.environment.label }}</dt><dd>{{ t("environment." ~ object.environment) }}</dd>
           {% endif %}

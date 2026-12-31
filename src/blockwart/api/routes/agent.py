@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from blockwart.api.deps import get_session, reject_removed_search_filters
 from blockwart.api.errors import API_ERROR_RESPONSES
 from blockwart.api.routes.graph import router as graph_router
+from blockwart.api.routes.inventory import router as inventory_router
 from blockwart.api.routes.network_path import router as network_path_router
 from blockwart.api.security import require_api_read_access
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle
@@ -43,6 +44,7 @@ router = APIRouter(
     responses=API_ERROR_RESPONSES,
 )
 
+router.include_router(inventory_router)
 router.include_router(network_path_router)
 router.include_router(graph_router)
 

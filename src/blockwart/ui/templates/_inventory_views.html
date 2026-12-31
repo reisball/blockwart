@@ -3,6 +3,8 @@
     /?view={{ section }}&amp;selected={{ selected }}
   {%- elif detail_mode and view == section -%}
     {{ detail_return_href }}
+  {%- elif inventory_query and section == "catalog" -%}
+    /?view=catalog
   {%- elif explorer is defined and view == section -%}
     /?{{ detail_query_string }}
   {%- elif section == "catalog" and sites -%}
@@ -15,7 +17,7 @@
 {%- endmacro %}
 {% macro inventory_views(graph_href=none, selected=none) -%}
   <nav class="inventory-views" aria-label="{{ t('nav.view') }}">
-    <a {% if view == "catalog" %}class="active" aria-current="true"{% endif %} href="{{ explorer_url('catalog', selected) }}" data-lens="catalog" title="{{ t("nav.catalog") }}"><span>{{ t("lens.table") }}</span></a>
+    <a {% if view == "catalog" and not inventory_query %}class="active" aria-current="true"{% endif %} href="{{ explorer_url('catalog', selected) }}" data-lens="catalog" title="{{ t("nav.catalog") }}"><span>{{ t("lens.table") }}</span></a>
     <a {% if view == "topology" %}class="active" aria-current="true"{% endif %} href="{{ explorer_url('topology', selected) }}" data-lens="topology" title="{{ t("nav.topology") }}"><span>{{ t("nav.topology") }}</span></a>
     <a {% if graph_href %}class="active" aria-current="page" data-keep-choice href="{{ graph_href }}"{% else %}data-lens="graph" aria-disabled="true" title="{{ t('lens.choose') }}"{% endif %}><span>{{ t("lens.graph") }}</span></a>
   </nav>

@@ -1,0 +1,9 @@
+    <label>{{ t("inventory.role") }}
+      <input name="equipment_role" list="equipment-roles" value="{{ (equipment.role if equipment else form.equipment_role)|default("") }}"
+             pattern="{{ role_pattern|default("[a-z][a-z0-9]*(?:_[a-z0-9]+)*") }}" maxlength="128" placeholder="tv, desktop, speaker…" aria-describedby="role-help" />
+      <datalist id="equipment-roles">{% for key in role_keys %}<option value="{{ key }}">{{ t("inventory.role." ~ key) }}</option>{% endfor %}</datalist>
+      <small id="role-help">{{ t("inventory.role_help") }}</small>
+    </label>
+    <label>{{ t("inventory.room") }}
+      <input name="equipment_room" value="{{ (equipment.room if equipment else form.equipment_room)|default("") }}" maxlength="192" />
+    </label>

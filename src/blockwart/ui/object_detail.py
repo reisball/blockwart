@@ -17,6 +17,7 @@ from blockwart.domain.asset_state import (
 )
 from blockwart.domain.auth import GrantScope, Permission, Role
 from blockwart.domain.comment_markdown import render_comment_source
+from blockwart.domain.equipment import ROLE_KEYS, ROLE_PATTERN, equipment_labels
 from blockwart.domain.monitoring import MONITORING_PROVIDER_VALUES
 from blockwart.domain.network_profiles import NETWORK_ROLES, association, network_role
 from blockwart.domain.object_schema import (
@@ -55,6 +56,7 @@ from blockwart.services.queries import (
 )
 from blockwart.services.reference_navigation import service_references
 from blockwart.ui.i18n import translation_context
+from blockwart.ui.inventory import inventory_params
 from blockwart.ui.link_coverage import link_coverage
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
@@ -627,6 +629,11 @@ def _detail_template_context(
         "schema_fields_by_key": _fields_by_key(schema_fields),
         "primary_name_value": primary_name_value(catalog_object),
         "network": network,
+        "role_keys": ROLE_KEYS,
+        "role_pattern": ROLE_PATTERN,
+        "equipment": (
+            equipment_labels(object_data) if catalog_object.kind in {"host", "device"} else {}
+        ),
         "network_roles": NETWORK_ROLES if segment else (),
         "network_role": role,
         "profile_links": profile_links,
@@ -829,6 +836,7 @@ def _detail_navigation_context(
             detail_params.append(("network_category", network_category))
         if include_inherited_services:
             detail_params.append(("services", "1"))
+    detail_params.extend(inventory_params(request))
     if return_state:
         detail_params.append(("return_state", return_state))
     detail_query_string = urlencode(detail_params)
@@ -850,6 +858,7 @@ def _detail_navigation_context(
             return_params.append(("network_category", network_category))
         if include_inherited_services:
             return_params.append(("services", "1"))
+    return_params.extend(inventory_params(request))
     if return_state:
         return_params.append(("restore", return_state))
     return_query_string = urlencode(return_params)

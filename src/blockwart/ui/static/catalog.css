@@ -269,3 +269,24 @@ dialog.modal-overlay {
 dialog.modal-overlay:not([open]) { display: none; }
 dialog.modal-overlay::backdrop { background: transparent; }
 dialog.modal-overlay .modal-window { min-width: 0; max-height: calc(100dvh - 2 * var(--page-gutter)); }
+
+/* Equipment and endpoints share the main table and inspector. Long DNS
+   names and router paths must be readable, including on narrow screens. */
+.inventory-slice .inventory-filters {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+  margin: 4px 0 0; width: 100%; max-height: 28dvh; overflow-y: auto;
+}
+.inventory-slice .inventory-filters select { max-width: min(13rem, 50vw); }
+.inventory-slice .inventory-history input { width: auto; margin: 0; }
+.catalog-shell.inventory-slice .asset-table { min-width: 1050px; }
+.catalog-shell.inventory-slice .asset-table th { width: 12%; }
+.catalog-shell.inventory-slice .asset-table th:first-child { width: 19%; }
+.catalog-shell.inventory-slice .asset-table th:nth-child(2) { width: 17%; }
+.catalog-shell.inventory-slice .asset-table th:last-child { width: 16%; }
+.catalog-shell.inventory-slice .asset-table td {
+  white-space: normal; overflow-wrap: anywhere; vertical-align: middle;
+}
+.inventory-slice .asset-name { white-space: normal; }
+.inventory-slice .asset-table td small { display: block; color: var(--muted); margin: 2px 0; }
+.inventory-slice .inventory-backend + div { border-top: 1px solid var(--border); }
+.inventory-slice .query-bar { flex-wrap: wrap; }

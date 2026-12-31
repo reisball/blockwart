@@ -16,6 +16,9 @@
       {% endfor %}
     </select>
   </label>
+  {% if equipment %}
+    {% include "_equipment_fields.html" %}
+  {% endif %}
   {% if network_roles %}
     <label>{{ t("profile.title") }}
       <select name="network_role" aria-describedby="profile-help">

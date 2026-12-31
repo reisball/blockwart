@@ -177,6 +177,12 @@
                 </div>
               </div>
               <div class="overview-labels">
+                {% for field, value in (equipment or {}).items() if value %}
+                  <div class="overview-label">
+                    <span>{{ t("inventory." ~ field) }}</span>
+                    <strong>{{ t("inventory.role." ~ value) if field == "role" and value in role_keys else value }}</strong>
+                  </div>
+                {% endfor %}
                 <div class="overview-label">
                   <span>{{ t("detail.id") }}</span>
                   <strong>{{ object.id }}</strong>

@@ -51,6 +51,10 @@
           {{ create_root_control(key) }}
         {% endfor %}
         <span data-create-field-order-anchor hidden></span>
+        <fieldset class="form-grid" data-equipment-fields hidden disabled>
+          <legend>{{ t("inventory.assets") }}</legend>
+          {% include "_equipment_fields.html" %}
+        </fieldset>
       </div>
     </div>
     <div class="button-row">

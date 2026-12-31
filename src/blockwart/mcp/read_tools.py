@@ -167,6 +167,10 @@ def get_network_topology(name: str, args: JSON, fetch: Fetcher, request: Request
     )
 
 
+def get_inventory(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
+    return fetch("/api/v1/inventory", args)
+
+
 def get_network_path(name: str, args: JSON, fetch: Fetcher, request: Requester) -> JSON:
     object_id = _required_string(args, "object_id")
     return fetch(
@@ -189,5 +193,6 @@ HANDLERS: dict[str, Handler] = {
     "blockwart.query_graph": query_graph,
     "blockwart.get_device_graph": get_device_graph,
     "blockwart.get_network_topology": get_network_topology,
+    "blockwart.get_inventory": get_inventory,
     "blockwart.get_network_path": get_network_path,
 }

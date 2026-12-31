@@ -1,0 +1,86 @@
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright-core");
+
+async function main() {
+  const browser = await chromium.launch({executablePath: process.env.BLOCKWART_CHROMIUM});
+  try {
+    for (const [width, lang, account] of [[320, "de", "operator"], [1440, "en", "operator"], [390, "en", "reader"]]) {
+      const page = await browser.newPage({baseURL: process.argv[2], viewport: {width, height: 844},
+        colorScheme: width === 320 ? "dark" : "light"});
+      page.setDefaultTimeout(7500);
+      const errors = [];
+      page.on("pageerror", e => errors.push(e.message));
+      await page.goto("/auth?lang=" + lang);
+      await page.locator("[name=login]").fill(account);
+      await page.locator("[name=password]").fill("synthetic-browser-password");
+      await page.keyboard.press("Enter");
+      await page.waitForURL("/");
+      await page.locator('a[href="/?inventory=endpoints&exposure=public"]').first().click();
+      await page.waitForURL(url => url.searchParams.get("exposure") === "public");
+      await page.waitForLoadState("load");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const rows = page.locator("tr[data-endpoint-id]");
+      if (account === "reader") {
+        assert.equal(await rows.count(), 0);
+        assert.ok(!(await page.content()).includes("demo.example.test"));
+        assert.deepEqual(errors, []);
+        await page.close();
+        continue;
+      }
+      assert.equal(await rows.count(), 1);
+      assert.match(await rows.innerText(), /demo\.example\.test\/data/);
+      assert.doesNotMatch(await rows.innerText(), /app\.example\.test/);
+      await page.locator('form#collection-query select[name=protocol]').selectOption("http");
+      await page.locator("#collection-query button").click();
+      await page.waitForURL(url => url.searchParams.get("protocol") === "http");
+      assert.equal(await rows.count(), 0);
+      await page.locator('a[href="/?inventory=endpoints"]').first().click();
+      await page.waitForURL("/?inventory=endpoints");
+      await page.waitForLoadState("load");
+      assert.equal(await rows.count(), 2);
+      const endpoint = page.locator('[data-endpoint-id="public"]');
+      await endpoint.press("Enter");
+      await page.locator('[data-inspected="service:gate-demo"]').waitFor();
+      assert.equal(await page.locator("tr.asset-row.selected").count(), 1);
+      await page.locator("[data-inspector-details]").click();
+      await page.locator("[data-detail-back]").click();
+      await page.waitForURL(url => url.pathname === "/" && url.searchParams.get("inventory") === "endpoints");
+      await page.locator('[data-endpoint-id="public"].selected').waitFor();
+      await page.locator("[data-inspect-close]").click();
+      await page.locator('a[href="/?inventory=assets"]').first().click();
+      await page.locator('#collection-query select[name=role]').selectOption("tv");
+      await page.locator('.top-search input').fill("Studio");
+      await page.locator('.top-search input').press("Enter");
+      await page.waitForURL(url => url.searchParams.get("role") === "tv" && url.searchParams.get("q") === "Studio");
+      const screen = page.locator('[data-asset-ref="host:screen"]');
+      await screen.locator('[data-icon="tv"]').waitFor();
+      await screen.press("Space");
+      await page.locator('[data-inspected="host:screen"]').waitFor();
+      await page.locator("[data-inspect-edit]").click();
+      await page.locator('[name=equipment_room]').fill("Hall");
+      await page.locator('.inspect-editor button[type=submit]').first().click();
+      await screen.waitFor({state: "detached"});
+      await page.goto("/?inventory=assets&room=Hall");
+      await screen.waitFor();
+      assert.deepEqual(errors, []);
+      console.log(width, lang, "one endpoint selected, filter return and room saved");
+      await page.close();
+      // The next account starts from the same fixture.
+      if (width === 320) {
+        const reset = await browser.newPage({baseURL: process.argv[2]});
+        await reset.goto("/auth?lang=en");
+        await reset.locator("[name=login]").fill(account);
+        await reset.locator("[name=password]").fill("synthetic-browser-password");
+        await reset.keyboard.press("Enter");
+        await reset.waitForURL("/");
+        await reset.goto("/objects/screen?edit=overview");
+        const room = reset.locator("[name=equipment_room]");
+        await room.fill("Studio");
+        await room.locator("xpath=ancestor::form").locator("button[type=submit]").first().click();
+        await reset.waitForURL(url => !url.searchParams.has("edit"));
+        await reset.close();
+      }
+    }
+  } finally { await browser.close(); }
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

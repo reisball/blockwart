@@ -18,7 +18,7 @@
 
   {% if explorer is defined or graph_view or list_search %}
     {% if list_search %}<div class="top-search" role="search">{% else %}<form class="top-search" method="get" action="/">{% endif %}
-      {% if explorer is defined %}
+      {% if explorer is defined and not list_search %}
         <input type="hidden" name="view" value="{{ view }}" />
         <input type="hidden" name="kind" value="{{ kind }}" />
         {% if view == "topology" and topology_mode == "network" %}

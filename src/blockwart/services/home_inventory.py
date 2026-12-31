@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from blockwart.domain.asset_state import is_asset_kind
+from blockwart.domain.equipment import equipment_labels
 from blockwart.domain.interfaces import normalize_interface_data
 from blockwart.domain.network_profiles import association, network_category, network_role
 from blockwart.domain.relationships import relationship_metadata
@@ -18,22 +19,10 @@ from blockwart.services.graph import visible_relationships
 from blockwart.services.queries import list_catalog_objects
 from blockwart.services.read_access import ReadAccess
 
-_ROLE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
-
 
 def _classification(obj: CatalogObjectOut) -> tuple[str, str]:
-    role = room = ""
-    labels = obj.data.get("labels")
-    if isinstance(labels, list):
-        for label in labels:
-            if not isinstance(label, str):
-                continue
-            key, _, value = label.partition(":")
-            value = value.strip()
-            if key == "role" and not role and _ROLE.fullmatch(value):
-                role = value
-            elif key == "room" and not room:
-                room = value
+    labels = equipment_labels(obj.data)
+    role, room = labels["role"], labels["room"]
     if not role and obj.kind == "network":
         role = network_role(obj.data) or network_category(obj.data)
     if not role and obj.kind == "device":
@@ -146,6 +135,8 @@ def home_inventory(
     access: ReadAccess,
     *,
     role: str = "",
+    room: str = "",
+    choices: dict[str, set[str]] | None = None,
     site: str = "",
     network: str = "",
     exposure: str = "",
@@ -177,29 +168,44 @@ def home_inventory(
     assets = []
     endpoints = []
     for ref, obj in sorted(objects.items()):
-        if kind and obj.kind != kind:
-            continue
         # A row filter must not change the nearest readable membership owner.
         if active_only and not is_operational(
             kind=obj.kind, status=obj.status, lifecycle=obj.lifecycle, data=obj.data
         ):
             continue
-        asset_role, room = _classification(obj)
-        if role and asset_role != role:
-            continue
+        asset_role, asset_room = _classification(obj)
         entry = links[ref]
         owner = _membership_source(ref, links)
+        rows = _endpoints(obj)
+        if choices is not None:
+            choices.setdefault("kind", set()).add(obj.kind)
+            if asset_role:
+                choices.setdefault("role", set()).add(asset_role)
+            if asset_room:
+                choices.setdefault("room", set()).add(asset_room)
+            choices.setdefault("site", set()).update(owner.sites)
+            choices.setdefault("network", set()).update(owner.networks)
+            for row in rows:
+                for key in ("exposure", "protocol", "type", "port"):
+                    if row[key]:
+                        field_name = "endpoint_type" if key == "type" else key
+                        choices.setdefault(field_name, set()).add(str(row[key]))
+        if (kind and obj.kind != kind) or (role and asset_role != role):
+            continue
+        if room and asset_room != room:
+            continue
         if (site and site not in owner.sites) or (network and network not in owner.networks):
             continue
         common = {
-            "ref": ref, "kind": obj.kind, "label": obj.label, "role": asset_role, "room": room,
+            "ref": ref, "kind": obj.kind, "label": obj.label,
+            "role": asset_role, "room": asset_room,
             "sites": sorted(owner.sites), "networks": sorted(owner.networks),
             "proxy_candidates": sorted(entry.proxies),
         }
         asset_match = not query or _contains(
-            query, ref, obj.label, asset_role, room, *owner.sites, *owner.networks
+            query, ref, obj.label, asset_role, asset_room, *owner.sites, *owner.networks,
+            *(objects[key].label for key in owner.sites | owner.networks),
         )
-        rows = _endpoints(obj)
         matches = [
             row for row in rows
             if (port is None or row["port"] == port)
