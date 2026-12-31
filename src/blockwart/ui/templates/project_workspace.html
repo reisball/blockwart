@@ -1,3 +1,5 @@
+{% extends "_layout.html" %}
+{% set nav_section = "projects" %}
 {% from "_project_navigation.html" import project_nav, object_href, authority, decision_help with context %}
 {% from "project_switcher.html" import icon, project_switcher, project_preview with context %}
 {% set home = '/projects/' ~ object.id %}
@@ -123,7 +125,7 @@
       {% if links %}
         <ul class="pw-list">
           {% for item in links[:5] %}
-            <li><a class="pw-entry" href="{{ object_href(item.id, object.id) }}">
+            <li><a class="pw-entry" href="{{ object_href(item.ref, object.id) }}">
               {{ icon('linked') }}<span>{{ item.label }}<small>{{ item.ref }}</small></span>{{ icon('next') }}
             </a></li>
           {% endfor %}
@@ -149,69 +151,58 @@
   </aside>
 {%- endmacro %}
 
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-    <link rel="stylesheet" href="{{ asset_urls['project06.css'] }}" />
-    <script defer src="{{ asset_urls['project06.js'] }}"></script>
-  </head>
-  <body>
-    {% set nav_section = "projects" %}
-    {% include "_navigation.html" %}
-    {% if is_stub %}
-      <main id="main-content" tabindex="-1" class="page stack work-page">
-        <a href="/projects">← {{ t('project.workspace.back') }}</a>
-        <h1>{{ object.label }}</h1><code>project:{{ object.id }}</code>
-        <section class="panel"><p>{{ t("auth.stub_notice_short") }}</p></section>
-      </main>
-    {% else %}
-      <div class="pw-layout">
-        {% if project_groups %}{{ project_switcher() }}{% endif %}
-        <main id="main-content" tabindex="-1" class="page work-page work-home pw-sheet">
-          <header class="pw-between pw-heading">
-            <div class="pw-title">
-              <h1>{{ object.label }}</h1>
-              <span class="pw-status" data-status="{{ project.project_status }}">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span>
-            </div>
-            {% if can_write and not edit %}
-              <a class="button button-small button-muted" href="{{ home }}?edit=true">{{ icon('edit') }} {{ t('ui06.project.details') }}</a>
-            {% endif %}
-          </header>
-          <nav class="pw-tabs" aria-label="{{ t('project.nav.views', project=object.id) }}">
-            {% for name in ['overview', 'tasks', 'documentation', 'decisions', 'chronology'] %}
-              <a href="{{ home }}{% if name != 'overview' %}?section={{ name }}{% endif %}"{% if name == section %} aria-current="page"{% endif %} data-project-section="{{ name }}">
-                {{ t('ui06.project.' ~ name) }}
-              </a>
-            {% endfor %}
-          </nav>
-          {% if error %}<p class="error" role="alert" data-project-error>{{ error }}</p>{% endif %}
-          {% if edit %}
-            {% include "project_editor.html" %}
-          {% else %}
-            <div class="pw-content">
-              <div>
-                {% if section == 'overview' %}{{ overview() }}
-                {% elif section == 'chronology' %}{% include "project_chronology.html" %}
-                {% else %}{{ collection() }}{% endif %}
-              </div>
-              {{ project_side() }}
-            </div>
-          {% endif %}
-          {% include "project_more.html" %}
-          {% if section != 'chronology' %}
-            <details class="pw-more">
-              <summary>{{ t('project.workspace.chronology') }}</summary>
-              {% include "project_chronology.html" %}
-            </details>
-          {% endif %}
-          {{ project_preview() }}
-        </main>
-      </div>
-    {% endif %}
-    <script src="/static/detail.js?v=006" defer></script>
-  </body>
-</html>
+{% block assets %}
+  <link rel="stylesheet" href="{{ asset_urls['project06.css'] }}" />
+  <script defer src="{{ asset_urls['project06.js'] }}"></script>
+{% endblock %}
+
+{% set split = 'work-home' if not is_stub and project_groups else none %}
+{% block rail %}{{ project_switcher() }}{% endblock %}
+{% block content %}
+  {% if is_stub %}
+    <a href="/projects">← {{ t('project.workspace.back') }}</a>
+    <h1>{{ object.label }}</h1><code>project:{{ object.id }}</code>
+    <section class="panel"><p>{{ t("auth.stub_notice_short") }}</p></section>
+  {% else %}
+    <article class="{% if split %}shell-document {% endif %}work-page pw-sheet">
+      <header class="shell-heading">
+        <div class="shell-title">
+          <h1>{{ object.label }}</h1>
+          <span class="pw-status" data-status="{{ project.project_status }}">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span>
+        </div>
+        {% if can_write and not edit %}
+          <a class="button button-small button-muted" href="{{ home }}?edit=true">{{ icon('edit') }} {{ t('ui06.project.details') }}</a>
+        {% endif %}
+      </header>
+      <nav class="shell-tabs" aria-label="{{ t('project.nav.views', project=object.id) }}">
+        {% for name in ['overview', 'tasks', 'documentation', 'decisions', 'chronology'] %}
+          <a href="{{ home }}{% if name != 'overview' %}?section={{ name }}{% endif %}"{% if name == section %} aria-current="page"{% endif %} data-project-section="{{ name }}">
+            {{ t('ui06.project.' ~ name) }}
+          </a>
+        {% endfor %}
+      </nav>
+      {% if error %}<p class="error" role="alert" data-project-error>{{ error }}</p>{% endif %}
+      {% if edit %}
+        {% include "project_editor.html" %}
+      {% else %}
+        <div class="shell-columns">
+          <div>
+            {% if section == 'overview' %}{{ overview() }}
+            {% elif section == 'chronology' %}{% include "project_chronology.html" %}
+            {% else %}{{ collection() }}{% endif %}
+          </div>
+          {{ project_side() }}
+        </div>
+      {% endif %}
+      {% include "project_more.html" %}
+      {% if section != 'chronology' %}
+        <details class="pw-more">
+          <summary>{{ t('project.workspace.chronology') }}</summary>
+          {% include "project_chronology.html" %}
+        </details>
+      {% endif %}
+      {{ project_preview() }}
+    </article>
+  {% endif %}
+  <script src="/static/detail.js?v=006" defer></script>
+{% endblock %}

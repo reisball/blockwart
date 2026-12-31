@@ -1,15 +1,8 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
-    {% set nav_section = "catalog" %}
-    {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack">
+{% extends "_layout.html" %}
+{% set nav_section = "catalog" %}
+{% set page_class = "work-comments" %}
+
+{% block content %}
       <header class="integrated-detail-heading">
         <a class="detail-back-button" href="{{ detail_url }}">← {{ t("comment.back") }}</a>
         <div>
@@ -38,6 +31,4 @@
           <div class="button-row"><a class="button button-muted" href="{{ next_url }}">{{ t("comment.next") }}</a></div>
         {% endif %}
       </section>
-    </main>
-  </body>
-</html>
+{% endblock %}

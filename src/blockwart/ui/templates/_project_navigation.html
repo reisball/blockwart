@@ -14,8 +14,15 @@
   </nav>
 {%- endmacro %}
 
-{% macro object_href(target, project_id, record_id=none) -%}
-  /objects/{{ target }}?from_project={{ project_id|urlencode }}{% if record_id %}&amp;from_record={{ record_id|urlencode }}{% endif %}
+{% macro object_href(ref, project_id, record_id=none) -%}
+  {%- set kind, target = ref.split(':', 1) -%}
+  {# A record reference opens the catalog with an explicit return to that record. #}
+  {%- set workspace = not record_id and workspace_url(kind, target) -%}
+  {%- if workspace -%}
+    {{ workspace }}
+  {%- else -%}
+    /objects/{{ target }}?from_project={{ project_id|urlencode }}{% if record_id %}&amp;from_record={{ record_id|urlencode }}{% endif %}
+  {%- endif -%}
 {%- endmacro %}
 
 {% macro decision_help() -%}

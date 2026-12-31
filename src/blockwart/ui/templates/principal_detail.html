@@ -1,22 +1,15 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="referrer" content="no-referrer" />
-    <link rel="icon" href="data:," />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
-    <a class="skip-link" href="#main-content">{{ t('nav.skip') }}</a>
-    <header class="topbar work-topbar"><div class="topbar-inner">
-      <a class="breadcrumb" href="/admin/principals">{% include "_brand_mark.html" %}← {{ t("admin.principals.back") }}</a>
-      <div class="title-row">
+{% extends "_layout.html" %}
+{% set nav_section = "settings" %}
+{% set page_class = "work-admin work-principal-detail" %}
+
+{% block metadata %}<meta name="referrer" content="no-referrer" />{% endblock %}
+
+{% block content %}
+      <header class="integrated-detail-heading work-heading">
+        <a class="detail-back-button" href="/admin/principals">← {{ t("admin.principals.back") }}</a>
         <div><h1>{{ detail.principal.display_name }}</h1><div class="subtle"><code>{{ detail.principal.login }}</code> · {{ t("admin.type." ~ detail.principal.principal_type.value) }}</div></div>
-      </div>
-    </div></header>
-    <main id="main-content" tabindex="-1" class="page stack work-page work-admin work-principal-detail">
+      </header>
+
       {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
       {% if one_time_token %}<section class="panel" role="status" aria-live="polite"><h2 class="section-title">{{ t("admin.token.one_time_title") }}</h2><p class="error">{{ t("admin.token.one_time_hint") }}</p><pre><code>{{ one_time_token }}</code></pre></section>{% endif %}
 
@@ -285,6 +278,4 @@
         </form>
       </section>
       {% endif %}
-    </main>
-  </body>
-</html>
+{% endblock %}

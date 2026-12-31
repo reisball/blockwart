@@ -1,12 +1,9 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ t("placement.preview") }} · {{ preview.child_ref }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
+{% extends "_layout.html" %}
+{% set standalone = true %}
+
+{% block title %}{{ t("placement.preview") }} · {{ preview.child_ref }}{% endblock %}
+
+{% block surface %}
     <main class="panel">
       <h1>{{ t("placement.preview") }} · {{ preview.child_ref }}</h1>
       <p>{{ t("placement.record_only") }}</p>
@@ -36,5 +33,4 @@
         </div>
       </form>
     </main>
-  </body>
-</html>
+{% endblock %}

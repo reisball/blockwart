@@ -1,15 +1,8 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
-    {% set nav_section = "attention" %}
-    {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack work-page work-attention">
+{% extends "_layout.html" %}
+{% set nav_section = "attention" %}
+{% set page_class = "work-attention" %}
+
+{% block content %}
       <header class="integrated-detail-heading work-heading">
         <a class="detail-back-button" href="/">← {{ t("nav.catalog") }}</a>
         <div>
@@ -100,7 +93,7 @@
                   <td class="work-wide" data-label="{{ t('attention.target_label') }}">
                     {% if item.target.scope != "catalog" %}
                       <a href="{{ attention_href(item) }}"><strong>{{ item.target.label }}</strong></a><br /><code>{{ item.target.ref }}</code>
-                      {% if item.target.project_label %}<br /><a href="/objects/{{ item.target.object_id }}">{{ item.target.project_label }}</a>{% endif %}
+                      {% if item.target.project_label %}<br />{{ t('project.workspace.catalog') }}: <a href="/objects/{{ item.target.object_id }}">{{ item.target.project_label }}</a>{% endif %}
                     {% else %}
                       {% if item.target.detail_path %}<a href="{{ item.target.detail_path }}"><strong>{{ t("attention.target.catalog") }}</strong></a>{% else %}<span>{{ t("attention.target.catalog") }}</span>{% endif %}<br /><code>{{ item.target.ref }}</code>
                     {% endif %}
@@ -133,6 +126,4 @@
         {% if next_url %}<div class="button-row"><a class="button button-muted" href="{{ next_url }}">{{ t("attention.next_page") }}</a></div>{% endif %}
         <p class="meta">{{ t("attention.generated_at") }} <time>{{ generated_at }}</time></p>
       </section>
-    </main>
-  </body>
-</html>
+{% endblock %}

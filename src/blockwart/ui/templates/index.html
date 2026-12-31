@@ -1,3 +1,6 @@
+{% extends "_layout.html" %}
+{% set nav_section = view %}
+{% set body_class = "explorer-body explorer-" ~ view %}
 {% from "_object_icon.html" import object_icon %}
 
 {% set knowledge = kind in ("project", "runbook") %}
@@ -197,9 +200,9 @@
   {% endfor %}
 {% endmacro %}
 
-{% macro preview_action(asset) -%}
+{% macro preview_action(asset, workspace) -%}
   {% set preview = t('nav.preview', name=asset.label) %}
-  <a class="row-detail quick-preview" href="/objects/{{ asset.id }}?{{ detail_query_string }}"
+  <a class="row-detail quick-preview" href="{{ workspace }}"
      data-inspect-url="/objects/{{ asset.id }}?{{ detail_query_string }}" title="{{ preview }}" aria-label="{{ preview }}">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
   </a>
@@ -217,16 +220,16 @@
       {% if depth > 0 %}<span class="tree-line"></span>{% endif %}
       {% if has_children %}{{ tree_toggle(occurrence or asset.ref, asset.label) }}{% endif %}
       <span class="node-icon {{ asset.kind }}">{{ object_icon(icon_keys.get(asset.id, asset.kind)) }}</span>
-      {% set workspace = asset.visibility == "detail" and asset.kind in ("project", "runbook") %}
+      {% set workspace = asset.visibility == "detail" and workspace_url(asset.kind, asset.id) %}
       <span class="asset-name" title="{{ asset.label }} · {{ asset.ref }}">
         {% if workspace %}
-          <a class="workspace-link" href="/{{ asset.kind }}s/{{ asset.id|urlencode|replace('/', '%2F') }}"><strong>{{ asset.label }}</strong></a>
+          <a class="workspace-link" href="{{ workspace }}" data-detail-trigger><strong>{{ asset.label }}</strong></a>
         {% else %}
           <strong>{{ asset.label }}</strong>
         {% endif %}
         {% if count %}<small>{{ count }}</small>{% endif %}{% if interfaces %}<small title="{{ interfaces }}">{{ interfaces }}</small>{% endif %}
       </span>
-      {% if workspace and not knowledge %}{{ preview_action(asset) }}{% endif %}
+      {% if workspace and not knowledge %}{{ preview_action(asset, workspace) }}{% endif %}
     </td>
     <td><span class="type-tag {{ asset.kind }}">{% if sites and sites.roles.get(asset.ref) %}{{ t("sites.role." ~ sites.roles[asset.ref]) }}{% elif sites and asset.kind == "network" and asset.get("category") in network_categories %}{{ t("network_category." ~ asset.category) }}{% else %}{{ t("kind." ~ asset.kind) }}{% endif %}</span></td>
     <td>{{ health_badge(asset) }}</td>
@@ -257,93 +260,85 @@
     {% if knowledge %}
     <td>
       {% if workspace %}
-        {{ preview_action(asset) }}
+        {{ preview_action(asset, workspace) }}
       {% endif %}
     </td>
     {% endif %}
   </tr>
 {%- endmacro %}
 
-<!doctype html>
-<html lang="{{ locale }}" data-view="{{ view }}" data-page="{{ 'detail' if detail_mode else view }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" href="data:," />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-    <link rel="stylesheet" href="/static/explorer.css?v=012" />
-    {% if show_guided_form %}<link rel="stylesheet" href="/static/guided_creation.css?v=001" />{% endif %}
-    <script>
-      window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
-      window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|tojson }};
-      window.BLOCKWART_KIND_LABELS = {
-        {% for object_kind in object_kinds %}
-          "{{ object_kind }}": {{ t("kind." ~ object_kind)|tojson }}{% if not loop.last %},{% endif %}
-        {% endfor %}
-      };
-      window.BLOCKWART_UI_COPY = {
-        selectAsset: {{ t("catalog.select_asset")|tojson }},
-        noValue: {{ t("asset.no_value")|tojson }},
-        details: {{ t("asset.details")|tojson }},
-        placementParent: {{ create_fields_by_key.relationship.label|tojson }},
-        attachmentParent: {{ t("device.attachment_parent")|tojson }},
-        createParent: {
-          "hosts": {{ t("create.parent.hosts", parent="{parent}")|tojson }},
-          "attached_to": {{ t("create.parent.attached_to", parent="{parent}")|tojson }},
-          "none": {{ t("create.parent.none")|tojson }}
-        },
-        tree: {
-          expand: {{ t("tree.expand", label="{label}")|tojson }},
-          collapse: {{ t("tree.collapse", label="{label}")|tojson }}
-        },
-        lifecycle: {
-          "planned": {{ t("lifecycle.planned")|tojson }},
-          "active": {{ t("lifecycle.active")|tojson }},
-          "retired": {{ t("lifecycle.retired")|tojson }}
-        },
-        status: {
-          "active": {{ t("status.active")|tojson }},
-          "inactive": {{ t("status.inactive")|tojson }},
-          "deleted": {{ t("status.deleted")|tojson }}
-        },
-        health: {
-          "healthy": {{ t("health.healthy")|tojson }},
-          "degraded": {{ t("health.degraded")|tojson }},
-          "down": {{ t("health.down")|tojson }},
-          "maintenance": {{ t("health.maintenance")|tojson }},
-          "unknown": {{ t("health.unknown")|tojson }}
-        }
-      };
-      window.BLOCKWART_DETAIL_QUERY = {{ detail_query_string|tojson }};
-      window.BLOCKWART_EXPLORER_CONTEXT = {
-        view: {{ view|tojson }},
-        query: {{ q|tojson }},
-        kind: {{ kind|tojson }},
-        selectedRef: {{ selected_asset_ref|tojson }}
-      };
-    </script>
-    <script src="/static/create_field_order.js?v=001" defer></script>
-    <script src="{{ asset_urls['index.js'] }}" defer></script>
-    {% if view == 'topology' %}
-      <link rel="stylesheet" href="{{ asset_urls['topology.css'] }}" />
-      <script src="{{ asset_urls['topology.js'] }}" defer></script>
-    {% endif %}
-    <link rel="stylesheet" href="{{ asset_urls['catalog.css'] }}" />
-    {% if sites %}
-      <link rel="stylesheet" href="{{ asset_urls['sites.css'] }}" />
-      {% if view == 'topology' %}<script src="{{ asset_urls['sites.js'] }}" defer></script>{% endif %}
-    {% endif %}
-    <link rel="stylesheet" href="{{ asset_urls['object_icons.css'] }}" />
-    {% if detail_mode %}
-      <link rel="stylesheet" href="{{ asset_urls['detail.css'] }}" />
-    {% endif %}
-    <script src="{{ asset_urls['detail.js'] }}" defer></script>
-  </head>
-  <body class="explorer-body explorer-{{ view }}">
-    {% set nav_section = view %}
-    {% include "_navigation.html" %}
+{% block html_attributes %} data-view="{{ view }}" data-page="{{ 'detail' if detail_mode else view }}"{% endblock %}
+{% block assets %}
+  <link rel="stylesheet" href="/static/explorer.css?v=012" />
+  {% if show_guided_form %}<link rel="stylesheet" href="/static/guided_creation.css?v=001" />{% endif %}
+  <script>
+    window.BLOCKWART_UI_SCHEMAS = {{ ui_schemas|tojson }};
+    window.BLOCKWART_EXPLORER_ASSETS = {{ explorer.assets|navigation_assets|tojson }};
+    window.BLOCKWART_KIND_LABELS = {
+      {% for object_kind in object_kinds %}
+        "{{ object_kind }}": {{ t("kind." ~ object_kind)|tojson }}{% if not loop.last %},{% endif %}
+      {% endfor %}
+    };
+    window.BLOCKWART_UI_COPY = {
+      selectAsset: {{ t("catalog.select_asset")|tojson }},
+      noValue: {{ t("asset.no_value")|tojson }},
+      details: {{ t("asset.details")|tojson }},
+      placementParent: {{ create_fields_by_key.relationship.label|tojson }},
+      attachmentParent: {{ t("device.attachment_parent")|tojson }},
+      createParent: {
+        "hosts": {{ t("create.parent.hosts", parent="{parent}")|tojson }},
+        "attached_to": {{ t("create.parent.attached_to", parent="{parent}")|tojson }},
+        "none": {{ t("create.parent.none")|tojson }}
+      },
+      tree: {
+        expand: {{ t("tree.expand", label="{label}")|tojson }},
+        collapse: {{ t("tree.collapse", label="{label}")|tojson }}
+      },
+      lifecycle: {
+        "planned": {{ t("lifecycle.planned")|tojson }},
+        "active": {{ t("lifecycle.active")|tojson }},
+        "retired": {{ t("lifecycle.retired")|tojson }}
+      },
+      status: {
+        "active": {{ t("status.active")|tojson }},
+        "inactive": {{ t("status.inactive")|tojson }},
+        "deleted": {{ t("status.deleted")|tojson }}
+      },
+      health: {
+        "healthy": {{ t("health.healthy")|tojson }},
+        "degraded": {{ t("health.degraded")|tojson }},
+        "down": {{ t("health.down")|tojson }},
+        "maintenance": {{ t("health.maintenance")|tojson }},
+        "unknown": {{ t("health.unknown")|tojson }}
+      }
+    };
+    window.BLOCKWART_DETAIL_QUERY = {{ detail_query_string|tojson }};
+    window.BLOCKWART_EXPLORER_CONTEXT = {
+      view: {{ view|tojson }},
+      query: {{ q|tojson }},
+      kind: {{ kind|tojson }},
+      selectedRef: {{ selected_asset_ref|tojson }}
+    };
+  </script>
+  <script src="/static/create_field_order.js?v=001" defer></script>
+  <script src="{{ asset_urls['index.js'] }}" defer></script>
+  {% if view == 'topology' %}
+    <link rel="stylesheet" href="{{ asset_urls['topology.css'] }}" />
+    <script src="{{ asset_urls['topology.js'] }}" defer></script>
+  {% endif %}
+  <link rel="stylesheet" href="{{ asset_urls['catalog.css'] }}" />
+  {% if sites %}
+    <link rel="stylesheet" href="{{ asset_urls['sites.css'] }}" />
+    {% if view == 'topology' %}<script src="{{ asset_urls['sites.js'] }}" defer></script>{% endif %}
+  {% endif %}
+  <link rel="stylesheet" href="{{ asset_urls['object_icons.css'] }}" />
+  {% if detail_mode %}
+    <link rel="stylesheet" href="{{ asset_urls['detail.css'] }}" />
+  {% endif %}
+  <script src="{{ asset_urls['detail.js'] }}" defer></script>
+{% endblock %}
 
+{% block surface %}
     {% if show_guided_form %}
       {% include "_guided_creation.html" %}
     {% endif %}
@@ -645,5 +640,4 @@
     {% else %}
       {% include "_topology.html" %}
     {% endif %}
-  </body>
-</html>
+{% endblock %}

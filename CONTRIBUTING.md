@@ -24,6 +24,22 @@ fix(auth): Reject stale session state. Refs #42
 Use `Closes #42` only when the pull request is intended and approved to close
 the issue.
 
+## Browser UI
+
+Extend `src/blockwart/ui/templates/_layout.html`. It owns the document,
+theme, assets and the single primary navigation. Set `nav_section` and use the
+`content` block for documents. For a workspace with a sidebar, set `split`
+and fill the `rail` block. Use `surface` for interactive canvases, not a
+second application header. Only isolated account and confirmation flows opt
+out of navigation. Keep contextual actions within the page and use the
+existing shell styles for headings, tabs, columns and widths.
+
+Use `workspace_url` for normal links to readable projects and runbooks.
+The object endpoint still serves previews, explicit catalog metadata, editor
+anchors, comments and audit history. Do not copy editor data into navigation
+state. Check both name and inspector actions, return state and direct entry
+with the [browser tests](docs/ci.md), not just an individual page.
+
 ## Security and test data
 
 Never submit passwords, tokens, private keys, cookies, private catalog

@@ -1,3 +1,6 @@
+{% extends "_layout.html" %}
+{% set standalone = true %}
+{% set page_class = "work-review work-research-link-preview" %}
 {% from "_research_link_endpoint.html" import endpoint with context %}
 {% macro value_text(value) -%}
   {% if value is mapping %}<dl>{% for field, nested in value.items() %}<dt>{{ field|replace('_', ' ') }}</dt><dd>{{ value_text(nested) }}</dd>{% endfor %}</dl>
@@ -23,12 +26,13 @@
     </details>
   {% endfor %}
 {% endmacro %}
-<!doctype html>
-<html lang="{{ locale }}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>{{ t('research.links.preview') }} · {{ project_id }}</title>
-{% include "_app_stylesheet.html" %}
-<script src="/static/research-links.js" defer></script></head>
-<body><main id="main-content" tabindex="-1" class="page stack work-page work-review work-research-link-preview">
+
+{% block title %}{{ t('research.links.preview') }} · {{ project_id }}{% endblock %}
+{% block assets %}
+  <script src="/static/research-links.js" defer></script>
+{% endblock %}
+
+{% block content %}
   <header class="work-heading">
     <h1 class="work-confirm-title">{% include "_brand_mark.html" %}{{ t('research.links.preview') }}</h1>
     <p>{{ t('research.links.pending') }}</p>
@@ -72,4 +76,4 @@
     {% endif %}
     <a id="research-cancel" href="/projects/{{ project_id }}/workspace{% if preview.home %}/record/{{ preview.home.record_id }}{% else %}?kind=item{% endif %}">{{ t('detail.cancel') }}</a>
   </form>
-</main></body></html>
+{% endblock %}

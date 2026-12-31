@@ -1,15 +1,8 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
-    {% set nav_section = "activity" %}
-    {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack work-page work-activity">
+{% extends "_layout.html" %}
+{% set nav_section = "activity" %}
+{% set page_class = "work-activity" %}
+
+{% block content %}
       <header class="integrated-detail-heading work-heading">
         <a class="detail-back-button" href="/">← {{ t("nav.catalog") }}</a>
         <div>
@@ -58,6 +51,4 @@
         {% if next_url %}<div class="button-row"><a class="button button-muted" href="{{ next_url }}">{{ t("attention.next_page") }}</a></div>{% endif %}
         <p class="meta">{{ t("attention.generated_at") }} <time>{{ generated_at }}</time></p>
       </section>
-    </main>
-  </body>
-</html>
+{% endblock %}

@@ -53,11 +53,15 @@ def test_inventory_knowledge_paths(
     assets, _ = json.JSONDecoder().raw_decode(payload)
     asset = assets[f"{kind}:entry"]
     if role == Role.DISCOVERER:
+        assert "workspace_url" not in asset
+        assert "data-workspace=" not in preview.text
         assert f"{kind}_status" not in asset
         assert "summary" not in asset
         assert "project_category" not in asset
     else:
         assert asset[f"{kind}_status"] == data[f"{kind}_status"]
+        assert asset["workspace_url"] == f"/{kind}s/entry"
+        assert f'data-workspace="/{kind}s/entry"' in preview.text
     for page in [listing, preview]:
         for fragment in [f'href="/{kind}s/entry"', "Summary for readers", f">{label}<"]:
             assert (fragment in page.text) == (role == Role.VIEWER)

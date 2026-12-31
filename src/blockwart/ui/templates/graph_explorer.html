@@ -1,3 +1,8 @@
+{% extends "_layout.html" %}
+{% set nav_section = "catalog" %}
+{% set body_class = "graph-page" %}
+{% set graph_view = true %}
+{% from "_inventory_views.html" import inventory_views with context %}
 {% from "_object_icon.html" import object_icon %}
 {% macro graph_icon(node) -%}
   {{ object_icon("record" if node.record_id else icon_keys.get(node, node.ref.split(":", 1)[0])) }}
@@ -6,7 +11,9 @@
   {{ node.ref }}{% if node.record_id %} · {{ t("project.records.kind." ~ node.record_kind) }} {{ node.record_id }}{% endif %}
 {%- endmacro %}
 {% macro detail(node) -%}
-  <a class="graph-detail" href="{{ detail_url(node) }}" aria-label="{{ t('asset.details') }}: {{ name(node) }}"{% if not node.record_id %} data-inspect-url="{{ detail_url(node) }}"{% endif %}>{{ t("asset.details") }}</a>
+  {% set kind, key = node.ref.split(':', 1) %}
+  {% set workspace = not node.record_id and workspace_url(kind, key) %}
+  <a class="graph-detail" href="{{ workspace or detail_url(node) }}" aria-label="{{ t('asset.details') }}: {{ name(node) }}"{% if not node.record_id %} data-inspect-url="{{ detail_url(node) }}"{% endif %}>{{ t("asset.details") }}</a>
 {%- endmacro %}
 {% macro network_actions(node) -%}
   {% if node in roles -%}
@@ -34,53 +41,22 @@
     <span>{{ t("graph.reverse" if step.incoming else "graph.forward") }}</span>
   </span>
 {%- endmacro %}
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ t("graph.title") }} · Blockwart</title>
-    {% include "_app_stylesheet.html" %}
-    <link rel="stylesheet" href="{{ asset_urls['graph.css'] }}">
-    <link rel="stylesheet" href="{{ asset_urls['object_icons.css'] }}">
-    <script src="{{ asset_urls['navigation.js'] }}" defer></script>
-    <script src="{{ asset_urls['detail.js'] }}" defer></script>
-    <script src="{{ asset_urls['graph.js'] }}" defer></script>
-    <script src="{{ asset_urls['index.js'] }}" defer></script>
-  </head>
-  <body class="graph-page">
-    {% set current = choice or start %}
+
+{% block title %}{{ t("graph.title") }} · Blockwart{% endblock %}
+{% block assets %}
+  <link rel="stylesheet" href="{{ asset_urls['graph.css'] }}">
+  <link rel="stylesheet" href="{{ asset_urls['object_icons.css'] }}">
+  <script src="{{ asset_urls['detail.js'] }}" defer></script>
+  <script src="{{ asset_urls['graph.js'] }}" defer></script>
+  <script src="{{ asset_urls['index.js'] }}" defer></script>
+{% endblock %}
+
+{% block surface %}
+  {% set current = choice or start %}
     {% set id = current.ref.split(':', 1)[1]|urlencode|replace('/', '%2F') %}
-    <a class="skip-link" href="#main-content">{{ t("nav.skip") }}</a>
+
     <main id="main-content" tabindex="-1"{% if not current.record_id %} data-default-inspect="{{ detail_url(current) }}"{% endif %}>
-      <header class="graph-head">
-        <a class="graph-brand" href="/">{% include "_brand_mark.html" %}Blockwart</a>
-        <nav class="graph-tabs" aria-label="{{ t('nav.view') }}">
-          <a data-lens="catalog" href="/?view=catalog&amp;selected={{ id }}"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 10h18M3 15h18M10 4v16"/></svg>{{ t("lens.table") }}</a>
-          <a data-lens="topology" href="/?view=topology&amp;selected={{ id }}"><svg viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4"/></svg>{{ t("nav.topology") }}</a>
-          <a data-keep-choice href="{{ link() }}" aria-current="page"><svg viewBox="0 0 24 24"><path d="M8 11l8-5M8 13l8 5"/><circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/></svg>{{ t("lens.graph") }}</a>
-        </nav>
-        <nav class="graph-spaces" aria-label="{{ t('nav.tools') }}">
-          <a href="/projects">{{ t("project.workspace.overview_title") }}</a>
-          <a href="/runbooks">{{ t("nav.runbooks") }}</a>
-        </nav>
-        <form class="graph-search" method="get" action="/">
-          <input type="search" name="q" placeholder="{{ t('search.placeholder') }}" aria-label="{{ t('search.submit') }}" autocomplete="off">
-          <button type="submit" aria-label="{{ t('search.submit') }}"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
-        </form>
-        <details class="graph-menu">
-          <summary>{{ t("lens.account") }} ▾</summary>
-          <nav aria-label="{{ t('lens.account') }}">
-            <a href="/auth">{{ t("lens.account") }}</a>
-            <a href="/workspace/search">{{ t("workspace.search.title") }}</a>
-            <a href="/attention">{{ t("nav.attention") }}</a>
-            <a href="/activity">{{ t("nav.activity") }}</a>
-            <a href="/release-updates">{{ t("nav.release_updates") }}</a>
-            <a href="/settings">{{ t("nav.settings") }}</a>
-            {% include "_language_switcher.html" %}
-          </nav>
-        </details>
-      </header>
+      {{ inventory_views(link(), id) }}
       <div class="graph-grid">
         <section class="graph" aria-label="{{ t('graph.title') }}">
           <div class="graph-tools">
@@ -106,7 +82,7 @@
               <h1>{{ name(start) }}</h1>
               {{ network_actions(start) }}
               {{ detail(start) }}
-              {% if start.ref.startswith("project:") %}<a href="/projects/{{ start.ref.split(':', 1)[1]|urlencode|replace('/', '%2F') }}">{{ t("graph.workspace") }}</a>{% endif %}
+              {% if start.ref.startswith("project:") %}<a href="{{ workspace_url('project', start.ref.split(':', 1)[1]) }}">{{ t("graph.workspace") }}</a>{% endif %}
             </div>
             <form method="get" action="/objects/graph/explore" autocomplete="off" aria-label="{{ t('graph.controls') }}">
               <input type="hidden" name="start_ref" value="{{ start.ref }}">
@@ -214,5 +190,4 @@
         {% include "_inspector.html" %}
       </div>
     </main>
-  </body>
-</html>
+{% endblock %}

@@ -361,7 +361,7 @@
         item.classList.toggle("is-current", item === row);
       }
       highlight?.(row);
-      for (const link of document.querySelectorAll("[data-keep-choice], .graph-menu .language-switcher a")) {
+      for (const link of document.querySelectorAll("[data-keep-choice], .explorer-topbar .language-switcher a")) {
         const url = new URL(link.href);
         if (row) url.searchParams.set("selected", row.dataset.choice);
         else url.searchParams.delete("selected");

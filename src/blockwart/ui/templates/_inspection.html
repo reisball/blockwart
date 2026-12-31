@@ -12,11 +12,19 @@
   </details>
 {% endmacro %}
 {% set graph_url = "/objects/graph/explore?" ~ ({"start_ref": object.kind ~ ":" ~ object.id}|urlencode) %}
+{% set workspace = not is_stub and workspace_url(object.kind, object.id) %}
 <article data-inspected="{{ object.kind }}:{{ object.id }}" data-editor="{{ edit_section }}" data-kind="{{ t('sites.role.' ~ network_role) if network_role else t('kind.' ~ object.kind) }}"
+         {% if workspace %}data-workspace="{{ workspace }}"{% endif %}
          {% if can_write %}data-edit-href="{{ detail_edit_hrefs.overview }}"{% endif %}
          {% if not is_stub %}data-graph-href="{{ graph_url }}"{% endif %}>
   <header>
-    <h2 data-inspector-title>{{ object_icon(object) }} {{ object.label }}</h2>
+    <h2 data-inspector-title>
+      {{ object_icon(object) }}
+      {% if workspace and not edit_section %}
+        <a class="inspect-open" href="{{ workspace }}" data-detail-trigger
+           title="{{ t('nav.open_' ~ object.kind) }}">{{ object.label }}</a>
+      {% else %}{{ object.label }}{% endif %}
+    </h2>
     {% if object.parent_path %}
       {% for parent in object.parent_path %}<a href="/objects/{{ parent.id }}?{{ detail_query_string }}" data-inspect-url="/objects/{{ parent.id }}?{{ detail_query_string }}">{{ parent.label }}</a>{% if not loop.last %} / {% endif %}{% endfor %}
     {% endif %}
@@ -24,11 +32,6 @@
       <p>{{ t("auth.stub_notice") }}</p>
     {% elif not edit_section and object.summary %}
       <p>{{ object.summary }}</p>
-    {% endif %}
-    {% if not is_stub and object.kind in ("project", "runbook") and not edit_section %}
-      <a class="primary-button inspect-open" href="/{{ object.kind }}s/{{ object.id|urlencode|replace('/', '%2F') }}">
-        {{ t("nav.open_" ~ object.kind) }} <span aria-hidden="true">→</span>
-      </a>
     {% endif %}
   </header>
   {% if not is_stub %}

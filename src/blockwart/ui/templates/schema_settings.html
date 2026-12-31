@@ -1,24 +1,15 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" href="data:," />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-    <script src="{{ asset_urls['schema.js'] }}" defer></script>
-  </head>
-  <body>
-    <a class="skip-link" href="#main-content">{{ t('nav.skip') }}</a>
-    <header class="topbar work-topbar">
-      <div class="topbar-inner">
-        <a class="breadcrumb" href="/settings">{% include "_brand_mark.html" %}← {{ t("settings.back") }}</a>
-        <div class="title-row">
-          <div>
-            <h1>{{ t("schema.title") }}</h1>
-            <div class="subtle">{{ t("schema.subtitle") }}</div>
-          </div>
-        </div>
+{% extends "_layout.html" %}
+{% set nav_section = "settings" %}
+{% set page_class = "work-schema-settings" %}
+
+{% block assets %}
+  <script src="{{ asset_urls['schema.js'] }}" defer></script>
+{% endblock %}
+
+{% block content %}
+      <header class="integrated-detail-heading work-heading">
+        <a class="detail-back-button" href="/settings">← {{ t("settings.back") }}</a>
+        <div><h1>{{ t("schema.title") }}</h1><div class="subtle">{{ t("schema.subtitle") }}</div></div>
         <form class="toolbar" method="get" action="/settings/schema">
           <label>
             {{ t("schema.kind") }}
@@ -30,10 +21,8 @@
           </label>
           <button type="submit">{{ t("schema.show") }}</button>
         </form>
-      </div>
-    </header>
+      </header>
 
-    <main id="main-content" tabindex="-1" class="page stack work-page work-schema-settings">
       <section class="stack">
         <section class="panel">
           <div class="panel-head">
@@ -175,6 +164,4 @@
           <pre class="code-block">{{ ui_schemas[selected_kind]|tojson(indent=2) }}</pre>
         </section>
       </aside>
-    </main>
-  </body>
-</html>
+{% endblock %}

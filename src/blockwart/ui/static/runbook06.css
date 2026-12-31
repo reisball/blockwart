@@ -1,10 +1,4 @@
 /* Runbook workspace. Palette and controls follow the shared shell. */
-.rb-workspace {
-  display: grid;
-  grid-template-columns: clamp(244px, 20.5vw, 320px) minmax(0, 1fr);
-  min-height: calc(100dvh - var(--mast-height));
-  overflow-wrap: anywhere;
-}
 .rb-workspace :is(h1, h2, h3, p, ul, ol) { margin: 0; }
 .rb-workspace :is(ul, ol) { padding: 0; list-style: none; }
 .rb-workspace a { text-decoration: none; }
@@ -87,18 +81,7 @@
 .rb-peek p { margin: 14px 0 19px; }
 
 /* Instructions and supporting information. */
-.rb-view { padding: 24px clamp(20px, 2.15vw, 42px) 48px; }
-.rb-view h1 { font-size: 24px; }
 .rb-back { display: none; }
-.rb-tabs {
-  display: flex; gap: 26px; flex-wrap: wrap; border-bottom: 1px solid var(--border);
-  margin: 8px 0 24px;
-}
-.rb-tabs a { padding: 14px 0 12px; color: var(--body); }
-.rb-tabs [aria-current] {
-  border-bottom: 2px solid currentColor; margin-bottom: -1px; color: var(--primary); font-weight: 600;
-}
-.rb-content { display: grid; grid-template-columns: minmax(0, 1fr) clamp(220px, 22vw, 350px); gap: 28px; }
 .rb-side { padding-left: 26px; border-left: 1px solid var(--border); }
 .rb-side h2 { font-size: 14px; }
 .rb-side .rb-tag { margin: 12px 6px 0 0; }
@@ -137,16 +120,12 @@
 .rb-editor summary { cursor: pointer; color: var(--primary); }
 
 @media (max-width: 1000px) {
-  .rb-content { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .rb-side { border: 0; border-top: 1px solid var(--border); padding: 22px 0 0; }
 }
-@media (max-width: 720px) {
-  .rb-workspace { display: block; }
+@media (max-width: 760px) {
   .rb-list .rb-view, .rb-detail .rb-rail { display: none; }
   .rb-rail { max-height: none; border: 0; position: static; }
-  .rb-view { padding: 16px; }
   .rb-back { display: inline-block; margin-bottom: 18px; }
-  .rb-tabs { gap: 16px; }
   .rb-steps li { gap: 7px; }
   .rb-steps li:has(.rb-editor) { display: block; }
   .rb-steps li:has(.rb-editor) .rb-number { display: none; }

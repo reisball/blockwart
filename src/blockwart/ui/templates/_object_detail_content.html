@@ -11,7 +11,7 @@
   {% if items %}
     <ul class="plain-list">
       {% for item in items %}
-        <li>{% if item.id %}<a href="/objects/{{ item.id }}?{{ detail_query_string }}&amp;from_project={{ object.id|urlencode }}">{{ item.label }}</a> <code>{{ item.ref }}</code>{% else %}<code>{{ item.ref }}</code>{% endif %}</li>
+        <li>{% if item.id %}<a href="{{ workspace_url(item.ref.split(':', 1)[0], item.id) or '/objects/' ~ item.id ~ '?' ~ detail_query_string ~ '&from_project=' ~ (object.id|urlencode) }}">{{ item.label }}</a> <code>{{ item.ref }}</code>{% else %}<code>{{ item.ref }}</code>{% endif %}</li>
       {% endfor %}
     </ul>
   {% else %}<p class="meta">{{ t("project.empty.references") }}</p>{% endif %}
@@ -46,7 +46,7 @@
 {%- endmacro %}
 
 {% macro runbook_reference_list(items) -%}
-  {% if items %}<ul class="plain-list">{% for item in items %}<li><a href="/objects/{{ item.id }}?{{ detail_query_string }}">{{ item.label }}</a> <code>{{ item.ref }}</code></li>{% endfor %}</ul>{% else %}<p class="meta">{{ t("runbook.empty.collection") }}</p>{% endif %}
+  {% if items %}<ul class="plain-list">{% for item in items %}<li><a href="{{ workspace_url(item.ref.split(':', 1)[0], item.id) or '/objects/' ~ item.id ~ '?' ~ detail_query_string }}">{{ item.label }}</a> <code>{{ item.ref }}</code></li>{% endfor %}</ul>{% else %}<p class="meta">{{ t("runbook.empty.collection") }}</p>{% endif %}
 {%- endmacro %}
 
 {% macro runbook_edit_table(table, columns, prefix) -%}
@@ -1394,7 +1394,8 @@
                     <strong>{{ relationship.relation_type }}</strong>
                     {% set code = profile_links.get((direction, relationship.relation_type, relationship.other_ref)) %}
                     {% if code %}<span class="badge" data-profile-link="{{ code }}">{{ t("sites.link." ~ code) }}</span>{% endif %}
-                    <a href="/objects/{{ relationship.other_id }}?{{ detail_query_string }}">{{ relationship.other_label }}</a>
+                    {% set destination = workspace_url(relationship.other_ref.split(':', 1)[0], relationship.other_id) %}
+                    <a href="{{ destination or '/objects/' ~ relationship.other_id ~ '?' ~ detail_query_string }}">{{ relationship.other_label }}</a>
                     <span class="meta">{{ relationship.other_ref }}</span>
                     {% if relationship.metadata.link_kind %}<span class="badge">{{ t("device.link_kind") }}: {{ t("device.link_kind." ~ relationship.metadata.link_kind) }}</span>{% endif %}
                     {% if relationship.metadata.mode %}<span class="badge">{{ t("network_topology.mode") }}: {{ t("network_topology.link_mode_" ~ relationship.metadata.mode) }}</span>{% endif %}

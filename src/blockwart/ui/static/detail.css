@@ -1,7 +1,7 @@
-/* Detail uses the whole inventory track; the live inspector stays on the list. */
-[data-page="detail"] .catalog-shell {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "overview" "inventory";
+/* Keep the whole track for one detail page; constrain the track, not its panels. */
+[data-page="detail"] :is(.catalog-shell, .topology-shell) {
+  max-width: var(--page-width);
+  margin-inline: auto;
 }
 
 .topology-column .topology-detail-main {

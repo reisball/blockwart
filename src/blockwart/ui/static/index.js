@@ -357,7 +357,8 @@
       expandedTreeNodes: Array.from(treeExpanded)
         .filter(([, expanded]) => expanded)
         .map(([treeNode]) => treeNode),
-      triggerKind: trigger.classList.contains("row-detail") ? "row-detail" : "inspector",
+      triggerKind: trigger.matches(".workspace-link") ? "workspace-link"
+        : trigger.classList.contains("row-detail") ? "row-detail" : "inspector",
     };
     if (mainScroll?.matches(".site-view")) {
       state.sites = {
@@ -405,7 +406,7 @@
     // Discard the listener with the results when the graph is hidden.
     graph.parentElement.addEventListener("click", event => {
       const trigger = event.target.closest("[data-detail-trigger]");
-      if (!trigger || !ordinaryClick(event)) return;
+      if (!trigger?.hasAttribute("href") || !ordinaryClick(event)) return;
       const viewport = graph.querySelector(".graph-viewport");
       openDetail(event, trigger, storeState({
         version: 1, view: "graph", query: refresh.search,
@@ -516,13 +517,14 @@
       const selectedSelector = state.selectedRef
         ? `[data-asset-ref="${CSS.escape(state.selectedRef)}"]`
         : "";
+      const rowAction = state.triggerKind === "workspace-link" || state.triggerKind === "row-detail";
       const focusTarget = navigationLinks[state.navigationIndex] ||
-        (state.triggerKind === "row-detail" && selectedSelector
-          ? document.querySelector(`${selectedSelector} .row-detail`)
+        (rowAction && selectedSelector
+          ? document.querySelector(selectedSelector + " ." + state.triggerKind)
           : document.querySelector("[data-inspector-details]"));
       focusTarget?.focus({preventScroll: true});
       // Keep the trigger visible even when the inspector moved below the table.
-      if (focusTarget?.matches(".row-detail")) revealRow(focusTarget.closest("tr"));
+      if (focusTarget?.matches(".row-detail, .workspace-link")) revealRow(focusTarget.closest("tr"));
       else if (focusTarget && !focusTarget.closest("[inert]")) {
         focusTarget.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
       }
@@ -594,6 +596,7 @@
   }
 
   function openDetail(event, trigger, token) {
+    // The source history entry already holds the return state for workspace links.
     const target = new URL(trigger.href, location.href);
     if (!token || target.origin !== location.origin || !/^\/objects\/[^/]+$/.test(target.pathname)) return;
     event.preventDefault();
@@ -605,7 +608,9 @@
     // Inspector sections can be replaced asynchronously.
     document.addEventListener("click", event => {
       const trigger = event.target.closest("[data-detail-trigger]");
-      if (trigger && ordinaryClick(event)) openDetail(event, trigger, captureExplorerState(trigger));
+      if (trigger?.hasAttribute("href") && ordinaryClick(event)) {
+        openDetail(event, trigger, captureExplorerState(trigger));
+      }
     });
     for (const trigger of navigationLinks) {
       trigger.addEventListener("click", (event) => {

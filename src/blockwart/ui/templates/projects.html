@@ -1,18 +1,14 @@
+{% extends "_layout.html" %}
+{% set nav_section = "projects" %}
+{% set page_class = "work-projects" %}
 {% from "project_switcher.html" import picker_row, project_preview with context %}
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-    <link rel="stylesheet" href="{{ asset_urls['project06.css'] }}" />
-    <script defer src="{{ asset_urls['project06.js'] }}"></script>
-  </head>
-  <body>
-    {% set nav_section = "projects" %}
-    {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack work-page work-projects">
+
+{% block assets %}
+  <link rel="stylesheet" href="{{ asset_urls['project06.css'] }}" />
+  <script defer src="{{ asset_urls['project06.js'] }}"></script>
+{% endblock %}
+
+{% block content %}
       <header class="integrated-detail-heading work-heading">
         <a class="detail-back-button" href="/">← {{ t("project.workspace.catalog") }}</a>
         <div>
@@ -71,6 +67,4 @@
         {% if next_url %}<div class="button-row"><a class="button button-muted" href="{{ next_url }}">{{ t("project.workspace.next_page") }}</a></div>{% endif %}
       </section>
       {{ project_preview() }}
-    </main>
-  </body>
-</html>
+{% endblock %}

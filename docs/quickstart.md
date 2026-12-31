@@ -179,8 +179,10 @@ distinction explicit.
 5. Return to **Table**, select **Example service**, choose **Edit** in the
    panel, change **Summary** and save. Reload and check the new summary.
    This changes the catalog, not the service itself. For more than the overview,
-   follow **Open details** or the arrow at the end of the row. These links also
-   work without the interactive panel.
+   choose **Open details**. For a project or runbook this opens the same
+   workspace as its name in the table or its entry in the main navigation.
+   The workspace also links to the full catalog record. A preview keeps you
+   in your current list.
 
 ![Fictional host, runtime and service in the placement view](images/quickstart-topology.png)
 
