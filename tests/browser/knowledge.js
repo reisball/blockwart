@@ -81,6 +81,32 @@ async function noOverflow(page) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width, page.url());
 }
 
+async function answerDiscard(page, discard) {
+  const question = page.waitForEvent("dialog");
+  const escape = page.keyboard.press("Escape");
+  const dialog = await question;
+  assert.equal(dialog.type(), "confirm");
+  await (discard ? dialog.accept() : dialog.dismiss());
+  await escape;
+}
+
+async function keepRejectedDraft(page) {
+  await page.goto("/?kind=project&create_root=1");
+  const create = page.locator('[aria-labelledby="create-root-title"]');
+  const input = create.locator("[name=primary_name]");
+  await input.fill("Keep rejected draft");
+  await create.locator("[name=object_id]").fill("plan");
+  const [rejected] = await Promise.all([
+    page.waitForNavigation(), create.locator("button[type=submit]").click(),
+  ]);
+  assert.equal(rejected.status(), 409);
+  // No interaction or DOM evaluation before Escape on the new document.
+  await answerDiscard(page, false);
+  assert.ok(await create.evaluate(el => el.matches(":modal")));
+  assert.ok(await create.locator("[role=alert]").isVisible());
+  assert.equal(await input.inputValue(), "Keep rejected draft");
+}
+
 async function collectionJourney(page, kind, id, term) {
   const path = "/" + kind + "s";
   await page.locator('[data-area="' + kind + 's"]').click();
@@ -110,15 +136,12 @@ async function collectionJourney(page, kind, id, term) {
   // Escape on a draft must offer a way to stay. No draft enters history.
   const input = create.locator("[name=primary_name]");
   await input.fill("Unfinished draft");
-  for (const discard of [false, true]) {
-    const question = page.waitForEvent("dialog");
-    const escape = page.keyboard.press("Escape");
-    const dialog = await question;
-    assert.equal(dialog.type(), "confirm");
-    await (discard ? dialog.accept() : dialog.dismiss());
-    await escape;
-    if (!discard) assert.equal(await input.inputValue(), "Unfinished draft");
-  }
+  // DOM reads between key presses can grant a fresh user activation in Chromium.
+  await answerDiscard(page, false);
+  await answerDiscard(page, false);
+  assert.ok(await create.evaluate(el => el.matches(":modal")));
+  assert.equal(await input.inputValue(), "Unfinished draft");
+  await answerDiscard(page, true);
   await page.waitForURL(current);
   assert.equal(await search.inputValue(), term);
   const row = surface.locator('tr[data-asset-ref="' + kind + ':' + id + '"]');
@@ -284,6 +307,36 @@ async function principalReturn(browser) {
   await page.waitForURL(list);
   assert.equal(await page.locator("[name=q]").inputValue(), "operator");
   assert.equal(await page.locator("[name=active]").inputValue(), "active");
+  const state = await page.evaluate(() => navigation.currentEntry.getState());
+  assert.ok(!JSON.stringify(state).includes("operator"));
+
+  // A concealed filter entry must not expose an older unrelated collection.
+  await page.goto("/");
+  await page.goto("/admin/principals");
+  const search = page.locator('form[action="/admin/principals"] [name=q]');
+  await search.fill("operator");
+  await search.press("Enter");
+  await page.waitForURL(url => url.searchParams.get("q") === "operator");
+  await parent.click();
+  await page.waitForURL("/settings");
+  await parent.click();
+  await page.waitForURL("/");
+
+  for (const filter of [false, true]) {
+    await page.locator('a.icon-button[href="/settings"]').click();
+    await page.waitForURL("/settings");
+    await page.locator('a[href="/admin/principals"]').click();
+    await page.waitForURL("/admin/principals");
+    if (filter) {
+      await search.fill("operator");
+      await search.press("Enter");
+      await page.waitForURL(url => url.searchParams.get("q") === "operator");
+    }
+    await parent.click();
+    await page.waitForURL("/settings");
+    await parent.click();
+    await page.waitForURL("/");
+  }
   await page.close();
 }
 
@@ -334,6 +387,7 @@ async function main() {
       await page.locator('[data-area="inventory"]').click();
       await inventory(page, "runbook", "check");
       await editStep(page, width);
+      await keepRejectedDraft(page);
       assert.deepEqual(errors, []);
       await page.close();
     }

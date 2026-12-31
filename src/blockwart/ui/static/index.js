@@ -671,7 +671,7 @@
   });
 
   // Keep the open, server-rendered form for non-scripted clients and
-  // validation failures. Native modals provide focus containment and Escape.
+  // validation failures. Native modals keep focus within the form.
   for (const modal of document.querySelectorAll("dialog.modal-overlay[open]")) {
     if (!modal.showModal) continue;
     modal.close();
@@ -681,10 +681,18 @@
       if (changed && ordinaryClick(event) && event.target.closest("[data-create-exit], .modal-backdrop") &&
           !confirm(copy.discard)) event.preventDefault();
     });
-    modal.addEventListener("cancel", event => {
+    // A native cancel can be non-cancelable after a rejected POST or a
+    // previous Escape. Handle the key before that close request so choosing
+    // to stay keeps the same modal, focus and fields. Reuse the exit link
+    // for the discard question and the return to the originating list.
+    const requestExit = event => {
       event.preventDefault();
       modal.querySelector("[data-create-exit]").click();
+    };
+    modal.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) requestExit(event);
     });
+    modal.addEventListener("cancel", requestExit);
     modal.showModal();
   }
   const addObject = document.querySelector("[data-add-object]");

@@ -41,7 +41,10 @@
   function markPage() {
     const state = navigation.currentEntry.getState();
     if (!state?.blockwartPage) {
-      navigation.updateCurrentEntry({state: {...state, blockwartPage: true, blockwartReport: !!report}});
+      // Report routes are fixed. Never store their filters or a document ID.
+      navigation.updateCurrentEntry({state: {
+        ...state, blockwartPage: true, blockwartReportPath: report ? location.pathname : null,
+      }});
     }
   }
   // history.replaceState (e.g. explorer selection) clears Navigation API state.
@@ -63,7 +66,8 @@
   const entries = navigation.entries();
   let index = navigation.currentEntry.index - 1;
   if (parent) {
-    // A no-referrer document can have a marked entry but no exposed URL.
+    // Never skip past a concealed entry. After filtering a protected
+    // report the ordinary parent must win over an older, unrelated list.
     while (entries[index]?.url && entries[index].getState()?.blockwartPage &&
            new URL(entries[index].url).pathname === location.pathname) index--;
   }
@@ -89,16 +93,17 @@
     if (parent) {
       // Keep direct-entry and modified-click links meaningful. A history
       // return is only appropriate for the parent or the source collection.
-      // A protected report (e.g. filtered principals) exposes no URL. Use
-      // its marked entry key without reconstructing the address or referrer.
-      const fromReport = previous.getState().blockwartReport;
-      if (detail && !fromReport) return;
+      // A concealed report may restore its own list, not override an
+      // unrelated parent (e.g. Settings must not return to Principals).
+      const reportPath = previous.getState().blockwartReportPath;
+      if (detail && !reportPath) return;
       const source = previous.url ? new URL(previous.url) : null;
-      const isList = fromReport || ["/", "/projects", "/runbooks",
-        "/objects/graph/explore"].includes(source?.pathname);
-      if (source?.pathname !== parent.pathname && !isList) return;
+      const path = source?.pathname ?? reportPath;
+      const isList = source && (reportPath || ["/", "/projects", "/runbooks",
+        "/objects/graph/explore"].includes(path));
+      if (path !== parent.pathname && !isList) return;
       if (source && ["add", "create", "create_root"].some(key => source.searchParams.has(key))) return;
-      if (source?.pathname !== parent.pathname || source.pathname === "/") {
+      if (path !== parent.pathname || path === "/") {
         parent.textContent = "← " + parent.closest("[data-back-label]").dataset.backLabel;
       }
       if (!detail) parent.dataset.pageBack = "";
