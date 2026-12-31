@@ -57,12 +57,12 @@ def test_upgrade_preserves_multiple_routes_and_legacy_properties(database):
             text(
                 "SELECT graph_type,graph_version,graph_properties FROM catalog_objects WHERE id='p'"
             )
-        ).one() == ("legacy.v02.project", 2, {})
+        ).one() == ("legacy.v02.project", 3, {})
         assert conn.execute(
             text(
                 "SELECT graph_type,graph_version,graph_properties FROM catalog_objects WHERE id='h'"
             )
-        ).one() == ("catalog.host", 2, {"extension": None})
+        ).one() == ("catalog.host", 3, {"extension": None})
         assert conn.execute(
             text(
                 "SELECT source_instance_id,target_instance_id,graph_type,graph_properties "
@@ -223,7 +223,7 @@ def test_current_reader_rejects_an_unknown_type_revision(database):
         conn.execute(
             text("""
             INSERT INTO graph_types
-            SELECT domain,name,type_key,3,definition FROM graph_types
+            SELECT domain,name,type_key,version+1,definition FROM graph_types
             WHERE type_key='catalog.host'
         """)
         )
@@ -267,7 +267,7 @@ def test_runbook_single_target_and_record_identity(database):
             SELECT graph_type,graph_version,graph_properties->>'title'
             FROM project_records WHERE id='a'
         """)
-        ).one() == ("project.item", 2, "Plan")
+        ).one() == ("project.item", 3, "Plan")
         with pytest.raises(IntegrityError), conn.begin_nested():
             conn.execute(text("UPDATE project_records SET project_instance_id='p2' WHERE id='a'"))
 

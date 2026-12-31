@@ -6,6 +6,10 @@ of the catalog. At phone widths the new rows wrap under the object name.
 To return to the hierarchy choose Table. The primary search above these
 views submits their filters. Expand Filters to change them.
 
+For an existing development graph, complete the [offline registry upgrade](graph-migration.md#upgrading-an-existing-03-graph)
+before starting the new package. No rooms, uplinks or publications are inferred
+by this upgrade.
+
 ## Which device is this?
 
 In Overview set the household role and room on a **host or device**. A TV

@@ -59,9 +59,9 @@ See [schema override migration](internationalization.md).
 - **Earlier installed PostgreSQL development graph at 0034:** with the app
   stopped, use the new package's explicit `blockwart-db upgrade`. This is
   not a startup migration. It recognizes the complete previous registry,
-  checks the stored data, replaces the catalog link index definition,
-  and repins the remaining objects, relationships and project records from
-  registry generation 1 to 2 in a single transaction. It does not move
+  checks the stored data, replaces the catalog link index definition for
+  generation 1, and repins the remaining objects, relationships and project
+  records from generation 1 or 2 to 3 in a single transaction. It does not move
   content, change object revisions or advance the Alembic marker.
   `transfer_retired_catalog_entries_with_previous_build` means the previous
   writer is still needed. Unknown declarations, invalid data or a failed
@@ -75,4 +75,4 @@ marker alone is insufficient. Regenerate consumers of the
 Keep traffic on the old installation until verification is complete. Before
 accepting new writes, rollback means restoring the matching software **and**
 verified pre-change database and storage, not running the old binary on
-generation 2. After new writes, preserve them and recover forward.
+generation 3. After new writes, preserve them and recover forward.

@@ -157,7 +157,7 @@ fixed check with registry-backed integrity before new edge declarations can
 be persisted without a table migration.
 
 Pin records accepted only by the 0.2 stored-data reader to an immutable
-legacy declaration (legacy.v02.<kind>, version 2), separate from the write
+legacy declaration (legacy.v02.<kind>, version 3), separate from the write
 schema and the original payload's schema_version. This includes runbooks
 missing status and projects and networks missing category. The frozen
 0.2 fixture describes the old input, not a way to import a

@@ -18,8 +18,16 @@ ausgelieferte Migration und kein neuer Befehl.
 
 Bei einem installierten Graphen der Generation 1 zuerst die
 [bisherigen Katalogentscheidungen klären](retiring-catalog-decisions.md).
-Das explizite Upgrade stellt ein bekanntes, bereinigtes Register auf Generation 2 um.
-Die Alembic-Revision bleibt 0034, mit und ohne Forschungslinks.
+Das explizite Upgrade stellt bekannte, bereinigte Register der Generationen
+1 und 2 auf Generation 3 um. Es erkennt beide Varianten der Generation 2:
+vor der Geräteerweiterung und bei einer Neuinstallation mit #778. Unbekannte
+oder gemischte Definitionen brechen die Transaktion ab. Das gilt auch, wenn
+eine gespeicherte Typzuordnung nicht mehr zu den Daten passt, etwa bei
+`publications` als altem Zusatzfeld eines Projekts oder Runbooks. Solche
+Konflikte vor dem Upgrade mit der bisherigen Anwendung klären. Die Alembic-Revision
+bleibt 0034, mit und ohne Forschungslinks. Sie allein belegt keine
+Kompatibilität. Auf der isolierten Kopie das Upgrade erproben und mit der
+neuen Anwendung `/api/health/ready` prüfen.
 
 Zuerst Identität, Suchpfad und Herkunft der Datenbank prüfen. Eine eigene
 PostgreSQL-Zieldatenbank verwenden und als Eigentümer des Schemas arbeiten.

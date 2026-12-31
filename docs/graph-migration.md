@@ -33,16 +33,18 @@ target is not a ready application database.
 
 ## Upgrading an existing 0.3 graph
 
-For a graph created by a development build before research links, pause writers, take
+For any earlier development graph at 0034, pause writers, take
 and [verify a full backup](deployment.md#backup-and-forward-recovery), and
 rehearse on an isolated restoration. With `BLOCKWART_DATABASE_URL` pointing
 at the intended graph, run **`blockwart-db upgrade`** as the schema owner.
-It verifies the registry and base revision and adds the empty
+It verifies the registry and base revision and, if absent, adds the empty
 `project_research_links` table, indexes and triggers in one transaction.
 The research-link extension itself does not rewrite records or history.
-For a generation 1 registry the same command also performs the
-[registry transition](retiring-catalog-decisions.md#which-operation-to-run),
-updating declarations and repinning surviving records. A failure rolls
+For a [reconciled generation 1](retiring-catalog-decisions.md#which-operation-to-run)
+or a known generation 2 registry (before #778 or installed fresh with it),
+the same transaction updates declarations and repins objects, relationships
+and project records to generation 3. It does not populate missing household
+data. Do not edit declarations or version pins by hand. A failure rolls
 back the transaction. Resolve the cause before retrying. Repeating the command
 preserves any links. Both the upgrade and the release target probe check the
 existing table layout, both history foreign keys, the partial unique index
@@ -50,8 +52,11 @@ for task creation and the active instance and immutability triggers. An
 incomplete installation fails verification; it is not an absent extension
 and is not repaired automatically.
 
-The Alembic revision stays at `20261223_0034`. Neither `blockwart-db check`
-nor graph readiness distinguishes these installations. Check for the table
+The Alembic revision stays at `20261223_0034`. A successful `blockwart-db check`
+does **not** prove registry compatibility. Start the new image on the isolated
+copy with pollers disabled and verify `/api/health/ready`, including the graph
+check. An old registry can prevent startup with `graph_migration_required`.
+Graph readiness alone does not establish research-link installation. Check for the table
 with `SELECT to_regclass('project_research_links') IS NOT NULL;` on the
 application search path. Confirm the upgrade before enabling link writes.
 A successful candidate rehearsal upgrades only the candidate copy.
