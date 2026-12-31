@@ -10,10 +10,12 @@
 {% macro name(node) -%}
   {{ node.ref }}{% if node.record_id %} · {{ t("project.records.kind." ~ node.record_kind) }} {{ node.record_id }}{% endif %}
 {%- endmacro %}
+{% macro source_url(node) -%}
+  {% set kind, key = node.ref.split(':', 1) -%}
+  {{ (not node.record_id and workspace_url(kind, key)) or detail_url(node) }}
+{%- endmacro %}
 {% macro detail(node) -%}
-  {% set kind, key = node.ref.split(':', 1) %}
-  {% set workspace = not node.record_id and workspace_url(kind, key) %}
-  <a class="graph-detail" href="{{ workspace or detail_url(node) }}" aria-label="{{ t('asset.details') }}: {{ name(node) }}"{% if not node.record_id %} data-inspect-url="{{ detail_url(node) }}"{% endif %}>{{ t("asset.details") }}</a>
+  <a class="graph-detail" href="{{ source_url(node) }}" aria-label="{{ t('asset.details') }}: {{ name(node) }}"{% if not node.record_id %} data-inspect-url="{{ detail_url(node) }}"{% endif %}>{{ t("asset.details") }}</a>
 {%- endmacro %}
 {% macro network_actions(node) -%}
   {% if node in roles -%}
@@ -71,14 +73,15 @@
             <a class="graph-refresh" data-keep-choice href="{{ link() }}" aria-label="{{ t('graph.refresh') }}" title="{{ t('graph.refresh') }}">↻</a>
             <details class="graph-guide">
               <summary>{{ t("graph.guide") }}</summary>
-              <p>{{ t("impact.limits", depth=depth, nodes=max_nodes, paths=max_paths, ms=timeout_ms) }}</p>
+              {% if paths %}<p>{{ t("graph.focus_help") }}</p>{% endif %}
               <p>{{ t("graph.help") }}</p>
-              {% if layout == "map" %}<p>{{ t("graph.map_hint") }}</p>{% endif %}
+              {% if paths and layout == "map" %}<p>{{ t("graph.map_hint") }}</p>{% endif %}
             </details>
           </div>
           <div class="graph-bar">
             <div class="graph-start" {{ vertex(start, 0) }}>
               {{ graph_icon(start) }}
+              <span class="graph-focus">{{ t("graph.focus_label") }}</span>
               <h1>{{ name(start) }}</h1>
               {{ network_actions(start) }}
               {{ detail(start) }}
@@ -109,6 +112,7 @@
               <button type="submit">{{ t("graph.apply") }}</button>
             </form>
           </div>
+          <p class="graph-scope">{% if paths %}{{ t("graph.scope") }} · {% endif %}{{ t("impact.limits", depth=depth, nodes=max_nodes, paths=max_paths, ms=timeout_ms) }}</p>
           {% if truncated %}
             <p class="graph-partial" role="status"><strong>{{ t("impact.partial") }}</strong>
               {% for reason in truncated %}{{ t("impact.limit_" ~ reason) }}{% endfor %}
@@ -178,6 +182,7 @@
                           <strong>{{ relation_label(step) }}</strong> ({{ step.relation }}) {{ name(step.target) }}
                           {% if step.target_version != none %} · {{ t("project.pm.linked_version") }}: {{ step.target_version }}{% endif %}<br>
                           <span>{{ t("graph.origin") }}: {{ name(step.origin) }} · {{ t("graph.revision") }} {{ step.origin.revision }}</span>
+                          <a class="graph-source" data-detail-trigger href="{{ source_url(step.origin) }}">{{ t("graph.source") }}<span class="visually-hidden">: {{ name(step.origin) }}</span></a>
                         </li>
                       {% endfor %}
                     </ol>

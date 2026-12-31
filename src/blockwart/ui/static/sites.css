@@ -65,6 +65,9 @@
 }
 .site-children { padding: 10px 0 0; gap: 10px; }
 .site-branch { min-width: 0; }
+.site-fallback { grid-column: 1/-1; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.site-view > .site-fallback { margin-bottom: 12px; }
+.site-assignment { display: inline-block; padding: 6px 3px; font-size: 12px; overflow-wrap: anywhere; }
 .site-branch.has-children:not(:has(> .site-children > .role-vpn_access)), .role-lan { grid-column: 1/-1; }
 .site-branch.has-children > .site-pick:not(.selected) { border-color: color-mix(in srgb, var(--tone) 54%, var(--border)); }
 .site-branch:has(> .site-children > .role-vpn_access) {

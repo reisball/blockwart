@@ -51,6 +51,7 @@ main.topology-shell {
 }
 
 /* Mode and filter strip */
+.topology-shell .map-heading { flex-wrap: wrap; }
 .topology-shell .map-heading,
 .topology-shell .network-filter-toolbar,
 .topology-key {
@@ -148,6 +149,23 @@ main.topology-shell {
   border: 1px solid var(--border);
   background: var(--surface-raised);
   box-shadow: 0 12px 30px #03081630;
+}
+
+.topology-history { display: none; }
+.topology-column:has([data-historical]) .topology-history {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  margin-left: auto;
+  cursor: pointer;
+}
+.topology-history input { width: 16px; height: 16px; min-height: 0; margin: 0; }
+.topology-column:has(.topology-history input:checked) [data-historical] { border-style: dashed; }
+.topology-column:has(.topology-history input:checked) [data-historical]:not(.is-inspected, :hover, :focus-visible) {
+  color: var(--muted);
+  background: var(--surface-muted);
+  font-weight: 400;
 }
 
 .topology-links {
@@ -251,6 +269,32 @@ main.topology-shell {
   border-color: var(--primary);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 13%, transparent);
 }
+
+.topology-pods:has(> .topology-cluster) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.topology-pods:has(> .topology-cluster) > * { min-width: 0; margin: 0; }
+
+.topology-shell .placement-fold {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.placement-fold > summary {
+  display: list-item;
+  padding: 8px 6px;
+  color: var(--primary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.placement-fold > summary:hover { background: var(--surface-muted); }
+.placement-fold > summary:focus-visible { outline: 2px solid var(--focus); }
 
 .topology-shell .host-branch {
   display: block;
@@ -434,6 +478,18 @@ main.topology-shell {
   color: var(--text);
 }
 
+.topology-categories .network-category-empty:not([aria-current]) b { color: var(--muted); }
+.topology-categories b { color: var(--text); font-variant-numeric: tabular-nums; }
+.topology-shell .network-path-group h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.topology-shell .network-peers { margin-top: 10px; border-top: 1px solid var(--border); }
+.topology-shell .network-peer { margin-block: 6px; min-width: 0; }
+.topology-shell .network-peer code { white-space: normal; overflow-wrap: anywhere; }
+.topology-shell .network-peer,
 .topology-shell .network-path-group > header,
 .topology-shell .network-path-alternatives {
   display: grid;
@@ -583,7 +639,6 @@ main.topology-shell {
     padding: 6px 8px;
     font-size: 12px;
   }
-  .topology-shell .map-heading { flex-wrap: wrap; }
   .topology-shell .map-heading a, .topology-types summary { padding-inline: 6px; }
   .topology-types { margin-left: auto; }
   .topology-shell .network-filter-toolbar .network-service-toggle {

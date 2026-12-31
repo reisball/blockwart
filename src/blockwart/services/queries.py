@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.domain.asset_state import AssetHealth, AssetLifecycle, is_asset_kind
 from blockwart.domain.auth import ObjectVisibility, Permission
+from blockwart.domain.network_profiles import network_role
 from blockwart.domain.network_routes import PATH_RELATION_TYPES, select_routes
 from blockwart.domain.placement import PlacementGraph
 from blockwart.domain.projects import project_authorized_data
@@ -51,7 +52,7 @@ from blockwart.services.monitoring import (
     load_observation_index,
     monitoring_projection,
 )
-from blockwart.services.network_sites import NetworkSites, network_sites
+from blockwart.services.network_sites import NetworkSites, network_sites, topology_order
 from blockwart.services.read_access import ReadAccess
 from blockwart.services.reference_content import (
     REFERENCE_KIND,
@@ -259,6 +260,11 @@ class ExplorerNetworkPathReadModel(TypedDict):
 class ExplorerNetworkPathGroupReadModel(TypedDict):
     anchor: ExplorerAssetReadModel
     paths: list[ExplorerNetworkPathReadModel]
+    section: str
+    profile: str
+    members: list[ExplorerNetworkPathRowReadModel]
+    memberships: list[ExplorerNetworkPathRowReadModel]
+    downstream: list[ExplorerNetworkPathRowReadModel]
     resolution: Literal["direct", "inherited"] | None
     resolution_source: Literal["host", "system", "placement_host", "network"] | None
     resolution_source_ref: str | None
@@ -268,6 +274,8 @@ class ExplorerNetworkPathGroupReadModel(TypedDict):
 
 class ExplorerReadModel(TypedDict):
     sites: NotRequired[NetworkSites]
+    placement_expanded: list[str]
+    network_category_counts: dict[str, int]
     clusters: list[ExplorerClusterReadModel]
     standalone_systems: list[ExplorerStandaloneSystemReadModel]
     standalone_services: list[ExplorerAssetReadModel]
@@ -1276,14 +1284,22 @@ def build_explorer_read_model(
     def is_included(ref: str) -> bool:
         return included_refs is None or ref in included_refs
 
+    def order(ref: str) -> tuple:
+        return topology_order(assets[ref]["label"], ref)
+
+    expanded = {
+        parent
+        for ref in included_refs or ()
+        for parent in graph.parent_path_refs(ref)
+    }
     clusters: list[ExplorerClusterReadModel] = []
     placed_system_refs: set[str] = set()
     placed_service_refs: set[str] = set()
-    for host_ref in _refs_for_kind(objects, "host"):
+    for host_ref in sorted(_refs_for_kind(objects, "host"), key=order):
         host_is_included = is_included(host_ref)
         system_branches: list[ExplorerSystemBranchReadModel] = []
         direct_services: list[ExplorerAssetReadModel] = []
-        for child_ref in graph.children_refs(host_ref):
+        for child_ref in sorted(graph.children_refs(host_ref), key=order):
             if child_ref.startswith("system:"):
                 system_is_included = is_included(child_ref)
                 placed_system_refs.add(child_ref)
@@ -1293,7 +1309,7 @@ def build_explorer_read_model(
                 placed_service_refs.update(service_refs)
                 visible_services = [
                     assets[ref]
-                    for ref in service_refs
+                    for ref in sorted(service_refs, key=order)
                     if (
                         included_refs is None
                         or host_is_included
@@ -1322,7 +1338,7 @@ def build_explorer_read_model(
             )
 
     standalone_systems: list[ExplorerStandaloneSystemReadModel] = []
-    for system_ref in _refs_for_kind(objects, "system"):
+    for system_ref in sorted(_refs_for_kind(objects, "system"), key=order):
         if system_ref in placed_system_refs:
             continue
         system_is_included = is_included(system_ref)
@@ -1332,7 +1348,7 @@ def build_explorer_read_model(
         placed_service_refs.update(service_refs)
         visible_services = [
             assets[ref]
-            for ref in service_refs
+            for ref in sorted(service_refs, key=order)
             if (included_refs is None or system_is_included or ref in included_refs)
         ]
         if system_is_included or visible_services:
@@ -1345,12 +1361,12 @@ def build_explorer_read_model(
 
     standalone_services = [
         assets[service_ref]
-        for service_ref in _refs_for_kind(objects, "service")
+        for service_ref in sorted(_refs_for_kind(objects, "service"), key=order)
         if service_ref not in placed_service_refs and is_included(service_ref)
     ]
     networks = [
         assets[network_ref]
-        for network_ref in _refs_for_kind(objects, "network")
+        for network_ref in sorted(_refs_for_kind(objects, "network"), key=order)
         if is_included(network_ref)
     ]
     devices = [
@@ -1374,11 +1390,13 @@ def build_explorer_read_model(
         assets,
         included_refs=included_refs,
     )
+    category_counts: Counter[str] = Counter()
     network_path_groups = (
         _explorer_network_path_groups(
             _network_index(object_map, graph, relationships),
             relationships,
             assets,
+            category_counts=category_counts,
             included_refs=included_refs,
             include_inherited_services=include_inherited_services,
             network_category=network_category,
@@ -1409,6 +1427,11 @@ def build_explorer_read_model(
         for row in path["rows"]
     )
     visible_refs.update(group["anchor"]["ref"] for group in network_path_groups)
+    visible_refs.update(
+        row["asset"]["ref"]
+        for group in network_path_groups
+        for row in (*group["members"], *group["memberships"], *group["downstream"])
+    )
     sites = None
     if include_sites:
         matches = None if site_matches is None else {
@@ -1418,6 +1441,8 @@ def build_explorer_read_model(
         visible_refs = sites.refs
     return {
         **({"sites": sites} if sites is not None else {}),
+        "placement_expanded": sorted(expanded),
+        "network_category_counts": dict(category_counts),
         "clusters": clusters,
         "standalone_systems": standalone_systems,
         "standalone_services": standalone_services,
@@ -1439,6 +1464,7 @@ def _explorer_network_path_groups(
     relationships: list[RelationshipReadModel],
     assets: dict[str, ExplorerAssetReadModel],
     *,
+    category_counts: Counter[str],
     included_refs: set[str] | None,
     include_inherited_services: bool,
     network_category: str | None,
@@ -1448,6 +1474,34 @@ def _explorer_network_path_groups(
         for edge in relationships
         if edge["relation_type"] in {"hosts", "attached_to", "uplinks_to"}
     }
+    # Only direct evidence belongs in these lists: placement inheritance is
+    # not a cable, and neither membership nor a route implies a physical hop.
+    members: dict[str, list[ExplorerNetworkPathRowReadModel]] = {}
+    memberships: dict[str, list[ExplorerNetworkPathRowReadModel]] = {}
+    downstream: dict[str, list[ExplorerNetworkPathRowReadModel]] = {}
+    for edge in relationships:
+        source, target = edge["from_ref"], edge["to_ref"]
+        relation = edge["relation_type"]
+        if relation not in {"member_of", "attached_to", "uplinks_to"}:
+            continue
+        if not target.startswith("network:") or not all(
+            ref in index.objects and index.objects[ref].visibility == ObjectVisibility.DETAIL
+            and index.objects[ref].record_state == "valid"
+            for ref in (source, target)
+        ):
+            continue
+        row: ExplorerNetworkPathRowReadModel = {
+            "asset": assets[source], "relation_type": relation, "metadata": edge["metadata"]
+        }
+        if relation == "member_of":
+            members.setdefault(target, []).append(row)
+            memberships.setdefault(source, []).append({**row, "asset": assets[target]})
+        else:
+            downstream.setdefault(target, []).append(row)
+    for links in (members, memberships, downstream):
+        for rows in links.values():
+            rows.sort(key=lambda r: topology_order(r["asset"]["label"], r["asset"]["ref"]))
+
     groups: list[ExplorerNetworkPathGroupReadModel] = []
     for catalog_object in index.objects.values():
         object_ref = f"{catalog_object.kind}:{catalog_object.id}"
@@ -1469,9 +1523,14 @@ def _explorer_network_path_groups(
             max_paths=256,
             max_nodes=512,
         )
-        if network_category and not any(
-            node.get("category") == network_category for node in topology["nodes"]
-        ):
+        # Count matching anchors, not repeated hops on alternative paths.
+        # Apply the category last so the other facets remain meaningful.
+        categories = {node["category"] for node in topology["nodes"] if node.get("category")}
+        if object_ref in memberships:
+            categories.add("segment")
+        category_counts.update(categories)
+        category_counts[""] += 1
+        if network_category and network_category not in categories:
             continue
         paths: list[ExplorerNetworkPathReadModel] = []
         for path in topology["paths"]:
@@ -1495,6 +1554,14 @@ def _explorer_network_path_groups(
         groups.append(
             {
                 "anchor": assets[object_ref],
+                "section": "segment" if _network_category_for_ref(
+                    object_ref, index.objects
+                ) == "segment" else topology["status"],
+                "profile": network_role(catalog_object.data)
+                if catalog_object.kind == "network" else "",
+                "members": members.get(object_ref, []),
+                "memberships": memberships.get(object_ref, []),
+                "downstream": downstream.get(object_ref, []),
                 "paths": paths,
                 "resolution": topology["resolution"],
                 "resolution_source": topology["resolution_source"],
@@ -1507,8 +1574,7 @@ def _explorer_network_path_groups(
         groups,
         key=lambda group: (
             {"complete": 0, "incomplete": 1, "unconnected": 2}[group["status"]],
-            group["anchor"]["label"].casefold(),
-            group["anchor"]["ref"],
+            topology_order(group["anchor"]["label"], group["anchor"]["ref"]),
         ),
     )
 
@@ -1561,10 +1627,10 @@ def _explorer_device_chains(
         for edge in upstream.values():
             children_by_parent.setdefault(edge["to_ref"], []).append(edge)
 
-        def asset_key(ref: str) -> tuple[str, str]:
-            return (assets[ref]["label"].casefold(), ref)
+        def asset_key(ref: str) -> tuple:
+            return topology_order(assets[ref]["label"], ref)
 
-        def edge_key(edge: RelationshipReadModel) -> tuple[bool, str, str]:
+        def edge_key(edge: RelationshipReadModel) -> tuple:
             return (
                 edge["metadata"].get("primary") is not True,
                 *asset_key(edge["from_ref"]),
@@ -1608,9 +1674,8 @@ def _explorer_device_chains(
 
     return sorted(
         chains,
-        key=lambda chain: (
-            chain["rows"][0]["asset"]["label"].casefold(),
-            chain["rows"][0]["asset"]["ref"],
+        key=lambda chain: topology_order(
+            chain["rows"][0]["asset"]["label"], chain["rows"][0]["asset"]["ref"]
         ),
     )
 
