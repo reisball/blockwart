@@ -299,6 +299,9 @@
   border-color: var(--primary);
 }
 
+.graph-focus { color: var(--primary); font-weight: 600; }
+.graph .graph-source { text-decoration: underline; }
+.graph-scope,
 .graph-partial {
   margin: 0;
   padding: 7px 16px;
@@ -644,6 +647,7 @@
 @container (max-width: 590px) {
   .graph-tools,
   .graph-bar,
+  .graph-scope,
   .graph-partial,
   .graph-foot { padding-inline: 10px; font-size: 12px; }
   .graph-tools { gap: 6px; }

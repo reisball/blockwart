@@ -64,6 +64,7 @@ every permutation has been automated.
 | Entry and template | Acceptance journey |
 | --- | --- |
 | Inventory `/` · `index` | Search, type/health, hierarchy, site rows, sort and counts; deliberate selection, inspector, open, return to the same occurrence. |
+| [Equipment and endpoints](home-inventory.md) · `inventory` | Role, room, site, folded filters, public and local listeners of one service, proxy rules, endpoint-specific preview, back and narrow rows. |
 | Topology · `_topology`, `_sites` and `graph_explorer` | Switch placement/network, map/list, direction, site, route, zoom or service overlays; preserve selection and return; do not make a map into a table-only page. |
 | `/objects/{id}` · `_object_detail_content`, `_inspector`, `_inspection` | Same heading from either lens, section jumps, overview, hardware/software, network, endpoints, connections, permissions, operations, impact, documentation, audit, inline and full editors; recheck visibility, stale writes and drafts. |
 | Object comments · `object_comments` | Empty or paged discussion, append, rejected draft, return to object. |

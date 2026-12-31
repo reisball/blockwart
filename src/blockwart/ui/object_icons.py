@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from blockwart.domain.auth import ObjectVisibility
+from blockwart.domain.equipment import equipment_labels
 from blockwart.domain.network_profiles import network_category, network_role
 from blockwart.schemas.catalog import CatalogObjectReadOut
 
@@ -51,6 +52,15 @@ def icon_key(kind: str, data: Mapping[str, Any]) -> str:
             return "nas"
         if maker == "qnap" and model.startswith(("ts-", "tvs-")):
             return "nas"
+
+    if kind in {"host", "device"}:
+        role = equipment_labels(data)["role"]
+        if role in {"tv", "speaker", "desktop", "laptop", "phone", "tablet", "printer", "camera"}:
+            return role
+        if role in {"nas", "access_point", "switch", "router"}:
+            return role
+        if role == "mesh_node":
+            return "access_point"
 
     # Explicit, whole tags (including legacy pilot tags), not substrings of
     # names, summaries or unrelated text.

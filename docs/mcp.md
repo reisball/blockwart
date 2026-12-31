@@ -225,6 +225,7 @@ its v1 API route or local implementation:
 - blockwart.describe_schema -> local projection of the canonical domain object and
   relationship contracts (no API call)
 - blockwart.search -> GET /api/v1/objects
+- blockwart.get_inventory -> GET /api/v1/inventory (see [equipment and endpoints](home-inventory.md))
 - blockwart.get_object_context -> GET /api/v1/objects/{object_id}
 - blockwart.get_object_contexts -> POST /api/v1/object-contexts
 - blockwart.list_projects -> GET /api/v1/projects
@@ -599,6 +600,7 @@ An `intent tool` bundles lower-level API concerns behind one agent call.
 | `create_service_credential_reference` | Record where one service access method's credential is kept | `intent tool`, `response improved` | Bundles metadata creation, the single access-method link, and the caller's Owner/self assignment into one atomic, idempotent, ETag-bound call that needs only the service-scoped `create_credential_reference` capability, never `catalog_owner` or `write` on the service. |
 | `query_graph` | Trace dependencies and possible impact | `directly sufficient` | Returns bounded paths through visible catalog and Project links; check `truncated`. |
 | `get_device_graph` | Inspect device attachments | `directly sufficient` | Returns the authorized `attached_to` graph with link metadata. |
+| `get_inventory` | Find equipment or published listeners | `directly sufficient` | Same-row endpoint filters and documented targets; no live checks. |
 | `get_network_path` | Explain a documented destination | `directly sufficient` | Visible memberships, longest prefix and routing dependencies; no probes. |
 | `get_network_topology` | Inspect network paths | `directly sufficient` | Returns bounded direct or inherited paths with metadata and truncation state. |
 | `get_object_access` | Inspect access | `directly sufficient` | Separates direct grants from effective permissions. |

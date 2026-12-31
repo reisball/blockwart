@@ -85,6 +85,9 @@
             {% endif %}
             <dt>{{ t("nav.record_status" if object.kind in ("project", "runbook") else "asset.status") }}</dt><dd>{{ t("status." ~ object.status) }}</dd>
           {% endif %}
+          {% for field, value in (equipment or {}).items() if value %}
+            <dt>{{ t("inventory." ~ field) }}</dt><dd>{{ t("inventory.role." ~ value) if field == "role" and value in role_keys else value }}</dd>
+          {% endfor %}
           {% if object.environment and schema_fields_by_key.environment.visible_in_detail %}
             <dt>{{ schema_fields_by_key.environment.label }}</dt><dd>{{ t("environment." ~ object.environment) }}</dd>
           {% endif %}
@@ -142,7 +145,7 @@
         {% call group("endpoints", t("audit.field.endpoints"), endpoints|length, "network" if can_edit_network_endpoints else "") %}
           {% for item in endpoints %}
             <div class="inspect-endpoint"><b>{{ item.type or item.name or item.label or t("asset.endpoint") }}</b>
-              <code>{{ item.url or item.endpoint or item.host or t("asset.no_value") }}{% if item.port %} · {{ t("network.port") }} {{ item.port }}{% endif %}</code>
+              <code>{{ item.url or item.endpoint or item.host or t("asset.no_value") }}{% if item.port %} · {{ t("network.port") }} {{ item.port }}{% endif %}{% if item.exposure %} · {{ t("network.exposure." ~ item.exposure) }}{% endif %}</code>
             </div>
           {% else %}<p>{{ t("asset.no_value") }}</p>{% endfor %}
         {% endcall %}

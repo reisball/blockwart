@@ -32,6 +32,7 @@
     return;
   }
   let selectedAssetRef = "";
+  let selectedEndpoint = "";
   let restoringSelection = false;
 
   const catalog = document.querySelector(".asset-table");
@@ -72,7 +73,11 @@
 
   function markSelected(ref) {
     selectedAssetRef = ref;
-    for (const el of selectableNodes) el.classList.toggle("selected", el.dataset.assetRef === ref);
+    if (!ref) selectedEndpoint = "";
+    for (const el of selectableNodes) {
+      el.classList.toggle("selected", el.dataset.assetRef === ref &&
+        (!el.dataset.endpointId || el.dataset.endpointId === selectedEndpoint));
+    }
   }
 
   function selectAsset(ref, node = null) {
@@ -84,9 +89,12 @@
 
   document.addEventListener("blockwart:inspecting", event => {
     const match = Object.values(assets).find(asset => asset.id === event.detail.id);
+    const trigger = event.detail.trigger?.closest("tr[data-endpoint-id]");
+    if (trigger && trigger.dataset.assetRef === match?.ref) selectedEndpoint = trigger.dataset.endpointId;
+    else if (selectedAssetRef !== match?.ref) selectedEndpoint = "";
     markSelected(match?.ref || "");
     if (match && catalog && !restoringSelection) {
-      const row = selectableNodes.find(node => node.dataset.assetRef === match.ref && node === document.activeElement)
+      const row = trigger || selectableNodes.find(node => node.dataset.assetRef === match.ref && node === document.activeElement)
         || selectableNodes.find(node => node.dataset.assetRef === match.ref && !node.hidden)
         || selectableNodes.find(node => node.dataset.assetRef === match.ref);
       // A connection can select a descendant below the last tree preset.
@@ -297,7 +305,8 @@
     }
     if (result) {
       const distinct = new Set(matches.map(row => row.dataset.assetRef));
-      result.textContent = result.dataset.pattern.replace("{count}", distinct.size);
+      const count = matches.some(row => row.dataset.endpointId) ? matches.length : distinct.size;
+      result.textContent = result.dataset.pattern.replace("{count}", count);
     }
     for (const control of [...treeToggles, ...treeLevelButtons]) control.disabled = !!health;
     for (const toggle of treeToggles) {
@@ -370,7 +379,7 @@
       view: explorerContext.view || "catalog",
       query: explorerContext.query || "",
       kind: explorerContext.kind || "",
-      selectedRef: triggerAsset,
+      selectedRef: triggerAsset, selectedEndpoint,
       status: statusFilter?.value, sortColumn, ascending,
       tableTop: table?.scrollTop, tableLeft: table?.scrollLeft,
       navigationIndex: navigationLinks.indexOf(trigger),
@@ -385,6 +394,11 @@
       triggerKind: trigger.matches(".workspace-link") ? "workspace-link"
         : trigger.classList.contains("row-detail") ? "row-detail" : "inspector",
     };
+    const folds = document.querySelectorAll("[data-placement-fold]");
+    if (folds.length) {
+      state.openPlacement = Array.from(folds).filter(fold => fold.open)
+        .map(fold => fold.dataset.placementFold);
+    }
     if (mainScroll?.matches(".site-view")) {
       state.sites = {
         folded: Array.from(mainScroll.querySelectorAll('[data-fold-site][aria-expanded="false"]'),
@@ -506,12 +520,20 @@
       }
       applyTreeState();
     }
+    if (Array.isArray(state.openPlacement)) {
+      const expanded = new Set(state.openPlacement);
+      for (const fold of document.querySelectorAll("[data-placement-fold]")) {
+        fold.open = expanded.has(fold.dataset.placementFold);
+      }
+    }
     if (Number.isInteger(state.sortColumn)) sortRows(state.sortColumn, !!state.ascending);
     if (state.status) filterStatus(state.status);
     if (typeof state.selectedRef === "string" && assets[state.selectedRef]) {
       // Selecting a hidden child must not re-open a branch the user folded.
       restoringSelection = true;
-      selectAsset(state.selectedRef);
+      const endpoint = state.selectedEndpoint && selectableNodes.find(node =>
+        node.dataset.assetRef === state.selectedRef && node.dataset.endpointId === state.selectedEndpoint);
+      selectAsset(state.selectedRef, endpoint || null);
       restoringSelection = false;
     } else {
       markSelected("");
@@ -792,6 +814,8 @@
       return;
     }
     const selectedKind = createKindSelect.value || addDialog?.dataset.draftKind;
+    const equipment = addDialog?.querySelector("[data-equipment-fields]");
+    if (equipment) setFieldEnabled(equipment, ["host", "device"].includes(selectedKind));
     const schema = uiSchemas[selectedKind] || {};
     const guide = schema.create_guide || null;
     const relationType = guide?.relation_type || "hosts";

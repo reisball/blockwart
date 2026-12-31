@@ -17,7 +17,20 @@ from blockwart.mcp.server import TOOLS, local_contract_metadata, validate_runtim
 
 
 def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
-    assert contract_metadata(TOOLS, build_revision="issue-769") == {
+    assert contract_metadata(TOOLS, build_revision="issue-777") == {
+        "build_revision": "issue-777",
+        "contract_version": "1",
+        "manifest_digest": "9639f825d29cfbd9e15937e7615f8f1f4f883b61b4f6a6c6aca1667840fe4f4e",
+        "tool_count": 54,
+    }
+
+
+def _before_inventory() -> list[JSON]:
+    return [tool for tool in TOOLS if tool["name"] != "blockwart.get_inventory"]
+
+
+def test_inventory_is_the_only_change_to_the_reviewed_contract() -> None:
+    assert contract_metadata(_before_inventory(), build_revision="issue-769") == {
         "build_revision": "issue-769",
         "contract_version": "1",
         "manifest_digest": "86a467eb5c596e2fd14c328d1921f3d6f18aa21e40f25da5709e697f98bcd95d",
@@ -27,7 +40,7 @@ def test_integrated_mcp_contract_has_reviewed_manifest_evidence() -> None:
 
 def _before_catalog_retirement() -> list[JSON]:
     """Reverse only the removed catalog kind, filters and their guidance."""
-    previous = {tool["name"]: copy.deepcopy(tool) for tool in TOOLS}
+    previous = {tool["name"]: copy.deepcopy(tool) for tool in _before_inventory()}
 
     def schema(name):
         return previous["blockwart." + name]["inputSchema"]
@@ -478,7 +491,7 @@ def test_reduced_catalog_is_incompatible_before_normal_tool_use() -> None:
 
     diagnosis = diagnose_contract(local, api=reduced)
 
-    assert local["tool_count"] == 53
+    assert local["tool_count"] == 54
     assert reduced["tool_count"] == 22
     assert diagnosis["status"] == "incompatible"
     assert diagnosis["classification"] == "wrapper_drift"

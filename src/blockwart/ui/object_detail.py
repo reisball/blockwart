@@ -17,6 +17,8 @@ from blockwart.domain.asset_state import (
 )
 from blockwart.domain.auth import GrantScope, Permission, Role
 from blockwart.domain.comment_markdown import render_comment_source
+from blockwart.domain.equipment import ROLE_KEYS, ROLE_PATTERN, equipment_labels
+from blockwart.domain.interfaces import CANONICAL_EXPOSURES
 from blockwart.domain.monitoring import MONITORING_PROVIDER_VALUES
 from blockwart.domain.network_profiles import NETWORK_ROLES, association, network_role
 from blockwart.domain.object_schema import (
@@ -27,7 +29,7 @@ from blockwart.domain.object_schema import (
     is_absolute_http_url,
 )
 from blockwart.domain.projects import project_category_fields
-from blockwart.domain.relationships import NETWORK_DEVICE_CATEGORIES
+from blockwart.domain.relationships import ASSET_KINDS, NETWORK_DEVICE_CATEGORIES
 from blockwart.domain.release_monitoring import (
     RELEASE_PROVIDER_VALUES,
 )
@@ -53,8 +55,10 @@ from blockwart.services.queries import (
     preferred_attachments,
     primary_name_value,
 )
+from blockwart.services.reference_content import REFERENCE_KIND
 from blockwart.services.reference_navigation import service_references
 from blockwart.ui.i18n import translation_context
+from blockwart.ui.inventory import inventory_params
 from blockwart.ui.link_coverage import link_coverage
 from blockwart.ui.object_fields import (
     ATTACHMENT_RELATION_TYPE,
@@ -344,17 +348,26 @@ def _joined_labels(labels: list[str]) -> str:
     return ", ".join(labels)
 
 
-def reference_choices(detail: CatalogDetailReadModel) -> dict[str, dict[str, str]]:
-    """Suggest only readable, well-formed targets of the field's declared kind."""
-    obj = detail.catalog_object
+def _readable_choices(detail: CatalogDetailReadModel, kinds: frozenset[str]) -> dict[str, str]:
+    """Suggest only readable, well-formed targets. Never pass protected fields to pickers."""
     return {
-        field.path.removesuffix("[]"): {
-            ref: peer.label
-            for ref, peer in detail.object_map.items()
-            if peer.kind in field.reference_kinds and peer.id != obj.id
-            and peer.visibility == "detail" and peer.record_state == "valid"
-        }
-        for field in BUILTIN_SCHEMAS[obj.kind].fields
+        ref: peer.label
+        for ref, peer in detail.object_map.items()
+        if peer.kind in kinds and peer.id != detail.catalog_object.id
+        and peer.visibility == "detail" and peer.record_state == "valid"
+    }
+
+
+def access_reference_choices(detail: CatalogDetailReadModel) -> dict[str, str]:
+    if detail.catalog_object.kind not in ASSET_KINDS:
+        return {}
+    return _readable_choices(detail, frozenset({REFERENCE_KIND}))
+
+
+def reference_choices(detail: CatalogDetailReadModel) -> dict[str, dict[str, str]]:
+    return {
+        field.path.removesuffix("[]"): _readable_choices(detail, field.reference_kinds)
+        for field in BUILTIN_SCHEMAS[detail.catalog_object.kind].fields
         if field.field_type == "reference" and "." not in field.path
     }
 
@@ -410,10 +423,17 @@ def _detail_template_context(
         metadata_data.pop("reference", None)
     ui_schema = ui_schemas[catalog_object.kind]
     schema_fields = list(ui_schema["schema_fields"])
+    access_choices = access_reference_choices(read_model)
     access_methods = _display_access_methods(
         catalog_object,
         read_model.relationship_groups,
         read_model.object_map,
+        # A system combines its own and hosted access methods. Keep that
+        # summary free of credential links; bind only its own editor rows.
+        reference_labels=(
+            access_choices if catalog_object.kind != "system" or edit_section == "access"
+            else None
+        ),
     )
     network = _network_summary(object_data)
     network_data = object_data.get("network")
@@ -599,6 +619,14 @@ def _detail_template_context(
         )
         if str(row.get("source_ref")) == own_ref
     ]
+    if submitted_rows.get("access_methods"):
+        # A rejected draft may contain removals or new rows. Bind links by saved index.
+        linked = {
+            str(method["index"]): method["linked_references"]
+            for method in access_methods if method["source_ref"] == own_ref
+        }
+        for row in access_method_rows:
+            row["linked_references"] = linked.get(str(row["index"]), {})
     own_access_method_count = len(_list_of_mappings(object_data.get("access_methods")))
     audit_events = [
         {
@@ -627,6 +655,11 @@ def _detail_template_context(
         "schema_fields_by_key": _fields_by_key(schema_fields),
         "primary_name_value": primary_name_value(catalog_object),
         "network": network,
+        "role_keys": ROLE_KEYS,
+        "role_pattern": ROLE_PATTERN,
+        "equipment": (
+            equipment_labels(object_data) if catalog_object.kind in {"host", "device"} else {}
+        ),
         "network_roles": NETWORK_ROLES if segment else (),
         "network_role": role,
         "profile_links": profile_links,
@@ -702,6 +735,7 @@ def _detail_template_context(
         "port_rows": port_rows,
         "endpoint_rows": endpoint_rows,
         "endpoint_types": ENDPOINT_TYPES,
+        "endpoint_exposures": sorted(CANONICAL_EXPOSURES),
         "can_edit_network_addresses": can_edit_network_addresses,
         "can_edit_network_ports": can_edit_network_ports,
         "can_edit_network_endpoints": can_edit_network_endpoints,
@@ -714,6 +748,9 @@ def _detail_template_context(
             or (can_edit_network_endpoints and endpoints)
         ),
         "access_methods": access_methods,
+        "access_reference_choices": (
+            access_choices if can_write_enabled and edit_section == "access" else {}
+        ),
         "access_method_rows": access_method_rows,
         "access_has_rows": bool(access_methods),
         "access_add_row": {
@@ -829,6 +866,7 @@ def _detail_navigation_context(
             detail_params.append(("network_category", network_category))
         if include_inherited_services:
             detail_params.append(("services", "1"))
+    detail_params.extend(inventory_params(request))
     if return_state:
         detail_params.append(("return_state", return_state))
     detail_query_string = urlencode(detail_params)
@@ -850,6 +888,7 @@ def _detail_navigation_context(
             return_params.append(("network_category", network_category))
         if include_inherited_services:
             return_params.append(("services", "1"))
+    return_params.extend(inventory_params(request))
     if return_state:
         return_params.append(("restore", return_state))
     return_query_string = urlencode(return_params)
@@ -1358,6 +1397,7 @@ def _endpoint_edit_rows(
     for index, row in enumerate(rows):
         original = endpoints[index] if index < len(endpoints) else {}
         row["type_options"] = _endpoint_type_options(original)
+        row.setdefault("exposure", original.get("exposure", ""))
         if not submitted:
             row["type"] = _endpoint_form_type(original)
     return rows

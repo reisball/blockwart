@@ -54,9 +54,9 @@ SAFE_DATA_JSON_FALLBACK = '{\n  "schema_version": 1\n}'
 HARDWARE_OBJECT_KINDS = {"host", "system"}
 DEVICE_OBJECT_KIND = "device"
 ATTACHMENT_RELATION_TYPE = "attached_to"
-NETWORK_ADDRESS_EDIT_KINDS = {"host", "system", "network"}
+NETWORK_ADDRESS_EDIT_KINDS = {"host", "system", "network", "device"}
 NETWORK_PORT_EDIT_KINDS: set[str] = set()
-NETWORK_ENDPOINT_EDIT_KINDS = {"host", "system", "network", "service"}
+NETWORK_ENDPOINT_EDIT_KINDS = {*NETWORK_ADDRESS_EDIT_KINDS, "service"}
 SERVICE_INFORMATION_OBJECT_KINDS = {"service"}
 ENDPOINT_TYPES = ENDPOINT_TYPE_OPTIONS
 DEVICE_LINK_KINDS = tuple(sorted(LINK_KINDS))
@@ -73,12 +73,15 @@ def _display_access_methods(
     catalog_object: CatalogObjectOut,
     relationship_groups: dict[str, list[RelatedRelationshipReadModel]],
     object_map: dict[str, CatalogObjectOut],
+    *,
+    reference_labels: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     methods = _access_methods(
         catalog_object.data,
         source_kind=catalog_object.kind,
         source_label=catalog_object.label,
         source_ref=f"{catalog_object.kind}:{catalog_object.id}",
+        reference_labels=reference_labels,
     )
     if catalog_object.kind != "system":
         return methods
@@ -86,7 +89,7 @@ def _display_access_methods(
         if relationship.get("relation_type") != "hosts":
             continue
         service = object_map.get(relationship.get("to_ref", ""))
-        if service is None or service.kind != "service":
+        if service is None or service.kind != "service" or service.visibility != "detail":
             continue
         methods.extend(
             _access_methods(
@@ -94,6 +97,8 @@ def _display_access_methods(
                 source_kind="service",
                 source_label=service.label,
                 source_ref=f"service:{service.id}",
+                # A system summarizes hosted methods, not their credential links.
+                reference_labels=None,
             )
         )
     return methods
@@ -105,6 +110,7 @@ def _access_methods(
     source_kind: str,
     source_label: str,
     source_ref: str,
+    reference_labels: Mapping[str, str] | None,
 ) -> list[dict[str, Any]]:
     methods = _list_of_mappings(data.get("access_methods"))
     # Resolve ID-only rows for display without persisting synthesized aliases.
@@ -116,6 +122,11 @@ def _access_methods(
             "type": str(method.get("type") or DEFAULT_ACCESS_TYPE),
             "endpoint": str(resolved[index].get("endpoint") or "").strip(),
             "auth_mode": str(method.get("auth_mode") or "unknown"),
+            "linked_references": {
+                ref: reference_labels[ref]
+                for ref in method.get("credential_references", [])
+                if reference_labels and ref in reference_labels
+            },
             "source_kind": source_kind,
             "source_label": source_label,
             "source_ref": source_ref,

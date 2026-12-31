@@ -345,6 +345,10 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
                             "blockwart.query_graph",
                             {"start_ref": "host:fabrik", "direction": "impact"},
                         ),
+                        "blockwart.get_inventory": await session.call_tool(
+                            "blockwart.get_inventory",
+                            {"inventory": "endpoints", "exposure": "public", "port": 443},
+                        ),
                         "blockwart.get_network_path": await session.call_tool(
                             "blockwart.get_network_path",
                             {"object_id": "host/fabrik", "destination": "192.0.2.42"},
@@ -440,6 +444,7 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
         "blockwart.create_service_credential_reference",
         "blockwart.get_device_graph",
         "blockwart.get_network_topology",
+        "blockwart.get_inventory",
         "blockwart.get_network_path",
         "blockwart.query_graph",
         "blockwart.get_object_access",
@@ -488,6 +493,7 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
             "blockwart.preview_grant_scope",
             "blockwart.get_device_graph",
             "blockwart.get_network_topology",
+            "blockwart.get_inventory",
             "blockwart.get_network_path",
             "blockwart.query_graph",
             "blockwart.get_project_record",
@@ -590,6 +596,10 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
     assert result_payloads["blockwart.get_device_graph"]["path"] == (
         "/api/v1/objects/host%2Ffabrik/device-graph"
     )
+    assert result_payloads["blockwart.get_inventory"]["path"] == "/api/v1/inventory"
+    assert result_payloads["blockwart.get_inventory"]["query"] == {
+        "inventory": ["endpoints"], "exposure": ["public"], "port": ["443"],
+    }
     assert result_payloads["blockwart.query_graph"]["path"] == "/api/v1/graph"
     assert result_payloads["blockwart.query_graph"]["query"] == {
         "start_ref": ["host:fabrik"],
@@ -661,7 +671,7 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
         "GET",
         "GET",
         "POST",
-        *["GET"] * 20,
+        *["GET"] * 21,
     ]
     assert [request["path"] for request in requests] == [
         "/api/v1/objects",
@@ -684,6 +694,7 @@ def test_mcp_client_completes_handshake_and_calls_every_read_only_tool() -> None
         "/api/v1/objects/host%2Ffabrik/access/preview",
         "/api/v1/objects/host%2Ffabrik/device-graph",
         "/api/v1/graph",
+        "/api/v1/inventory",
         "/api/v1/objects/host%2Ffabrik/network-path",
         "/api/v1/objects/host%2Ffabrik/network-topology",
         "/api/v1/objects",
@@ -1384,6 +1395,7 @@ def test_mcp_tools_publish_explicit_read_write_and_delete_hints() -> None:
         "blockwart.create_service_credential_reference",
         "blockwart.get_device_graph",
         "blockwart.get_network_topology",
+        "blockwart.get_inventory",
         "blockwart.get_network_path",
         "blockwart.query_graph",
         "blockwart.get_object_access",
@@ -1423,6 +1435,7 @@ def test_mcp_tools_publish_explicit_read_write_and_delete_hints() -> None:
             "blockwart.preview_grant_scope",
             "blockwart.get_device_graph",
             "blockwart.get_network_topology",
+            "blockwart.get_inventory",
             "blockwart.get_network_path",
             "blockwart.query_graph",
             "blockwart.preview_object_update",

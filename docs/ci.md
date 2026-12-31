@@ -628,3 +628,13 @@ installation per call; tests that need a blank database use `pg_url_factory`.
 For a pre-graph database use the legacy fixture or run Alembic to the specific
 historical revision. Shared API client and catalog-root fixtures live in test
 support modules, outside the collected tests that use them.
+
+## Household inventory and topology
+
+Use the same isolated PostgreSQL and Chromium browser setup described
+above. Run `python -m pytest -q -s tests/browser/inventory.py tests/browser/lab_topology.py`.
+Exercise restricted access, same-listener filters, inspector selection and
+return, rule and room changes, placement folds, category counts, site links
+and graph scope. The companion `tests/test_lab_*.py` and
+`tests/test_inventory_views.py` cover shared queries, permissions and writes.
+See the [cross-view acceptance list](browser-ui.md).

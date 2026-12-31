@@ -20,6 +20,7 @@ def test_every_screen_uses_an_interaction_surface():
     # A common masthead alone still permits unrelated experiences underneath.
     surfaces = {
         "_collection": "index activity attention release_updates workspace_search principals",
+        "index": "inventory",  # A filtered slice of the existing catalog collection.
         "_workspace_list": "projects runbooks",
         "_document": (
             "settings change_password schema_settings principal_detail object_comments "

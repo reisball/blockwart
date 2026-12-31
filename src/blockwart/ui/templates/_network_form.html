@@ -1,3 +1,11 @@
+{% macro exposure_select(selected="") -%}
+  <select name="endpoint_exposure" aria-label="{{ t('network.exposure') }}">
+    <option value="">{{ t("asset.no_value") }}</option>
+    {% for value in endpoint_exposures %}
+      <option value="{{ value }}"{% if selected == value %} selected{% endif %}>{{ t("network.exposure." ~ value) }}</option>
+    {% endfor %}
+  </select>
+{%- endmacro %}
 {% if error %}
   <div class="error" role="alert">{{ error }}</div>
 {% endif %}
@@ -78,6 +86,7 @@
             <th>{{ schema_fields_by_key.endpoint_type.label }} <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">{{ t("form.required") }}</span></th>
             <th>{{ schema_fields_by_key.endpoint_url.label }} <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">{{ t("form.required") }}</span></th>
             <th>{{ schema_fields_by_key.endpoint_port.label }} <span class="field-optional">{{ t("form.optional") }}</span></th>
+            <th>{{ t("network.exposure") }} <span class="field-optional">{{ t("form.optional") }}</span></th>
           </tr>
         </thead>
         <tbody data-row-list="network-endpoints">
@@ -94,6 +103,7 @@
               </td>
               <td><input name="endpoint_url" value="{{ endpoint.url or endpoint.endpoint or endpoint.host or '' }}" autocomplete="off" placeholder="{{ schema_fields_by_key.endpoint_url.placeholder }}" data-required-when-row-filled /></td>
               <td><input name="endpoint_port" value="{{ endpoint.port or '' }}" inputmode="numeric" placeholder="{{ schema_fields_by_key.endpoint_port.placeholder }}" /></td>
+              <td>{{ exposure_select(endpoint.exposure) }}</td>
             </tr>
           {% endfor %}
         </tbody>
@@ -111,6 +121,7 @@
         </td>
         <td><input name="endpoint_url" value="" autocomplete="off" placeholder="{{ schema_fields_by_key.endpoint_url.placeholder }}" data-required-when-row-filled /></td>
         <td><input name="endpoint_port" value="" inputmode="numeric" placeholder="{{ schema_fields_by_key.endpoint_port.placeholder }}" /></td>
+        <td>{{ exposure_select() }}</td>
       </tr>
     </template>
     <button class="button button-small button-muted row-add-button" type="button" data-add-row="network-endpoints">{{ t("network.add_endpoint") }}</button>

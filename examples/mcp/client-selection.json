@@ -29,6 +29,7 @@
     "blockwart.list_audit_events",
     "blockwart.get_device_graph",
     "blockwart.get_network_topology",
+    "blockwart.get_inventory",
     "blockwart.get_network_path"
   ],
   "projects": [

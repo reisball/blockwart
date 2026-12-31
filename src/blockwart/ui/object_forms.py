@@ -10,6 +10,7 @@ from fastapi import Form
 from pydantic import ValidationError
 
 from blockwart.domain.interfaces import (
+    CANONICAL_EXPOSURES,
     InterfaceContractError,
     endpoint_alias,
     endpoint_url_fingerprint,
@@ -122,6 +123,23 @@ def _submitted_form_rows(
     ]
 
 
+def _bind_row_choices(
+    form: Any,
+    rows: list[dict[str, Any]],
+    control: str,
+    field: str,
+    translator: Any,
+) -> None:
+    """Old forms may omit a column; a partial column cannot safely identify its rows."""
+    if control not in form:
+        return
+    choices = form.getlist(control)
+    if len(choices) != len(rows):
+        raise LocalizedFormError(translator("validation.row_choices_invalid"))
+    for row, choice in zip(rows, choices, strict=True):
+        row[field] = str(choice)
+
+
 def _validated_address_rows(
     existing: Any,
     rows: list[Mapping[str, Any]],
@@ -217,7 +235,12 @@ def _apply_endpoint_rows(
         endpoint_type = str(row.get("type") or "").strip()
         url = str(row.get("url") or "").strip()
         port_text = str(row.get("port") or "").strip()
-        if not endpoint_type and not url and not port_text:
+        exposure = row.get("exposure")
+        if exposure and exposure not in CANONICAL_EXPOSURES:
+            raise LocalizedFormError(
+                translator("validation.endpoint_exposure_invalid", row=row_number)
+            )
+        if not endpoint_type and not url and not port_text and not exposure:
             validated.append({})  # Keep row positions until bindings have been reconciled.
             continue
         if not endpoint_type:
@@ -249,6 +272,13 @@ def _apply_endpoint_rows(
         )
         validated.append(_endpoint_payload(original, endpoint_type, url, port))
     _preserve_endpoint_bindings(originals, validated, _list_of_mappings(data.get("access_methods")))
+    # An exposure-only change must not rewrite a bound method's compatibility URL.
+    for payload, row in zip(validated, rows, strict=True):
+        if payload and "exposure" in row:
+            if row["exposure"]:
+                payload["exposure"] = row["exposure"]
+            else:
+                payload.pop("exposure", None)
     data["endpoints"] = [endpoint for endpoint in validated if endpoint]
 
 

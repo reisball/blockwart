@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -9,6 +11,20 @@ from ipaddress import ip_address, ip_network
 from typing import Any
 
 from blockwart.domain.network_profiles import association, network_role
+
+
+def topology_order(label: str, ref: str) -> tuple:
+    """Compare visible names naturally, then break ties by canonical identity."""
+    name = "".join(
+        char for char in unicodedata.normalize("NFKD", label.casefold())
+        if not unicodedata.combining(char)
+    )
+    # Compare digit runs without converting arbitrarily long names to integers.
+    parts = re.split(r"([0-9]+)", name)
+    return tuple(
+        (len(part.lstrip("0")), part.lstrip("0")) if index % 2 else part
+        for index, part in enumerate(parts)
+    ), ref
 
 
 @dataclass
@@ -152,11 +168,11 @@ def network_sites(
             route[key] for route in routes for key in ("source", "via", "destination")
         )
 
-    def order(ref: str) -> tuple[int, str, str]:
+    def order(ref: str) -> tuple:
         priority = {"lan": 0, "overlay": 0, "vpn_access": 1}.get(
             roles.get(ref, ""), 1 if ref in networks else 2
         )
-        return priority, objects[ref].label.casefold(), ref
+        return priority, topology_order(objects[ref].label, ref)
 
     visible: set[str] = set()
 

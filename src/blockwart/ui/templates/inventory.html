@@ -1,0 +1,105 @@
+{% extends "index.html" %}
+{% from "_object_icon.html" import object_icon %}
+{% set page_class = "inventory-slice" %}
+{% set endpoints = inventory_query.inventory == "endpoints" %}
+{% set result_label = "inventory.endpoint_count" if endpoints else "catalog.results" %}
+{% block footer %}{% endblock %}
+
+{% macro label(field, value) -%}
+  {%- if field == "kind" -%}{{ t("kind." ~ value) }}
+  {%- elif field in ("network", "site") -%}{{ explorer.assets.get(value, {}).get('label', value) }}
+  {%- elif field == "role" and value in role_keys -%}{{ t("inventory.role." ~ value) }}
+  {%- elif field == "role" and value in ("lan","overlay","site","vpn_access") -%}{{ t("sites.role." ~ value) }}
+  {%- elif field == "role" and value in network_categories -%}{{ t("network_category." ~ value) }}
+  {%- elif field == "role" and value in device_categories -%}{{ t("device.category." ~ value) }}
+  {%- elif field == "exposure" -%}{{ t("inventory.exposure." ~ value) }}
+  {%- else -%}{{ value or "—" }}
+  {%- endif -%}
+{%- endmacro %}
+{% macro refs(values) -%}
+  {% for ref in values %}
+    <a href="/objects/{{ ref.split(':', 1)[1]|urlencode }}?{{ detail_query_string }}" title="{{ ref }}" data-detail-trigger>{{ label("network", ref) }}</a>{% if not loop.last %}, {% endif %}
+  {% else %}—{% endfor %}
+{%- endmacro %}
+{% block filters %}
+  {% include "_inventory_shortcuts.html" %}
+  {% from "_inventory_views.html" import inventory_views with context %}
+  {{ inventory_views() }}
+  <details class="inventory-refine">
+    <summary>{{ t("inventory.filters") }}{% for field in inventory_options if inventory_query[field] %}<span>{{ t("inventory." ~ field) }}: {{ label(field, inventory_query[field]) }}</span>{% endfor %}{% if not inventory_query.active_only %}<span>{{ t("inventory.historical") }}</span>{% endif %}</summary>
+  <form method="get" action="/" id="collection-query" class="collection-tools inventory-filters">
+    <input type="hidden" name="inventory" value="{{ inventory_query.inventory }}" />
+    {% for field, values in inventory_options.items() %}
+      <label>{{ t("inventory." ~ field) }}
+        <select name="{{ field }}">
+          <option value="">{{ t("inventory.all") }}</option>
+          {% for value in values %}
+            <option value="{{ value }}"{% if inventory_query[field]|string == value %} selected{% endif %}>{{ label(field, value) }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    {% endfor %}
+    <label class="inventory-history"><input type="checkbox" name="active_only" value="false"{% if not inventory_query.active_only %} checked{% endif %}> {{ t("inventory.historical") }}</label>
+    <button type="submit">{{ t("inventory.filter") }}</button>
+    <a class="button button-muted" href="/?inventory={{ inventory_query.inventory }}">{{ t("inventory.reset") }}</a>
+  </form>
+  </details>
+{% endblock %}
+
+{% block actions %}
+  <span class="meta">{{ t("inventory.documented") }}</span>
+  <a class="button button-muted" href="/?view=topology&amp;topology_mode=network&amp;network_view=sites">{{ t("inventory.sites") }}</a>
+{% endblock %}
+{% set columns = ("host", "protocol", "port", "exposure", "proxy", "target") if endpoints
+    else ("role", "room", "site", "network", "attached", "endpoints") %}
+{% block columns %}
+  <th scope="col" class="tree-column">{{ t("inventory.object") }}</th>
+  {% for column in columns %}<th scope="col">{{ t("inventory." ~ column) }}</th>{% endfor %}
+{% endblock %}
+{% block rows %}
+  {% for row in inventory_rows %}
+    {% set asset = explorer.assets[row.ref] %}
+    <tr class="asset-row depth-0" tabindex="0" data-asset-ref="{{ row.ref }}"{% if endpoints %} data-endpoint-id="{{ row.id }}"{% endif %}>
+      <td>
+        <span class="node-icon {{ row.kind }}" aria-hidden="true">{{ object_icon(icon_keys.get(asset.id, row.kind)) }}</span>
+        <span class="asset-name" title="{{ row.ref }}"><strong>{{ row.label }}</strong>
+          <small>{{ label("kind", row.kind) }}{% if endpoints %} · {{ row.type }}{% endif %}</small>
+          {% if not inventory_query.active_only %}<small>{{ t("status." ~ asset.status) }}{% if asset.lifecycle %} · {{ t("lifecycle." ~ asset.lifecycle) }}{% endif %}</small>{% endif %}
+        </span>
+      </td>
+      {% if endpoints %}
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[0]) }}</span><code>{{ row.host or "—" }}{{ row.path }}</code></td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[1]) }}</span>{{ row.protocol }}<small>{{ row.transport }}</small></td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[2]) }}</span>{{ row.port or "—" }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[3]) }}</span>{{ label("exposure", row.exposure) }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[4]) }}</span>{{ refs(row.proxy_candidates) }}{% if row.proxy_candidates|length > 1 %}<small>{{ t("inventory.ambiguous") }}</small>{% endif %}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[5]) }}</span>
+          {% for link in row.publications %}
+            <div class="inventory-backend" data-tls="{{ link.tls or '' }}" data-auth="{{ link.auth or '' }}">
+              <code>{{ link.match_path|default("") }} → {{ link.backend.host or "—" }}{% if link.backend.port %}:{{ link.backend.port }}{% endif %}{{ link.backend.path }}</code>
+              <small>{{ link.backend.protocol }} · TLS: {{ t("publication.tls." ~ link.tls) if link.tls else "—" }} · {{ t("publication.auth") }}: {{ t("publication.auth." ~ link.auth) if link.auth else "—" }}{% if link.rewrite_path %} · {{ t("inventory.rewrite") }}: {{ link.rewrite_path }}{% endif %}</small>
+            </div>
+          {% else %}{{ t("inventory.undocumented") if row.exposure == "public" else "—" }}{% endfor %}
+          {% if row.kind == "service" and (row.publications or row.exposure == "public") %}
+            <a data-detail-trigger href="/objects/{{ asset.id|urlencode }}?{{ detail_query_string }}#publications">{{ t("publication.title") }}</a>
+          {% endif %}
+        </td>
+      {% else %}
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[0]) }}</span>{{ label("role", row.role) }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[1]) }}</span>{{ row.room or "—" }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[2]) }}</span>{{ refs(row.sites) }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[3]) }}</span>{{ refs(row.networks) }}
+          {% if row.network_source and row.network_source != row.ref %}<small>{{ t("inventory.inherited") }} {{ refs([row.network_source]) }}</small>{% endif %}
+          {% if row.route_count %}<small><a data-detail-trigger href="/objects/{{ asset.id|urlencode }}?{{ detail_query_string }}#network-path">{{ t("inventory.routes", count=row.route_count) }}</a></small>{% endif %}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[4]) }}</span>{% if row.attached_to %}{{ refs(row.attached_to) }}{% endif %}
+          {% if row.uplinks_to %}<div>Uplink: {{ refs(row.uplinks_to) }}</div>{% endif %}
+          {% if row.vpn_on %}<div>{{ t("inventory.vpn_on") }} {{ refs(row.vpn_on) }}</div>{% endif %}
+          {% if not (row.attached_to or row.uplinks_to or row.vpn_on or row.flags) %}—{% endif %}
+          {% for flag in row.flags %}<small>{{ t("inventory." ~ flag) }}</small>{% endfor %}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[5]) }}</span>{{ row.endpoint_count }}</td>
+      {% endif %}
+    </tr>
+  {% else %}
+    <tr><td colspan="7">{{ t("inventory.empty") }}</td></tr>
+  {% endfor %}
+{% endblock %}

@@ -135,7 +135,7 @@
     for (const el of document.querySelectorAll("[data-inspect-url]")) {
       el.classList.toggle("is-inspected", objectURL(el.dataset.inspectUrl)?.pathname === url.pathname);
     }
-    document.dispatchEvent(new CustomEvent("blockwart:inspecting", {detail: {id}}));
+    document.dispatchEvent(new CustomEvent("blockwart:inspecting", {detail: {id, trigger}}));
     const request = new AbortController();
     pending = request;
     url.searchParams.set("inspector", "1");

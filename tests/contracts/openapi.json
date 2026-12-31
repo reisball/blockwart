@@ -4211,6 +4211,54 @@
         "title": "HealthOut",
         "type": "object"
       },
+      "InventoryPage": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "inventory": {
+            "enum": [
+              "assets",
+              "endpoints"
+            ],
+            "title": "Inventory",
+            "type": "string"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inventory",
+          "total",
+          "count",
+          "next_offset",
+          "results"
+        ],
+        "title": "InventoryPage",
+        "type": "object"
+      },
       "LegacyOriginIn": {
         "additionalProperties": false,
         "properties": {
@@ -15031,6 +15079,319 @@
         ]
       }
     },
+    "/api/agent/inventory": {
+      "get": {
+        "description": "Visible documentation only. Endpoint filters match the same row, never peers.",
+        "operationId": "get_inventory_api_agent_inventory_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "inventory",
+            "required": false,
+            "schema": {
+              "default": "assets",
+              "enum": [
+                "assets",
+                "endpoints"
+              ],
+              "title": "Inventory",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "",
+              "enum": [
+                "",
+                "host",
+                "system",
+                "service",
+                "device",
+                "network"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 128,
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "room",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 192,
+              "title": "Room",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Site network ref or ID",
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Site network ref or ID",
+              "maxLength": 200,
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "description": "LAN or overlay ref or ID",
+            "in": "query",
+            "name": "network",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "LAN or overlay ref or ID",
+              "maxLength": 200,
+              "title": "Network",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exposure",
+            "required": false,
+            "schema": {
+              "default": "",
+              "enum": [
+                "",
+                "lan",
+                "public",
+                "vpn",
+                "internal",
+                "loopback",
+                "unknown"
+              ],
+              "title": "Exposure",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "protocol",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Protocol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "port",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 65535,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Port"
+            }
+          },
+          {
+            "in": "query",
+            "name": "endpoint_type",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 128,
+              "title": "Endpoint Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "active_only",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Active Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Inventory",
+        "tags": [
+          "agent-readonly"
+        ]
+      }
+    },
     "/api/agent/objects/{object_id}": {
       "get": {
         "operationId": "agent_object_context_api_agent_objects__object_id__get",
@@ -20555,6 +20916,319 @@
           }
         ],
         "summary": "Get Graph",
+        "tags": [
+          "api-v1-readonly"
+        ]
+      }
+    },
+    "/api/v1/inventory": {
+      "get": {
+        "description": "Visible documentation only. Endpoint filters match the same row, never peers.",
+        "operationId": "get_inventory_api_v1_inventory_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "inventory",
+            "required": false,
+            "schema": {
+              "default": "assets",
+              "enum": [
+                "assets",
+                "endpoints"
+              ],
+              "title": "Inventory",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "",
+              "enum": [
+                "",
+                "host",
+                "system",
+                "service",
+                "device",
+                "network"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 128,
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "room",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 192,
+              "title": "Room",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Site network ref or ID",
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Site network ref or ID",
+              "maxLength": 200,
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "description": "LAN or overlay ref or ID",
+            "in": "query",
+            "name": "network",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "LAN or overlay ref or ID",
+              "maxLength": 200,
+              "title": "Network",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exposure",
+            "required": false,
+            "schema": {
+              "default": "",
+              "enum": [
+                "",
+                "lan",
+                "public",
+                "vpn",
+                "internal",
+                "loopback",
+                "unknown"
+              ],
+              "title": "Exposure",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "protocol",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Protocol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "port",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 65535,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Port"
+            }
+          },
+          {
+            "in": "query",
+            "name": "endpoint_type",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 128,
+              "title": "Endpoint Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "active_only",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Active Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Inventory",
         "tags": [
           "api-v1-readonly"
         ]
@@ -30923,6 +31597,19 @@
             },
             {
               "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
                 "object"
               ],
               "normalization": [],
@@ -31785,6 +32472,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
@@ -32667,6 +33367,19 @@
             },
             {
               "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
                 "object"
               ],
               "normalization": [],
@@ -33320,6 +34033,79 @@
             },
             {
               "json_types": [
+                "object"
+              ],
+              "normalization": [],
+              "path": "network",
+              "requirement": "optional",
+              "type": "object",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "network.hostnames",
+              "requirement": "optional",
+              "type": "array",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "network.hostnames[]",
+              "requirement": "optional",
+              "type": "string",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "network.addresses",
+              "requirement": "optional",
+              "type": "array",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "object"
+              ],
+              "normalization": [],
+              "path": "network.addresses[]",
+              "requirement": "optional",
+              "type": "object",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "format": "ip-address",
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "network.addresses[].ip",
+              "requirement": "optional",
+              "type": "ip",
+              "violations": [
+                "invalid_format"
+              ]
+            },
+            {
+              "json_types": [
                 "array"
               ],
               "normalization": [],
@@ -33507,6 +34293,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
@@ -34364,6 +35163,140 @@
               ]
             },
             {
+              "json_types": [
+                "array"
+              ],
+              "max_items": 100,
+              "normalization": [],
+              "path": "publications",
+              "requirement": "optional",
+              "type": "array",
+              "violations": [
+                "type_mismatch",
+                "value_out_of_range"
+              ]
+            },
+            {
+              "additional_properties": false,
+              "allowed_keys": [
+                "auth",
+                "backend_endpoint_id",
+                "match_path",
+                "public_endpoint_id",
+                "rewrite_path",
+                "tls"
+              ],
+              "json_types": [
+                "object"
+              ],
+              "normalization": [],
+              "path": "publications[]",
+              "requirement": "optional",
+              "type": "object",
+              "violations": [
+                "field_not_allowed",
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "min_length": 1,
+              "normalization": [],
+              "path": "publications[].public_endpoint_id",
+              "required_scope": "containing_array_item",
+              "requirement": "required",
+              "type": "string",
+              "violations": [
+                "required_field_missing",
+                "type_mismatch",
+                "value_too_short"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "min_length": 1,
+              "normalization": [],
+              "path": "publications[].backend_endpoint_id",
+              "required_scope": "containing_array_item",
+              "requirement": "required",
+              "type": "string",
+              "violations": [
+                "required_field_missing",
+                "type_mismatch",
+                "value_too_short"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "max_length": 512,
+              "min_length": 1,
+              "normalization": [],
+              "path": "publications[].match_path",
+              "requirement": "optional",
+              "type": "string",
+              "violations": [
+                "type_mismatch",
+                "value_too_long",
+                "value_too_short"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "max_length": 512,
+              "min_length": 1,
+              "normalization": [],
+              "path": "publications[].rewrite_path",
+              "requirement": "optional",
+              "type": "string",
+              "violations": [
+                "type_mismatch",
+                "value_too_long",
+                "value_too_short"
+              ]
+            },
+            {
+              "enum": [
+                "off",
+                "passthrough",
+                "terminate"
+              ],
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "publications[].tls",
+              "requirement": "optional",
+              "type": "enum",
+              "violations": [
+                "value_not_allowed"
+              ]
+            },
+            {
+              "enum": [
+                "backend",
+                "none",
+                "proxy"
+              ],
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "publications[].auth",
+              "requirement": "optional",
+              "type": "enum",
+              "violations": [
+                "value_not_allowed"
+              ]
+            },
+            {
               "additional_properties": false,
               "allowed_keys": [
                 "enabled",
@@ -34815,6 +35748,11 @@
             {
               "description": "data.components is a closed service-only document with required items and dependencies arrays. Component ids are unique lowercase local ids; dependency endpoints must name components in the same service; self references and duplicate directed pairs are rejected. Directed cycles are allowed and consumers must honor the published traversal bounds.",
               "rule": "validate_service_components",
+              "violation": "value_not_allowed"
+            },
+            {
+              "description": "Each rule pairs two distinct, unique, explicitly stored endpoints[].id values of this target service. Public endpoint and optional match_path must be unique together. Paths are absolute ASCII unreserved segments, without dot segments, URL, credentials, query or fragment. No proxy identity or live check is implied.",
+              "rule": "validate_service_publications",
               "violation": "value_not_allowed"
             },
             {
@@ -35632,6 +36570,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
@@ -36979,6 +37930,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
@@ -38907,6 +39871,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]

@@ -120,6 +120,7 @@ from blockwart.mcp.tool_support import (
     UpstreamError,
 )
 from blockwart.schemas.catalog import MAX_OBJECT_ID_LENGTH, OBJECT_LABEL_MAX_LENGTH, ObjectKind
+from blockwart.schemas.inventory import InventoryPageQuery
 from blockwart.schemas.project_workspace import (
     ItemStatus,
     ItemType,
@@ -619,6 +620,17 @@ SCHEMA_SECTIONS: tuple[str, ...] = (
     "relationships",
     "errors",
 )
+
+def _inventory_schema() -> JSON:
+    schema = InventoryPageQuery.model_json_schema()
+    schema.pop("title", None)
+    for field in schema["properties"].values():
+        field.pop("title", None)
+    # Omit an unused selector. Null is not a query string value.
+    port = schema["properties"]["port"]
+    schema["properties"]["port"] = next(s for s in port["anyOf"] if s["type"] == "integer")
+    return schema
+
 
 TOOLS: list[JSON] = [
     {
@@ -1332,6 +1344,17 @@ TOOLS: list[JSON] = [
             "required": ["object_id"],
             "additionalProperties": False,
         },
+        "annotations": READ_ONLY_ANNOTATIONS,
+    },
+    {
+        "name": "blockwart.get_inventory",
+        "description": (
+            "List readable active assets by household role, room, site or network. "
+            "Use inventory=endpoints with exposure=public for outside-in documentation. "
+            "All endpoint filters match one row. Proxy candidates are not verified routes. "
+            "For a source's routes use get_network_path. Follow next_offset until null."
+        ),
+        "inputSchema": _inventory_schema(),
         "annotations": READ_ONLY_ANNOTATIONS,
     },
     {

@@ -1,5 +1,6 @@
 {# Only the server-projected placement, chain and network rows are edges. #}
 {% set sites = sites|default(none) %}
+{% set expanded = explorer.get("placement_expanded", ()) %}
 {% from "_inventory_views.html" import inventory_views with context %}
 {% from "_object_icon.html" import object_icon %}
 {% set icon_keys = icon_keys|default({}) %}
@@ -9,11 +10,12 @@
 
 {% macro topology_node(asset, class_name) -%}
   {% set restricted = asset.visibility == "stub" %}
+  {% set historical = not restricted and (asset.get("lifecycle") == "retired" or asset.get("status") in ("inactive", "deleted")) %}
   {% set state = t("auth.restricted_short") if restricted else t("health." ~ (asset.health or "unknown")) %}
   <button
     class="map-node {{ class_name }}{% if asset.ref == selected_asset_ref %} selected{% endif %}"
     type="button"
-    data-asset-ref="{{ asset.ref }}"
+    data-asset-ref="{{ asset.ref }}"{% if historical %} data-historical{% endif %}
     data-inspect-url="/objects/{{ asset.id|urlencode|replace('/', '%2F') }}{% if detail_query_string %}?{{ detail_query_string }}{% endif %}"
     title="{{ asset.label }} · {{ asset.ref }} · {{ state }}{% if restricted %} · {{ t('auth.stub_notice_short') }}{% else %}{% if asset.summary %} · {{ asset.summary }}{% endif %}{% if asset.address or asset.endpoint %} · {{ asset.address or asset.endpoint }}{% endif %}{% endif %}"
   >
@@ -24,7 +26,8 @@
       <small>{{ state }}</small>
     {% else %}
       <span class="topology-sr">{{ t("lifecycle." ~ asset.lifecycle)|upper if asset.lifecycle else t("status." ~ asset.status)|upper }} · {{ state }}</span>
-      {% if asset.address or asset.endpoint %}<code>{{ asset.address or asset.endpoint }}</code>{% endif %}
+      {% if historical %}<small>{{ t("lifecycle.retired") if asset.lifecycle == "retired" else t("status." ~ asset.status) }}</small>
+      {% elif asset.address or asset.endpoint %}<code>{{ asset.address or asset.endpoint }}</code>{% endif %}
       <span class="topology-dot {{ asset.health or 'unknown' }}" title="{{ state }}" aria-hidden="true"></span>
     {% endif %}
   </button>
@@ -58,9 +61,12 @@
   <section class="host-branch">
     {{ topology_node(branch.system, "host-node") }}
     {% if branch.services %}
-      <div class="topology-children" role="group" aria-label="{{ t('relationship_type.hosts') }} · {{ branch.system.label }}">
-        {% for service in branch.services %}{{ topology_service(service) }}{% endfor %}
-      </div>
+      <details class="placement-fold" data-placement-fold="{{ branch.system.ref }}"{% if branch.system.ref in expanded %} open{% endif %}>
+        <summary><span class="topology-sr">{{ branch.system.label }} · </span>{{ t("topology.service_count", count=branch.services|length) }}</summary>
+        <div class="topology-children" role="group" aria-label="{{ t('relationship_type.hosts') }} · {{ branch.system.label }}">
+          {% for service in branch.services %}{{ topology_service(service) }}{% endfor %}
+        </div>
+      </details>
     {% endif %}
   </section>
 {%- endmacro %}
@@ -81,12 +87,19 @@
         <article class="topology-cluster" aria-label="{{ cluster.host.label }}">
           {{ topology_node(cluster.host, "hardware-node") }}
           {% if cluster.systems or cluster.direct_services %}
-            <div class="topology-children" role="group" aria-label="{{ t('relationship_type.hosts') }} · {{ cluster.host.label }}">
-              {% for branch in cluster.systems %}{{ system_branch(branch) }}{% endfor %}
-              {% for service in cluster.direct_services %}
-                {{ topology_service(service, direct=true) }}
-              {% endfor %}
-            </div>
+            <details class="placement-fold" data-placement-fold="{{ cluster.host.ref }}"{% if cluster.host.ref in expanded %} open{% endif %}>
+              <summary>
+                <span class="topology-sr">{{ cluster.host.label }} · </span>
+                {{ t("topology.system_count", count=cluster.systems|length) }} ·
+                {{ t("topology.service_count", count=cluster.direct_services|length + cluster.systems|map(attribute="services")|map("length")|sum) }}
+              </summary>
+              <div class="topology-children" role="group" aria-label="{{ t('relationship_type.hosts') }} · {{ cluster.host.label }}">
+                {% for branch in cluster.systems %}{{ system_branch(branch) }}{% endfor %}
+                {% for service in cluster.direct_services %}
+                  {{ topology_service(service, direct=true) }}
+                {% endfor %}
+              </div>
+            </details>
           {% endif %}
         </article>
       {% endfor %}
@@ -112,7 +125,8 @@
     <section class="topology-group" aria-labelledby="topology-networks">
       <header>
         <h2 id="topology-networks">{{ t("topology.network_inventory") }}</h2>
-        <p>{{ t("topology.network_count", count=explorer.networks|length) }}</p>
+        {% set segments = explorer.networks|selectattr("category", "defined")|selectattr("category", "equalto", "segment")|list %}
+        <p>{{ t("topology.network_assets", count=explorer.networks|length) }}{% if segments %} · {{ t("topology.network_count", count=segments|length) }}{% endif %}</p>
       </header>
       <div class="topology-pods">
         {% for network in explorer.networks %}{{ topology_node(network, "service-node network-node") }}{% endfor %}
@@ -151,35 +165,79 @@
   {% endif %}
 {%- endmacro %}
 
+{% macro neighbors(rows, heading) -%}
+  <section class="network-peers" data-peers="{{ heading }}">
+    <h4>{{ t("network_topology." ~ heading, count=rows|length) }}</h4>
+    {% for row in rows %}
+      <div class="network-peer">
+        {{ topology_node(row.asset, "network-path-node") }}
+        <div class="network-path-summary">
+          {% if row.relation_type == "member_of" %}
+            {% for entry in row.metadata.memberships %}
+              <span class="badge">{{ t("network_path.kind_" ~ entry.kind) }} · <code>{{ entry.interface }}</code></span>
+            {% endfor %}
+          {% else %}
+            <strong>{{ t("relationship_type." ~ row.relation_type) }}</strong>
+            {{ link_metadata(row.metadata, network=true) }}
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  </section>
+{%- endmacro %}
+
 {% macro network_paths() -%}
   <section class="network-path-workbench" aria-labelledby="network-path-title">
     <header>
       <p class="eyebrow">{{ t("network_topology.eyebrow") }}</p>
       <h2 id="network-path-title">{{ t("network_topology.title") }}</h2>
-      <p>{{ t("network_topology.help") }}</p>
+      <p>{{ t("network_topology.distinction") }}</p>
+      <p>{{ t("network_topology.count_help") }}</p>
     </header>
-    {% for section_status in ("complete", "incomplete", "unconnected") %}
-      {% set section_groups = explorer.network_path_groups | selectattr("status", "equalto", section_status) | list %}
+    {% for section_status in ("segment", "complete", "incomplete", "unconnected") %}
+      {% set section_groups = [] %}
+      {% for group in explorer.network_path_groups if group.get("section", group.status) == section_status %}
+        {% set _ = section_groups.append(group) %}
+      {% endfor %}
       {% if section_groups %}
         <section class="network-path-section network-path-section-{{ section_status }}">
-          <h3>{{ t("network_topology.section_" ~ section_status, count=section_groups|length) }}</h3>
+          <h3>{{ t("network_topology.section_" ~ ("no_attachment" if section_status == "unconnected" else section_status), count=section_groups|length) }}</h3>
           {% for group in section_groups %}
             <article class="network-path-group">
               <header>
                 {{ topology_node(group.anchor, "network-path-anchor") }}
                 <div class="network-path-summary">
-                  <span class="badge network-status-{{ group.status }}">{{ t("network_topology.status_" ~ group.status) }}</span>
-                  {% if group.resolution %}<span class="badge">{{ t("network_topology.resolution_" ~ group.resolution) }}</span>{% endif %}
-                  {% if group.resolution_source_ref %}<code>{{ group.resolution_source_ref }}</code>{% endif %}
+                  {% if group.anchor.kind == "network" and group.anchor.get("category") in network_categories %}
+                    <span class="badge">{{ t("network_category." ~ group.anchor.category) }}</span>
+                  {% endif %}
+                  {% if group.get("profile") %}<span class="badge">{{ t("sites.role." ~ group.profile) }}</span>{% endif %}
+                  {% if section_status in ("complete", "incomplete") %}
+                    <span class="badge network-status-{{ group.status }}">{{ t("network_topology.status_" ~ group.status) }}</span>
+                  {% endif %}
+                  {% if group.resolution and group.anchor.kind != "network" %}
+                    <span class="badge">{{ t("network_topology.resolution_" ~ group.resolution) }}</span>
+                    {% if group.resolution_source_ref %}<code>{{ group.resolution_source_ref }}</code>{% endif %}
+                  {% endif %}
                   {% if group.truncated %}<span class="badge network-status-incomplete">{{ t("network_topology.truncated") }}</span>{% endif %}
                 </div>
               </header>
-              {% if group.paths %}
+              {% if section_status == "segment" %}
+                {% if group.get("profile") in ("site", "vpn_access") %}
+                  <a href="/?view=topology&amp;topology_mode=network&amp;network_view=sites&amp;selected={{ group.anchor.ref|urlencode|replace('/', '%2F') }}">{{ t("sitegraph.map") }}</a>
+                {% else %}
+                  {{ neighbors(group.members, "members") }}
+                {% endif %}
+              {% elif group.paths %}
+                <h4>{{ t("network_topology.upstream") }}</h4>
                 <div class="network-path-alternatives">
                   {% for path in group.paths %}
                     <section class="network-path-card" aria-label="{{ t('network_topology.path_number', number=loop.index) }}">
                       <div class="network-path-card-head">
-                        <strong>{{ t("network_topology.primary_path") if loop.first else t("network_topology.alternative_path", number=loop.index) }}</strong>
+                        {% if path.rows|length == 1 and group.anchor.kind == "network" %}
+                          <strong>{{ t("network_topology.endpoint" if path.status == "complete" else "network_topology.no_uplink") }}</strong>
+                        {% else %}
+                          <strong>{{ t("network_topology.primary_path") if loop.first else t("network_topology.alternative_path", number=loop.index) }}</strong>
+                        {% endif %}
                         <span class="badge network-status-{{ path.status }}">{{ t("network_topology.status_" ~ path.status) }}</span>
                       </div>
                       {% for row in path.rows %}
@@ -198,8 +256,12 @@
                     </section>
                   {% endfor %}
                 </div>
-              {% else %}
-                <p class="network-path-empty">{{ t("network_topology.no_path") }}</p>
+              {% elif not group.truncated %}
+                <p class="network-path-empty">{{ t("network_topology.no_attachment") }}</p>
+              {% endif %}
+              {% if group.get("memberships") %}{{ neighbors(group.memberships, "memberships") }}{% endif %}
+              {% if group.anchor.kind == "network" and section_status != "segment" %}
+                {{ neighbors(group.get("downstream", []), "downstream") }}
               {% endif %}
             </article>
           {% endfor %}
@@ -229,7 +291,7 @@
         <span>{{ t("kind." ~ kind) if kind else t("topology.overview") }}</span>
       </summary>
       <nav aria-label="{{ t('asset.type') }}">
-        {% for object_kind in [""] + object_kinds|list %}
+        {% for object_kind in [""] + object_kinds|list if object_kind not in ("project", "runbook", "credential_reference") %}
           <a {% if (kind or "") == object_kind %}aria-current="true"{% endif %}
              href="/?view=topology&topology_mode={{ topology_mode }}&q={{ q|urlencode }}{% if object_kind %}&kind={{ object_kind }}{% endif %}{% if network_category %}&network_category={{ network_category }}{% endif %}{% if include_inherited_services %}&services=1{% endif %}">{{ t("kind." ~ object_kind) if object_kind else t("topology.overview") }}</a>
         {% endfor %}
@@ -237,6 +299,10 @@
     </details>
     {% endif %}
     {% if not detail_mode and topology_mode == "placement" %}
+      <label class="topology-history">
+        <input type="checkbox" checked aria-controls="topology-scene" />
+        {{ t("topology.dim_history") }}
+      </label>
       <label class="topology-links" title="{{ t('topology.links') }}">
         <span>{{ t("topology.links") }}</span>
         <input type="checkbox" role="switch" checked aria-controls="topology-scene" />
@@ -246,9 +312,13 @@
   {% if topology_mode == "network" and not sites %}
     <nav class="network-filter-toolbar" aria-label="{{ t('network_topology.category_filters') }}">
       <div class="topology-categories">
-        {% for category in [""] + network_categories|list %}
+        {% set counts = explorer.get("network_category_counts", {}) %}
+        {% set available = network_categories|select("in", counts)|list %}
+        {% set empty = network_categories|reject("in", counts)|list %}
+        {% for category in [""] + available + empty %}
           <a {% if (network_category or "") == category %}aria-current="true"{% endif %}
-             href="/?view=topology&topology_mode=network&q={{ q|urlencode }}&kind={{ kind }}{% if category %}&network_category={{ category }}{% endif %}{% if include_inherited_services %}&services=1{% endif %}">{{ t("network_category." ~ category) if category else t("network_topology.all_categories") }}</a>
+             {% if category in empty %}class="network-category-empty"{% endif %}
+             href="/?view=topology&topology_mode=network&q={{ q|urlencode }}&kind={{ kind }}{% if category %}&network_category={{ category }}{% endif %}{% if include_inherited_services %}&services=1{% endif %}">{{ t("network_category." ~ category) if category else t("network_topology.all_categories") }} <b>{{ counts.get(category, 0) }}</b></a>
         {% endfor %}
       </div>
       {% if kind != "service" %}

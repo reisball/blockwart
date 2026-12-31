@@ -25,6 +25,7 @@ from blockwart.domain.attention import (
 )
 from blockwart.domain.auth import GrantScope, Permission, Role, validate_grant_target
 from blockwart.domain.comment_markdown import render_comment_source
+from blockwart.domain.equipment import ROLE_KEYS, set_equipment_labels
 from blockwart.domain.interfaces import DEFAULT_ACCESS_TYPE, normalize_interface_data
 from blockwart.domain.network_profiles import NETWORK_ROLES, association
 from blockwart.domain.network_profiles import network_role as stored_network_role
@@ -136,6 +137,7 @@ from blockwart.ui.form_errors import FormRoute, LocalizedFormError, form_error
 from blockwart.ui.forms import ParsedForm
 from blockwart.ui.i18n import translation_context
 from blockwart.ui.impact import Analysis, load_analysis
+from blockwart.ui.inventory import inventory_context, inventory_query
 from blockwart.ui.object_detail import (
     _detail_navigation_context,
     _detail_template_context,
@@ -145,6 +147,7 @@ from blockwart.ui.object_detail import (
     _new_owner_scope,
     _project_detail_data,
     _supports_device_attachment_parent,
+    access_reference_choices,
     reference_choices,
 )
 from blockwart.ui.object_fields import (
@@ -175,6 +178,7 @@ from blockwart.ui.object_forms import (
     _apply_endpoint_rows,
     _apply_hardware_fields,
     _apply_service_information_fields,
+    _bind_row_choices,
     _editable_data_copy,
     _network_form_rows,
     _parse_object_form_data,
@@ -212,6 +216,7 @@ from blockwart.ui.project_forms import (
     submitted_project_controls,
 )
 from blockwart.ui.project_sections import ProjectSection, project_groups, project_section_records
+from blockwart.ui.publications import apply_publication, publication_context, publication_draft
 from blockwart.ui.relationships import (
     REMOVABLE_RELATIONS,
     placement_targets,
@@ -422,6 +427,7 @@ def _index_template_context(
         "network_category": network_category,
         "network_categories": tuple(sorted(NETWORK_CATEGORIES)),
         "segment_profiles": _SEGMENT_PROFILES,
+        "role_keys": ROLE_KEYS,
         "include_inherited_services": include_inherited_services,
         "is_filtered": bool(q or kind),
         "object_kinds": CATALOG_KINDS if view == "catalog" else OBJECT_KINDS,
@@ -615,6 +621,8 @@ def index(
     network_category: str = "",
     services: str = "",
 ):
+    inventory = inventory_query(request)
+    access = read_access_from_request(request)
     selected_view = view if view in {"catalog", "topology"} else "catalog"
     kinds = CATALOG_KINDS if selected_view == "catalog" else OBJECT_KINDS
     normalized_kind = kind if kind in kinds else ""
@@ -633,11 +641,13 @@ def index(
     include_inherited_services = services in {"1", "true"}
     read_model = query_catalog_browse(
         session,
-        read_access_from_request(request),
-        query=q,
-        kind=normalized_kind or None,
-        include_references=selected_view == "catalog",
-        include_sites=site_map or (selected_view == "catalog" and normalized_kind == "network"),
+        access,
+        query="" if inventory else q,
+        kind=None if inventory else normalized_kind or None,
+        include_references=selected_view == "catalog" and not inventory,
+        include_sites=not inventory and (
+            site_map or (selected_view == "catalog" and normalized_kind == "network")
+        ),
         include_network_topology=(
             selected_view == "topology" and selected_topology_mode == "network" and not site_map
         ),
@@ -660,26 +670,27 @@ def index(
         minimal_runbook = minimal_object_data(RUNBOOK_KIND)
         form["runbook_status"] = str(minimal_runbook["runbook_status"])
         form["approval_required"] = "false"
-    return templates.TemplateResponse(
+    context = _index_template_context(
         request,
-        "index.html",
-        context=_index_template_context(
-            request,
-            read_model,
-            q=q,
-            kind=normalized_kind,
-            form_kind="network" if site_map else None,
-            view=selected_view,
-            form=form,
-            error=None,
-            show_create_form=create_enabled and create == "1",
-            show_create_root_form=create_root == "1",
-            guided=request.query_params.get("add") == "1",
-            can_write_enabled=False,
-            topology_mode=selected_topology_mode,
-            network_category=selected_network_category,
-            include_inherited_services=include_inherited_services,
-        ),
+        read_model,
+        q=q,
+        kind=normalized_kind,
+        form_kind="network" if site_map else None,
+        view=selected_view,
+        form=form,
+        error=None,
+        show_create_form=create_enabled and create == "1",
+        show_create_root_form=create_root == "1",
+        guided=request.query_params.get("add") == "1",
+        can_write_enabled=False,
+        topology_mode=selected_topology_mode,
+        network_category=selected_network_category,
+        include_inherited_services=include_inherited_services,
+    )
+    if inventory:
+        context.update(inventory_context(session, access, inventory))
+    return templates.TemplateResponse(
+        request, "inventory.html" if inventory else "index.html", context=context
     )
 
 
@@ -1667,11 +1678,22 @@ def _render_object_detail(
         if editor_if_match is None
         else _draft_etag(editor_if_match)
     )
+    if (
+        edit_section == "overview" and context.get("can_write") and context.get("equipment")
+        and form_rows and form_rows.get("equipment")
+    ):
+        context["equipment_draft"] = {**context["equipment"], **form_rows["equipment"][0]}
     if editor_if_match is not None and edit_section in {PROJECT_KIND, RUNBOOK_KIND}:
         context["links_tag"] = _draft_links_tag(editor_if_links_match)
     context.update(navigation)
     context["analysis"] = analysis
     obj = detail_read_model.catalog_object
+    if obj.visibility == "detail" and obj.kind == "service":
+        context["detail_edit_hrefs"]["publications"] = context["detail_href"] + "&edit=publications"
+        context["publication"] = publication_context(
+            detail_read_model, request.query_params.get("publication", "new"),
+            (form_rows or {}).get("publications"),
+        )
     if request.method == "GET" and obj.visibility == "detail":
         context["project_return"] = project_return(
             request, session, access, detail_read_model.object_map
@@ -2102,6 +2124,8 @@ def save_object(
     label: Annotated[str | None, Form()] = None,
     primary_name: Annotated[str | None, Form()] = None,
     labels: Annotated[str, Form()] = "",
+    equipment_role: Annotated[str, Form()] = "",
+    equipment_room: Annotated[str, Form()] = "",
     platform: Annotated[str, Form()] = "",
     environment: Annotated[str | None, Form()] = None,
     hostname: Annotated[str | None, Form()] = None,
@@ -2126,6 +2150,8 @@ def save_object(
         "label": label or "",
         "primary_name": primary_name or hostname or label or "",
         "labels": labels,
+        "equipment_role": equipment_role,
+        "equipment_room": equipment_room,
         "platform": platform,
         "environment": environment or DEFAULT_ENVIRONMENT,
         "hostname": hostname or "",
@@ -2159,6 +2185,10 @@ def save_object(
             data["labels"] = label_values
         else:
             data.pop("labels", None)
+        if kind in {"host", "device"}:
+            set_equipment_labels(data, {
+                k: v for k, v in (("role", equipment_role), ("room", equipment_room)) if v
+            })
         if ui_schema.supports_platform:
             if platform and platform not in PLATFORM_TYPES:
                 raise ValueError("Unsupported platform")
@@ -2298,6 +2328,8 @@ def save_root(
     label: Annotated[str | None, Form()] = None,
     primary_name: Annotated[str | None, Form()] = None,
     labels: Annotated[str, Form()] = "",
+    equipment_role: Annotated[str, Form()] = "",
+    equipment_room: Annotated[str, Form()] = "",
     platform: Annotated[str, Form()] = "",
     environment: Annotated[str | None, Form()] = None,
     hostname: Annotated[str | None, Form()] = None,
@@ -2318,6 +2350,8 @@ def save_root(
         "label": label or "",
         "primary_name": primary_name or hostname or label or "",
         "labels": labels,
+        "equipment_role": equipment_role,
+        "equipment_room": equipment_room,
         "platform": platform,
         "environment": environment or DEFAULT_ENVIRONMENT,
         "hostname": hostname or "",
@@ -2361,6 +2395,10 @@ def save_root(
         label_values = _split_label_values(labels)
         if label_values:
             data["labels"] = label_values
+        if kind in {"host", "device"}:
+            set_equipment_labels(data, {
+                k: v for k, v in (("role", equipment_role), ("room", equipment_room)) if v
+            })
         if ui_schema.supports_platform:
             if platform and platform not in PLATFORM_TYPES:
                 raise ValueError("Unsupported platform")
@@ -2993,6 +3031,8 @@ def update_object(
     lifecycle: Annotated[str | None, Form()] = None,
     health: Annotated[str | None, Form()] = None,
     network_role: Annotated[str | None, Form()] = None,
+    equipment_role: Annotated[str | None, Form()] = None,
+    equipment_room: Annotated[str | None, Form()] = None,
     platform: Annotated[str | None, Form()] = None,
     environment: Annotated[str | None, Form()] = None,
     summary: Annotated[str | None, Form()] = None,
@@ -3035,6 +3075,10 @@ def update_object(
         "hardware_gpu": hardware_gpu,
         "hardware_storage": hardware_storage,
     }
+    submitted_equipment = {
+        key: value or "" for key, value in (("role", equipment_role), ("room", equipment_room))
+        if f"equipment_{key}" in submitted_controls
+    }
     submitted_hardware = hardware_values.keys() & submitted_controls
     # FastAPI converts submitted empty strings to None, just like missing controls.
     submitted_service_information = {
@@ -3052,6 +3096,8 @@ def update_object(
         )
         if data_json is None:
             _require_editable_links(existing_object.kind, data)
+        if existing_object.kind in {"host", "device"} and target_kind in {"host", "device"}:
+            set_equipment_labels(data, submitted_equipment)
         if "network_role" in submitted_controls:
             network = data.get("network")
             if network_role:
@@ -3267,6 +3313,8 @@ def update_object(
                 if runbook_edit
                 else device_form.draft_rows()
                 if device_form.submitted
+                else {"equipment": [redact_secret_values(submitted_equipment, replacement="")]}
+                if submitted_equipment and stored_kind in {"host", "device"}
                 else None
             ),
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
@@ -3824,6 +3872,79 @@ def _execute_service_component_ui_update(
 
 
 @router.post(
+    "/objects/{object_id}/publications",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_browser_write_csrf)],
+)
+def update_service_publication_from_ui(
+    request: Request,
+    form: ParsedForm,
+    object_id: str,
+    session: Annotated[Session, Depends(get_session)],
+):
+    access = read_access_from_request(request)
+    context = ui_write_context(request, access)
+    execute_ui_command(
+        session,
+        context,
+        lambda: authorize_object_command(
+            session, context, object_id=object_id, permission=Permission.WRITE,
+        ),
+    )
+    existing = get_object(session, object_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Catalog object not found")
+    if existing.kind != "service":
+        raise HTTPException(status_code=422, detail="Publications require a service")
+    if_match = str(form.get("if_match") or "")
+    draft = publication_draft(form)
+    try:
+        # Row indices and proposed endpoint IDs belong to this exact revision.
+        # The command checks the same precondition again atomically on write.
+        if not if_match:
+            raise HTTPException(status_code=428, detail="If-Match is required")
+        if if_match.strip() != revision_etag(existing.revision):
+            raise HTTPException(status_code=412, detail="object revision changed")
+        data = _editable_data_copy(existing.data)
+        apply_publication(data, draft, translation_context(request)["t"])
+        _reject_secret_shaped_form_data(data)
+        payload = CatalogObjectIn(
+            id=existing.id,
+            kind=existing.kind,
+            label=existing.label,
+            status=existing.status,
+            lifecycle=existing.lifecycle,
+            health=existing.health,
+            summary=existing.summary,
+            data=data,
+        )
+        execute_ui_command(
+            session,
+            context,
+            lambda: update_catalog_object(
+                session, context, object_id=object_id, payload=payload, expected_revision=if_match,
+            ),
+        )
+    except (HTTPException, ValueError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code in {403, 404}:
+            raise
+        return _detail_form_error_response(
+            request,
+            session,
+            object_id,
+            error=form_error(request, exc, fallback="publication.invalid"),
+            edit_section="publications",
+            editor_if_match=if_match,
+            form_rows={"publications": [redact_secret_values(draft, replacement="")]},
+            status_code=exc.status_code if isinstance(exc, HTTPException) else 422,
+        )
+    return RedirectResponse(
+        url=f"{_detail_redirect_url(request, object_id)}#publications",
+        status_code=303,
+    )
+
+
+@router.post(
     "/objects/{object_id}/network",
     response_class=HTMLResponse,
     dependencies=[Depends(require_browser_write_csrf)],
@@ -3853,9 +3974,15 @@ def update_network(
     submitted_rows = _network_form_rows(form)
     translator = translation_context(request)["t"]
     try:
+        _bind_row_choices(
+            form, submitted_rows["network_endpoints"], "endpoint_exposure", "exposure", translator
+        )
         data = _editable_data_copy(existing_object.data)
         network = dict(data.get("network") if isinstance(data.get("network"), Mapping) else {})
-        if existing_object.kind in NETWORK_ADDRESS_EDIT_KINDS:
+        if (
+            existing_object.kind in NETWORK_ADDRESS_EDIT_KINDS
+            and submitted_rows["network_addresses"]
+        ):
             addresses = _validated_address_rows(
                 network.get("addresses"),
                 submitted_rows["network_addresses"],
@@ -3875,7 +4002,10 @@ def update_network(
                 submitted_rows["network_ports"],
                 translator,
             )
-        if existing_object.kind in NETWORK_ENDPOINT_EDIT_KINDS:
+        if (
+            existing_object.kind in NETWORK_ENDPOINT_EDIT_KINDS
+            and submitted_rows["network_endpoints"]
+        ):
             _apply_endpoint_rows(data, submitted_rows["network_endpoints"], translator)
             if (
                 existing_object.kind == "service"
@@ -3979,7 +4109,11 @@ def update_access(
     requested = [str(value) for value in form.getlist("method_remove") if value != ""]
     removed: set[int] = set()
     seen_rows: set[int] = set()
+    choices = access_reference_choices(read_model)
     try:
+        _bind_row_choices(
+            form, submitted_rows, "method_credential_reference", "add_reference", translator
+        )
         for row_number, row in enumerate(submitted_rows, start=1):
             ref = str(row["source_ref"])
             if ref != own_ref:
@@ -3998,8 +4132,14 @@ def update_access(
                 )
             seen_rows.add(index)
             saved = index < saved_count
+            addition = row.get("add_reference", "")
+            # Check even already-linked IDs: a guess must not confirm a concealed target.
+            if addition and addition not in choices:
+                raise LocalizedFormError(
+                    translator("validation.access_reference_invalid", row=row_number)
+                )
             if str(index) in requested:
-                if not saved:
+                if not saved or addition:
                     raise LocalizedFormError(
                         translator("validation.access_row_invalid", row=row_number)
                     )
@@ -4012,7 +4152,7 @@ def update_access(
             auth_mode = str(row["auth_mode"]).strip()
             if not saved:
                 next_index += 1
-                if not method_type and not endpoint and not auth_mode:
+                if not method_type and not endpoint and not auth_mode and not addition:
                     continue
             if not method_type:
                 raise LocalizedFormError(
@@ -4023,6 +4163,10 @@ def update_access(
                     translator("validation.access_endpoint_required", row=row_number)
                 )
             method_payload = methods[index] if saved else {}
+            # Append to the stored list, not the visible projection. The catalog command
+            # reauthorizes changed typed targets and checks the revision again on write.
+            if addition and addition not in method_payload.get("credential_references", []):
+                method_payload.setdefault("credential_references", []).append(addition)
             # Do not materialize displayed defaults on existing sparse rows.
             if not saved or method_type != method_payload.get("type", DEFAULT_ACCESS_TYPE):
                 method_payload["type"] = method_type

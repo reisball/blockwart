@@ -20,10 +20,20 @@
   </button>
 {% endmacro %}
 
-{% macro branch(item) %}
+{% macro branch(item, unassigned=false) %}
   <div class="site-branch{% if item.children %} has-children{% endif %} role-{{ sites.roles.get(item.ref, '') }}">
     {% set note = t("sites.via") ~ " " ~ explorer.assets[item.via].label if item.via else item.interfaces %}
     {{ pick(item.ref, note) }}
+    {% if unassigned %}
+      {% set asset = explorer.assets[item.ref] %}
+      {% if asset.visibility == "detail" %}
+        {% set manage = "write" in asset.capabilities %}
+        <a class="site-assignment" data-detail-trigger
+           href="/objects/{{ asset.id|urlencode|replace('/', '%2F') }}?{{ detail_query_string }}{% if manage %}&amp;edit=relationship-add#relationship-editor{% else %}#relationships{% endif %}">
+          {{ t("sites.manage") if manage else t("lens.connections") }}<span class="topology-sr"> · {{ asset.label }}</span>
+        </a>
+      {% endif %}
+    {% endif %}
     {% if item.children %}
       <div class="site-children">
         {% for child in item.children %}{{ branch(child) }}{% endfor %}
@@ -50,6 +60,12 @@
       </select>
     {% endif %}
   </header>
+  {% if not sites.roots|selectattr("ref")|list %}
+    <p class="site-fallback">
+      {{ t("sites.no_profile") }}
+      <a href="/?view=catalog&amp;kind=network">{{ t("sitegraph.table") }}</a>
+    </p>
+  {% endif %}
   {% for route in sites.routes %}
     <div class="site-route" data-route-row="{{ loop.index }}" hidden>
       {{ pick(route.source, compact=true) }} → {{ pick(route.via, compact=true) }}
@@ -69,12 +85,17 @@
           </button>
         </header>
         <div class="site-body" id="site-body-{{ loop.index }}">
-          {% for item in root.children %}{{ branch(item) }}{% endfor %}
+          {% if root.group == "unassigned" %}
+            <p class="site-fallback">{{ t("sites.unassigned_help") }}</p>
+          {% elif root.group == "cross" %}
+            <p class="site-fallback">{{ t("sites.cross_help") }}</p>
+          {% endif %}
+          {% for item in root.children %}{{ branch(item, unassigned=root.group == "unassigned") }}{% endfor %}
           {% if not root.children %}<p>{{ t("sites.empty") }}</p>{% endif %}
         </div>
       </section>
     {% else %}
-      <p>{{ t("network_topology.no_matches") }}</p>
+      <p>{{ t("sites.empty") }}</p>
     {% endfor %}
     <svg class="site-wires" aria-hidden="true"></svg>
   </div>

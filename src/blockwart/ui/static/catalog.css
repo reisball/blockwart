@@ -269,3 +269,55 @@ dialog.modal-overlay {
 dialog.modal-overlay:not([open]) { display: none; }
 dialog.modal-overlay::backdrop { background: transparent; }
 dialog.modal-overlay .modal-window { min-width: 0; max-height: calc(100dvh - 2 * var(--page-gutter)); }
+
+/* Equipment and endpoints share the main table and inspector. Long DNS
+   names and router paths must be readable, including on narrow screens. */
+.inventory-slice .inventory-filters {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+  margin: 4px 0 0; width: 100%; max-height: 35dvh; overflow-y: auto;
+}
+.inventory-refine { width: 100%; padding: 0; margin: 0; border: 0; }
+.inventory-refine summary { cursor: pointer; color: var(--primary); padding: 5px 0; font-size: 13px; }
+.inventory-refine summary span {
+  display: inline-block; background: var(--active-bg); margin: 2px 6px; padding: 3px 6px;
+  max-width: 100%; overflow-wrap: anywhere; border-radius: 5px;
+}
+.inventory-slice .inventory-filters select { max-width: min(13rem, 50vw); }
+.inventory-slice .inventory-history input { width: auto; margin: 0; }
+.catalog-shell.inventory-slice .asset-table { min-width: 1050px; }
+.catalog-shell.inventory-slice .asset-table th { width: 12%; }
+.catalog-shell.inventory-slice .asset-table th:first-child { width: 19%; }
+.catalog-shell.inventory-slice .asset-table th:nth-child(2) { width: 17%; }
+.catalog-shell.inventory-slice .asset-table th:last-child { width: 16%; right: auto; }
+.catalog-shell.inventory-slice .asset-table td {
+  white-space: normal; overflow-wrap: anywhere; vertical-align: middle;
+}
+.inventory-slice .asset-name { white-space: normal; }
+.inventory-slice .asset-table td small { display: block; color: var(--muted); margin: 2px 0; }
+.inventory-slice .inventory-backend + div { border-top: 1px solid var(--border); }
+.inventory-slice .query-bar { flex-wrap: wrap; }
+
+.inventory-slice .inventory-key { display: none; }
+@media (max-width: 700px) {
+  /* Reflow the same focusable row, not a second list of links/actions. */
+  .catalog-shell.inventory-slice .asset-table {
+    display: block; min-width: 0; width: 100%;
+  }
+  .inventory-slice .asset-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .inventory-slice .asset-table tbody { display: block; }
+  .inventory-slice .asset-table tr.asset-row {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px;
+  }
+  .catalog-shell.inventory-slice .asset-table tr.asset-row td {
+    display: block; width: auto; height: auto; min-width: 0; overflow-wrap: anywhere;
+    white-space: normal; text-align: left; padding: 6px 10px;
+  }
+  .inventory-slice .asset-row td:first-child,
+  .inventory-slice [data-endpoint-id] td:is(:nth-child(2), :nth-child(7)) { grid-column: 1 / -1; }
+  .catalog-shell.inventory-slice .asset-name { white-space: normal; max-width: calc(100% - 32px); }
+  .inventory-slice .inventory-key {
+    display: block; margin-bottom: 2px; color: var(--muted); font-size: 11px;
+  }
+}

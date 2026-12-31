@@ -30,14 +30,28 @@
       scene.querySelector(".map-node.is-inspected");
   }
 
-  function revealSelection(block) {
-    selection()?.scrollIntoView({block, inline: block});
+  function revealSelection(block, expand = true) {
+    let node = selection();
+    // Only expand ancestors of the chosen occurrence. Native disclosure keeps
+    // the inspector button independent of opening or closing a branch.
+    for (let branch = node?.closest("[data-placement-fold]"); branch;
+         branch = branch.parentElement.closest("[data-placement-fold]")) {
+      if (expand) branch.open = true;
+      else if (!branch.open) node = branch.querySelector("summary");
+    }
+    node?.scrollIntoView({block, inline: block});
   }
 
   // Account for the new column layout when the inspector opens or the initial
   // selection is restored. The shared inspector owns selection and focus.
   document.addEventListener("blockwart:inspecting", () => revealSelection("nearest"));
-  revealSelection("nearest");
+  // Do not unfold the first branch just because the wide layout previews
+  // a node automatically. An explicit selection or return reveals its path.
+  const params = new URL(location.href).searchParams;
+  if (!selection()?.closest("[data-placement-fold]") || params.has("selected") ||
+      params.has("restore") || history.state?.blockwartExplorerState) {
+    revealSelection("nearest");
+  }
 
   function setZoom(next) {
     index = next;
@@ -63,7 +77,7 @@
     }
     setZoom(low);
     canvas.scrollTo(0, 0);
-    revealSelection("nearest");
+    revealSelection("nearest", false);
   }
 
   controls.addEventListener("click", event => {
@@ -78,7 +92,7 @@
       canvas.getBoundingClientRect().top + canvas.clientHeight / 2,
     )?.closest(".map-node, .topology-cluster, .network-path-group, .device-chain-map");
     setZoom(next);
-    if (selection()) revealSelection("nearest");
+    if (selection()) revealSelection("nearest", false);
     else if (anchor && scene.contains(anchor)) anchor.scrollIntoView({block: "center"});
   });
 
