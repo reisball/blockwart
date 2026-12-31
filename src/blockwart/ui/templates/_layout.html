@@ -1,0 +1,30 @@
+{# One document, one main landmark and one navigation owner. Isolated
+   authentication and one-shot confirmation forms have no app navigation. #}
+<!doctype html>
+<html lang="{{ locale }}"{% block html_attributes %}{% endblock %}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    {% block metadata %}{% endblock %}
+    <title>{% block title %}{{ title }}{% endblock %}</title>
+    {% include "_app_stylesheet.html" %}
+    {% block assets %}{% endblock %}
+  </head>
+  <body{% if body_class %} class="{{ body_class }}"{% endif %}>
+    {% if not standalone %}{% include "_navigation.html" %}{% endif %}
+    {% block surface %}
+      {# Skip a workspace switcher, but not a list that is itself the destination. #}
+      {% set skip_rail = split and not rail_primary %}
+      {% if skip_rail %}
+        <div class="shell-split {{ split }}">
+          {{ self.rail() }}
+      {% endif %}
+      <main id="main-content" tabindex="-1" class="{% if skip_rail %}shell-pane{% elif split %}shell-split {{ split }}{% else %}page stack work-page {{ page_class }}{% endif %}">
+        {% if split and rail_primary %}{% block rail %}{% endblock %}{% endif %}
+        {% block content %}{% endblock %}
+      </main>
+      {% if skip_rail %}</div>{% endif %}
+    {% endblock %}
+  </body>
+</html>

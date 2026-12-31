@@ -1,12 +1,13 @@
+{% extends "_layout.html" %}
+{% set nav_section = "projects" %}
+{% set page_class = "work-project-context" %}
 {% from "_project_navigation.html" import project_nav, object_href, decision_help with context %}
 {% macro link(node) -%}
   {% set key = node.ref.split(':', 1)[1] %}
   {% if node.record_id %}
     <a href="/projects/{{ key }}/workspace/record/{{ node.record_id }}">{{ summaries[node].label }}</a> · v{{ node.revision }}
-  {% elif node.ref.startswith('project:') %}
-    <a href="/projects/{{ key }}">{{ node.ref }}</a>
   {% else %}
-    <a href="{{ object_href(key, object_id, record_id) }}">{{ node.ref }}</a>
+    <a href="{{ object_href(node.ref, object_id, record_id) }}">{{ node.ref }}</a>
   {% endif %}
 {%- endmacro %}
 {% macro relation(step) -%}
@@ -29,18 +30,10 @@
     · <strong>{{ t("context.reused" if entry.reused else "context.historical_evidence") }}</strong>
   {% endif %}
 {%- endmacro %}
-<!doctype html>
-<html lang="{{ locale }}">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{{ label }} · {{ t("context.title") }}</title>
-  {% include "_app_stylesheet.html" %}
-</head>
-<body>
-  {% set nav_section = "projects" %}
-  {% include "_navigation.html" %}
-  <main id="main-content" tabindex="-1" class="page stack work-page work-project-context">
+
+{% block title %}{{ label }} · {{ t("context.title") }}{% endblock %}
+
+{% block content %}
   <header class="work-heading">
     <a href="/projects/{{ object_id }}">← {{ label }}</a>
     <h1>{{ t("context.title") }}</h1>
@@ -131,5 +124,4 @@
       </section>
     {% endfor %}
   {% endif %}
-</main></body>
-</html>
+{% endblock %}

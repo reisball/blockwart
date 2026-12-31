@@ -1,13 +1,14 @@
+{% extends "_layout.html" %}
+{% set nav_section = "projects" %}
+{% set page_class = "work-research-links" %}
 {% from "_research_link_endpoint.html" import endpoint with context %}
-<!doctype html>
-<html lang="{{ locale }}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>{{ t('research.links.title') }} · {{ project_id }}</title>
-{% include "_app_stylesheet.html" %}
-<script src="/static/research-links.js" defer></script></head>
-<body>
-  {% set nav_section = "projects" %}
-  {% include "_navigation.html" %}
-  <main id="main-content" tabindex="-1" class="page stack work-page work-research-links">
+
+{% block title %}{{ t('research.links.title') }} · {{ project_id }}{% endblock %}
+{% block assets %}
+  <script src="/static/research-links.js" defer></script>
+{% endblock %}
+
+{% block content %}
   <header class="work-heading">
     {% if record_id %}
     <a class="preserve-lines" href="/projects/{{ project_id }}/workspace/record/{{ record_id }}">← {{ t('research.links.record') }} · {{ project_id }} / {{ record_id }}</a>
@@ -80,4 +81,4 @@
       <a rel="next" href="?{% if record_id %}direction={{ direction }}&amp;{% endif %}limit={{ limit }}{% if version %}&amp;version={{ version }}{% endif %}&amp;cursor={{ page.next_cursor|urlencode }}">{{ t('project.records.more') }}</a>
     {% endif %}
   </section>
-</main></body></html>
+{% endblock %}

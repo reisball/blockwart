@@ -14,7 +14,7 @@
 
 {% macro picker_row(row, selected=false, rail=false) -%}
   <div class="pw-pick{% if selected %} pw-current{% endif %}" data-project-row="{{ row.id }}">
-    <a href="/projects/{{ row.id }}" data-project-link{% if selected %} aria-current="page"{% endif %}>
+    <a href="{{ workspace_url('project', row.id) }}" data-project-link{% if selected %} aria-current="page"{% endif %}>
       {% if rail %}{{ icon('folder') }}{% endif %}<strong>{{ row.label }}</strong>
     </a>
     <button type="button" class="pw-eye" hidden data-project-preview

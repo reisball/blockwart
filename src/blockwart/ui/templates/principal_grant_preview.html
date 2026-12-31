@@ -1,19 +1,15 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="referrer" content="no-referrer" />
-    <link rel="icon" href="data:," />
-    <title>Blockwart · {{ t("grant.preview") }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
-    {% macro assignment(role, scope) %}
+{% extends "_layout.html" %}
+{% set standalone = true %}
+{% set page_class = "work-review work-principal-grant-preview" %}
+{% macro assignment(role, scope) %}
       <strong>{{ t("role." ~ role) }} · {{ t("scope." ~ scope) }}</strong>
       <div class="meta">{% for permission in permissions[role] %}{{ t("permission." ~ permission.value) }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
     {% endmacro %}
-    <main id="main-content" tabindex="-1" class="page stack work-page work-review work-principal-grant-preview">
+
+{% block title %}Blockwart · {{ t("grant.preview") }}{% endblock %}
+{% block metadata %}<meta name="referrer" content="no-referrer" />{% endblock %}
+
+{% block content %}
       <section class="panel">
         <h1 class="work-confirm-title">{% include "_brand_mark.html" %}{{ t("admin.assignments.review_revoke" if operation == "revoke" else "grant.preview") }}</h1>
         <p>{{ principal.display_name }} (<code>{{ principal.login }}</code>) · {{ anchor.label }} (<code>{{ anchor.kind }}:{{ anchor.id }}</code>)</p>
@@ -69,6 +65,4 @@
           </div>
         </form>
       </section>
-    </main>
-  </body>
-</html>
+{% endblock %}

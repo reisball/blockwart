@@ -44,7 +44,7 @@
           <h3>{{ t('project.field.' ~ field ~ '.label') }}</h3>
           {% if project[field ~ '_links'] %}
             <ul>{% for item in project[field ~ '_links'] %}
-              <li>{% if item.id %}<a href="{{ object_href(item.id, object.id) }}">{{ item.label }}</a> {% endif %}<code>{{ item.ref }}</code></li>
+              <li>{% if item.id %}<a href="{{ object_href(item.ref, object.id) }}">{{ item.label }}</a> {% endif %}<code>{{ item.ref }}</code></li>
             {% endfor %}</ul>
           {% else %}<p class="meta">{{ t("project.workspace.empty_value") }}</p>{% endif %}
         </div>

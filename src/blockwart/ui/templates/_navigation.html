@@ -11,49 +11,47 @@
 
   <nav class="mode-nav" aria-label="{{ t('nav.view') }}">
     {% set inventory = "topology" if nav_section == "topology" else "catalog" %}
-    <a {{ current(inventory) }} href="{{ explorer_url(inventory) }}" data-area="inventory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg><span>{{ t('lens.list') }}</span></a>
-    <a {{ current("projects") }} href="/projects" data-area="projects" title="{{ t("project.workspace.overview_title") }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h8l2 3h10v12H2z"/></svg><span>{{ t("project.workspace.overview_title") }}</span></a>
-    <a {{ current("runbooks") }} href="/runbooks" data-area="runbooks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h15v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M3 19a2 2 0 0 1 2-2h15 M8 3v14 M12 8h4 M12 12h2"/></svg><span>{{ t("nav.runbooks") }}</span></a>
+    <a {{ current(inventory) }} href="{{ explorer_url(inventory) }}" data-area="inventory"><span>{{ t('lens.list') }}</span></a>
+    <a {{ current("projects") }} href="/projects" data-area="projects" title="{{ t("project.workspace.overview_title") }}"><span>{{ t("project.workspace.overview_title") }}</span></a>
+    <a {{ current("runbooks") }} href="/runbooks" data-area="runbooks"><span>{{ t("nav.runbooks") }}</span></a>
   </nav>
 
-  {% if explorer is defined %}
+  {% if explorer is defined or graph_view %}
     <form class="top-search" method="get" action="/">
-      <input type="hidden" name="view" value="{{ view }}" />
-      <input type="hidden" name="kind" value="{{ kind }}" />
-      {% if view == "topology" and topology_mode == "network" %}
-        <input type="hidden" name="topology_mode" value="network" />
-        {% if request.query_params.get("network_view") == "sites" %}<input type="hidden" name="network_view" value="sites" />{% endif %}
-        {% if network_category %}<input type="hidden" name="network_category" value="{{ network_category }}" />{% endif %}
-        {% if include_inherited_services %}<input type="hidden" name="services" value="1" />{% endif %}
+      {% if explorer is defined %}
+        <input type="hidden" name="view" value="{{ view }}" />
+        <input type="hidden" name="kind" value="{{ kind }}" />
+        {% if view == "topology" and topology_mode == "network" %}
+          <input type="hidden" name="topology_mode" value="network" />
+          {% if request.query_params.get("network_view") == "sites" %}<input type="hidden" name="network_view" value="sites" />{% endif %}
+          {% if network_category %}<input type="hidden" name="network_category" value="{{ network_category }}" />{% endif %}
+          {% if include_inherited_services %}<input type="hidden" name="services" value="1" />{% endif %}
+        {% endif %}
       {% endif %}
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="11" cy="11" r="6.5"></circle>
-        <path d="m16 16 4 4"></path>
-      </svg>
       <input name="q" type="search" value="{{ q }}" aria-label="{{ t('search.submit') }}" placeholder="{{ t('reference_metadata.placeholder' if kind == 'credential_reference' else 'search.placeholder') }}" autocomplete="off" spellcheck="false" />
       <button type="submit">{{ t("search.submit") }}</button>
     </form>
   {% endif %}
 
   <nav class="mode-nav utility-nav" aria-label="{{ t('nav.tools') }}">
-    {% if explorer is not defined %}
-    <a href="{{ explorer_url('topology') }}" data-area="topology" title="{{ t("nav.topology") }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4"/></svg><span>{{ t("nav.topology") }}</span></a>
+    {% if explorer is not defined and not graph_view %}
+    <a href="{{ explorer_url('topology') }}" data-area="topology" title="{{ t("nav.topology") }}"><span>{{ t("nav.topology") }}</span></a>
     {% endif %}
-    <a {{ current("search") }} href="/workspace/search" data-area="search" title="{{ t("workspace.search.title") }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0 M14 14l7 7 M6 10h6"/></svg><span>{{ t("workspace.search.title") }}</span></a>
-    <a {{ current("attention") }} href="/attention" data-area="attention" title="{{ t("nav.attention") }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9A6 6 0 0 0 6 9v4z M10 20q2 3 4 0"/></svg><span>{{ t("nav.attention") }}</span></a>
-    <a {{ current("activity") }} href="/activity" data-area="activity" title="{{ t("nav.activity") }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span>{{ t("nav.activity") }}</span></a>
-    <a {{ current("release") }} href="/release-updates" data-area="release" title="{{ t("nav.release_updates") }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8 M12 4v13 M4 17v4h16v-4"/></svg><span>{{ t("nav.release_updates") }}</span></a>
+    <a {{ current("search") }} href="/workspace/search" data-area="search" title="{{ t("workspace.search.title") }}"><span>{{ t("workspace.search.title") }}</span></a>
+    <a {{ current("attention") }} href="/attention" data-area="attention" title="{{ t("nav.attention") }}"><span>{{ t("nav.attention") }}</span></a>
+    <a {{ current("activity") }} href="/activity" data-area="activity" title="{{ t("nav.activity") }}"><span>{{ t("nav.activity") }}</span></a>
+    <a {{ current("release") }} href="/release-updates" data-area="release" title="{{ t("nav.release_updates") }}"><span>{{ t("nav.release_updates") }}</span></a>
   </nav>
 
   <div class="explorer-top-actions">
     {% if request.method == "GET" %}
-      {% if explorer is not defined or (not detail_mode and view != "catalog") %}
+      {% if not graph_view and (explorer is not defined or (not detail_mode and view != "catalog")) %}
         <button type="button" class="button button-muted button-small" data-page-back hidden>← {{ t("nav.back") }}</button>
       {% endif %}
       {% if nav_section != "settings" %}{% include "_language_switcher.html" %}{% endif %}
     {% endif %}
-    <a class="icon-button" href="/auth" aria-label="{{ t('lens.account') }}" title="{{ t('lens.account') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 1 1 16 0"/></svg></a>
-    <a class="icon-button" href="/settings" aria-label="{{ t('nav.settings') }}" title="{{ t('nav.settings') }}"{% if nav_section == "settings" %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 1-.1 0 M3 12a9 9 0 1 1 0 .1 M12 1v2 M12 21v2 M1 12h2 M21 12h2"/></svg></a>
+    <a class="icon-button" href="/auth" aria-label="{{ t('lens.account') }}" title="{{ t('lens.account') }}"></a>
+    <a class="icon-button" href="/settings" aria-label="{{ t('nav.settings') }}" title="{{ t('nav.settings') }}"{% if nav_section == "settings" %} aria-current="page"{% endif %}></a>
     {% if explorer is defined and (can_create_root or can_create) %}
       <a class="primary-button" href="/?{{ detail_query_string }}&amp;add=1" id="add-object" data-add-object aria-label="{{ t('create.add') }}" hidden>
         ＋ {{ t("create.add") }}

@@ -1,15 +1,10 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ t('workspace.search.title') }} - Blockwart</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
-    {% set nav_section = "search" %}
-    {% include "_navigation.html" %}
-    <main id="main-content" tabindex="-1" class="page stack work-page work-workspace-search">
+{% extends "_layout.html" %}
+{% set nav_section = "search" %}
+{% set page_class = "work-workspace-search" %}
+
+{% block title %}{{ t('workspace.search.title') }} - Blockwart{% endblock %}
+
+{% block content %}
       <header class="work-heading">
         <a href="/projects">← {{ t('project.workspace.overview_title') }}</a>
         <h1>{{ t('workspace.search.title') }}</h1>
@@ -48,6 +43,4 @@
           {% if next_url %}<a class="button button-muted" href="{{ next_url }}">{{ t('project.workspace.next_page') }}</a>{% endif %}
         </section>
       {% endif %}
-    </main>
-  </body>
-</html>
+{% endblock %}

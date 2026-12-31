@@ -16,7 +16,7 @@
   min-height: 0; height: calc(100dvh - var(--mast-height)); align-items: stretch;
 }
 @media (min-width: 901px) {
-  .explorer-body.has-selection .catalog-shell, [data-page=detail] .catalog-shell {
+  .explorer-body.has-selection .catalog-shell {
     grid-template-columns: minmax(0,1fr) var(--side-width);
     grid-template-areas: "overview overview" "inventory inspector";
   }
@@ -43,7 +43,7 @@
 .catalog-shell .rail-nav b,.catalog-shell .health-list b {
   color: var(--text); font-size: inherit; margin: 0; padding: 0; background: none;
 }
-.catalog-filters, .inventory-views {
+.catalog-filters {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0;
 }
 .catalog-filters { position: relative; }
@@ -73,18 +73,7 @@
 .filter-options b, .catalog-shell .filter-options .health-list b { margin-inline-start: auto; font-size: 12px; }
 .filter-options .connection-count { border-top: 1px solid var(--border); color: var(--muted); }
 .filter-options a:is(:hover,:focus-visible) { background: var(--active-bg); color: var(--primary); }
-.inventory-views {
-  background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px;
-}
-.topology-column > .inventory-views { align-self: flex-end; margin: 6px 12px; }
-.inventory-views a {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 5px 10px; min-height: 29px; border-radius: 5px; font-size: 12px;
-  color: var(--muted); font-weight: 550; text-decoration: none;
-}
-.inventory-views a:is(.active,:hover,:focus-visible) { color: var(--primary); background: var(--active-bg); }
-.inventory-views a[aria-disabled=true] { opacity: .65; cursor: default; }
-.inventory-views svg,.quick-preview svg {
+.quick-preview svg {
   width: 16px; height: 16px; fill: none; stroke: currentColor;
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6;
 }
@@ -95,11 +84,6 @@
 .asset-name .workspace-link:is(:focus-visible,:hover) { text-decoration: underline; }
 .asset-row .quick-preview:is(.is-inspected,:hover,:focus-visible) {
   color: var(--primary); background: var(--active-bg);
-}
-@media (max-width: 650px) {
-  .inventory-views { width: 100%; gap: 2px; }
-  .inventory-views a { padding-inline: 3px; flex: 1; }
-  .topology-column > .inventory-views { width: calc(100% - 16px); margin: 5px 8px; }
 }
 .catalog-shell .catalog-main {
   grid-area: inventory; display: flex; flex-direction: column; min-width: 0;

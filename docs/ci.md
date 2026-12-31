@@ -205,8 +205,10 @@ including both read-only and writable sessions.
 
 For the inventory and the Projects and Runbooks workspaces, run
 `python -m pytest -q -s tests/browser/knowledge.py` with that setup. It checks
-direct name links, keyboard access to the compact filters and quick previews
-without navigating away from the table, at mobile and desktop widths.
+normal opening from the table, inspector and area navigation, keyboard
+access to the compact filters and quick previews, and return to the selected
+row at mobile and desktop widths. It also checks the shared graph navigation
+and compares the reading track across entry points at 2560 CSS pixels.
 
 For the networks table and site map, run
 `python -m pytest -q -s tests/browser/sites.py` with that setup. It checks

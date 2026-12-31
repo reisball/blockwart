@@ -1,0 +1,11 @@
+{% extends "_layout.html" %}
+{% set standalone = true %}
+{% block metadata %}<meta name="referrer" content="no-referrer" />{% endblock %}
+{% block title %}{{ t(message_key) }} · {{ t("app.name") }}{% endblock %}
+{% block content %}
+  <header class="work-heading">
+    <h1><a href="/">{{ t("app.name") }}</a></h1>
+    {% include "_language_switcher.html" %}
+  </header>
+  <div role="alert">{{ t(message_key) }}</div>
+{% endblock %}

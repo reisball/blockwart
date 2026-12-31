@@ -68,6 +68,7 @@
     kind.textContent = "";
     reference.textContent = "";
     details.removeAttribute("href");
+    details.removeAttribute("aria-disabled");
     edit.hidden = true;
     edit.removeAttribute("href");
     message("");
@@ -123,7 +124,10 @@
     panel.removeAttribute("inert");
     const id = decodeURIComponent(url.pathname.split("/").pop());
     const ref = asset?.ref;
-    details.href = current;
+    // Keyboard activation can precede the fragment response. Use the same
+    // authorized target as the row; wait for the fragment for unknown nodes.
+    if (asset) details.setAttribute("href", asset.workspace_url || current);
+    else details.setAttribute("aria-disabled", "true");
     reference.textContent = ref || id;
     kind.textContent = asset ? window.BLOCKWART_KIND_LABELS[asset.kind] : "";
     switchLinks(id, ref && asset.visibility === "detail"
@@ -144,6 +148,8 @@
       const article = new DOMParser().parseFromString(html, "text/html").querySelector("[data-inspected]");
       if (!article || article.dataset.inspected.split(":").slice(1).join(":") !== id) throw Error();
       const data = article.dataset;
+      details.setAttribute("href", data.workspace || current);
+      details.removeAttribute("aria-disabled");
       reference.textContent = data.inspected;
       kind.textContent = data.kind;
       switchLinks(id, data.graphHref);
@@ -177,6 +183,12 @@
       reference.textContent = "";
       kind.textContent = "";
       switchLinks(null, null);
+      // A failed preview must not strand the user. The same-origin object
+      // endpoint still checks access independently on every full request.
+      if (current && !details.hasAttribute("href")) {
+        details.setAttribute("href", current);
+        details.removeAttribute("aria-disabled");
+      }
       message(panel.dataset.missing, true);
     }
   }

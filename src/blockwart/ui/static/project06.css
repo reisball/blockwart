@@ -1,10 +1,4 @@
 /* The project picker and preview use only the shared theme palette. */
-.pw-layout {
-  display: grid;
-  grid-template-columns: clamp(240px, 20.5vw, 340px) minmax(0, 1fr);
-  min-height: calc(100dvh - var(--mast-height));
-  overflow-wrap: anywhere;
-}
 .pw-rail {
   min-width: 0;
   background: var(--surface);
@@ -80,7 +74,7 @@
 :is(.pw-group, .pw-status)[data-status="active"]::before { background: var(--accent); }
 :is(.pw-group, .pw-status)[data-status="planned"]::before { background: var(--primary); }
 :is(.pw-group, .pw-status)[data-status="paused"]::before { background: #d79135; }
-.pw-pick, .pw-pick > a, .pw-foot, .pw-quiet, .pw-entry, .pw-title, .pw-status {
+.pw-pick, .pw-pick > a, .pw-foot, .pw-quiet, .pw-entry, .pw-status {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -130,12 +124,7 @@
 .pw-dialog h2 { margin: 14px 0 4px; font-size: 21px; }
 .pw-dialog code { color: var(--muted); }
 
-.pw-sheet.work-page {
-  width: min(1380px, 100%);
-  padding: 24px clamp(14px, 2.2vw, 36px);
-  min-width: 0;
-  color: var(--body);
-}
+.pw-sheet { color: var(--body); }
 .pw-between {
   display: flex;
   align-items: center;
@@ -144,8 +133,6 @@
   gap: 6px 12px;
 }
 .pw-between :is(h1, h2) { color: var(--text); margin: 0; }
-.pw-title { flex-wrap: wrap; }
-.pw-title h1 { font-size: clamp(21px, 2vw, 26px); }
 .pw-status {
   color: var(--muted);
   background: var(--surface-raised);
@@ -155,26 +142,18 @@
   font-size: 12px;
 }
 .pw-status[data-status="active"] { color: var(--accent); }
-.pw-tabs, .pw-tools {
+.pw-tools {
   display: flex;
   gap: 0 clamp(14px, 2vw, 28px);
   flex-wrap: wrap;
   border-bottom: 1px solid var(--border);
 }
-.pw-tabs { margin: 10px 0 24px; }
-.pw-tabs a, .pw-tools a, .pw-quiet {
+.pw-tools a, .pw-quiet {
   color: var(--muted);
   text-decoration: none;
 }
-.pw-tabs a { padding: 13px 0; border-bottom: 2px solid transparent; }
-.pw-tabs a[aria-current] { border-color: var(--primary); font-weight: 600; color: var(--primary); }
-.pw-tabs a:hover, .pw-tools a:hover, .pw-quiet:hover { color: var(--primary); }
-.pw-content {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 29%);
-  align-items: start;
-  gap: clamp(18px, 2.2vw, 32px);
-}
+.pw-tools a:hover, .pw-quiet:hover { color: var(--primary); }
+
 .pw-side {
   border-inline-start: 1px solid var(--border);
   padding-inline-start: clamp(18px, 2vw, 32px);
@@ -241,21 +220,16 @@
 .pw-more code { color: var(--muted); }
 .pw-sheet .project-state { min-width: 0; }
 
-@media (max-width: 1030px) {
-  .pw-content { grid-template-columns: minmax(0, 1fr); gap: 0; }
+@media (max-width: 1000px) {
   .pw-side { border: 0; border-top: 1px solid var(--border); padding: 20px 0 0; }
 }
 @media (max-width: 760px) {
-  .pw-layout { display: block; }
   .pw-rail { border: 0; border-bottom: 1px solid var(--border); }
   .pw-rail details { display: block; position: static; height: auto; padding: 0 10px; }
   .pw-rail summary { display: list-item; padding: 12px 6px; color: var(--primary); cursor: pointer; }
   .pw-rail .pw-groups { max-height: 45dvh; flex: none; }
   .pw-rail .pw-pick > a { padding-block: 12px; }
   .pw-rail .pw-eye { min-width: 40px; min-height: 40px; }
-  .pw-tabs { gap: 0 16px; margin-bottom: 16px; font-size: 13px; }
-  .pw-tabs a { padding-block: 10px; }
-  .pw-sheet.work-page { padding-top: 16px; }
   .pw-editor { padding: 12px; }
   .pw-editor .button-row { margin-inline-start: auto; }
 }

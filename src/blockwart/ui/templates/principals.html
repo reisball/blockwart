@@ -1,28 +1,15 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="referrer" content="no-referrer" />
-    <link rel="icon" href="data:," />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
-    <a class="skip-link" href="#main-content">{{ t('nav.skip') }}</a>
-    <header class="topbar work-topbar">
-      <div class="topbar-inner">
-        <a class="breadcrumb" href="/settings">{% include "_brand_mark.html" %}← {{ t("settings.back") }}</a>
-        <div class="title-row">
-          <div>
-            <h1>{{ t("admin.principals.title") }}</h1>
-            <div class="subtle">{{ t("admin.principals.subtitle") }}</div>
-          </div>
-        </div>
-      </div>
-    </header>
+{% extends "_layout.html" %}
+{% set nav_section = "settings" %}
+{% set page_class = "work-admin work-principals" %}
 
-    <main id="main-content" tabindex="-1" class="page stack work-page work-admin work-principals">
+{% block metadata %}<meta name="referrer" content="no-referrer" />{% endblock %}
+
+{% block content %}
+      <header class="integrated-detail-heading work-heading">
+        <a class="detail-back-button" href="/settings">← {{ t("settings.back") }}</a>
+        <div><h1>{{ t("admin.principals.title") }}</h1><div class="subtle">{{ t("admin.principals.subtitle") }}</div></div>
+      </header>
+
       {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
       <section class="panel work-filters">
         <div class="panel-head">
@@ -91,6 +78,4 @@
           <div class="button-row"><button type="submit">{{ t("admin.principals.create") }}</button></div>
         </form>
       </section>
-    </main>
-  </body>
-</html>
+{% endblock %}

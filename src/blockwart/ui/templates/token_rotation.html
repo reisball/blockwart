@@ -1,15 +1,11 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="referrer" content="no-referrer" />
-    <link rel="icon" href="data:," />
-    <title>Blockwart · {{ t("admin.token.preview") }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body>
-    <main id="main-content" tabindex="-1" class="page stack work-page work-review work-token-rotation">
+{% extends "_layout.html" %}
+{% set standalone = true %}
+{% set page_class = "work-review work-token-rotation" %}
+
+{% block title %}Blockwart · {{ t("admin.token.preview") }}{% endblock %}
+{% block metadata %}<meta name="referrer" content="no-referrer" />{% endblock %}
+
+{% block content %}
       <section class="panel">
         <h1 class="work-confirm-title">{% include "_brand_mark.html" %}{{ t("admin.token.preview") }}</h1>
         <p>{{ principal.display_name }} (<code>{{ principal.login }}</code>) · {{ t("admin.token.name") }}: <strong>{{ token.name }}</strong></p>
@@ -55,6 +51,4 @@
           </div>
         </form>
       </section>
-    </main>
-  </body>
-</html>
+{% endblock %}

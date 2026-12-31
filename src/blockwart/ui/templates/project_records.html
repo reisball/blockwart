@@ -1,15 +1,16 @@
+{% extends "_layout.html" %}
+{% set nav_section = "projects" %}
+{% set page_class = "work-records" %}
 {% from "_project_navigation.html" import project_nav, object_href, authority, decision_help with context %}
 {% macro record_link(row) -%}<a href="/projects/{{ object.id }}/workspace/record/{{ row.id }}">{{ row.short_code or row.id }} · {{ row.data.title }}</a>{%- endmacro %}
 {% macro token(suffix='save', record=none) -%}
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="if_match" value="{{ etag }}" /><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ suffix }}" />{% if record %}<input type="hidden" name="record_etag" value="{{ record.record_etag }}" />{% endif %}
 {%- endmacro %}
 {% macro tree(nodes) -%}<ul>{% for node in nodes %}<li>{{ record_link(node.record) }} · {{ t('project.records.option.' ~ node.record.data.item_type) }}{% if node.filtered %} <span class="badge">{{ t('project.pm.filtered_branch') }}</span>{% endif %}{% if node.missing %} <span class="badge">{{ t('project.pm.missing_parent') }}</span>{% endif %}{% if node.children %}<details open><summary>{{ t('project.pm.children') }} ({{ node.children|length }})</summary>{{ tree(node.children) }}</details>{% endif %}</li>{% endfor %}</ul>{%- endmacro %}
-<!doctype html>
-<html lang="{{ locale }}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>{{ object.label }} · {{ t('project.records.title') }}</title>{% include "_app_stylesheet.html" %}</head>
-<body>
-  {% set nav_section = "projects" %}
-  {% include "_navigation.html" %}
-  <main id="main-content" tabindex="-1" class="page stack work-page work-records">
+
+{% block title %}{{ object.label }} · {{ t('project.records.title') }}{% endblock %}
+
+{% block content %}
 <header class="work-heading"><a href="/projects/{{ object.id }}">← {{ object.label }}</a><h1>{{ t('project.records.title') }}</h1></header>
 {{ project_nav(object.id, 'workspace', kind) }}
 {% set show_records = not review_view or editing or history or research_type %}
@@ -70,7 +71,7 @@
 <details><summary>{{ t('research.adopt') }}</summary><div class="button-row">
 {% for entry in research_fields %}<a href="?kind=page&amp;research_type={{ entry }}&amp;adopt={{ row.id }}#editor">{{ t('research.' ~ entry) }}</a>{% endfor %}
 </div></details>
-{% endif %}{% endif %}{% for ref in row.data.get('related_objects', []) %}<p><a href="{{ object_href(ref.split(':', 1)[1], object.id, row.id) }}"><code>{{ ref }}</code></a></p>{% endfor %}
+{% endif %}{% endif %}{% for ref in row.data.get('related_objects', []) %}<p><a href="{{ object_href(ref, object.id, row.id) }}"><code>{{ ref }}</code></a></p>{% endfor %}
 {% if kind == 'page' %}<p>{{ t('project.records.field.review_after') }}: {{ row.data.review_after or '—' }} · {{ t('project.records.option.' ~ row.data.lifecycle) }}</p>{% endif %}
 {% if kind == 'access' %}<p>{{ row.data.purpose }} · {{ row.data.account }}</p>{% if row.data.url %}<a href="{{ row.data.url }}" target="_blank" rel="noopener noreferrer">{{ row.data.url }}</a>{% endif %}<p>{{ row.data.credential_reference or t('project.records.reference_hidden') }}</p>{% endif %}
 {% if kind == 'repository' %}<a href="https://github.com/{{ row.data.owner }}/{{ row.data.name }}" target="_blank" rel="noopener noreferrer">{{ row.data.owner }}/{{ row.data.name }}</a><p>{{ t('project.records.field.sync_enabled') }}: {{ t('project.pm.yes') if row.data.sync_enabled else t('project.pm.no') }}</p>{% endif %}
@@ -143,4 +144,4 @@
 {% else %}<p>{{ t('project.workspace.empty_value') }}</p>{% endfor %}
 </section>
 {% endif %}
-</main></body></html>
+{% endblock %}

@@ -1,14 +1,10 @@
-<!doctype html>
-<html lang="{{ locale }}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" href="data:," />
-    <meta name="referrer" content="no-referrer" />
-    <title>{{ title }}</title>
-    {% include "_app_stylesheet.html" %}
-  </head>
-  <body class="auth-page">
+{% extends "_layout.html" %}
+{% set standalone = true %}
+{% set body_class = "auth-page" %}
+
+{% block metadata %}<meta name="referrer" content="no-referrer" />{% endblock %}
+
+{% block surface %}
     <header class="auth-controls">
       <a href="/" title="{{ t('detail.back') }}">← {{ t("nav.back") }}</a>
       <nav class="language-switcher" aria-label="{{ t('language.selector') }}">
@@ -89,5 +85,4 @@
         </form>
       {% endif %}
     </main>
-  </body>
-</html>
+{% endblock %}

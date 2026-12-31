@@ -67,13 +67,6 @@
   box-shadow: 0 0 0 3px rgb(75 121 223 / 13%);
 }
 
-.top-search svg {
-  width: 17px;
-  fill: none;
-  stroke: var(--explorer-faint);
-  stroke-width: 1.8;
-}
-
 .top-search input {
   min-width: 0;
   min-height: 0;

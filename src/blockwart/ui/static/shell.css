@@ -27,11 +27,66 @@ body .explorer-top-actions a.icon-button:is(:hover,[aria-current]) {
   color: var(--text); border-color: var(--active-border); background: var(--active-bg);
 }
 .explorer-topbar .mode-nav a[aria-disabled=true] { opacity: .6; cursor: default; }
-.explorer-topbar :is(.mode-nav,.icon-button) svg {
-  width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
-  stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+/* Decorative glyphs travel once in the cached shell, not in every HTML
+   response. Link text and accessible names remain in the document. */
+.explorer-topbar :is(.mode-nav a, .icon-button, .top-search)::before,
+.inventory-views a::before {
+  content: "";
+  flex: none;
+  width: 17px;
+  height: 17px;
+  background-color: currentColor;
+  mask: var(--nav-icon) center / contain no-repeat;
 }
-.mode-nav a.active svg { color: var(--primary); }
+.inventory-views a::before { width: 16px; height: 16px; }
+@media (forced-colors: active) {
+  /* Mask ink is a background, so the browser would replace it with Canvas.
+     Use the user's foreground on the glyph alone, not on the control. */
+  .explorer-topbar :is(.mode-nav a, .icon-button, .top-search)::before,
+  .inventory-views a::before {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+}
+.explorer-topbar [data-area="inventory"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='m2 7 10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5'/%3E%3C/svg%3E");
+}
+.explorer-topbar [data-area="projects"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M2 5h8l2 3h10v12H2z'/%3E%3C/svg%3E");
+}
+.explorer-topbar [data-area="runbooks"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M5 3h15v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M3 19a2 2 0 0 1 2-2h15 M8 3v14 M12 8h4 M12 12h2'/%3E%3C/svg%3E");
+}
+.explorer-topbar .top-search {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'%3E%3C/circle%3E%3Cpath d='m16 16 4 4'%3E%3C/path%3E%3C/svg%3E");
+}
+.explorer-topbar [data-area="topology"], .inventory-views [data-lens="topology"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4'/%3E%3C/svg%3E");
+}
+.explorer-topbar [data-area="search"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M15 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0 M14 14l7 7 M6 10h6'/%3E%3C/svg%3E");
+}
+.explorer-topbar [data-area="attention"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M4 17h16l-2-4V9A6 6 0 0 0 6 9v4z M10 20q2 3 4 0'/%3E%3C/svg%3E");
+}
+.explorer-topbar [data-area="activity"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M2 12h5l3-8 4 16 3-8h5'/%3E%3C/svg%3E");
+}
+.explorer-topbar [data-area="release"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3 11l9-8 9 8 M12 4v13 M4 17v4h16v-4'/%3E%3C/svg%3E");
+}
+.explorer-topbar .icon-button[href="/auth"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 1 1 16 0'/%3E%3C/svg%3E");
+}
+.explorer-topbar .icon-button[href="/settings"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M12 9a3 3 0 1 1-.1 0 M3 12a9 9 0 1 1 0 .1 M12 1v2 M12 21v2 M1 12h2 M21 12h2'/%3E%3C/svg%3E");
+}
+.inventory-views [data-lens="catalog"] {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3 4h18v16H3z M3 9h18 M3 14h18 M9 9v11'/%3E%3C/svg%3E");
+}
+.inventory-views :is([data-lens="graph"], [data-keep-choice]) {
+  --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M4 10a2.5 2.5 0 1 0 .1 0 M18 3a2.5 2.5 0 1 0 .1 0 M18 16a2.5 2.5 0 1 0 .1 0 M6 11l10-5 M6 14l10 4'/%3E%3C/svg%3E");
+}
 body .explorer-topbar .mode-nav a.active { color: var(--primary); }
 body .explorer-topbar .utility-nav { margin-left: auto; gap: 1px; }
 body .explorer-topbar .utility-nav a { padding-inline: 7px; }
@@ -48,7 +103,7 @@ body .explorer-topbar .top-search input {
   background: transparent; font-size: 13px; color: var(--text); border: 0;
 }
 body .explorer-topbar .top-search button {
-  min-height: 25px; padding: 2px 6px; border-radius: 4px; background: var(--surface-muted);
+  min-height: 25px; white-space: nowrap; padding: 2px 6px; border-radius: 4px; background: var(--surface-muted);
   color: var(--muted); font-size: 11px; border: 0;
 }
 body .explorer-topbar .explorer-top-actions {
@@ -95,4 +150,89 @@ body .explorer-topbar .language-switcher a.active { color: var(--primary); }
     font-size: 0; padding-inline: 6px;
   }
   .explorer-top-actions [data-add-object]::before { content: "+"; font-size: 17px; }
+}
+
+/* The same reading track, optional switcher and local sections in every area.
+   Maps and tables, unlike documents, can use the entire viewport. */
+:root {
+  --page-width: 80rem;
+  --page-gutter: clamp(12px, 1.6vw, 24px);
+}
+.work-page, .shell-document {
+  width: min(var(--page-width), 100%);
+  margin-inline: auto;
+  padding: var(--page-gutter);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shell-split {
+  display: grid;
+  grid-template-columns: clamp(244px, 20.5vw, 340px) minmax(0, 1fr);
+  min-height: calc(100dvh - var(--mast-height));
+  overflow-wrap: anywhere;
+}
+.shell-pane { min-width: 0; }
+.shell-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 29%);
+  align-items: start;
+  gap: clamp(18px, 2.2vw, 32px);
+}
+body :is(.work-heading, .integrated-detail-heading, .shell-heading) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+body :is(.work-heading, .integrated-detail-heading, .shell-heading) h1 {
+  font-size: clamp(21px, 2vw, 26px);
+  letter-spacing: -.025em;
+  color: var(--text);
+  margin: 0;
+}
+.shell-heading { justify-content: space-between; }
+.shell-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.shell-tabs {
+  display: flex;
+  gap: 0 clamp(14px, 2vw, 28px);
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  margin: 10px 0 24px;
+}
+.shell-tabs a {
+  padding: 13px 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  text-decoration: none;
+}
+.shell-tabs a[aria-current] { border-color: var(--primary); font-weight: 600; color: var(--primary); }
+.shell-tabs a:hover { color: var(--primary); }
+@media (max-width: 1000px) {
+  .shell-columns { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+@media (max-width: 760px) {
+  .shell-split { display: block; }
+  .shell-tabs { gap: 0 16px; margin-bottom: 16px; font-size: 13px; }
+  .shell-tabs a { padding-block: 10px; }
+}
+
+/* Inventory lenses are also used in the graph, independently of table styles. */
+.inventory-views {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px;
+}
+:is(.topology-column, .graph-page main) > .inventory-views { align-self: flex-end; justify-self: end; margin: 6px 12px; }
+body .inventory-views a {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 5px 10px; min-height: 29px; border-radius: 5px; font-size: 12px;
+  color: var(--muted); font-weight: 550; text-decoration: none;
+}
+.inventory-views a:is(.active,:hover,:focus-visible) { color: var(--primary); background: var(--active-bg); }
+.inventory-views a[aria-disabled=true] { opacity: .65; cursor: default; }
+@media (max-width: 650px) {
+  .inventory-views { width: 100%; gap: 2px; }
+  .inventory-views a { padding-inline: 3px; flex: 1; }
+  :is(.topology-column, .graph-page main) > .inventory-views { width: calc(100% - 16px); margin: 5px 8px; }
 }

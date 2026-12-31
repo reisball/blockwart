@@ -19,6 +19,19 @@ async function inventory(page, kind, id) {
   await open.waitFor();
   assert.equal(page.url(), current);
   assert.equal(await open.getAttribute("href"), path);
+  const details = page.locator("[data-inspector-details]");
+  assert.equal(await details.getAttribute("href"), path);
+  await details.click();
+  await page.waitForURL(path);
+  const primary = page.locator(".explorer-topbar .mode-nav:not(.utility-nav) a");
+  const heading = await page.locator("main h1").innerText();
+  assert.deepEqual(await primary.evaluateAll(links => links.map(a => a.dataset.area)),
+    ["inventory", "projects", "runbooks"]);
+  assert.equal(await page.locator("main .shell-tabs").count(), 1);
+  await page.locator("[data-page-back]").click();
+  await page.waitForURL(current);
+  await open.waitFor();
+  assert.equal(await row.evaluate(node => node.classList.contains("selected")), true);
   await open.click();
   await page.waitForURL(path);
   await page.goBack();
@@ -29,6 +42,39 @@ async function inventory(page, kind, id) {
   await link.click();
   await page.waitForURL(path);
   assert.equal(await page.locator('.explorer-topbar [aria-current="page"]').getAttribute("href"), "/" + kind + "s");
+  assert.equal(await page.locator("main h1").innerText(), heading);
+  await page.locator('[data-area="' + kind + 's"]').click();
+  await page.waitForURL("/" + kind + "s");
+  await page.locator('main a[href="' + path + '"]:visible').first().click();
+  await page.waitForURL(path);
+  assert.equal(await page.locator("main h1").innerText(), heading);
+  // A keyboard user must reach the document without traversing the switcher.
+  const skip = page.locator(".skip-link");
+  await skip.focus();
+  await skip.press("Enter");
+  await page.locator("#main-content:focus").waitFor();
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(".shell-document :focus").count(), 1);
+}
+
+async function checkContrastIcons(page) {
+  await page.emulateMedia({forcedColors: "active"});
+  try {
+    const icons = await page.locator(".explorer-topbar").evaluate(header => {
+      const canvas = getComputedStyle(header).backgroundColor;
+      return [...header.querySelectorAll(".utility-nav a, a.icon-button")].map(link => {
+        const glyph = getComputedStyle(link, "::before");
+        return {name: link.title, mask: glyph.maskImage, ink: glyph.backgroundColor, canvas};
+      });
+    });
+    assert.equal(icons.length, 6);
+    for (const {name, mask, ink, canvas} of icons) {
+      assert.notEqual(mask, "none", name);
+      assert.notEqual(ink, canvas, name + " disappears in forced colors");
+    }
+  } finally {
+    await page.emulateMedia({forcedColors: null});
+  }
 }
 
 async function noOverflow(page) {
@@ -112,6 +158,23 @@ async function main() {
       await page.locator("[name=password]").fill("synthetic-browser-password");
       await page.keyboard.press("Enter");
       await page.waitForURL("/");
+      await checkContrastIcons(page);
+      if (width === 1440) {
+        await page.setViewportSize({width: 2560, height: 900});
+        const tracks = [];
+        for (const url of ["/objects/edge-a", "/objects/edge-a?view=topology", "/projects"]) {
+          await page.goto(url);
+          tracks.push(await page.locator("main").evaluate(el => el.clientWidth));
+        }
+        assert.ok(tracks[0] > 900 && tracks[0] < 1600);
+        assert.equal(new Set(tracks).size, 1, "same reading width in all three views");
+        await page.goto("/objects/graph/explore?start_ref=host:edge-a");
+        assert.equal(await page.locator(".explorer-topbar").count(), 1);
+        assert.equal(await page.locator(".inventory-views").count(), 1);
+        await page.locator('[data-lens="catalog"]').click();
+        await page.waitForURL(url => url.pathname === "/");
+        await page.setViewportSize({width, height: 800});
+      }
       await inventory(page, "project", "plan");
       await editProject(page, width);
       await page.locator('[data-area="inventory"]').click();
