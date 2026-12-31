@@ -1,4 +1,4 @@
-"""Opt-in Playwright flows; run explicitly with pytest tests/browser/catalog.py."""
+"""Opt-in Playwright flows; run explicitly with pytest tests/browser/inventory.py."""
 
 import socket
 import subprocess

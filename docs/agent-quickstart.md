@@ -181,6 +181,10 @@ For REST integrations, use `/api/v1`, the installed OpenAPI contract, and the
 on MCP or an `api`-audience token on REST; a caller-supplied channel header cannot
 change that audience. The sequence above does not authorize a write.
 
+For role and location questions, or to match protocol, port and exposure
+on **one endpoint**, use [the inventory read](home-inventory.md) rather
+than combining object-level search predicates.
+
 ## Read → prepare → write → verify
 
 1. **Find the target with a bounded read.** Use a known ID directly; otherwise

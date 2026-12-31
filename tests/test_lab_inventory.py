@@ -77,6 +77,12 @@ def test_membership_location_and_vpn_follow_documented_links(session, unrestrict
         assert assets[key]["networks"] == sorted({m["network_ref"] for m in path["memberships"]})
     assert assets["desk"]["attached_to"] == ["network:switch"]
     assert not assets["desk"]["flags"]
+    assert assets["desk"]["route_count"] == 2
+    assert assets["switch"]["uplinks_to"] == ["network:gate"]
+    assert assets["app"]["route_count"] == 0
+    assert assets["app"]["network_source"] == "host:desk"
+    assert assets["remote"]["vpn_on"] == ["network:gate"]
+    assert assets["remote"]["network_source"] is None
     assert assets["app"]["sites"] == assets["switch"]["sites"] == ["network:coast"]
     assert assets["relay"]["sites"] == ["network:hill"]
     assert not assets["overlay-only"]["sites"]
@@ -148,6 +154,7 @@ def test_no_stub_or_hidden_evidence_in_filters_or_placement(session, unrestricte
     assert assets["desk"]["networks"] == ["network:blue"]
     assert assets["desk"]["flags"] == ["missing_attachment"]
     assert not assets["remote"]["uses"] and not assets["remote"]["sites"]
+    assert not assets["remote"]["vpn_on"] and not assets["desk"]["route_count"]
     assert not assets["child"]["networks"] and not assets["child"]["proxy_candidates"]
     assert not home_inventory(session, access, network="blue", kind="service")["assets"]
     assert not home_inventory(session, access, port=22)["assets"]

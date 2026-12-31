@@ -4,7 +4,7 @@
 {% from "_object_icon.html" import object_icon %}
 
 {% set object_list = view == "catalog" %}
-{% set collection_title = t("inventory." ~ inventory_query.inventory) if inventory_query else t("lens.list") %}
+{% set collection_title = t("inventory.public" if inventory_query.inventory == "endpoints" and inventory_query.exposure == "public" else "inventory." ~ inventory_query.inventory) if inventory_query else t("lens.list") %}
 {% set result_count = inventory_rows|length if inventory_query else objects|length %}
 {% set knowledge = kind in ("project", "runbook") %}
 {% macro kind_filter(object_kind, quick=false) -%}

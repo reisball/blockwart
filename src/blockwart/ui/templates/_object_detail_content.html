@@ -1264,7 +1264,17 @@
           {% include "_network_path.html" %}
         {% endif %}
 
-        {% if network_topology %}
+        {% if network_roles %}
+          <section class="panel network-detail-panel">
+            <h2 class="section-title">{{ t("inventory.links") }}</h2>
+            <p class="meta">{{ t("inventory.logical") }}</p>
+            {% if network_role in ("site", "vpn_access") %}
+              <a href="/?view=topology&amp;topology_mode=network&amp;network_view=sites&amp;selected=network:{{ object.id|urlencode }}">{{ t("inventory.sites") }}</a>
+            {% else %}
+              <a href="/?inventory=assets&amp;network={{ object.id|urlencode }}">{{ t("inventory.members") }}</a>
+            {% endif %}
+          </section>
+        {% elif network_topology %}
           <section class="panel network-detail-panel">
             <div class="panel-head">
               <h2 class="section-title" id="network-topology-title">{{ t("network_topology.detail_title") }}</h2>

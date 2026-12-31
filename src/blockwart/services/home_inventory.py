@@ -22,8 +22,8 @@ from blockwart.services.read_access import ReadAccess
 
 
 def _classification(obj: CatalogObjectOut) -> tuple[str, str]:
-    labels = equipment_labels(obj.data)
-    role, room = labels["role"], labels["room"]
+    labels = equipment_labels(obj.data) if obj.kind in {"host", "device"} else {}
+    role, room = labels.get("role", ""), labels.get("room", "")
     if not role and obj.kind == "network":
         role = network_role(obj.data) or network_category(obj.data)
     if not role and obj.kind == "device":
@@ -33,6 +33,10 @@ def _classification(obj: CatalogObjectOut) -> tuple[str, str]:
 
 @dataclass
 class _Links:
+    ref: str
+    route_count: int = 0
+    uplinks_to: set[str] = field(default_factory=set)
+    vpn_on: set[str] = field(default_factory=set)
     parent: str = ""
     networks: set[str] = field(default_factory=set)
     sites: set[str] = field(default_factory=set)
@@ -44,7 +48,7 @@ class _Links:
 def _index(
     session: Session, access: ReadAccess, objects: dict[str, CatalogObjectOut]
 ) -> dict[str, _Links]:
-    links = {ref: _Links() for ref in objects}
+    links = {ref: _Links(ref) for ref in objects}
     local = []
     vpn = []
     for edge in visible_relationships(session, access):
@@ -58,6 +62,10 @@ def _index(
             links[target].parent = source
         elif relation == "attached_to":
             entry.attached_to.add(target)
+        elif relation == "uplinks_to":
+            entry.uplinks_to.add(target)
+        elif relation == "routes_via":
+            entry.route_count += len(relationship_metadata(edge)["routes"])
         elif relation == "member_of":
             memberships = relationship_metadata(edge)["memberships"]
             entry.networks.add(target)
@@ -79,6 +87,7 @@ def _index(
                     entry.networks.add(target)
                     local.append((source, target))
                 elif meaning == "vpn_on":
+                    entry.vpn_on.add(target)
                     vpn.append((source, target))
 
     # Only the documented site -> LAN -> appliance -> VPN hierarchy, never
@@ -217,6 +226,7 @@ def home_inventory(
             "ref": ref, "kind": obj.kind, "label": obj.label,
             "role": asset_role, "room": asset_room,
             "sites": sorted(owner.sites), "networks": sorted(owner.networks),
+            "network_source": owner.ref if owner.networks else None,
             "proxy_candidates": sorted(entry.proxies),
         }
         asset_match = not query or _contains(
@@ -241,7 +251,8 @@ def home_inventory(
         assets.append({
             **common, "id": obj.id, "status": obj.status, "lifecycle": obj.lifecycle,
             "flags": flags, "attached_to": sorted(entry.attached_to), "uses": sorted(entry.uses),
-            "endpoint_count": len(matches),
+            "uplinks_to": sorted(entry.uplinks_to), "vpn_on": sorted(entry.vpn_on),
+            "route_count": entry.route_count, "endpoint_count": len(matches),
         })
         endpoints.extend({**common, **row} for row in matches)
     return {"assets": assets, "endpoints": endpoints}

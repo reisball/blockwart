@@ -11,6 +11,8 @@ async function main() {
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));
       await page.goto("/auth?lang=" + lang);
+      const theme = width === 320 ? "dark" : "light";
+      await page.locator("[data-theme-value=" + theme + "]").click();
       await page.locator("[name=login]").fill(account);
       await page.locator("[name=password]").fill("synthetic-browser-password");
       await page.keyboard.press("Enter");
@@ -19,6 +21,7 @@ async function main() {
       await page.waitForURL(url => url.searchParams.get("exposure") === "public");
       await page.waitForLoadState("load");
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), theme);
       const rows = page.locator("tr[data-endpoint-id]");
       if (account === "reader") {
         assert.equal(await rows.count(), 0);
@@ -28,8 +31,30 @@ async function main() {
         continue;
       }
       assert.equal(await rows.count(), 1);
+      if (width <= 390) {
+        assert.ok(await rows.evaluate(row => [...row.cells].every(cell => {
+          const box = cell.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && cell.scrollWidth <= cell.clientWidth;
+        })));
+      }
       assert.match(await rows.innerText(), /demo\.example\.test\/data/);
       assert.doesNotMatch(await rows.innerText(), /app\.example\.test/);
+      if (width === 1440) {
+        await rows.locator('a[href$="#publications"]').click();
+        const section = page.locator('[aria-labelledby="publications"]');
+        await section.locator('a[href*="edit=publications"]').click();
+        await section.locator('[name=public_endpoint_id]').selectOption("public");
+        await section.locator('[name=backend_endpoint_id]').selectOption("local");
+        await section.locator('[name=tls]').selectOption("terminate");
+        await section.locator('[name=match_path]').fill("/data");
+        await section.locator('button[value=save]').click();
+        await section.locator(".component-editor-card").waitFor();
+        await page.locator("[data-detail-back]").click();
+        await page.waitForURL(url => url.pathname === "/" && url.searchParams.get("exposure") === "public");
+        assert.equal(await rows.count(), 1);
+        assert.match(await rows.locator('.inventory-backend[data-tls="terminate"]').innerText(),
+          /app\.example\.test:8081\/inside/);
+      }
       await page.locator(".inventory-refine summary").click();
       await page.locator('form#collection-query select[name=protocol]').selectOption("http");
       await page.locator("#collection-query button").click();

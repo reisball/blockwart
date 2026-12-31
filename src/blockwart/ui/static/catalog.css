@@ -296,3 +296,28 @@ dialog.modal-overlay .modal-window { min-width: 0; max-height: calc(100dvh - 2 *
 .inventory-slice .asset-table td small { display: block; color: var(--muted); margin: 2px 0; }
 .inventory-slice .inventory-backend + div { border-top: 1px solid var(--border); }
 .inventory-slice .query-bar { flex-wrap: wrap; }
+
+.inventory-slice .inventory-key { display: none; }
+@media (max-width: 700px) {
+  /* Reflow the same focusable row, not a second list of links/actions. */
+  .catalog-shell.inventory-slice .asset-table {
+    display: block; min-width: 0; width: 100%;
+  }
+  .inventory-slice .asset-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .inventory-slice .asset-table tbody { display: block; }
+  .inventory-slice .asset-table tr.asset-row {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px;
+  }
+  .catalog-shell.inventory-slice .asset-table tr.asset-row td {
+    display: block; width: auto; height: auto; min-width: 0; overflow-wrap: anywhere;
+    white-space: normal; text-align: left; padding: 6px 10px;
+  }
+  .inventory-slice .asset-row td:first-child,
+  .inventory-slice [data-endpoint-id] td:is(:nth-child(2), :nth-child(7)) { grid-column: 1 / -1; }
+  .catalog-shell.inventory-slice .asset-name { white-space: normal; max-width: calc(100% - 32px); }
+  .inventory-slice .inventory-key {
+    display: block; margin-bottom: 2px; color: var(--muted); font-size: 11px;
+  }
+}

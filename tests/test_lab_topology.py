@@ -137,3 +137,14 @@ def test_focus_limits_and_current_source_follow_the_recorded_direction(lab):
     assert "Documented by: host:desk" in page
     assert 'class="graph-source" data-detail-trigger href="/objects/desk"' in page
     assert 'class="graph-source" data-detail-trigger href="/objects/switch"' not in page
+
+
+def test_logical_detail_links_to_members_and_source_routes_stay_separate(lab):
+    detail = unescape(lab.get("/objects/blue").text)
+    assert "Logical network" in detail and "/?inventory=assets&network=blue" in detail
+    assert "No network path" not in detail
+    members = unescape(lab.get("/?inventory=assets&network=blue").text)
+    assert 'data-asset-ref="service:api"' in members and 'data-asset-ref="host:desk"' in members
+    assert 'data-asset-ref="host:storage"' not in members
+    assert "Uplink:" in members and "Routes: 2" in members and "#network-path" in members
+    assert "VPN on" in lab.get("/?inventory=assets&role=vpn_access").text

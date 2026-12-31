@@ -50,16 +50,11 @@
   <span class="meta">{{ t("inventory.documented") }}</span>
   <a class="button button-muted" href="/?view=topology&amp;topology_mode=network&amp;network_view=sites">{{ t("inventory.sites") }}</a>
 {% endblock %}
+{% set columns = ("host", "protocol", "port", "exposure", "proxy", "target") if endpoints
+    else ("role", "room", "site", "network", "attached", "endpoints") %}
 {% block columns %}
-  <th class="tree-column">{{ t("inventory.object") }}</th>
-  {% if endpoints %}
-    <th>{{ t("inventory.host") }}</th><th>{{ t("inventory.protocol") }}</th><th>{{ t("inventory.port") }}</th>
-    <th>{{ t("inventory.exposure") }}</th><th>{{ t("inventory.proxy") }}</th><th>{{ t("inventory.target") }}</th>
-  {% else %}
-    <th>{{ t("inventory.role") }}</th><th>{{ t("inventory.room") }}</th>
-    <th>{{ t("inventory.site") }}</th><th>{{ t("inventory.network") }}</th>
-    <th>{{ t("inventory.attached") }}</th><th>{{ t("inventory.endpoints") }}</th>
-  {% endif %}
+  <th scope="col" class="tree-column">{{ t("inventory.object") }}</th>
+  {% for column in columns %}<th scope="col">{{ t("inventory." ~ column) }}</th>{% endfor %}
 {% endblock %}
 {% block rows %}
   {% for row in inventory_rows %}
@@ -73,16 +68,16 @@
         </span>
       </td>
       {% if endpoints %}
-        <td><code>{{ row.host or "—" }}{{ row.path }}</code></td>
-        <td>{{ row.protocol }}<small>{{ row.transport }}</small></td>
-        <td>{{ row.port or "—" }}</td>
-        <td>{{ label("exposure", row.exposure) }}</td>
-        <td>{{ refs(row.proxy_candidates) }}{% if row.proxy_candidates|length > 1 %}<small>{{ t("inventory.ambiguous") }}</small>{% endif %}</td>
-        <td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[0]) }}</span><code>{{ row.host or "—" }}{{ row.path }}</code></td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[1]) }}</span>{{ row.protocol }}<small>{{ row.transport }}</small></td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[2]) }}</span>{{ row.port or "—" }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[3]) }}</span>{{ label("exposure", row.exposure) }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[4]) }}</span>{{ refs(row.proxy_candidates) }}{% if row.proxy_candidates|length > 1 %}<small>{{ t("inventory.ambiguous") }}</small>{% endif %}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[5]) }}</span>
           {% for link in row.publications %}
-            <div class="inventory-backend">
+            <div class="inventory-backend" data-tls="{{ link.tls or '' }}" data-auth="{{ link.auth or '' }}">
               <code>{{ link.match_path|default("") }} → {{ link.backend.host or "—" }}{% if link.backend.port %}:{{ link.backend.port }}{% endif %}{{ link.backend.path }}</code>
-              <small>{{ link.backend.protocol }} · TLS: {{ link.tls or "—" }} · Auth: {{ link.auth or "—" }}{% if link.rewrite_path %} · {{ t("inventory.rewrite") }}: {{ link.rewrite_path }}{% endif %}</small>
+              <small>{{ link.backend.protocol }} · TLS: {{ t("publication.tls." ~ link.tls) if link.tls else "—" }} · {{ t("publication.auth") }}: {{ t("publication.auth." ~ link.auth) if link.auth else "—" }}{% if link.rewrite_path %} · {{ t("inventory.rewrite") }}: {{ link.rewrite_path }}{% endif %}</small>
             </div>
           {% else %}{{ t("inventory.undocumented") if row.exposure == "public" else "—" }}{% endfor %}
           {% if row.kind == "service" and (row.publications or row.exposure == "public") %}
@@ -90,12 +85,18 @@
           {% endif %}
         </td>
       {% else %}
-        <td>{{ label("role", row.role) }}</td>
-        <td>{{ row.room or "—" }}</td>
-        <td>{{ refs(row.sites) }}</td>
-        <td>{{ refs(row.networks) }}</td>
-        <td>{{ refs(row.attached_to) }}{% for flag in row.flags %}<small>{{ t("inventory." ~ flag) }}</small>{% endfor %}</td>
-        <td>{{ row.endpoint_count }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[0]) }}</span>{{ label("role", row.role) }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[1]) }}</span>{{ row.room or "—" }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[2]) }}</span>{{ refs(row.sites) }}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[3]) }}</span>{{ refs(row.networks) }}
+          {% if row.network_source and row.network_source != row.ref %}<small>{{ t("inventory.inherited") }} {{ refs([row.network_source]) }}</small>{% endif %}
+          {% if row.route_count %}<small><a data-detail-trigger href="/objects/{{ asset.id|urlencode }}?{{ detail_query_string }}#network-path">{{ t("inventory.routes", count=row.route_count) }}</a></small>{% endif %}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[4]) }}</span>{% if row.attached_to %}{{ refs(row.attached_to) }}{% endif %}
+          {% if row.uplinks_to %}<div>Uplink: {{ refs(row.uplinks_to) }}</div>{% endif %}
+          {% if row.vpn_on %}<div>{{ t("inventory.vpn_on") }} {{ refs(row.vpn_on) }}</div>{% endif %}
+          {% if not (row.attached_to or row.uplinks_to or row.vpn_on or row.flags) %}—{% endif %}
+          {% for flag in row.flags %}<small>{{ t("inventory." ~ flag) }}</small>{% endfor %}</td>
+        <td><span class="inventory-key" aria-hidden="true">{{ t("inventory." ~ columns[5]) }}</span>{{ row.endpoint_count }}</td>
       {% endif %}
     </tr>
   {% else %}
