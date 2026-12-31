@@ -1,9 +1,10 @@
 """Find authorized credential metadata and follow its current uses. Refs #489."""
 
 # ruff: noqa: F811 -- imported pytest fixtures
+import json
 import re
 from html import unescape
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 from catalog_root_support import (
@@ -110,6 +111,22 @@ def navigation(root_client, root_state, monkeypatch):
     return login
 
 
+def _reference_detail(client, catalog, object_id):
+    """Follow the selected row's inspector target (actual click in browser/inspector.js)."""
+    ref = f"{KIND}:{object_id}"
+    assert f'data-asset-ref="{ref}"' in catalog.text
+    assert "data-inspector-details" in catalog.text
+    decoder = json.JSONDecoder()
+    assets, _ = decoder.raw_decode(catalog.text.split("window.BLOCKWART_EXPLORER_ASSETS = ", 1)[1])
+    query, _ = decoder.raw_decode(catalog.text.split("window.BLOCKWART_DETAIL_QUERY = ", 1)[1])
+    asset = assets[ref]
+    assert asset["id"] == object_id and asset["visibility"] == "detail"
+    target = f"/objects/{quote(asset['id'], safe='')}?{query}"
+    panel = client.get(target + "&inspector=1")
+    assert panel.status_code == 200 and f'data-inspected="{ref}"' in panel.text
+    return target
+
+
 def _href(page, path):
     links = re.findall(r'href="([^"]+)"', unescape(page.text))
     return next(link for link in links if urlsplit(link).path == path)
@@ -125,7 +142,7 @@ def test_find_reference_follow_consumers_and_restore_filter(navigation, role):
     assert [obj.id for obj in hits.context["objects"]] == ["archive-ref"]
     assert hits.context["object_counts"][KIND] == 2
     assert LOCATOR not in hits.text
-    detail_url = _href(hits, "/objects/archive-ref")
+    detail_url = _reference_detail(client, hits, "archive-ref")
     state = "State_Reference_12345"
     detail = client.get(f"{detail_url}&return_state={state}")
     assert detail.status_code == 200

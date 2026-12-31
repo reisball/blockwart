@@ -38,6 +38,27 @@ async function connectionDrafts(page) {
   assert.ok(await page.locator("[data-inspector]").isHidden());
 }
 
+async function referenceReturn(page) {
+  const ref = "credential_reference:test-ref";
+  await page.goto("/?view=catalog&kind=credential_reference&q=Safe%20entry");
+  const row = page.locator('tr[data-asset-ref="' + ref + '"]');
+  await row.locator(".asset-name").click();
+  const panel = page.locator('[data-inspected="' + ref + '"]');
+  await panel.waitFor();
+  await page.locator("[data-inspector-details]").click();
+  await page.locator("[data-detail-back]").waitFor();
+  const detail = new URL(page.url());
+  assert.equal(detail.pathname, "/objects/test-ref");
+  assert.ok(detail.searchParams.get("return_state"));
+  await page.locator("[data-detail-back]").click();
+  await panel.waitFor();
+  const catalog = new URL(page.url());
+  assert.equal(catalog.pathname, "/");
+  assert.equal(catalog.searchParams.get("kind"), "credential_reference");
+  assert.equal(catalog.searchParams.get("q"), "Safe entry");
+  assert.ok(await row.evaluate(el => el.classList.contains("selected")));
+}
+
 async function main() {
   const browser = await chromium.launch({executablePath: process.env.BLOCKWART_CHROMIUM});
   const errors = [];
@@ -146,6 +167,7 @@ async function main() {
         assert.ok(await page.locator('[name=endpoint_type]').first().isVisible());
         await connectionDrafts(page);
       }
+      if (user === "operator") await referenceReturn(page);
       await page.close();
     }
     assert.deepEqual(errors, []);

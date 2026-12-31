@@ -8,6 +8,7 @@ from threading import Thread
 import uvicorn
 from catalog import seed
 from network_sites_support import add_sites
+from safe_ui_support import seed_safe
 
 from blockwart.config import Settings
 from blockwart.main import create_app
@@ -18,6 +19,7 @@ def test_inspector_browser(alembic_database):
     with alembic_database.sessions.begin() as session:
         seed(session)
         add_sites(session)
+        seed_safe(session, "test-ref")
         session.add(Relationship(
             from_ref="service:web", relation_type="depends_on", to_ref="service:db"
         ))

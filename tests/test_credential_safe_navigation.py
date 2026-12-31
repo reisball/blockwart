@@ -13,7 +13,7 @@ from test_reference_content_ui_315 import (  # noqa: F401
     root_client,
     root_state,
 )
-from test_reference_navigation import _href
+from test_reference_navigation import _href, _reference_detail
 
 from blockwart.domain.auth import Role
 
@@ -59,7 +59,7 @@ def test_safe_returns_to_filtered_catalog(safe_browser, action, fields, status, 
     params = {"view": "catalog", "q": "Safe entry", "kind": "credential_reference"}
     catalog = client.get("/", params=params)
     token = "State_Reference_12345"  # Normally appended by the explorer on click.
-    detail = _href(catalog, DETAIL) + f"&return_state={token}"
+    detail = _reference_detail(client, catalog, REFERENCE_ID) + f"&return_state={token}"
     page = client.get(detail + "&next=ignored")
     target = _actions(page)[action]
     assert not calls and VALUE not in page.text
