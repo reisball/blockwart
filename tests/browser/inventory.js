@@ -30,6 +30,7 @@ async function main() {
       assert.equal(await rows.count(), 1);
       assert.match(await rows.innerText(), /demo\.example\.test\/data/);
       assert.doesNotMatch(await rows.innerText(), /app\.example\.test/);
+      await page.locator(".inventory-refine summary").click();
       await page.locator('form#collection-query select[name=protocol]').selectOption("http");
       await page.locator("#collection-query button").click();
       await page.waitForURL(url => url.searchParams.get("protocol") === "http");
@@ -38,6 +39,8 @@ async function main() {
       await page.waitForURL("/?inventory=endpoints");
       await page.waitForLoadState("load");
       assert.equal(await rows.count(), 2);
+      assert.match(await page.locator("[data-results]").textContent(), /2/);
+      assert.ok(await page.locator("th:last-child").evaluate(el => getComputedStyle(el).right === "auto"));
       const endpoint = page.locator('[data-endpoint-id="public"]');
       await endpoint.press("Enter");
       await page.locator('[data-inspected="service:gate-demo"]').waitFor();
@@ -48,6 +51,7 @@ async function main() {
       await page.locator('[data-endpoint-id="public"].selected').waitFor();
       await page.locator("[data-inspect-close]").click();
       await page.locator('a[href="/?inventory=assets"]').first().click();
+      await page.locator(".inventory-refine summary").click();
       await page.locator('#collection-query select[name=role]').selectOption("tv");
       await page.locator('.top-search input').fill("Studio");
       await page.locator('.top-search input').press("Enter");

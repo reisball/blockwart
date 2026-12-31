@@ -1,4 +1,8 @@
 {
+  "inventory.all": "All",
+  "inventory.ambiguous": "Multiple candidates",
+  "inventory.filters": "Filters",
+  "inventory.endpoint_count": "{count} matching endpoints",
   "inventory.tools": "Inventory filters",
   "inventory.assets": "Roles & sites",
   "inventory.endpoints": "Endpoints",

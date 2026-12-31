@@ -12,6 +12,7 @@ from blockwart.domain.asset_state import is_asset_kind
 from blockwart.domain.equipment import equipment_labels
 from blockwart.domain.interfaces import normalize_interface_data
 from blockwart.domain.network_profiles import association, network_category, network_role
+from blockwart.domain.publications import read_publications
 from blockwart.domain.relationships import relationship_metadata
 from blockwart.domain.search import is_operational, normalize_search_text
 from blockwart.schemas.catalog import CatalogObjectOut
@@ -62,7 +63,10 @@ def _index(
             entry.networks.add(target)
             if any(item["kind"] == "segment" for item in memberships):
                 local.append((source, target))
-        elif relation == "exposes":
+        elif (
+            relation == "exposes" and source != target
+            and objects[source].kind == objects[target].kind == "service"
+        ):
             links[target].proxies.add(source)
         elif relation in {"uses", "related_to"}:
             if relation == "uses":
@@ -119,6 +123,19 @@ def _endpoints(obj: CatalogObjectOut) -> list[dict[str, Any]]:
             "protocol": endpoint["protocol"], "transport": endpoint["transport"],
             "port": endpoint.get("port"), "path": path, "exposure": endpoint["exposure"],
         })
+    # Resolve before filtering: a public entry can target an internal listener.
+    # Only use the safe local endpoint projection, never follow a candidate.
+    by_id = {row["id"]: dict(row) for row in rows}
+    pairs: dict[str, list[dict[str, Any]]] = {}
+    if obj.kind == "service":
+        for rule in read_publications(obj.data):
+            target = by_id.get(rule["backend_endpoint_id"])
+            if target:
+                pairs.setdefault(rule["public_endpoint_id"], []).append({
+                    **rule, "backend": target,
+                })
+    for row in rows:
+        row["publications"] = pairs.get(row["id"], [])
     return sorted(rows, key=lambda row: row["id"])
 
 
@@ -210,7 +227,9 @@ def home_inventory(
             row for row in rows
             if (port is None or row["port"] == port)
             and all(row[key].casefold() == value for key, value in filters.items())
-            and (asset_match or _contains(query, *row.values()))
+            and (asset_match or _contains(
+                query, *(v for k, v in row.items() if k != "publications")
+            ))
         ]
         if not matches and (not asset_match or filters or port is not None):
             continue

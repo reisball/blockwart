@@ -2,11 +2,16 @@
 {% from "_object_icon.html" import object_icon %}
 {% set page_class = "inventory-slice" %}
 {% set endpoints = inventory_query.inventory == "endpoints" %}
+{% set result_label = "inventory.endpoint_count" if endpoints else "catalog.results" %}
+{% block footer %}{% endblock %}
 
 {% macro label(field, value) -%}
   {%- if field == "kind" -%}{{ t("kind." ~ value) }}
   {%- elif field in ("network", "site") -%}{{ explorer.assets.get(value, {}).get('label', value) }}
   {%- elif field == "role" and value in role_keys -%}{{ t("inventory.role." ~ value) }}
+  {%- elif field == "role" and value in ("lan","overlay","site","vpn_access") -%}{{ t("sites.role." ~ value) }}
+  {%- elif field == "role" and value in network_categories -%}{{ t("network_category." ~ value) }}
+  {%- elif field == "role" and value in device_categories -%}{{ t("device.category." ~ value) }}
   {%- elif field == "exposure" -%}{{ t("inventory.exposure." ~ value) }}
   {%- else -%}{{ value or "—" }}
   {%- endif -%}
@@ -20,12 +25,14 @@
   {% include "_inventory_shortcuts.html" %}
   {% from "_inventory_views.html" import inventory_views with context %}
   {{ inventory_views() }}
+  <details class="inventory-refine">
+    <summary>{{ t("inventory.filters") }}{% for field in inventory_options if inventory_query[field] %}<span>{{ t("inventory." ~ field) }}: {{ label(field, inventory_query[field]) }}</span>{% endfor %}{% if not inventory_query.active_only %}<span>{{ t("inventory.historical") }}</span>{% endif %}</summary>
   <form method="get" action="/" id="collection-query" class="collection-tools inventory-filters">
     <input type="hidden" name="inventory" value="{{ inventory_query.inventory }}" />
     {% for field, values in inventory_options.items() %}
       <label>{{ t("inventory." ~ field) }}
         <select name="{{ field }}">
-          <option value="">{{ t("catalog.all") }}</option>
+          <option value="">{{ t("inventory.all") }}</option>
           {% for value in values %}
             <option value="{{ value }}"{% if inventory_query[field]|string == value %} selected{% endif %}>{{ label(field, value) }}</option>
           {% endfor %}
@@ -36,6 +43,7 @@
     <button type="submit">{{ t("inventory.filter") }}</button>
     <a class="button button-muted" href="/?inventory={{ inventory_query.inventory }}">{{ t("inventory.reset") }}</a>
   </form>
+  </details>
 {% endblock %}
 
 {% block actions %}
@@ -69,7 +77,7 @@
         <td>{{ row.protocol }}<small>{{ row.transport }}</small></td>
         <td>{{ row.port or "—" }}</td>
         <td>{{ label("exposure", row.exposure) }}</td>
-        <td>{{ refs(row.proxy_candidates) }}</td>
+        <td>{{ refs(row.proxy_candidates) }}{% if row.proxy_candidates|length > 1 %}<small>{{ t("inventory.ambiguous") }}</small>{% endif %}</td>
         <td>
           {% for link in row.publications %}
             <div class="inventory-backend">
@@ -77,6 +85,9 @@
               <small>{{ link.backend.protocol }} · TLS: {{ link.tls or "—" }} · Auth: {{ link.auth or "—" }}{% if link.rewrite_path %} · {{ t("inventory.rewrite") }}: {{ link.rewrite_path }}{% endif %}</small>
             </div>
           {% else %}{{ t("inventory.undocumented") if row.exposure == "public" else "—" }}{% endfor %}
+          {% if row.kind == "service" and (row.publications or row.exposure == "public") %}
+            <a data-detail-trigger href="/objects/{{ asset.id|urlencode }}?{{ detail_query_string }}#publications">{{ t("publication.title") }}</a>
+          {% endif %}
         </td>
       {% else %}
         <td>{{ label("role", row.role) }}</td>

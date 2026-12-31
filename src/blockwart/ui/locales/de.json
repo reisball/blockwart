@@ -1,4 +1,8 @@
 {
+  "inventory.all": "Alle",
+  "inventory.ambiguous": "Mehrere Kandidaten",
+  "inventory.filters": "Filter",
+  "inventory.endpoint_count": "{count} passende Endpunkte",
   "inventory.tools": "Bestand filtern",
   "inventory.assets": "Rollen & Standorte",
   "inventory.endpoints": "Endpunkte",

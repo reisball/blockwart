@@ -5,7 +5,7 @@ import json
 import re
 
 import pytest
-from test_lab_inventory import _add
+from test_lab_inventory import _add, _link
 from test_ui import client, session_factory  # noqa: F401
 
 from blockwart.mcp.server import call_tool
@@ -84,3 +84,35 @@ def test_edit_and_clear_without_overwriting_other_labels(inventory, session_fact
     assert resp.status_code == 303
     with session_factory() as s:
         assert get_object(s, "tv-2").data["labels"] == ["manual", "room:Studio"]
+
+
+def test_outside_keeps_backend_on_the_rule_not_as_a_public_row(
+    inventory, session_factory,  # noqa: F811
+):
+    with session_factory.begin() as s:
+        _add(s, "mapped", endpoints=[
+            {"type": "web", "id": "public", "url": "https://cdn.example.test/",
+             "exposure": "public"},
+            {"type": "web", "id": "private", "url": "http://origin.example.test:8082/data",
+             "exposure": "lan"},
+        ], publications=[{
+            "public_endpoint_id": "public", "backend_endpoint_id": "private",
+            "match_path": "/photos", "rewrite_path": "/data", "tls": "terminate",
+        }])
+        for proxy in ("front-1", "front-2"):
+            _add(s, proxy)
+            _link(s, "service:" + proxy, "exposes", "service:mapped")
+    query = "?inventory=endpoints&exposure=public&q=mapped"
+    payload = inventory.get("/api/v1/inventory" + query).json()
+    assert payload["total"] == 1
+    row, = payload["results"]
+    assert row["proxy_candidates"] == ["service:front-1", "service:front-2"]
+    mapping, = row["publications"]
+    assert mapping["backend"]["host"] == "origin.example.test"
+    assert mapping["backend"]["exposure"] == "lan"
+    assert mapping["backend"]["port"] == 8082
+    doc = inventory.get("/" + query).text.split("<tbody>")[1].split("</tbody>")[0]
+    assert doc.count("data-endpoint-id=") == 1
+    for bit in ("/photos", "origin.example.test:8082/data", "terminate", "front-1", "front-2"):
+        assert bit in doc
+    assert inventory.get("/api/v1/inventory" + query + "&port=8082").json()["total"] == 0

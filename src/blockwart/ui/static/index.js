@@ -305,7 +305,8 @@
     }
     if (result) {
       const distinct = new Set(matches.map(row => row.dataset.assetRef));
-      result.textContent = result.dataset.pattern.replace("{count}", distinct.size);
+      const count = matches.some(row => row.dataset.endpointId) ? matches.length : distinct.size;
+      result.textContent = result.dataset.pattern.replace("{count}", count);
     }
     for (const control of [...treeToggles, ...treeLevelButtons]) control.disabled = !!health;
     for (const toggle of treeToggles) {

@@ -31597,6 +31597,19 @@
             },
             {
               "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
                 "object"
               ],
               "normalization": [],
@@ -32459,6 +32472,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
@@ -33341,6 +33367,19 @@
             },
             {
               "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
                 "object"
               ],
               "normalization": [],
@@ -33994,6 +34033,79 @@
             },
             {
               "json_types": [
+                "object"
+              ],
+              "normalization": [],
+              "path": "network",
+              "requirement": "optional",
+              "type": "object",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "network.hostnames",
+              "requirement": "optional",
+              "type": "array",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "network.hostnames[]",
+              "requirement": "optional",
+              "type": "string",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "network.addresses",
+              "requirement": "optional",
+              "type": "array",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "object"
+              ],
+              "normalization": [],
+              "path": "network.addresses[]",
+              "requirement": "optional",
+              "type": "object",
+              "violations": [
+                "type_mismatch"
+              ]
+            },
+            {
+              "format": "ip-address",
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "network.addresses[].ip",
+              "requirement": "optional",
+              "type": "ip",
+              "violations": [
+                "invalid_format"
+              ]
+            },
+            {
+              "json_types": [
                 "array"
               ],
               "normalization": [],
@@ -34181,6 +34293,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
@@ -35038,6 +35163,140 @@
               ]
             },
             {
+              "json_types": [
+                "array"
+              ],
+              "max_items": 100,
+              "normalization": [],
+              "path": "publications",
+              "requirement": "optional",
+              "type": "array",
+              "violations": [
+                "type_mismatch",
+                "value_out_of_range"
+              ]
+            },
+            {
+              "additional_properties": false,
+              "allowed_keys": [
+                "auth",
+                "backend_endpoint_id",
+                "match_path",
+                "public_endpoint_id",
+                "rewrite_path",
+                "tls"
+              ],
+              "json_types": [
+                "object"
+              ],
+              "normalization": [],
+              "path": "publications[]",
+              "requirement": "optional",
+              "type": "object",
+              "violations": [
+                "field_not_allowed",
+                "type_mismatch"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "min_length": 1,
+              "normalization": [],
+              "path": "publications[].public_endpoint_id",
+              "required_scope": "containing_array_item",
+              "requirement": "required",
+              "type": "string",
+              "violations": [
+                "required_field_missing",
+                "type_mismatch",
+                "value_too_short"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "min_length": 1,
+              "normalization": [],
+              "path": "publications[].backend_endpoint_id",
+              "required_scope": "containing_array_item",
+              "requirement": "required",
+              "type": "string",
+              "violations": [
+                "required_field_missing",
+                "type_mismatch",
+                "value_too_short"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "max_length": 512,
+              "min_length": 1,
+              "normalization": [],
+              "path": "publications[].match_path",
+              "requirement": "optional",
+              "type": "string",
+              "violations": [
+                "type_mismatch",
+                "value_too_long",
+                "value_too_short"
+              ]
+            },
+            {
+              "json_types": [
+                "string"
+              ],
+              "max_length": 512,
+              "min_length": 1,
+              "normalization": [],
+              "path": "publications[].rewrite_path",
+              "requirement": "optional",
+              "type": "string",
+              "violations": [
+                "type_mismatch",
+                "value_too_long",
+                "value_too_short"
+              ]
+            },
+            {
+              "enum": [
+                "off",
+                "passthrough",
+                "terminate"
+              ],
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "publications[].tls",
+              "requirement": "optional",
+              "type": "enum",
+              "violations": [
+                "value_not_allowed"
+              ]
+            },
+            {
+              "enum": [
+                "backend",
+                "none",
+                "proxy"
+              ],
+              "json_types": [
+                "string"
+              ],
+              "normalization": [],
+              "path": "publications[].auth",
+              "requirement": "optional",
+              "type": "enum",
+              "violations": [
+                "value_not_allowed"
+              ]
+            },
+            {
               "additional_properties": false,
               "allowed_keys": [
                 "enabled",
@@ -35489,6 +35748,11 @@
             {
               "description": "data.components is a closed service-only document with required items and dependencies arrays. Component ids are unique lowercase local ids; dependency endpoints must name components in the same service; self references and duplicate directed pairs are rejected. Directed cycles are allowed and consumers must honor the published traversal bounds.",
               "rule": "validate_service_components",
+              "violation": "value_not_allowed"
+            },
+            {
+              "description": "Each rule pairs two distinct, unique, explicitly stored endpoints[].id values of this target service. Public endpoint and optional match_path must be unique together. Paths are absolute ASCII unreserved segments, without dot segments, URL, credentials, query or fragment. No proxy identity or live check is implied.",
+              "rule": "validate_service_publications",
               "violation": "value_not_allowed"
             },
             {
@@ -36306,6 +36570,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
@@ -37653,6 +37930,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
@@ -39581,6 +39871,19 @@
               "reason": "is supported only for service objects",
               "requirement": "forbidden",
               "type": "object",
+              "violations": [
+                "field_not_allowed"
+              ]
+            },
+            {
+              "json_types": [
+                "array"
+              ],
+              "normalization": [],
+              "path": "publications",
+              "reason": "is supported only for service objects",
+              "requirement": "forbidden",
+              "type": "array",
               "violations": [
                 "field_not_allowed"
               ]
