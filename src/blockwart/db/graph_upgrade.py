@@ -74,7 +74,7 @@ def _check_previous(conn: Connection) -> int:
         )
     """)):
         raise RetiredDataError
-    validate_input(conn)
+    validate_input(conn, verify_pins=True)
     return version
 
 

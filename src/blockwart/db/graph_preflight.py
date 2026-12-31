@@ -60,11 +60,18 @@ def _checking(stage: str, object_id: str | None = None, field: str | None = None
         raise PreflightError(stage, object_id, field) from None
 
 
-def validate_input(conn: Connection) -> None:
+def validate_input(conn: Connection, *, verify_pins: bool = False) -> None:
     """Reject ambiguous live bindings without echoing payloads or changing the transaction."""
     with _checking(_NODES):
         # Use the same stored-data pins and collection checks as the DDL step.
-        legacy = {p["id"] for p in _validate_source(conn) if p["key"].startswith("legacy.")}
+        pins = _validate_source(conn)
+        if verify_pins:
+            # Only upgrades have pins. A readable legacy fallback must not be
+            # repinned as a current, writable declaration it no longer meets.
+            stored = dict(conn.execute(text("SELECT id, graph_type FROM catalog_objects")).all())
+            if any(stored[p["id"]] != p["key"] for p in pins):
+                raise ValueError("incompatible catalog pin")
+        legacy = {p["id"] for p in pins if p["key"].startswith("legacy.")}
     with Session(bind=conn, autoflush=False, join_transaction_mode="rollback_only") as session:
         with _checking(_CATALOG):
             endpoints, instances = _catalog(session, legacy)

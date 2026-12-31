@@ -145,6 +145,36 @@ def test_unknown_or_unsafe_registry_not_repaired(registry2, damage):
     assert _snapshot(registry2) == before
 
 
+@pytest.mark.parametrize(
+    ("kind", "data"),
+    [
+        ("project", {"project_status": "planned", "category": "other", "objective": "Test"}),
+        ("runbook", {"runbook_status": "draft", "approval_required": False}),
+    ],
+)
+def test_current_knowledge_pin_cannot_fall_back_to_legacy(registry2, kind, data):
+    # Before #778 these declarations allowed publications as an extension.
+    # A legacy reader can still read it, but a current pin must not claim it.
+    current = {"schema_version": 1, **data}
+    extended = {**current, "publications": []}
+    assert graph_storage.node_type_key(kind, current) == f"catalog.{kind}"
+    assert graph_storage.node_type_key(kind, extended) == f"legacy.v02.{kind}"
+    with registry2.begin() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO catalog_objects
+                  (id, instance_id, kind, label, status, data_json, provenance_json)
+                VALUES ('k', 'k1', :kind, 'Knowledge', 'active', :data, '{}')
+            """),
+            {"kind": kind, "data": json.dumps(extended)},
+        )
+        assert conn.scalar(text("SELECT graph_type FROM catalog_objects")) == f"catalog.{kind}"
+    before = _snapshot(registry2)
+    with pytest.raises(migrations.DatabaseMigrationError):
+        migrations.upgrade_database(_url(registry2))
+    assert _snapshot(registry2) == before
+
+
 def test_invalid_extension_refused_before_repin(registry2):
     with registry2.begin() as conn:
         conn.exec_driver_sql("""

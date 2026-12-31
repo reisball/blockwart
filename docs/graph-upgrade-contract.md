@@ -20,7 +20,10 @@ decisions](retiring-catalog-decisions.md) first. The explicit upgrade
 transitions a known clean generation 1 or 2 registry to generation 3 at
 0034, with or without research links. Generation 2 includes both the
 pre-household declarations and the fresh-install definitions from #778.
-Unknown or mixed definitions abort the transaction. An unchanged Alembic
+Unknown or mixed definitions abort the transaction, as does a stored node
+pin that no longer matches its properties. For example, reconcile a project
+or runbook using `publications` as an extension on the old build before
+upgrading. An unchanged Alembic
 head does **not** establish application compatibility: rehearse the upgrade
 and verify the actual candidate's `/api/health/ready` on the isolated copy.
 
