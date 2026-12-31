@@ -175,7 +175,8 @@
     headings[index].setAttribute("aria-sort", forward ? "ascending" : "descending");
     function value(row) {
       if (!index) return assets[row.dataset.assetRef]?.label || row.dataset.treeLabel || "";
-      return row.cells[index]?.textContent.trim() || "";
+      const cell = row.cells[index];
+      return cell?.dataset.sortValue ?? cell?.textContent.trim() ?? "";
     }
     const ordered = document.createDocumentFragment();
     function visit(parent) {
@@ -647,8 +648,10 @@
         if (target.origin !== location.origin) {
           return;
         }
-        if (trigger.matches(".mode-nav a.active, .inventory-views a.active, .language-switcher a")) {
-          // Same view, possibly in another language. Reuse the normal restore path.
+        // Workspace area links reset filters. A token for the previous query
+        // would mask any newer selection made on that unfiltered list.
+        if (trigger.matches(".language-switcher a") ||
+            (!collection && trigger.matches(".mode-nav a.active, .inventory-views a.active"))) {
           target.searchParams.set("restore", token);
           trigger.href = target.href;
         }
@@ -672,6 +675,12 @@
   for (const modal of document.querySelectorAll("dialog.modal-overlay[open]")) {
     if (!modal.showModal) continue;
     modal.close();
+    let changed = !!modal.querySelector("[role=alert]");
+    modal.addEventListener("input", () => { changed = true; });
+    modal.addEventListener("click", event => {
+      if (changed && ordinaryClick(event) && event.target.closest("[data-create-exit], .modal-backdrop") &&
+          !confirm(copy.discard)) event.preventDefault();
+    });
     modal.addEventListener("cancel", event => {
       event.preventDefault();
       modal.querySelector("[data-create-exit]").click();

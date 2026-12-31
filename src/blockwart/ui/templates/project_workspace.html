@@ -153,6 +153,7 @@
 
 {% block assets %}
   <link rel="stylesheet" href="{{ asset_urls['project06.css'] }}" />
+  {% if edit %}<script defer src="{{ asset_urls['detail.js'] }}"></script>{% endif %}
   <script defer src="{{ asset_urls['project06.js'] }}"></script>
 {% endblock %}
 

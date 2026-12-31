@@ -1,7 +1,7 @@
 {% extends "_layout.html" %}
 {# One work surface. Object collections use the same keyboard, row, sort,
    history and inspector implementation. Reports have links, not selections. #}
-{% set body_class = "explorer-body explorer-catalog" %}
+{% set body_class = body_class|default("explorer-body explorer-catalog") %}
 {% block assets %}
   {% if object_list %}
     <link rel="stylesheet" href="/static/explorer.css?v=012" />
@@ -40,7 +40,8 @@
             </table>
           </div>
           <footer class="table-footer">
-            <span data-results data-pattern="{{ t('catalog.results', count='{count}') }}" aria-live="polite">{{ t("catalog.results", count=result_count) }}</span>
+            {% set count_label = result_label|default("catalog.results") %}
+            <span data-results data-pattern="{{ t(count_label, count='{count}') }}" aria-live="polite">{{ t(count_label, count=result_count) }}</span>
             {% block footer %}{% endblock %}
           </footer>
         {% else %}

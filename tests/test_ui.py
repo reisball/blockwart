@@ -3122,8 +3122,9 @@ def test_service_detail_can_edit_service_information_fields(
 
     assert detail_response.status_code == 200
     detail_content = integrated_detail_html(detail_response.text)
-    service_info_index = detail_content.index("Service information")
-    network_index = detail_content.index("Network")
+    # The shared view switcher also lists "Networks". Compare the actual sections.
+    service_info_index = detail_content.index(">Service information</h2>")
+    network_index = detail_content.index(">Network</h2>")
     assert service_info_index < network_index
     assert "https://github.com/example/service" in detail_response.text
     assert "0.0.1 beta rc-1" in detail_response.text

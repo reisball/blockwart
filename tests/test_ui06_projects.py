@@ -163,12 +163,14 @@ def test_list_search_precedes_paging_and_preserves_visibility(work, monkeypatch)
         "/projects?project_status=planned&q=SPECIAL+%26+shared"
     )
     footer = first.text.split('<footer class="table-footer">', 1)[1].split("</footer>", 1)[0]
+    assert "Projects on this page: 1" in footer
     target = unescape(footer.split('href="', 1)[1].split('"', 1)[0])
     assert target.startswith("/projects?project_status=planned&q=SPECIAL+%26+shared&cursor=")
     second = client.get(target)
     assert second.status_code == 200
     tail = second.text.split('<footer class="table-footer">', 1)[1].split("</footer>", 1)[0]
     assert "cursor=" not in tail
+    assert "Projects on this page: 1" in tail
     rows = first.text + second.text
     for name in ("alpha", "beta"):
         assert rows.count(f'data-asset-ref="project:{name}"') == 1

@@ -105,6 +105,21 @@ async function collectionJourney(page, kind, id, term) {
   assert.ok(await create.evaluate(el => el.matches(":modal") && el.contains(document.activeElement)));
   await page.keyboard.press("Escape");
   await page.waitForURL(current);
+  await page.locator('.explorer-top-actions [href*="create_root=1"]').click();
+  await create.waitFor();
+  // Escape on a draft must offer a way to stay. No draft enters history.
+  const input = create.locator("[name=primary_name]");
+  await input.fill("Unfinished draft");
+  for (const discard of [false, true]) {
+    const question = page.waitForEvent("dialog");
+    const escape = page.keyboard.press("Escape");
+    const dialog = await question;
+    assert.equal(dialog.type(), "confirm");
+    await (discard ? dialog.accept() : dialog.dismiss());
+    await escape;
+    if (!discard) assert.equal(await input.inputValue(), "Unfinished draft");
+  }
+  await page.waitForURL(current);
   assert.equal(await search.inputValue(), term);
   const row = surface.locator('tr[data-asset-ref="' + kind + ':' + id + '"]');
   const name = row.locator(".workspace-link");
@@ -130,6 +145,19 @@ async function collectionJourney(page, kind, id, term) {
   assert.equal(await search.inputValue(), term);
   assert.ok(await row.evaluate(node => node.classList.contains("selected")));
   await noOverflow(page);
+  await page.locator("[data-inspect-close]").click();
+
+  // Resetting the search through the active area must not carry a stale
+  // token that would shadow the next explicit selection.
+  await page.locator('[data-area="' + kind + 's"]').click();
+  await page.waitForURL(path);
+  await row.press("Space");
+  await card.waitFor();
+  await open.click();
+  await page.waitForURL(path + "/" + id);
+  await page.locator("[data-document-parent]").click();
+  await page.waitForURL(path);
+  await card.waitFor();
   await page.locator("[data-inspect-close]").click();
 }
 
@@ -166,7 +194,26 @@ async function editProject(page, width) {
   await page.locator("#project-links-editor").waitFor();
   await noOverflow(page);
   assert.equal(await page.locator(".project-state [name=objective]").inputValue(), "Storage inventory " + width);
+  const editor = page.locator(".project-state");
+  const picker = editor.locator("[data-reference-for=related_assets]");
+  await picker.locator("select").selectOption("host:edge-a");
+  await picker.locator("button").click();
+  assert.ok((await editor.locator("[name=related_assets]").inputValue()).includes("host:edge-a"));
+  assert.equal(await editor.locator("[data-offset]:visible").count(), 3);
+  const add = editor.locator("[data-add-row=workspace-sources]");
+  await editor.locator("details:has([data-add-row=workspace-sources]) > summary").click();
+  const sources = editor.locator("[data-row-list=workspace-sources] tr");
+  const count = await sources.count();
+  await add.click();
+  assert.equal(await sources.count(), count + 1);
+  await sources.last().locator("[data-remove-row]").click();
+  assert.equal(await sources.count(), count);
   await page.locator(".project-state [data-project-cancel]").click();
+  await page.waitForURL("/projects/plan");
+  await page.locator("[data-area=topology]").click();
+  await page.waitForURL(url => url.searchParams.get("view") === "topology");
+  await page.locator("[data-page-back]").click();
+  await page.waitForURL("/projects/plan");
   for (const section of ["tasks", "documentation", "decisions", "chronology"]) {
     await page.locator('[data-project-section="' + section + '"]').click();
     await page.waitForURL(url => url.searchParams.get("section") === section);
@@ -200,6 +247,46 @@ async function editStep(page, width) {
   assert.ok((await page.locator("#runbook-step-2").innerText()).includes("No errors"));
 }
 
+async function reportReturn(page) {
+  await page.goto("/activity");
+  const scroll = page.locator(".collection-scroll");
+  const target = scroll.locator("tbody a").last();
+  await target.scrollIntoViewIfNeeded();
+  const offset = await scroll.evaluate(el => el.scrollTop);
+  assert.ok(offset > 0);
+  for (const inApp of [true, false]) {
+    await target.click();
+    await page.waitForURL(url => url.pathname.startsWith("/objects/"));
+    if (inApp) await page.locator("[data-detail-back]").click();
+    else await page.goBack();
+    await page.waitForURL("/activity");
+    await page.waitForLoadState("load");
+    assert.equal(await scroll.evaluate(el => el.scrollTop), offset);
+  }
+}
+
+async function principalReturn(browser) {
+  const page = await browser.newPage({baseURL: process.argv[2]});
+  page.setDefaultTimeout(5000);
+  await page.goto("/auth?lang=en");
+  await page.locator("[name=login]").fill("listadmin");
+  await page.locator("[name=password]").fill("synthetic-browser-password");
+  await page.keyboard.press("Enter");
+  await page.waitForURL("/");
+  const list = "/admin/principals?q=operator&active=active";
+  await page.goto(list);
+  await page.locator("tbody a").click();
+  await page.waitForURL(url => url.pathname.startsWith("/admin/principals/"));
+  assert.equal(await page.evaluate(() => document.referrer), "");
+  const parent = page.locator("[data-document-parent]");
+  assert.equal(await parent.getAttribute("href"), "/admin/principals");
+  await parent.click();
+  await page.waitForURL(list);
+  assert.equal(await page.locator("[name=q]").inputValue(), "operator");
+  assert.equal(await page.locator("[name=active]").inputValue(), "active");
+  await page.close();
+}
+
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.BLOCKWART_CHROMIUM });
   try {
@@ -231,6 +318,7 @@ async function main() {
         await page.locator('[data-lens="catalog"]').click();
         await page.waitForURL(url => url.pathname === "/");
         await page.setViewportSize({width, height: 800});
+        await reportReturn(page);
       }
       await page.goto("/settings");
       await page.locator('a[href="/settings/password"]').click();
@@ -249,6 +337,7 @@ async function main() {
       assert.deepEqual(errors, []);
       await page.close();
     }
+    await principalReturn(browser);
   } finally {
     await browser.close();
   }

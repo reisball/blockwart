@@ -42,10 +42,16 @@ document. A user should be able to predict the result before clicking.
 - A direct link needs a safe server-provided parent. Prefer the actual
   originating collection on return where supported. Keep the inventory's
   opaque per-tab restoration for tree, map, scroll, selection and focus.
+  Resetting the active area must not carry a previous filter's selection.
+  Reports keep the inner scroll offset on their history entry. Even when
+  the browser conceals the source URL (principals), use the marked GET
+  entry, not a copied address. Between unrelated documents the ordinary
+  parent stays available; browser Back still follows the immediate journey.
   Never traverse a submission, trust a return URL from a form, or serialize
   editor contents, private data or proofs into navigation state.
 - Keep errors next to the affected action. Use native dialogs for modal
-  interaction, with keyboard focus, close and Escape. Keep confirmations,
+  interaction, with keyboard focus, close and Escape. Ask before discarding
+  an edited or rejected root/child creation form. Keep confirmations,
   deletion, discard and conflict checks intact. Never display an action
   that the current projection does not authorize.
 
@@ -62,9 +68,9 @@ every permutation has been automated.
 | `/objects/{id}` · `_object_detail_content`, `_inspector`, `_inspection` | Same heading from either lens, section jumps, overview, hardware/software, network, endpoints, connections, permissions, operations, impact, documentation, audit, inline and full editors; recheck visibility, stale writes and drafts. |
 | Object comments · `object_comments` | Empty or paged discussion, append, rejected draft, return to object. |
 | Creation · `index`, `_guided_creation` | Authorized root, child and attachment choices; focus, cancel, Escape, redisplayed errors and server-only fallback. |
-| `/projects` · `projects` | Search visible fields before paging, combine status and category, reset, follow next page; retain activity and next action. |
+| `/projects` · `projects` | Search visible fields before paging, combine status and category, reset, follow next page; retain activity and next action. Label page counts as such and sort the activity column by time, not type. |
 | `/runbooks` · `runbooks` | Search, status and related object; zero or one result still shows the list. Never render a procedure on list entry. |
-| `/projects/{id}` · `project_workspace` | Switcher preview, overview, tasks, documentation, decisions, chronology, linked objects, advanced tools, section and full editors. Return after changing sections. |
+| `/projects/{id}` · `project_workspace` | Switcher preview, overview, tasks, documentation, decisions, chronology, linked objects, advanced tools, section and full editors including references, UTC offsets and adding/removing sources. Return after changing sections. |
 | `/runbooks/{id}` · `runbook_workspace` | Switcher preview, instructions, checks, fallback, related objects, step edit and metadata. Preserve filters, commands as text, revisions and rejected drafts. |
 | Project workspace · `project_records`, `project_record_detail` | Items, pages, access and repositories; filter, hierarchy, review, edit, discussion, history and assessments. Keep record and project revision checks distinct. |
 | Project evidence · `project_context`, `project_citation`, `research_links`, `workspace_chronology_entry` | Focused context, pinned version, pending/incoming/outgoing links and chronology entry. Keep parent links, provenance and permissions. |

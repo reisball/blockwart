@@ -2,6 +2,7 @@
 {% set list_kind = "project" %}
 {% set allow_create = can_create_root %}
 {% set result_count = projects|length %}
+{% set result_label = "project.workspace.page_count" %}
 {% set column_count = 7 %}
 {% set status_label = "project.field.project_status.label" %}
 {% set classification_label = "project.field.category.label" %}
@@ -26,7 +27,8 @@
         t("project.status." ~ project.project_status) if project.project_status else "",
         project.current_summary, t("project.category." ~ project.category) if project.category else "") %}
       <td data-label="{{ t('project.workspace.next_action') }}">{% if project.next_action %}<a class="collection-text" href="/projects/{{ project.id }}#work-lists">{{ project.next_action }}</a>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
-      <td data-label="{{ t('project.workspace.last_activity') }}">{% set latest = project.last_professional_activity %}
+      {% set latest = project.last_professional_activity %}
+      <td data-label="{{ t('project.workspace.last_activity') }}" data-sort-value="{{ latest.created_at if latest else '' }}">
         {% if latest %}<span class="badge chronology-{{ latest.kind }}">{{ t("project.chronology.kind." ~ latest.kind) }}</span><br><time>{{ latest.created_at }}</time>
         {% else %}{{ t("project.workspace.no_activity") }}{% endif %}
       </td>

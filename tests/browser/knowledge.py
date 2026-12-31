@@ -12,11 +12,31 @@ from blockwart.config import Settings
 from blockwart.main import create_app
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import upsert_object
+from blockwart.services.identity import create_human_principal
 
 
 def test_knowledge_browser(alembic_database):
     with alembic_database.sessions.begin() as session:
         seed(session)
+        create_human_principal(
+            session,
+            login="listadmin",
+            display_name="List administrator",
+            password="synthetic-browser-password",
+            platform_role="admin",
+        )
+        # Exercise a nested desktop scroller with real, authorized activity.
+        for number in range(16):
+            upsert_object(
+                session,
+                CatalogObjectIn(
+                    id=f"sample-{number}",
+                    kind="host",
+                    label=f"Sample {number}",
+                    data={"schema_version": 1},
+                ),
+                write_audit=True,
+            )
         upsert_object(
             session,
             CatalogObjectIn(

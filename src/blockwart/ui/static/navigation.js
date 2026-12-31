@@ -1,7 +1,11 @@
 (() => {
   // GET pages without a global Back still participate in language changes
   // and must remain reachable from the next page. Never mark a POST.
-  const parent = document.querySelector("[data-document-parent]");
+  // An explicit explorer return (including topology/graph) owns its link.
+  const detail = document.querySelector(
+    '[data-integrated-detail][data-return-view="catalog"][data-return-state=""] [data-detail-back]'
+  );
+  const parent = detail || document.querySelector("[data-document-parent]");
   if (parent && !parent.closest("[data-back-label]")) return;
   const back = parent || document.querySelector("[data-page-back]");
   if (!back && !document.querySelector(".explorer-top-actions .language-switcher")) return;
@@ -33,15 +37,26 @@
   // Offer Back only for an adjacent, same-origin shell entry. Direct links
   // and browsers without the Navigation API retain the ordinary parent links.
   if (!window.navigation?.currentEntry) return;
+  const report = document.querySelector(".collection-scroll");
   function markPage() {
     const state = navigation.currentEntry.getState();
     if (!state?.blockwartPage) {
-      navigation.updateCurrentEntry({state: {...state, blockwartPage: true}});
+      navigation.updateCurrentEntry({state: {...state, blockwartPage: true, blockwartReport: !!report}});
     }
   }
   // history.replaceState (e.g. explorer selection) clears Navigation API state.
   markPage();
   navigation.addEventListener("currententrychange", markPage);
+  if (report) {
+    // Desktop reports scroll inside the shared frame. Keep just the offset
+    // on this GET entry, never its filters, row contents or form values.
+    const top = navigation.currentEntry.getState()?.reportTop;
+    if (top) report.scrollTop = top;
+    navigation.addEventListener("navigate", () => {
+      const state = navigation.currentEntry.getState();
+      navigation.updateCurrentEntry({state: {...state, reportTop: report.scrollTop}});
+    });
+  }
   // A document can have several tabs or a post/redirect/get before the
   // user returns. Only traverse to marked application GETs, never a POST
   // or a destination supplied in a query parameter.
@@ -74,18 +89,19 @@
     if (parent) {
       // Keep direct-entry and modified-click links meaningful. A history
       // return is only appropriate for the parent or the source collection.
-      if (!previous.url) return;
-      const source = new URL(previous.url);
-      const isList = ["/", "/projects", "/runbooks", "/attention", "/activity",
-        "/release-updates", "/workspace/search", "/admin/principals",
-        "/objects/graph/explore"].includes(source.pathname);
-      if (source.pathname !== parent.pathname && !isList) return;
-      if (source.searchParams.has("add") || source.searchParams.has("create") ||
-          source.searchParams.has("create_root")) return;
-      if (source.pathname !== parent.pathname || source.pathname === "/") {
+      // A protected report (e.g. filtered principals) exposes no URL. Use
+      // its marked entry key without reconstructing the address or referrer.
+      const fromReport = previous.getState().blockwartReport;
+      if (detail && !fromReport) return;
+      const source = previous.url ? new URL(previous.url) : null;
+      const isList = fromReport || ["/", "/projects", "/runbooks",
+        "/objects/graph/explore"].includes(source?.pathname);
+      if (source?.pathname !== parent.pathname && !isList) return;
+      if (source && ["add", "create", "create_root"].some(key => source.searchParams.has(key))) return;
+      if (source?.pathname !== parent.pathname || source.pathname === "/") {
         parent.textContent = "← " + parent.closest("[data-back-label]").dataset.backLabel;
       }
-      parent.dataset.pageBack = "";
+      if (!detail) parent.dataset.pageBack = "";
     }
     back.addEventListener("click", event => {
       if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||

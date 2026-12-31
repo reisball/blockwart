@@ -3,7 +3,7 @@
 {% set body_class = "explorer-body explorer-" ~ view %}
 {% from "_object_icon.html" import object_icon %}
 
-{% set object_list = true %}
+{% set object_list = view == "catalog" %}
 {% set collection_title = t("lens.list") %}
 {% set result_count = objects|length %}
 {% set knowledge = kind in ("project", "runbook") %}
@@ -278,6 +278,7 @@
     };
     window.BLOCKWART_UI_COPY = {
       selectAsset: {{ t("catalog.select_asset")|tojson }},
+      discard: {{ t("lens.unsaved")|tojson }},
       noValue: {{ t("asset.no_value")|tojson }},
       details: {{ t("asset.details")|tojson }},
       placementParent: {{ create_fields_by_key.relationship.label|tojson }},
