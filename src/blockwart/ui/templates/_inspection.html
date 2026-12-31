@@ -145,7 +145,7 @@
         {% call group("endpoints", t("audit.field.endpoints"), endpoints|length, "network" if can_edit_network_endpoints else "") %}
           {% for item in endpoints %}
             <div class="inspect-endpoint"><b>{{ item.type or item.name or item.label or t("asset.endpoint") }}</b>
-              <code>{{ item.url or item.endpoint or item.host or t("asset.no_value") }}{% if item.port %} · {{ t("network.port") }} {{ item.port }}{% endif %}</code>
+              <code>{{ item.url or item.endpoint or item.host or t("asset.no_value") }}{% if item.port %} · {{ t("network.port") }} {{ item.port }}{% endif %}{% if item.exposure %} · {{ t("network.exposure." ~ item.exposure) }}{% endif %}</code>
             </div>
           {% else %}<p>{{ t("asset.no_value") }}</p>{% endfor %}
         {% endcall %}

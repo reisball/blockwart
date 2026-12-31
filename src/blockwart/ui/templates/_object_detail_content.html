@@ -7,6 +7,25 @@
   <h2 class="section-title" id="{{ anchor }}" tabindex="-1"{% if edit_section == editor %} data-detail-heading{% endif %}>{{ label }}</h2>
 {%- endmacro %}
 
+{% macro access_references(method, editing=false) -%}
+  {% set linked = method.get("linked_references", {}) %}
+  {% for ref, label in linked.items() %}
+    {% set ref_id = ref.split(":", 1)[1] %}
+    <div>
+      {% if editing %}{{ label }}{% else %}<a href="/objects/{{ ref_id }}?{{ detail_query_string }}">{{ label }}</a>{% endif %}
+      · <code>{{ ref_id }}</code>
+    </div>
+  {% endfor %}
+  {% if editing %}
+    <select name="method_credential_reference" aria-label="{{ t('access.add_reference') }}">
+      <option value="">{{ t("access.no_addition") }}</option>
+      {% for ref, label in access_reference_choices.items() if ref not in linked %}
+        <option value="{{ ref }}"{% if ref == method.add_reference %} selected{% endif %}>{{ label }} · {{ ref }}</option>
+      {% endfor %}
+    </select>
+  {% endif %}
+{%- endmacro %}
+
 {% macro project_reference_list(items) -%}
   {% if items %}
     <ul class="plain-list">
@@ -1218,6 +1237,7 @@
                         {% set field = schema_fields_by_key.get(key) %}
                         <th>{{ field.label if field else t("field." ~ key ~ ".label") }}</th>
                       {% endfor %}
+                      <th>{{ t("network.exposure") }}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1226,6 +1246,7 @@
                         <td>{{ endpoint.type or endpoint.name or endpoint.label or t("asset.endpoint") }}</td>
                         <td>{{ endpoint.url or endpoint.endpoint or endpoint.host or "-" }}</td>
                         <td>{{ endpoint.port or "" }}</td>
+                        <td>{{ t("network.exposure." ~ endpoint.exposure) if endpoint.exposure else t("asset.no_value") }}</td>
                       </tr>
                     {% endfor %}
                   </tbody>
@@ -1309,6 +1330,7 @@
                 <div class="error" role="alert">{{ error }}</div>
               {% endif %}
               <form class="form-grid" method="post" action="{{ detail_post_urls.access }}">
+                {% if access_reference_choices %}<p class="meta">{{ t("access.reference_help") }}</p>{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                 <input type="hidden" name="if_match" value="{{ object_etag }}" />
                 <div class="table-wrap">
@@ -1319,6 +1341,7 @@
                         <th>{{ t("access.type") }} <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">{{ t("form.required") }}</span></th>
                         <th>{{ t("access.endpoint") }} <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">{{ t("form.required") }}</span></th>
                         <th>{{ t("access.auth") }} <span class="field-optional">{{ t("form.optional") }}</span></th>
+                        {% if access_reference_choices %}<th>{{ t("access.add_reference") }} <span class="field-optional">{{ t("form.optional") }}</span></th>{% endif %}
                       </tr>
                     </thead>
                     <tbody data-row-list="access-methods">
@@ -1338,6 +1361,7 @@
                           <td><input name="method_type" value="{{ method.type or '' }}" autocomplete="off" data-required-when-row-filled /></td>
                           <td><input name="method_endpoint" value="{{ method.endpoint or '' }}" autocomplete="off" data-required-when-row-filled /></td>
                           <td><input name="method_auth_mode" value="{{ method.auth_mode or '' }}" autocomplete="off" /></td>
+                          {% if access_reference_choices %}<td>{{ access_references(method, true) }}</td>{% endif %}
                         </tr>
                       {% endfor %}
                     </tbody>
@@ -1353,6 +1377,7 @@
                     <td><input name="method_type" value="" autocomplete="off" data-required-when-row-filled /></td>
                     <td><input name="method_endpoint" value="" autocomplete="off" data-required-when-row-filled /></td>
                     <td><input name="method_auth_mode" value="" autocomplete="off" /></td>
+                    {% if access_reference_choices %}<td>{{ access_references({}, true) }}</td>{% endif %}
                   </tr>
                 </template>
                 <button class="button button-small button-muted row-add-button" type="button" data-add-row="access-methods">{{ t("access.add_method") }}</button>
@@ -1364,7 +1389,8 @@
             {% else %}
               <div class="table-wrap">
                 <table class="table">
-                  <thead><tr><th>{{ t("access.source") }}</th><th>{{ t("access.type") }}</th><th>{{ t("access.endpoint") }}</th><th>{{ t("access.auth") }}</th></tr></thead>
+                  {% set has_references = access_methods|selectattr("linked_references")|list %}
+                  <thead><tr><th>{{ t("access.source") }}</th><th>{{ t("access.type") }}</th><th>{{ t("access.endpoint") }}</th><th>{{ t("access.auth") }}</th>{% if has_references %}<th>{{ t("reference_metadata.title") }}</th>{% endif %}</tr></thead>
                   <tbody>
                     {% for method in access_methods %}
                       <tr>
@@ -1372,6 +1398,7 @@
                         <td>{{ method.type }}</td>
                         <td>{{ method.endpoint or "-" }}</td>
                         <td>{{ method.auth_mode }}</td>
+                        {% if has_references %}<td>{{ access_references(method) }}</td>{% endif %}
                       </tr>
                   {% endfor %}
                   </tbody>

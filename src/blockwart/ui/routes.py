@@ -147,6 +147,7 @@ from blockwart.ui.object_detail import (
     _new_owner_scope,
     _project_detail_data,
     _supports_device_attachment_parent,
+    access_reference_choices,
     reference_choices,
 )
 from blockwart.ui.object_fields import (
@@ -177,6 +178,7 @@ from blockwart.ui.object_forms import (
     _apply_endpoint_rows,
     _apply_hardware_fields,
     _apply_service_information_fields,
+    _bind_row_choices,
     _editable_data_copy,
     _network_form_rows,
     _parse_object_form_data,
@@ -3884,9 +3886,15 @@ def update_network(
     submitted_rows = _network_form_rows(form)
     translator = translation_context(request)["t"]
     try:
+        _bind_row_choices(
+            form, submitted_rows["network_endpoints"], "endpoint_exposure", "exposure", translator
+        )
         data = _editable_data_copy(existing_object.data)
         network = dict(data.get("network") if isinstance(data.get("network"), Mapping) else {})
-        if existing_object.kind in NETWORK_ADDRESS_EDIT_KINDS:
+        if (
+            existing_object.kind in NETWORK_ADDRESS_EDIT_KINDS
+            and submitted_rows["network_addresses"]
+        ):
             addresses = _validated_address_rows(
                 network.get("addresses"),
                 submitted_rows["network_addresses"],
@@ -3906,7 +3914,10 @@ def update_network(
                 submitted_rows["network_ports"],
                 translator,
             )
-        if existing_object.kind in NETWORK_ENDPOINT_EDIT_KINDS:
+        if (
+            existing_object.kind in NETWORK_ENDPOINT_EDIT_KINDS
+            and submitted_rows["network_endpoints"]
+        ):
             _apply_endpoint_rows(data, submitted_rows["network_endpoints"], translator)
             if (
                 existing_object.kind == "service"
@@ -4010,7 +4021,11 @@ def update_access(
     requested = [str(value) for value in form.getlist("method_remove") if value != ""]
     removed: set[int] = set()
     seen_rows: set[int] = set()
+    choices = access_reference_choices(read_model)
     try:
+        _bind_row_choices(
+            form, submitted_rows, "method_credential_reference", "add_reference", translator
+        )
         for row_number, row in enumerate(submitted_rows, start=1):
             ref = str(row["source_ref"])
             if ref != own_ref:
@@ -4029,8 +4044,14 @@ def update_access(
                 )
             seen_rows.add(index)
             saved = index < saved_count
+            addition = row.get("add_reference", "")
+            # Check even already-linked IDs: a guess must not confirm a concealed target.
+            if addition and addition not in choices:
+                raise LocalizedFormError(
+                    translator("validation.access_reference_invalid", row=row_number)
+                )
             if str(index) in requested:
-                if not saved:
+                if not saved or addition:
                     raise LocalizedFormError(
                         translator("validation.access_row_invalid", row=row_number)
                     )
@@ -4043,7 +4064,7 @@ def update_access(
             auth_mode = str(row["auth_mode"]).strip()
             if not saved:
                 next_index += 1
-                if not method_type and not endpoint and not auth_mode:
+                if not method_type and not endpoint and not auth_mode and not addition:
                     continue
             if not method_type:
                 raise LocalizedFormError(
@@ -4054,6 +4075,10 @@ def update_access(
                     translator("validation.access_endpoint_required", row=row_number)
                 )
             method_payload = methods[index] if saved else {}
+            # Append to the stored list, not the visible projection. The catalog command
+            # reauthorizes changed typed targets and checks the revision again on write.
+            if addition and addition not in method_payload.get("credential_references", []):
+                method_payload.setdefault("credential_references", []).append(addition)
             # Do not materialize displayed defaults on existing sparse rows.
             if not saved or method_type != method_payload.get("type", DEFAULT_ACCESS_TYPE):
                 method_payload["type"] = method_type
