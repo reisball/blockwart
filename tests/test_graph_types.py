@@ -1,4 +1,4 @@
-"""The version-two declarations cover the frozen input without loading it at runtime."""
+"""The version-three declarations cover the frozen input without loading it at runtime."""
 
 import json
 from copy import deepcopy
@@ -40,7 +40,7 @@ def test_complete_deterministic_registry():
     assert len(rows) == sum(map(len, expected.values()))
     for row in rows:
         assert set(row) == {"domain", "name", "type_key", "version", "definition"}
-        assert row["version"] == 2
+        assert row["version"] == 3
         assert isinstance(row["definition"], dict)
         namespace, name = row["type_key"].rsplit(".", 1)
         assert name == row["name"]

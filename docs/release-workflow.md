@@ -363,9 +363,9 @@ Confirm `SELECT to_regclass('project_research_links') IS NOT NULL;` on the
 target, then repeat `release --apply` with the verified current pointer. This
 takes a **new** backup and repeats rehearsal and the target check. Keep writers
 paused through verification. Release rollback uses the cutover snapshot, not
-the independent pre-upgrade backup. After a [generation 1 to 2 registry
-upgrade](retiring-catalog-decisions.md), the old image cannot serve that
-generation 2 snapshot. To undo the explicit upgrade before writes
+the independent pre-upgrade backup. After a [generation 1 or 2 to 3 registry
+upgrade](graph-upgrade-contract.md), the old image cannot serve that
+generation 3 snapshot. To undo the explicit upgrade before writes
 resume, restore the latter with the matching application version. After writes
 resume, use [forward recovery](deployment.md#backup-and-forward-recovery).
 

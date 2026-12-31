@@ -165,7 +165,7 @@ def test_existing_graph_upgrade_retains_identity_history_and_guards(previous):
         for table in ("catalog_objects", "project_records", "relationships"):
             assert conn.exec_driver_sql(
                 f"SELECT DISTINCT graph_version FROM {table}"
-            ).scalars().all() == [2]
+            ).scalars().all() == [3]
             with pytest.raises(IntegrityError), conn.begin_nested():
                 conn.exec_driver_sql(f"UPDATE {table} SET graph_version=1")
         with pytest.raises(IntegrityError), conn.begin_nested():

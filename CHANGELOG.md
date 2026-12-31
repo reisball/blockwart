@@ -10,6 +10,12 @@ release. The latest release is [v0.2.0](https://github.com/reisball/blockwart/re
 
 ### Breaking changes and upgrade notes
 
+- **Household graph declarations.** Installed development graphs at 0034
+  need an [explicit offline upgrade](docs/graph-upgrade-contract.md) to
+  generation 3, including fresh databases initialized with #778. Verify
+  application readiness on a restored copy; the Alembic head alone is not
+  sufficient. ([#779](https://github.com/reisball/blockwart/issues/779))
+
 - **Catalog decisions retired.** Project decisions and chronology remain.
   [Reconcile existing records and links with the old writer](docs/retiring-catalog-decisions.md)
   before importing or upgrading. Installed development graphs need an

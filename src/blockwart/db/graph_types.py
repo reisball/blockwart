@@ -33,7 +33,7 @@ from blockwart.schemas.project_workspace import (
 
 # The second registry generation drops a catalog kind and narrows reference
 # domains. The generation belongs to the graph, not to object schema_version.
-REGISTRY_VERSION = 2
+REGISTRY_VERSION = 3
 
 # The 0.2 reader can resolve old access aliases on any built-in kind.
 # Keep the historical inventory explicit rather than extending it to new types.
