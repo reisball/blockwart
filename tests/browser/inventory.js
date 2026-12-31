@@ -91,6 +91,20 @@ async function main() {
       await screen.waitFor({state: "detached"});
       await page.goto("/?inventory=assets&room=Hall");
       await screen.waitFor();
+      if (width === 1440) {
+        await page.goto("/?view=topology");
+        const branch = page.locator('[data-placement-fold="host:edge-a"]');
+        assert.equal(await branch.evaluate(el => el.open), false);
+        await branch.locator(":scope > summary").press("Enter");
+        assert.ok(await branch.evaluate(el => el.open));
+        await page.locator('[data-asset-ref="host:screen"]').first().press("Enter");
+        await page.locator('[data-inspected="host:screen"]').waitFor();
+        await page.locator("[data-inspector-details]").click();
+        await page.locator("[data-detail-back]").click();
+        await page.waitForURL(url => url.searchParams.get("view") === "topology");
+        await page.waitForLoadState("load");
+        assert.ok(await branch.evaluate(el => el.open), "unrelated branch stayed open");
+      }
       assert.deepEqual(errors, []);
       console.log(width, lang, "one endpoint selected, filter return and room saved");
       await page.close();

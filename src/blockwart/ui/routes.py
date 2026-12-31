@@ -1678,6 +1678,11 @@ def _render_object_detail(
         if editor_if_match is None
         else _draft_etag(editor_if_match)
     )
+    if (
+        edit_section == "overview" and context.get("can_write") and context.get("equipment")
+        and form_rows and form_rows.get("equipment")
+    ):
+        context["equipment_draft"] = {**context["equipment"], **form_rows["equipment"][0]}
     if editor_if_match is not None and edit_section in {PROJECT_KIND, RUNBOOK_KIND}:
         context["links_tag"] = _draft_links_tag(editor_if_links_match)
     context.update(navigation)
@@ -3070,6 +3075,10 @@ def update_object(
         "hardware_gpu": hardware_gpu,
         "hardware_storage": hardware_storage,
     }
+    submitted_equipment = {
+        key: value or "" for key, value in (("role", equipment_role), ("room", equipment_room))
+        if f"equipment_{key}" in submitted_controls
+    }
     submitted_hardware = hardware_values.keys() & submitted_controls
     # FastAPI converts submitted empty strings to None, just like missing controls.
     submitted_service_information = {
@@ -3087,11 +3096,8 @@ def update_object(
         )
         if data_json is None:
             _require_editable_links(existing_object.kind, data)
-        if existing_object.kind == target_kind and target_kind in {"host", "device"}:
-            set_equipment_labels(data, {
-                key: value for key, value in (("role", equipment_role), ("room", equipment_room))
-                if f"equipment_{key}" in submitted_controls
-            })
+        if existing_object.kind in {"host", "device"} and target_kind in {"host", "device"}:
+            set_equipment_labels(data, submitted_equipment)
         if "network_role" in submitted_controls:
             network = data.get("network")
             if network_role:
@@ -3307,6 +3313,8 @@ def update_object(
                 if runbook_edit
                 else device_form.draft_rows()
                 if device_form.submitted
+                else {"equipment": [redact_secret_values(submitted_equipment, replacement="")]}
+                if submitted_equipment and stored_kind in {"host", "device"}
                 else None
             ),
             status_code=exc.status_code if isinstance(exc, HTTPException) else 422,

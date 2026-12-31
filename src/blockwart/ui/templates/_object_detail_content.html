@@ -1229,6 +1229,7 @@
               {% endif %}
             </div>
             {% if endpoints %}
+              {% set show_exposure = endpoints|selectattr("exposure", "defined")|selectattr("exposure")|list %}
               <div class="table-wrap">
                 <table class="table">
                   <thead>
@@ -1237,7 +1238,7 @@
                         {% set field = schema_fields_by_key.get(key) %}
                         <th>{{ field.label if field else t("field." ~ key ~ ".label") }}</th>
                       {% endfor %}
-                      <th>{{ t("network.exposure") }}</th>
+                      {% if show_exposure %}<th>{{ t("network.exposure") }}</th>{% endif %}
                     </tr>
                   </thead>
                   <tbody>
@@ -1246,7 +1247,9 @@
                         <td>{{ endpoint.type or endpoint.name or endpoint.label or t("asset.endpoint") }}</td>
                         <td>{{ endpoint.url or endpoint.endpoint or endpoint.host or "-" }}</td>
                         <td>{{ endpoint.port or "" }}</td>
-                        <td>{{ t("network.exposure." ~ endpoint.exposure) if endpoint.exposure else t("asset.no_value") }}</td>
+                        {% if show_exposure %}
+                          <td>{{ t("network.exposure." ~ endpoint.exposure) if endpoint.exposure else t("asset.no_value") }}</td>
+                        {% endif %}
                       </tr>
                     {% endfor %}
                   </tbody>

@@ -428,7 +428,12 @@ def _detail_template_context(
         catalog_object,
         read_model.relationship_groups,
         read_model.object_map,
-        reference_labels=access_choices,
+        # A system combines its own and hosted access methods. Keep that
+        # summary free of credential links; bind only its own editor rows.
+        reference_labels=(
+            access_choices if catalog_object.kind != "system" or edit_section == "access"
+            else None
+        ),
     )
     network = _network_summary(object_data)
     network_data = object_data.get("network")

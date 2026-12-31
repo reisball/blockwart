@@ -187,8 +187,8 @@ cannot bring back.
    correctly reports a mismatch; do not weaken that check to accept a subset.
 3. For an edit, expose `edit` with its corresponding previews and scoped
    schema. Rename only with the dedicated rename operation. Expose `projects`
-   for local search and pinned history, `operations` for topology, network
-   paths, device attachments or diagnostics, and `create` for catalog creation
+   for local search and pinned history, `operations` for inventory, topology,
+   network paths, device attachments or diagnostics, and `create` for catalog creation
    and relationship maintenance. Some groups mix reads and writes. Treat
    `access`, `remove` and `safe` separately: grants, destructive changes and
    protected values are not normal lookup steps. For a provider name read the
@@ -222,8 +222,14 @@ definitions. The full catalog passed contract comparison, a stale cached
 description did not, and fresh discovery restored agreement. That transport
 check is separate from task execution over the in-memory MCP test client.
 
+With the [household inventory](home-inventory.md) (#777), the same
+check measured 54 definitions (82,639 bytes) in full, nine (14,049 bytes)
+for read, 17 (37,121 bytes) for read + edit and 19 (27,308 bytes) for
+read + operations. The group index adds 1,747 bytes. The additional
+`get_inventory` read lives in operations; the initial read set is unchanged.
+
 With compact project triage and relationship batches (#759–760) the
-same check measures 53 definitions (81,987 bytes) in full, nine (14,407
+same check measured 53 definitions (81,987 bytes) in full, nine (14,407
 bytes) for read, and 17 (37,543 bytes) for read + edit. The group index
 adds 1,721 bytes.
 

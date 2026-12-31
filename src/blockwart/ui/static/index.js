@@ -394,6 +394,11 @@
       triggerKind: trigger.matches(".workspace-link") ? "workspace-link"
         : trigger.classList.contains("row-detail") ? "row-detail" : "inspector",
     };
+    const folds = document.querySelectorAll("[data-placement-fold]");
+    if (folds.length) {
+      state.openPlacement = Array.from(folds).filter(fold => fold.open)
+        .map(fold => fold.dataset.placementFold);
+    }
     if (mainScroll?.matches(".site-view")) {
       state.sites = {
         folded: Array.from(mainScroll.querySelectorAll('[data-fold-site][aria-expanded="false"]'),
@@ -514,6 +519,12 @@
         treeExpanded.set(treeNode, expandedNodes.has(treeNode));
       }
       applyTreeState();
+    }
+    if (Array.isArray(state.openPlacement)) {
+      const expanded = new Set(state.openPlacement);
+      for (const fold of document.querySelectorAll("[data-placement-fold]")) {
+        fold.open = expanded.has(fold.dataset.placementFold);
+      }
     }
     if (Number.isInteger(state.sortColumn)) sortRows(state.sortColumn, !!state.ascending);
     if (state.status) filterStatus(state.status);

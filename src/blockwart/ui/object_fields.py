@@ -97,7 +97,8 @@ def _display_access_methods(
                 source_kind="service",
                 source_label=service.label,
                 source_ref=f"service:{service.id}",
-                reference_labels=reference_labels,
+                # A system summarizes hosted methods, not their credential links.
+                reference_labels=None,
             )
         )
     return methods

@@ -125,7 +125,8 @@
     <section class="topology-group" aria-labelledby="topology-networks">
       <header>
         <h2 id="topology-networks">{{ t("topology.network_inventory") }}</h2>
-        <p>{{ t("topology.network_assets", count=explorer.networks|length) }}</p>
+        {% set segments = explorer.networks|selectattr("category", "defined")|selectattr("category", "equalto", "segment")|list %}
+        <p>{{ t("topology.network_assets", count=explorer.networks|length) }}{% if segments %} · {{ t("topology.network_count", count=segments|length) }}{% endif %}</p>
       </header>
       <div class="topology-pods">
         {% for network in explorer.networks %}{{ topology_node(network, "service-node network-node") }}{% endfor %}

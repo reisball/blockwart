@@ -1,7 +1,7 @@
 <form class="form-grid" method="post" action="{{ detail_post_urls.overview }}">
   {% if links_tag %}<input type="hidden" name="if_links_match" value="{{ links_tag }}" />{% endif %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-  <input type="hidden" name="if_match" value="{{ editor_etag if is_credential_reference else object_etag }}" />
+  <input type="hidden" name="if_match" value="{{ editor_etag if is_credential_reference or equipment_draft is defined else object_etag }}" />
   <div class="fact fact-small">
     <div class="fact-label">{{ t("detail.id") }}</div>
     <div class="fact-value">{{ object.id }}</div>
@@ -17,7 +17,9 @@
     </select>
   </label>
   {% if equipment %}
-    {% include "_equipment_fields.html" %}
+    {% with equipment=equipment_draft|default(equipment) %}
+      {% include "_equipment_fields.html" %}
+    {% endwith %}
   {% endif %}
   {% if network_roles %}
     <label>{{ t("profile.title") }}

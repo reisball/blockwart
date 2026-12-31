@@ -113,6 +113,9 @@ Use `blockwart.get_inventory` or `GET /api/v1/inventory` (also
   `blockwart.get_network_path` for interfaces, source routes and a specific
   destination, and `blockwart.get_network_topology` for physical paths.
 - Use [the current schema and MCP contract](mcp.md) before writes. The new
-  read tool requires a matching server and client. Check legacy extensions
-  for collisions with device network data or service `publications` before
-  adopting them. There is no automatic conversion or backfill.
+  read tool requires a matching server and client. **Before upgrading the
+  server**, check legacy device `data.network` and asset `data.publications`
+  extensions against the new schema (publication rules are service-only).
+  Reads also validate these keys: an incompatible record can appear as
+  corrupt and block section edits even before the first write. The upgrade
+  does not convert or backfill these fields.

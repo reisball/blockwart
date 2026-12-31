@@ -116,3 +116,42 @@ def test_outside_keeps_backend_on_the_rule_not_as_a_public_row(
     for bit in ("/photos", "origin.example.test:8082/data", "terminate", "front-1", "front-2"):
         assert bit in doc
     assert inventory.get("/api/v1/inventory" + query + "&port=8082").json()["total"] == 0
+
+
+def test_device_kind_change_keeps_role_and_room(inventory, session_factory):  # noqa: F811
+    with session_factory.begin() as s:
+        _add(s, "convert", "device", device={"category": "other"}, labels=["role:speaker"])
+    response = inventory.post("/objects/convert", data={
+        "kind": "host", "equipment_role": "tv", "equipment_room": "Studio",
+    }, follow_redirects=False)
+    assert response.status_code == 303
+    with session_factory() as s:
+        stored = get_object(s, "convert")
+        assert stored.kind == "host"
+        assert stored.data["labels"] == ["role:tv", "room:Studio"]
+
+
+def test_stale_equipment_draft_stays_on_submitted_revision(inventory):
+    path = "/objects/tv-2"
+    doc = inventory.get(path + "?edit=overview")
+    tag = html.unescape(re.search(r'name="if_match" value="([^"]+)"', doc.text)[1])
+    response = inventory.post(path, data={"equipment_role": "speaker"}, follow_redirects=False)
+    assert response.status_code == 303
+    rejected = inventory.post(path, data={
+        "if_match": tag, "equipment_role": "desktop", "equipment_room": "Test & Lab",
+    })
+    assert rejected.status_code in {409, 412}
+    form = rejected.text.split('name="equipment_role"', 1)
+    assert 'value="desktop"' in form[1] and 'value="Test &amp; Lab"' in form[1]
+    assert html.unescape(form[0].rsplit('name="if_match" value="', 1)[1].split('"')[0]) == tag
+
+
+@pytest.mark.parametrize("language, title, outside", [
+    ("en", "Exposure", "Public"), ("de", "Erreichbarkeit", "Öffentlich"),
+])
+def test_documented_exposure_in_detail(inventory, language, title, outside):
+    response = inventory.get("/objects/lab-app", params={"lang": language})
+    assert response.status_code == 200
+    table = response.text.split('id="endpoints-title"', 1)[1].split("</table>", 1)[0]
+    assert f"<th>{title}</th>" in table
+    assert f"<td>{outside}</td>" in table and "<td>LAN</td>" in table
