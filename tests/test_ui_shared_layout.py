@@ -16,6 +16,36 @@ def test_one_document_and_navigation_owner():
             assert 'class="explorer-topbar"' not in source, name
 
 
+def test_every_screen_uses_an_interaction_surface():
+    # A common masthead alone still permits unrelated experiences underneath.
+    surfaces = {
+        "_collection": "index activity attention release_updates workspace_search principals",
+        "_workspace_list": "projects runbooks",
+        "_document": (
+            "settings change_password schema_settings principal_detail object_comments "
+            "project_records project_record_detail project_citation project_context "
+            "research_links workspace_chronology_entry"
+        ),
+        "_workspace": "project_workspace runbook_workspace",
+        "_layout": (
+            "graph_explorer auth credential_safe_result form_error placement_preview "
+            "principal_grant_preview research_link_preview token_rotation"
+        ),
+    }
+    expected = {page + ".html": base for base, pages in surfaces.items() for page in pages.split()}
+    documents = set()
+    for name in templates.env.list_templates(extensions=("html",)):
+        source = Path(templates.env.get_template(name).filename).read_text(encoding="utf-8")
+        if name.startswith("_") or "{% extends " not in source:
+            continue
+        documents.add(name)
+        assert name in expected, name
+        assert '{% extends "' + expected[name] + '.html" %}' in source, name
+        isolated = expected[name] == "_layout" and name != "graph_explorer.html"
+        assert ("{% set standalone = true %}" in source) == isolated, name
+    assert documents == set(expected)
+
+
 def test_workspace_destinations_are_typed_and_encoded_once():
     assert workspace_url("project", "a/b") == "/projects/a%2Fb"
     assert workspace_url("runbook", "a#b") == "/runbooks/a%23b"

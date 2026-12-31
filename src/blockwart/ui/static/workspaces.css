@@ -13,7 +13,8 @@
   margin-bottom: 0;
 }
 
-.work-page :target {
+.work-page :target,
+.work-principals #new-principal:target {
   scroll-margin-block: 14px;
   outline: 2px solid var(--active-border);
   outline-offset: 3px;
@@ -75,15 +76,7 @@
   color: var(--muted);
 }
 
-.work-page .work-switcher {
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.work-page :is(.work-switcher, .work-collections) a:not(.work-add) {
+.work-page .work-collections a:not(.work-add) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -98,12 +91,12 @@
   font-weight: 600;
 }
 
-.work-page :is(.work-switcher, .work-collections) a:not(.work-add):hover {
+.work-page .work-collections a:not(.work-add):hover {
   background: var(--hover-bg);
   color: var(--text);
 }
 
-.work-page :is(.work-switcher, .work-collections) a:not(.work-add)[aria-current] {
+.work-page .work-collections a:not(.work-add)[aria-current] {
   border-color: var(--active-border);
   background: var(--active-bg);
   color: var(--primary);
@@ -163,7 +156,7 @@
   border-radius: var(--radius);
 }
 
-.work-page .work-table {
+:is(.work-page,.collection-scroll) .work-table {
   min-width: 0;
   table-layout: fixed;
 }
@@ -187,49 +180,48 @@
   font-variant-numeric: tabular-nums;
 }
 
-.work-page .work-table td a strong {
+:is(.work-page,.collection-scroll) .work-table td a strong {
   font-size: 14px;
 }
 
-.work-page .project-overview-table th:nth-child(2),
-.work-page .project-overview-table th:nth-child(3),
-.work-page.work-attention .attention-table th:is(:first-child, :nth-child(5)) {
+.work-attention .attention-table th:is(:first-child, :nth-child(5)) {
   width: 11%;
 }
 
-.work-page .project-overview-table th:nth-child(5),
-.work-page.work-attention .attention-table th:nth-child(3) {
+.work-attention .attention-table th:nth-child(3) {
   width: 23%;
 }
 
-.work-page.work-attention .attention-table th:last-child,
-.work-page.work-activity .attention-table th:nth-child(4),
-.work-page.work-release-updates .work-table th:first-child,
+.work-attention .attention-table th:last-child,
+.work-activity .attention-table th:nth-child(4),
+.work-release-updates .work-table th:first-child,
 .work-page #service-tokens .work-table th:last-child {
   width: 24%;
 }
 
-.work-page .work-signals .badges {
+.work-attention .work-signals .badges {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.work-page .work-signals .meta {
+.work-attention .work-signals .meta {
   margin-block: 6px 0;
 }
 
-.work-page :is(.attention-state-unknown, .attention-state-not_applicable, .release-status-unknown) {
+:is(.work-page, .work-attention, .work-release-updates)
+  :is(.attention-state-unknown, .attention-state-not_applicable, .release-status-unknown) {
   color: var(--muted);
 }
 
-.work-page :is(.badge.attention-severity-critical, .release-status-error, .work-overdue) {
+:is(.work-page, .work-attention, .work-release-updates)
+  :is(.badge.attention-severity-critical, .release-status-error, .work-overdue) {
   color: var(--danger);
   background: var(--danger-bg);
   border-color: var(--danger);
 }
 
-.work-page .release-status-update_available {
+:is(.work-page, .work-release-updates) .release-status-update_available {
   background: var(--active-bg);
   color: var(--primary);
 }
@@ -288,6 +280,7 @@
 .work-page .work-items > li,
 .work-page .plain-list > li,
 .work-page .work-stream > article,
+.work-workspace-search .work-stream > article,
 .work-page #work-lists article + article {
   padding-block: 12px;
   border-top: 1px solid var(--border);
@@ -326,7 +319,8 @@
   border-radius: 0;
 }
 
-.work-page .work-stream > article > :is(h3, p) {
+.work-page .work-stream > article > :is(h3, p),
+.work-workspace-search .work-stream > article > :is(h2, p) {
   margin: 0 0 6px;
 }
 
@@ -419,6 +413,7 @@
 .work-page :is(.project-state, #editor) > form,
 .work-page .work-global-roles,
 .work-page.work-admin .panel > .form-grid[method="post"],
+.work-principals #new-principal > .form-grid,
 .work-page #editor fieldset > .form-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   align-items: start;
@@ -508,7 +503,8 @@
   font-size: 18px;
 }
 
-.work-page :is(.compact-table, .attention-signal-table),
+.work-page .compact-table,
+.work-attention .attention-signal-table,
 .work-page.work-token-rotation table {
   table-layout: fixed;
   min-width: 0;
@@ -539,13 +535,13 @@
 /* Preserve the native table and headers. On narrow screens values stack under
    localized column hints; the matching <th> remains available to screen readers. */
 @media (max-width: 959px) {
-  .work-page .work-table,
-  .work-page .work-table tbody {
+  :is(.work-page,.collection-scroll) .work-table,
+  :is(.work-page,.collection-scroll) .work-table tbody {
     display: block;
     width: 100%;
   }
 
-  .work-page .work-table thead {
+  :is(.work-page,.collection-scroll) .work-table thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -553,7 +549,7 @@
     overflow: hidden;
   }
 
-  .work-page .work-table tr {
+  :is(.work-page,.collection-scroll) .work-table tr {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
@@ -561,21 +557,21 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .work-page .work-results .work-table tr {
+  :is(.work-page,.collection-scroll) .work-results .work-table tr {
     padding-inline: 12px;
   }
 
-  .work-page .work-table td {
+  :is(.work-page,.collection-scroll) .work-table td {
     min-width: 0;
     padding: 0;
     border: 0;
   }
 
-  .work-page .work-table td:is(.work-wide, :not([data-label])) {
+  :is(.work-page,.collection-scroll) .work-table td:is(.work-wide, :not([data-label])) {
     grid-column: 1 / -1;
   }
 
-  .work-page .work-table [data-label]::before {
+  :is(.work-page,.collection-scroll) .work-table [data-label]::before {
     display: block;
     margin-bottom: 3px;
     color: var(--muted);
@@ -596,13 +592,13 @@
 }
 
 @media (max-width: 540px) {
-  .work-page .work-switcher > a,
   .work-page .work-collections > a,
   .work-page .work-filters .button-row > * {
     flex: 1 1 auto;
   }
 
-  .work-page :is(.attention-signal-table, .compact-table) :is(td, th),
+  .work-attention .attention-signal-table :is(td, th),
+  .work-page .compact-table :is(td, th),
   .work-page.work-token-rotation .table :is(td, th) {
     padding: 6px 3px;
     font-size: 12px;

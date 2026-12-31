@@ -1,70 +1,40 @@
-{% extends "_layout.html" %}
-{% set nav_section = "projects" %}
-{% set page_class = "work-projects" %}
-{% from "project_switcher.html" import picker_row, project_preview with context %}
+{% extends "_workspace_list.html" %}
+{% set list_kind = "project" %}
+{% set allow_create = can_create_root %}
+{% set result_count = projects|length %}
+{% set result_label = "project.workspace.page_count" %}
+{% set column_count = 7 %}
+{% set status_label = "project.field.project_status.label" %}
+{% set classification_label = "project.field.category.label" %}
+{% set description_label = "project.field.current_summary.label" %}
+{% set empty_label = "project.workspace.empty" %}
+{% set list_filters = [("project_category", selected_category), ("project_status", selected_status)] %}
+{% set filter_options = {
+  "project_status": (status_label, "project.workspace.all_statuses", status_choices),
+  "project_category": (classification_label, "project.workspace.all_categories", category_choices)
+} %}
 
-{% block assets %}
-  <link rel="stylesheet" href="{{ asset_urls['project06.css'] }}" />
-  <script defer src="{{ asset_urls['project06.js'] }}"></script>
+{% block actions %}
+  <a class="button button-muted button-small" href="/workspace/search">{{ t('workspace.search.title') }}</a>
 {% endblock %}
-
-{% block content %}
-      <header class="integrated-detail-heading work-heading">
-        <a class="detail-back-button" href="/">← {{ t("project.workspace.catalog") }}</a>
-        <div>
-          <p class="eyebrow">{{ t("project.workspace.eyebrow") }}</p>
-          <h1>{{ t("project.workspace.overview_title") }}</h1>
-          <span>{{ t("project.workspace.overview_help") }}</span>
-        </div>
-        <div class="button-row">
-          <a class="button button-muted" href="/workspace/search">{{ t('workspace.search.title') }}</a>
-          {% if can_create_root %}
-            <a class="button" href="/?kind=project&create_root=1">{{ t("project.workspace.create") }}</a>
-          {% endif %}
-        </div>
-      </header>
-
-      <section class="panel work-filters">
-        <form class="form-grid" method="get" action="/projects/filters/normalize">
-          <div class="project-filter-grid">
-            <label>{{ t("project.field.category.label") }}
-              <select name="project_category">
-                <option value="">{{ t("project.workspace.all_categories") }}</option>
-                {% for option in project_categories %}<option value="{{ option }}"{% if selected_category == option %} selected{% endif %}>{{ t("project.category." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-            <label>{{ t("project.field.project_status.label") }}
-              <select name="project_status">
-                <option value="">{{ t("project.workspace.all_statuses") }}</option>
-                {% for option in project_statuses %}<option value="{{ option }}"{% if selected_status == option %} selected{% endif %}>{{ t("project.status." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-          </div>
-          <div class="button-row"><button type="submit">{{ t("project.workspace.filter") }}</button><a class="button button-muted" href="/projects">{{ t("project.workspace.clear") }}</a></div>
-        </form>
-      </section>
-
-      <section class="panel work-results">
-        {% if projects %}
-          <div class="table-wrap"><table class="work-table table project-overview-table">
-            <thead><tr><th scope="col">{{ t("project.workspace.project") }}</th><th scope="col">{{ t("project.field.project_status.label") }}</th><th scope="col">{{ t("project.field.category.label") }}</th><th scope="col">{{ t("project.field.current_summary.label") }}</th><th scope="col">{{ t("project.workspace.next_action") }}</th><th scope="col">{{ t("project.workspace.last_activity") }}</th></tr></thead>
-            <tbody>
-              {% for project in projects %}
-                <tr>
-                  <td>{{ picker_row(project) }}<code>{{ project.ref }}</code></td>
-                  <td data-label="{{ t('project.field.project_status.label') }}"><span class="badge">{{ t("project.status." ~ project.project_status) if project.project_status else t("asset.no_value") }}</span></td>
-                  <td data-label="{{ t('project.field.category.label') }}">{{ t("project.category." ~ project.category) if project.category else t("asset.no_value") }}</td>
-                  <td class="preserve-lines work-wide" data-label="{{ t('project.field.current_summary.label') }}">{{ project.current_summary or t("asset.no_value") }}</td>
-                  <td class="work-wide" data-label="{{ t('project.workspace.next_action') }}">{% if project.next_action %}<a href="/projects/{{ project.id }}#work-lists">{{ project.next_action }}</a>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
-                  <td class="work-wide" data-label="{{ t('project.workspace.last_activity') }}">{% if project.last_professional_activity %}<span class="badge chronology-{{ project.last_professional_activity.kind }}">{{ t("project.chronology.kind." ~ project.last_professional_activity.kind) }}</span><br /><time>{{ project.last_professional_activity.created_at }}</time>{% else %}{{ t("project.workspace.no_activity") }}{% endif %}</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table></div>
-        {% else %}
-          <p class="meta">{{ t("project.workspace.empty") }}</p>
-        {% endif %}
-        {% if next_url %}<div class="button-row"><a class="button button-muted" href="{{ next_url }}">{{ t("project.workspace.next_page") }}</a></div>{% endif %}
-      </section>
-      {{ project_preview() }}
+{% block extra_columns %}
+  <th scope="col">{{ t("project.workspace.next_action") }}</th>
+  <th scope="col">{{ t("project.workspace.last_activity") }}</th>
+{% endblock %}
+{% block entries %}
+  {% for project in projects %}
+    {% call workspace_row(project,
+        t("project.status." ~ project.project_status) if project.project_status else "",
+        project.current_summary, t("project.category." ~ project.category) if project.category else "") %}
+      <td data-label="{{ t('project.workspace.next_action') }}">{% if project.next_action %}<a class="collection-text" href="/projects/{{ project.id }}#work-lists">{{ project.next_action }}</a>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
+      {% set latest = project.last_professional_activity %}
+      <td data-label="{{ t('project.workspace.last_activity') }}" data-sort-value="{{ latest.created_at if latest else '' }}">
+        {% if latest %}<span class="badge chronology-{{ latest.kind }}">{{ t("project.chronology.kind." ~ latest.kind) }}</span><br><time>{{ latest.created_at }}</time>
+        {% else %}{{ t("project.workspace.no_activity") }}{% endif %}
+      </td>
+    {% endcall %}
+  {% endfor %}
+{% endblock %}
+{% block footer %}
+  {% if next_url %}<a class="button button-muted button-small" href="{{ next_url }}">{{ t("project.workspace.next_page") }}</a>{% endif %}
 {% endblock %}

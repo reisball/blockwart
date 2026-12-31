@@ -1,54 +1,50 @@
-{% extends "_layout.html" %}
+{% extends "_collection.html" %}
 {% set nav_section = "activity" %}
 {% set page_class = "work-activity" %}
+{% set collection_title = t("activity.title") %}
 
-{% block content %}
-      <header class="integrated-detail-heading work-heading">
-        <a class="detail-back-button" href="/">← {{ t("nav.catalog") }}</a>
-        <div>
-          <p class="eyebrow">{{ t("activity.eyebrow") }}</p>
-          <h1>{{ t("activity.title") }}</h1>
-          <span>{{ t("activity.help") }}</span>
-        </div>
-      </header>
+{% block tools %}
+  <form class="form-grid" method="get" action="/activity">
+    <div class="project-filter-grid">
+      <label>{{ t("activity.type_label") }}
+        <select name="event_type">
+          <option value="">{{ t("activity.all_types") }}</option>
+          {% for option in event_types %}<option value="{{ option }}"{% if selected_event_type == option %} selected{% endif %}>{{ t("activity.type." ~ option) }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>{{ t("activity.since_label") }}
+        <input type="text" name="since" value="{{ selected_since }}" placeholder="2026-01-01T00:00:00Z" />
+      </label>
+    </div>
+    <div class="button-row"><button type="submit">{{ t("activity.filter") }}</button><a class="button button-muted" href="/activity">{{ t("activity.clear") }}</a></div>
+  </form>
+{% endblock %}
 
-      <section class="panel work-filters">
-        <form class="form-grid" method="get" action="/activity">
-          <div class="project-filter-grid">
-            <label>{{ t("activity.type_label") }}
-              <select name="event_type">
-                <option value="">{{ t("activity.all_types") }}</option>
-                {% for option in event_types %}<option value="{{ option }}"{% if selected_event_type == option %} selected{% endif %}>{{ t("activity.type." ~ option) }}</option>{% endfor %}
-              </select>
-            </label>
-            <label>{{ t("activity.since_label") }}
-              <input type="text" name="since" value="{{ selected_since }}" placeholder="2026-01-01T00:00:00Z" />
-            </label>
-          </div>
-          <div class="button-row"><button type="submit">{{ t("activity.filter") }}</button><a class="button button-muted" href="/activity">{{ t("activity.clear") }}</a></div>
-        </form>
-      </section>
+{% block summary %}
+  <p class="meta">{{ t("activity.help") }}</p>
+{% endblock %}
 
-      <section class="panel work-results">
-        {% if items %}
-          <div class="table-wrap"><table class="work-table table attention-table">
-            <thead><tr><th scope="col">{{ t("activity.occurred_at") }}</th><th scope="col">{{ t("activity.type_label") }}</th><th scope="col">{{ t("attention.target_label") }}</th><th scope="col">{{ t("audit.field.summary") }}</th><th scope="col">{{ t("project.column.author") }}</th></tr></thead>
-            <tbody>
-              {% for item in items %}
-                <tr class="attention-row">
-                  <td data-label="{{ t('activity.occurred_at') }}"><time>{{ item.occurred_at }}</time></td>
-                  <td data-label="{{ t('activity.type_label') }}"><span class="badge">{{ t("activity.type." ~ item.event_type) }}</span></td>
-                  <td><a href="/objects/{{ item.object.object_id }}{{ '/comments' if item.event_type == 'comment_create' else '#audit' }}"><strong>{{ item.object.label or item.object.object_id }}</strong></a><br /><code>{{ item.object.ref }}</code></td>
-                  <td class="work-wide" data-label="{{ t('audit.field.summary') }}">{{ item.summary }}</td>
-                  <td class="work-wide" data-label="{{ t('project.column.author') }}">{% if item.actor %}<code>{{ item.actor }}</code>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table></div>
-        {% else %}
-          <p class="meta">{{ t("activity.empty") }}</p>
-        {% endif %}
-        {% if next_url %}<div class="button-row"><a class="button button-muted" href="{{ next_url }}">{{ t("attention.next_page") }}</a></div>{% endif %}
-        <p class="meta">{{ t("attention.generated_at") }} <time>{{ generated_at }}</time></p>
-      </section>
+{% block results %}
+  <section class="work-results">
+    {% if items %}
+      <div class="table-wrap"><table class="work-table table attention-table">
+        <thead><tr><th scope="col">{{ t("activity.occurred_at") }}</th><th scope="col">{{ t("activity.type_label") }}</th><th scope="col">{{ t("attention.target_label") }}</th><th scope="col">{{ t("audit.field.summary") }}</th><th scope="col">{{ t("project.column.author") }}</th></tr></thead>
+        <tbody>
+          {% for item in items %}
+            <tr class="attention-row">
+              <td data-label="{{ t('activity.occurred_at') }}"><time>{{ item.occurred_at }}</time></td>
+              <td data-label="{{ t('activity.type_label') }}"><span class="badge">{{ t("activity.type." ~ item.event_type) }}</span></td>
+              <td><a href="/objects/{{ item.object.object_id }}{{ '/comments' if item.event_type == 'comment_create' else '#audit' }}"><strong>{{ item.object.label or item.object.object_id }}</strong></a><br /><code>{{ item.object.ref }}</code></td>
+              <td class="work-wide" data-label="{{ t('audit.field.summary') }}">{{ item.summary }}</td>
+              <td class="work-wide" data-label="{{ t('project.column.author') }}">{% if item.actor %}<code>{{ item.actor }}</code>{% else %}{{ t("asset.no_value") }}{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+    {% else %}
+      <p class="meta">{{ t("activity.empty") }}</p>
+    {% endif %}
+    {% if next_url %}<div class="button-row"><a class="button button-muted" href="{{ next_url }}">{{ t("attention.next_page") }}</a></div>{% endif %}
+    <p class="meta">{{ t("attention.generated_at") }} <time>{{ generated_at }}</time></p>
+  </section>
 {% endblock %}

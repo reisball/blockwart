@@ -23,11 +23,6 @@
 
   const rail = document.querySelector("[data-project-rail]");
   if (rail) {
-    const compact = matchMedia("(max-width: 760px)");
-    const fitRail = () => { rail.open = !compact.matches; };
-    compact.addEventListener("change", fitRail);
-    fitRail();
-
     const search = rail.querySelector("[data-project-search]");
     search.closest("label").hidden = false;
     function filter() {

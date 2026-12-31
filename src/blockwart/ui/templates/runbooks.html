@@ -1,0 +1,27 @@
+{% extends "_workspace_list.html" %}
+{% set list_kind = "runbook" %}
+{% set allow_create = can_create_runbook %}
+{% set result_count = count %}
+{% set column_count = 5 %}
+{% set status_label = "runbook.field.runbook_status.label" %}
+{% set classification_label = "runbook.field.risk_level.label" %}
+{% set description_label = "runbook.field.purpose.label" %}
+{% set empty_label = "ui06.runbook.empty" %}
+{% set list_filters = [("runbook_status", runbook_status), ("related_object", related_object)] %}
+{% set filter_options = {
+  "runbook_status": (status_label, "ui06.runbook.all_statuses", status_choices),
+  "related_object": ("ui06.runbook.related", "ui06.runbook.all_objects", target_choices)
+} %}
+
+{% block entries %}
+  {% for status, items in groups %}
+    {% for item in items %}
+      {% if item.visibility == "detail" %}
+        {{ workspace_row(item, t("runbook.status." ~ status) if status else t("ui06.runbook.unclassified"),
+             item.data.purpose or item.summary, t("runbook.risk." ~ item.data.risk_level) if item.data.risk_level else "", filters=filters) }}
+      {% else %}
+        {{ workspace_row(item, t("auth.restricted_short"), t("auth.stub_notice_short"), "", false, filters) }}
+      {% endif %}
+    {% endfor %}
+  {% endfor %}
+{% endblock %}

@@ -1,4 +1,4 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "projects" %}
 {% set page_class = "work-project-record-detail" %}
 {% from "_project_navigation.html" import project_nav, object_href, decision_help with context %}
@@ -30,8 +30,10 @@
 
 {% block title %}{{ record.short_code }} · {{ record.data.title }}{% endblock %}
 
-{% block content %}
-<header class="work-heading"><a href="/projects/{{ object.id }}/workspace?kind={{ record.kind }}">← {{ object.label }} · {{ t('project.records.title') }}</a><h1>{{ record.short_code }} · {{ record.data.title }}</h1><p>{{ t('project.records.option.' ~ record.data.get('item_type', record.kind)) }} · v{{ record.version }}{% if record.data.get('item_type') == 'requirement' %} · {{ t('project.pm.requirement_revision') }} {{ record.requirement_revision }}{% endif %}</p></header>
+{% block heading %}
+  <a data-document-parent href="/projects/{{ object.id }}/workspace?kind={{ record.kind }}">← {{ object.label }} · {{ t('project.records.title') }}</a><h1>{{ record.short_code }} · {{ record.data.title }}</h1><p>{{ t('project.records.option.' ~ record.data.get('item_type', record.kind)) }} · v{{ record.version }}{% if record.data.get('item_type') == 'requirement' %} · {{ t('project.pm.requirement_revision') }} {{ record.requirement_revision }}{% endif %}</p>
+{% endblock %}
+{% block document %}
 {{ project_nav(object.id, 'record', record.kind) }}
 <nav class="button-row work-actions" aria-label="{{ t('project.records.title') }}"><a href="/projects/{{ object.id }}/context?record_id={{ record.id }}">{{ t('project.nav.record_context') }}</a>{% if can_write %}<a class="button" href="/projects/{{ object.id }}/workspace?kind={{ record.kind }}&amp;edit_id={{ record.id }}#editor">{{ t('detail.edit') }}</a>{% if record.kind == 'item' %}<a class="button" href="/projects/{{ object.id }}/workspace?kind=item&amp;parent_id={{ record.id }}#editor">{{ t('project.pm.add_child') }}</a>{% endif %}{% endif %}<a href="#events">{{ t('project.pm.events') }}</a><a href="#history">{{ t('project.records.history') }}</a></nav>
 {% if record.kind == 'item' %}

@@ -122,8 +122,8 @@ body .explorer-topbar .language-switcher a.active { color: var(--primary); }
   body .explorer-topbar .mode-nav a { padding-inline: 6px; }
 }
 @media (min-width: 901px) and (max-width: 1380px) {
-  body .explorer-topbar .explorer-top-actions [data-add-object] { font-size: 0; padding-inline: 8px; }
-  .explorer-top-actions [data-add-object]::before { content: "+"; font-size: 17px; }
+  body .explorer-topbar .explorer-top-actions .primary-button { font-size: 0; padding-inline: 8px; }
+  .explorer-top-actions .primary-button::before { content: "+"; font-size: 17px; }
   body .explorer-topbar .mode-nav a { padding-inline: 6px; }
 }
 @media (max-width: 1120px) {
@@ -146,13 +146,13 @@ body .explorer-topbar .language-switcher a.active { color: var(--primary); }
   body .explorer-topbar .utility-nav { justify-content: flex-end; }
   body .explorer-topbar .utility-nav + .explorer-top-actions { flex: 1 0 100%; justify-content: space-between; }
   body .explorer-topbar .mode-nav:not(.utility-nav) a { flex: 1 0 30%; }
-  body .explorer-topbar .explorer-top-actions [data-add-object] {
+  body .explorer-topbar .explorer-top-actions .primary-button {
     font-size: 0; padding-inline: 6px;
   }
-  .explorer-top-actions [data-add-object]::before { content: "+"; font-size: 17px; }
+  .explorer-top-actions .primary-button::before { content: "+"; font-size: 17px; }
 }
 
-/* The same reading track, optional switcher and local sections in every area.
+/* The same reading track and local sections in every area.
    Maps and tables, unlike documents, can use the entire viewport. */
 :root {
   --page-width: 80rem;
@@ -165,13 +165,6 @@ body .explorer-topbar .language-switcher a.active { color: var(--primary); }
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.shell-split {
-  display: grid;
-  grid-template-columns: clamp(244px, 20.5vw, 340px) minmax(0, 1fr);
-  min-height: calc(100dvh - var(--mast-height));
-  overflow-wrap: anywhere;
-}
-.shell-pane { min-width: 0; }
 .shell-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(220px, 29%);
@@ -192,7 +185,6 @@ body :is(.work-heading, .integrated-detail-heading, .shell-heading) h1 {
   color: var(--text);
   margin: 0;
 }
-.shell-heading { justify-content: space-between; }
 .shell-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .shell-tabs {
   display: flex;
@@ -213,7 +205,6 @@ body :is(.work-heading, .integrated-detail-heading, .shell-heading) h1 {
   .shell-columns { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
 @media (max-width: 760px) {
-  .shell-split { display: block; }
   .shell-tabs { gap: 0 16px; margin-bottom: 16px; font-size: 13px; }
   .shell-tabs a { padding-block: 10px; }
 }
@@ -236,3 +227,58 @@ body .inventory-views a {
   .inventory-views a { padding-inline: 3px; flex: 1; }
   :is(.topology-column, .graph-page main) > .inventory-views { width: calc(100% - 16px); margin: 5px 8px; }
 }
+
+/* Document title, parent and contextual actions stay in the same order. */
+.shell-heading { justify-content: flex-start; margin: 0; }
+.shell-heading > :is(h1, .shell-title, div:first-of-type) {
+  flex: 1 1 18rem; min-width: 0;
+}
+.shell-heading > :is(p, .meta, .preserve-lines:not(a)) {
+  margin: 0; flex-basis: 100%; overflow-wrap: anywhere;
+}
+.shell-heading :is([data-document-parent],[data-detail-back]) {
+  flex: none; max-width: 100%; text-decoration: none; font-size: 13px;
+  padding: 5px 9px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--primary); overflow-wrap: anywhere;
+}
+.shell-heading :is([data-document-parent],[data-detail-back]):is(:focus-visible,:hover) {
+  background: var(--active-bg); border-color: var(--active-border);
+}
+.shell-switcher { min-width: 0; font-size: 13px; }
+.shell-switcher > summary {
+  cursor: pointer; color: var(--primary); width: fit-content; padding-block: 6px;
+}
+.shell-switcher > aside:not(.filter-rail) {
+  max-height: 48dvh; overflow-y: auto; margin-block: 6px;
+  padding: 14px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); display: grid; grid-template-columns: minmax(0, 1fr);
+}
+.shell-switcher :is(.pw-groups, .rb-rail nav) {
+  display: grid; gap: 6px; grid-template-columns: repeat(auto-fit,minmax(min(100%, 16rem),1fr));
+  align-items: start;
+}
+.shell-switcher + .shell-tabs { margin: 0 0 8px; }
+.shell-columns > aside {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: clamp(18px, 2vw, 32px);
+  font-size: 13px;
+}
+.shell-columns > aside h2 { font-size: 14px; }
+@media (max-width: 1000px) {
+  .shell-columns > aside { border: 0; border-top: 1px solid var(--border); padding: 20px 0 0; }
+}
+.workspace-content { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .shell-heading > :is(.shell-title,h1,div:first-of-type) { flex-basis: 100%; }
+  .shell-heading .button-row { margin-inline-start: 0; }
+}
+
+/* Alternate entries are picked without displacing a document or its draft. */
+.shell-document :is(.pw-dialog, .rb-peek) {
+  padding: 20px; width: min(440px, 94vw); max-height: 90dvh;
+  overflow-wrap: anywhere; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.shell-document :is(.pw-dialog, .rb-peek)::backdrop { background: rgb(0 0 0 / 48%); }
+.shell-document :is(.pw-dialog, .rb-peek) h2 { margin: 14px 0 4px; font-size: 21px; }

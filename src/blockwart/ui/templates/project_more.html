@@ -4,6 +4,8 @@
 {%- endmacro %}
 
 <nav class="pw-tools" aria-label="{{ t('ui06.project.more') }}">
+  <a href="{{ home }}">{{ t("project.nav.home") }}</a>
+  <a href="{{ home }}#chronology">{{ t("project.workspace.chronology") }}</a>
   <a href="{{ home }}/workspace?kind=item">{{ t('project.records.title') }}</a>
   <a href="{{ home }}/context">{{ t('context.title') }}</a>
   {% if not edit %}<a href="#project-instructions-title">{{ t('project.field.agent_instructions.label') }}</a>{% endif %}
@@ -61,7 +63,6 @@
       {% endfor %}</ul>
     {% else %}<p class="meta">{{ t("project.workspace.empty_value") }}</p>{% endif %}
   </section>
-  {{ project_nav(object.id, 'home') }}
   <section class="pw-block">
     <h2 id="collections-title">{{ t('project.records.title') }}</h2>
     <nav class="button-row work-collections" aria-labelledby="collections-title">

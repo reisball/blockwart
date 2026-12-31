@@ -1,4 +1,4 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "projects" %}
 {% set page_class = "work-project-context" %}
 {% from "_project_navigation.html" import project_nav, object_href, decision_help with context %}
@@ -33,13 +33,13 @@
 
 {% block title %}{{ label }} · {{ t("context.title") }}{% endblock %}
 
-{% block content %}
-  <header class="work-heading">
-    <a href="/projects/{{ object_id }}">← {{ label }}</a>
-    <h1>{{ t("context.title") }}</h1>
-    {% if record_id %}<a href="/projects/{{ object_id }}/workspace/record/{{ record_id }}">{{ t("context.focus") }}: {{ focus_label }}</a>{% endif %}
-    {% if focus_proof %}{{ binding(focus_proof) }}{% endif %}
-  </header>
+{% block heading %}
+  <a data-document-parent href="/projects/{{ object_id }}">← {{ label }}</a>
+  <h1>{{ t("context.title") }}</h1>
+  {% if record_id %}<a href="/projects/{{ object_id }}/workspace/record/{{ record_id }}">{{ t("context.focus") }}: {{ focus_label }}</a>{% endif %}
+  {% if focus_proof %}{{ binding(focus_proof) }}{% endif %}
+{% endblock %}
+{% block document %}
   {{ project_nav(object_id, 'record_context' if record_id else 'context') }}
   <nav class="button-row work-collections" aria-label="{{ t('context.title') }}">
     {% for mode in ["outgoing", "incoming"] %}

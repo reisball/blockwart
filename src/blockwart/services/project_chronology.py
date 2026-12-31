@@ -239,6 +239,7 @@ def query_project_overview_page(
     sort: ProjectOverviewSort,
     direction: SortDirection,
     include_total: bool,
+    search: str = "",
     projection: ProjectOverviewProjection = "full",
     page_fits: Callable[[ProjectOverviewPage], bool] | None = None,
 ) -> ProjectOverviewPage:
@@ -263,6 +264,17 @@ def query_project_overview_page(
         if project_category is not None and data.get("category") != project_category:
             continue
         if project_status is not None and data.get("project_status") != project_status:
+            continue
+        # Browser search is limited to visible list fields and happens before paging.
+        if search and not any(
+            search.casefold() in field.casefold()
+            for field in (
+                project.label,
+                f"project:{project.id}",
+                _optional_string(data.get("current_summary")) or "",
+                _first_string(data.get("next_actions")) or "",
+            )
+        ):
             continue
         filtered.append((project, data))
 
@@ -316,6 +328,8 @@ def query_project_overview_page(
         "project_category": project_category,
         "project_status": project_status,
     }
+    if search:
+        query["search"] = search
     page = paginate_items(
         items,
         key=lambda item: _overview_sort_key(item, sort),

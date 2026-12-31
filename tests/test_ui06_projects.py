@@ -122,9 +122,12 @@ def test_project_switcher_and_preview_only_include_readable_projects(work):  # n
     assert "data-project-search" in page and "data-project-count>2" in page
     assert 'href="/projects/other" data-project-link' in page
     assert "data-project-editor" not in page and 'method="post"' not in page
+    assert page.count("data-project-preview") == 2
+    assert "data-project-open" in page
+    assert overview.count('class="row-detail quick-preview"') == 2
+    assert "data-inspector-details" in overview
     for html in (overview, page):
-        assert html.count("data-project-preview") == 2
-        assert "data-project-open" in html and "Marker: other" in html
+        assert "Marker: other" in html
         assert "Marker: discovered" not in html and "Marker: hidden" not in html
     stub = client.get("/projects/discovered?section=tasks").text
     assert "Marker:" not in stub and "/workspace" not in stub.split("<main", 1)[1]
@@ -134,6 +137,48 @@ def test_project_switcher_and_preview_only_include_readable_projects(work):  # n
         "edit_section": "objective", "objective": "Denied", "if_match": '"1"',
     })
     assert denied.status_code == 403 and not _data(state).get("objective")
+
+
+def test_list_search_precedes_paging_and_preserves_visibility(work, monkeypatch):  # noqa: F811
+    from blockwart.ui import routes
+
+    client, state = work
+    for name in ("alpha", "beta", "unlisted", "invisible"):
+        _create_project(client, state["owner_token"], name, summary="Special & shared")
+    for name in ("alpha", "beta", "work"):
+        _grant(state, name, Role.VIEWER)
+    _grant(state, "unlisted", Role.DISCOVERER)
+    _login(client, state["admin_session"])
+
+    query = routes.query_project_overview_page
+
+    def small_page(*args, **kwargs):
+        return query(*args, **{**kwargs, "limit": 1})
+
+    monkeypatch.setattr(routes, "query_project_overview_page", small_page)
+    first = client.get("/projects/filters/normalize", params={
+        "q": " SPECIAL & shared ", "project_status": "planned", "project_category": "",
+    })
+    assert first.status_code == 200 and str(first.url).endswith(
+        "/projects?project_status=planned&q=SPECIAL+%26+shared"
+    )
+    footer = first.text.split('<footer class="table-footer">', 1)[1].split("</footer>", 1)[0]
+    assert "Projects on this page: 1" in footer
+    target = unescape(footer.split('href="', 1)[1].split('"', 1)[0])
+    assert target.startswith("/projects?project_status=planned&q=SPECIAL+%26+shared&cursor=")
+    second = client.get(target)
+    assert second.status_code == 200
+    tail = second.text.split('<footer class="table-footer">', 1)[1].split("</footer>", 1)[0]
+    assert "cursor=" not in tail
+    assert "Projects on this page: 1" in tail
+    rows = first.text + second.text
+    for name in ("alpha", "beta"):
+        assert rows.count(f'data-asset-ref="project:{name}"') == 1
+    for name in ("work", "unlisted", "invisible"):
+        assert f'data-asset-ref="project:{name}"' not in rows
+    assert client.get(target.replace("SPECIAL", "Other")).status_code == 400
+    empty = client.get("/projects?q=invisible")
+    assert 'class="empty-row"' in empty.text and "Special &amp; shared" not in empty.text
 
 
 def test_work_sections_link_to_the_right_records_and_advanced_tools(work):  # noqa: F811

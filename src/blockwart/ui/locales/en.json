@@ -1320,6 +1320,7 @@
   "project.workspace.full_record": "Full Project record",
   "project.workspace.last_activity": "Latest professional activity",
   "project.workspace.next_action": "Next action (source list)",
+  "project.workspace.page_count": "Projects on this page: {count}",
   "project.workspace.next_page": "More Projects",
   "project.workspace.no_activity": "No chronology recorded.",
   "project.workspace.overview_help": "Standalone and related Projects share one authorized, activity-ordered view.",

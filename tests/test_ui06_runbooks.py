@@ -140,6 +140,13 @@ def test_runbook_rail_filters_preview_and_instruction_sections(books):
     _login(client, state["owner_session"])
     page = client.get("/runbooks")
     assert page.status_code == 200
+    assert 'href="/runbooks/restore" data-detail-trigger' in page.text
+    assert 'data-inspect-url="/objects/secret-book' in page.text
+    assert "data-inspector-details" in page.text
+    assert "Check access" not in page.text and "not_a_command()" not in page.text
+    assert 'id="runbook-title"' not in page.text
+    assert "etag" not in page.headers
+    page = client.get(BOOK)
     assert 'href="/runbooks/restore" aria-current="page"' in page.text
     assert 'aria-controls="rb-peek-secret-book"' in page.text
     assert 'href="/runbooks/secret-book" data-runbook-open' in page.text
@@ -165,6 +172,7 @@ def test_runbook_rail_filters_preview_and_instruction_sections(books):
         )
         assert "Restore library" in result.text
         assert "Other guide" not in result.text
+        assert 'id="runbook-title"' not in result.text
         assert "q=ALBUMS&amp;runbook_status=active&amp;related_object=" in result.text
     assert "Restore library" not in client.get("/runbooks?runbook_status=draft").text
     assert "Restore library" not in client.get("/runbooks?related_object=host:missing").text

@@ -207,8 +207,11 @@ For the inventory and the Projects and Runbooks workspaces, run
 `python -m pytest -q -s tests/browser/knowledge.py` with that setup. It checks
 normal opening from the table, inspector and area navigation, keyboard
 access to the compact filters and quick previews, and return to the selected
-row at mobile and desktop widths. It also checks the shared graph navigation
-and compares the reading track across entry points at 2560 CSS pixels.
+row at mobile and desktop widths. It exercises filtered lists without implicit
+selection, native creation dialog dismissal, section changes and return to
+the selected row. It also checks the shared graph navigation and compares
+the reading track across entry points at 2560 CSS pixels. Use the
+[interaction matrix](browser-ui.md) for cross-area visual acceptance.
 
 For the networks table and site map, run
 `python -m pytest -q -s tests/browser/sites.py` with that setup. It checks

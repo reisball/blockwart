@@ -4,6 +4,24 @@
   const uiSchemas = window.BLOCKWART_UI_SCHEMAS || {};
   const explorerContext = window.BLOCKWART_EXPLORER_CONTEXT || {};
   const detailQuery = window.BLOCKWART_DETAIL_QUERY || "";
+  // Workspace lists expose just the rows already in the document. Their
+  // inspector content comes from the same authorized endpoint as inventory.
+  const collection = document.querySelector("[data-workspace-list]");
+  if (collection) {
+    collection.querySelectorAll(".quick-preview").forEach(button => { button.hidden = false; });
+    explorerContext.view = collection.dataset.workspaceList;
+    explorerContext.kind = collection.dataset.kind;
+    explorerContext.query = document.querySelector(".top-search input[type=search]").value;
+    for (const row of collection.querySelectorAll("tr[data-asset-ref]")) {
+      const ref = row.dataset.assetRef;
+      const link = row.querySelector(".workspace-link");
+      assets[ref] = {
+        ref, id: ref.slice(ref.indexOf(":") + 1), kind: explorerContext.kind,
+        label: link.textContent.trim(), visibility: row.dataset.visibility,
+        workspace_url: link.getAttribute("href"),
+      };
+    }
+  }
   const selectableNodes = Array.from(document.querySelectorAll("[data-asset-ref]"));
   const stateStoragePrefix = "blockwart-explorer-state:";
   // Graph shares the explorer's opaque per-tab return token, but not its
@@ -97,6 +115,12 @@
     node.addEventListener("click", (event) => {
       const interactiveTarget = event.target.closest("a, button");
       if (interactiveTarget && interactiveTarget !== node) {
+        // Use the row's authorized destination (including workspace filters)
+        // for its preview control as well as for Space/Enter on the row.
+        if (interactiveTarget.matches(".quick-preview") && ordinaryClick(event)) {
+          event.preventDefault();
+          selectAsset(node.dataset.assetRef, interactiveTarget);
+        }
         return;
       }
       selectAsset(node.dataset.assetRef, node);
@@ -151,7 +175,8 @@
     headings[index].setAttribute("aria-sort", forward ? "ascending" : "descending");
     function value(row) {
       if (!index) return assets[row.dataset.assetRef]?.label || row.dataset.treeLabel || "";
-      return row.cells[index]?.textContent.trim() || "";
+      const cell = row.cells[index];
+      return cell?.dataset.sortValue ?? cell?.textContent.trim() ?? "";
     }
     const ordered = document.createDocumentFragment();
     function visit(parent) {
@@ -583,7 +608,7 @@
       selectAsset(chosen.ref);
     } else if (requested) {
       markSelected("");
-    } else if (!isCompact.matches) {
+    } else if (!catalog && !isCompact.matches) {
       selectAsset(explorerContext.query ? contextSelected : initiallySelected?.dataset.assetRef || contextSelected);
     } else {
       markSelected("");
@@ -623,8 +648,10 @@
         if (target.origin !== location.origin) {
           return;
         }
-        if (trigger.matches(".mode-nav a.active, .inventory-views a.active, .language-switcher a")) {
-          // Same view, possibly in another language. Reuse the normal restore path.
+        // Workspace area links reset filters. A token for the previous query
+        // would mask any newer selection made on that unfiltered list.
+        if (trigger.matches(".language-switcher a") ||
+            (!collection && trigger.matches(".mode-nav a.active, .inventory-views a.active"))) {
           target.searchParams.set("restore", token);
           trigger.href = target.href;
         }
@@ -643,6 +670,31 @@
     }
   });
 
+  // Keep the open, server-rendered form for non-scripted clients and
+  // validation failures. Native modals keep focus within the form.
+  for (const modal of document.querySelectorAll("dialog.modal-overlay[open]")) {
+    if (!modal.showModal) continue;
+    modal.close();
+    let changed = !!modal.querySelector("[role=alert]");
+    modal.addEventListener("input", () => { changed = true; });
+    modal.addEventListener("click", event => {
+      if (changed && ordinaryClick(event) && event.target.closest("[data-create-exit], .modal-backdrop") &&
+          !confirm(copy.discard)) event.preventDefault();
+    });
+    // A native cancel can be non-cancelable after a rejected POST or a
+    // previous Escape. Handle the key before that close request so choosing
+    // to stay keeps the same modal, focus and fields. Reuse the exit link
+    // for the discard question and the return to the originating list.
+    const requestExit = event => {
+      event.preventDefault();
+      modal.querySelector("[data-create-exit]").click();
+    };
+    modal.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) requestExit(event);
+    });
+    modal.addEventListener("cancel", requestExit);
+    modal.showModal();
+  }
   const addObject = document.querySelector("[data-add-object]");
   if (addObject) addObject.hidden = false;
   const addDialog = document.querySelector("[data-add-dialog]");

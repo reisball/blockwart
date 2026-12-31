@@ -1,16 +1,16 @@
-{% extends "_layout.html" %}
+{% extends "_document.html" %}
 {% set nav_section = "catalog" %}
 {% set page_class = "work-comments" %}
 
-{% block content %}
-      <header class="integrated-detail-heading">
-        <a class="detail-back-button" href="{{ detail_url }}">← {{ t("comment.back") }}</a>
-        <div>
-          <p class="eyebrow">{{ t("comment.timeline") }}</p>
-          <h1>{{ object.label }}</h1>
-          <span>{{ object.kind }}:{{ object.id }}</span>
-        </div>
-      </header>
+{% block heading %}
+  <a data-document-parent class="detail-back-button" href="{{ detail_url }}">← {{ t("comment.back") }}</a>
+  <div>
+    <p class="eyebrow">{{ t("comment.timeline") }}</p>
+    <h1>{{ object.label }}</h1>
+    <span>{{ object.kind }}:{{ object.id }}</span>
+  </div>
+{% endblock %}
+{% block document %}
       <section class="panel">
         {% if comments %}
           <ol class="comment-timeline">

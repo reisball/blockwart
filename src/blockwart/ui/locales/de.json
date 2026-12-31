@@ -1320,6 +1320,7 @@
   "project.workspace.full_record": "Vollständiger Projekteintrag",
   "project.workspace.last_activity": "Letzte professionelle Aktivität",
   "project.workspace.next_action": "Nächster Schritt (Quellliste)",
+  "project.workspace.page_count": "Projekte auf dieser Seite: {count}",
   "project.workspace.next_page": "Weitere Projekte",
   "project.workspace.no_activity": "Keine Chronologie erfasst.",
   "project.workspace.overview_help": "Eigenständige und verknüpfte Projekte teilen eine autorisierte, nach Aktivität sortierte Ansicht.",

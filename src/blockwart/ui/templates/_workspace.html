@@ -1,0 +1,24 @@
+{% extends "_document.html" %}
+{% set page_class = "shell-document " ~ workspace_class %}
+{% block heading %}
+  <a class="detail-back-button" data-document-parent href="{{ parent_url }}">← {{ collection_name }}</a>
+  <div class="shell-title">
+    <h1{% if nav_section == 'runbooks' %} id="runbook-title"{% endif %}>{{ entry.label }}</h1>
+    {% block status %}{% endblock %}
+  </div>
+  <div class="button-row">{% block actions %}{% endblock %}</div>
+{% endblock %}
+{% block document %}
+  {% if entry_restricted %}
+    <section class="panel"><code>{{ entry.kind }}:{{ entry.id }}</code><p>{{ t("auth.stub_notice_short") }}</p></section>
+  {% else %}
+    {% if has_switcher %}
+      <details class="shell-switcher"{% if nav_section == "projects" %} data-project-rail{% endif %}>
+        <summary>{{ switch_label }}</summary>
+        {% block picker %}{% endblock %}
+      </details>
+    {% endif %}
+    <nav class="shell-tabs" aria-label="{{ sections_label }}">{% block tabs %}{% endblock %}</nav>
+    <div class="workspace-content">{% block workspace %}{% endblock %}</div>
+  {% endif %}
+{% endblock %}
