@@ -12,9 +12,11 @@
 
 ## First run
 
+**Only on this computer or also from other devices on your LAN?** [Plan access before installation](docs/getting-started.md#plan-access-before-installation). This build does not enable LAN access.
+
 **Local pilot** on Windows with WSL, Ubuntu and x86-64. The server listens on IPv4 loopback. The catalog starts empty. No network scan, remote provisioning or database migration runs at startup.
 
-- **Using the packaged build** — extract `Blockwart-lokal.zip` into a new private folder, enter `Blockwart` and open [Start.cmd](Start.cmd). The default address is [localhost on port 39741](http://127.0.0.1:39741/). Use [Stop.cmd](Stop.cmd) from the same folder to stop it.
+- **Using the packaged build** — extract `Blockwart-lokal.zip` into a new private folder, enter `Blockwart` and open [Start.cmd](Start.cmd). Use [http://127.0.0.1:39741/](http://127.0.0.1:39741/) by default. The name `localhost` is not accepted. Use [Stop.cmd](Stop.cmd) from the same folder to stop it.
 - **Using a source checkout** — follow [Build from source](docs/development.md) before starting. Generated assets, runtime files, credentials and binaries are excluded from Git.
 - **With an agent** — give it the [installation guide](Agent-Start.md). It can check prerequisites and prepare OpenClaw configuration. The first human administrator sets the password locally.
 

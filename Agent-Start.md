@@ -1,10 +1,16 @@
 # Set up Blockwart with an agent
 
-Use the extracted local package. The guide URL contains no credentials. An agent on another machine needs access to its own copy of the package. Local paths and loopback addresses only work within the corresponding host or network namespace.
+## 1. Plan access before installation
 
-## 1. Check the environment
+Ask first: “Will you use Blockwart only on this computer, or should other devices on your private LAN be able to reach it too?”
 
-Ask whether to open an existing catalog or create a separate one. Ask whether the user runs OpenClaw and where the gateway runs. Confirm the Windows host, destination and local package for new installations. The current build requires Windows with WSL Ubuntu on x86-64. Leave other catalogs, databases and running instances untouched.
+Local only: Use the exact address printed at startup (default: http://127.0.0.1:39741/). The server accepts 127.0.0.1, not the name localhost. In a separate container, 127.0.0.1 points to that container.
+
+LAN: Ask where Blockwart will run and which devices need the web app, MCP or both. This build cannot enable LAN access. Agree on a private access path before installing. If none is available, ask whether to start locally for now or wait. Do not silently substitute a local installation. A remote MCP connection does not make the web app reachable.
+
+Confirm whether to open an existing catalog or create a separate one. Ask whether the user runs OpenClaw and where the gateway runs. Leave existing catalogs, databases and running instances untouched.
+
+For a new installation, confirm the Windows host, destination and extracted package. The packaged installer requires Windows with WSL Ubuntu on x86-64. The guide URL contains no credentials. An agent on another machine needs access to its own copy of the package.
 
 For an existing local installation, POST an empty JSON object to /api/status on the configured loopback port or run this command from the installation directory.
 

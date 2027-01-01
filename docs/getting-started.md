@@ -2,6 +2,21 @@
 
 [Documentation](README.md) · [Source build](development.md) · [Agent-led installation](../Agent-Start.md)
 
+## Plan access before installation
+
+**Will you use Blockwart only on this computer, or should other devices on your private LAN be able to reach it too?**
+
+- **Only on this computer:** Follow the local steps below. Use the exact address printed at startup, normally [http://127.0.0.1:39741/](http://127.0.0.1:39741/). Typing `localhost` instead returns HTTP 403 even when it resolves to the same IPv4 address.
+- **Other devices on the LAN:** Decide where the server will run and which devices need the browser UI, MCP or both. A different computer or container has its own `127.0.0.1`. The current installer cannot enable [LAN access](https://github.com/reisball/blockwart/issues/787). If you need it from day one, agree on a private access path first. Continue with local-only installation only if that meets your needs.
+
+For one browser on a different computer, an authorized SSH tunnel can forward the same loopback port without opening the service to the LAN. Replace the example login and host. If you chose a different port, use it on both sides and in the browser.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:39741:127.0.0.1:39741 user@server.example
+```
+
+Keep the tunnel open and use the numeric URL above on the client. The setup key stays on the server. For an agent on another host, plan [MCP access](../Agent-Start.md#4-connect-openclaw-via-mcp) separately.
+
 ## Local package
 
 1. Choose a private folder on a Windows machine with WSL Ubuntu x86-64. Verify the SHA-256 digest of the local ZIP against the supplied checksum. Extract to a new folder. Use a fresh directory for each test.

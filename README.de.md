@@ -12,6 +12,8 @@ Eigenständiger Neubau für einen Windows-Rechner mit WSL und der Distribution U
 
 ## Start des privaten Pilotbetriebs
 
+**Möchtest du Blockwart nur auf diesem Rechner nutzen oder auch von anderen Geräten im LAN aus?** [Kläre den Zugriff vor der Installation](Agent-Start.de.md#1-zugriff-vor-der-installation-klären). Diese Version richtet noch keinen LAN-Zugriff ein. Verwende lokal die angezeigte Adresse mit `127.0.0.1` statt `localhost`.
+
 [Freigabe, Voraussetzungen und Rückweg](Pilot.md) · [Werkzeugprüfung und Messwerte](MCP-Pruefung.md) · [Skill](skills/blockwart/SKILL.md)
 
 MCP über Streamable HTTP läuft im selben Rust-Prozess unter `/mcp`. Für den optionalen lokalen stdio-Adapter, die OpenClaw-Vorschau und die Schnellreferenz wird Python ab 3.10 benötigt. Im Assistenten kann der Benutzer für jeden Agenten getrennt entscheiden, ob er den Skill und eine privat gepflegte Kurzliste möchte. Blockwart verändert keine OpenClaw-Installation und richtet keine Netzwerkfreigabe ein.

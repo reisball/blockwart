@@ -1,10 +1,16 @@
 # Blockwart gemeinsam einrichten
 
-Diese Anleitung funktioniert mit dem entpackten lokalen Paket. Der Link beinhaltet keine Zugangsdaten. Ein Agent auf einem anderen Rechner kann weder einen lokalen Dateipfad noch die Loopback-Adresse des Benutzers erreichen. In diesem Fall braucht er Zugriff auf das Paket am Zielort.
+## 1. Zugriff vor der Installation klären
 
-## 1. Ausgangslage klären
+Frage zuerst: „Möchtest du Blockwart nur auf diesem Rechner nutzen oder auch von anderen Geräten im LAN aus?“
 
-Frage zuerst, ob eine laufende Installation geöffnet oder ein eigener neuer Katalog eingerichtet werden soll. Kläre, ob der Benutzer OpenClaw nutzt und auf welchem Rechner oder in welchem Container das Gateway läuft. Kläre bei einem Neuaufbau den Windows-Zielrechner und den gewünschten Ordner. Wenn das Paket nicht vorliegt, frage nach dem lokalen entpackten Paket. Das gegenwärtige Startpaket unterstützt Windows mit WSL Ubuntu auf x86-64. Keine bestehenden Kataloge oder Datenbanken übernehmen. Bestehende Instanzen weder anhalten noch überschreiben.
+Nur lokal: Verwende die beim Start angezeigte Adresse (Standard: http://127.0.0.1:39741/). Der Server akzeptiert 127.0.0.1, aber nicht den Namen localhost. In einem separaten Container verweist 127.0.0.1 auf diesen Container.
+
+LAN: Kläre, wo Blockwart laufen soll und welche Geräte die Weboberfläche, MCP oder beides brauchen. Diese Version kann den LAN-Zugriff noch nicht einschalten. Vereinbare vor der Installation einen privaten Zugangsweg. Fehlt er, frage: „Möchtest du vorerst lokal starten oder warten?“ Starte nicht ungefragt eine rein lokale Installation. Ein entfernter MCP-Zugang macht die Weboberfläche nicht erreichbar.
+
+Kläre, ob eine laufende Installation geöffnet oder ein eigener neuer Katalog eingerichtet werden soll. Frage, ob der Benutzer OpenClaw nutzt und auf welchem Rechner oder in welchem Container das Gateway läuft. Keine bestehenden Kataloge oder Datenbanken übernehmen. Bestehende Instanzen weder anhalten noch überschreiben.
+
+Kläre bei einer Neuinstallation den Windows-Zielrechner, den gewünschten Ordner und den Ort des entpackten Pakets. Das Installationsskript setzt Windows mit WSL Ubuntu auf x86-64 voraus. Der Link zur Anleitung enthält keine Zugangsdaten. Ein Agent auf einem anderen Rechner braucht Zugriff auf das Paket am Zielort.
 
 Bei einem laufenden Blockwart auf demselben Rechner genügt ein POST mit leerem JSON-Objekt an /api/status auf dem angegebenen lokalen Port. Alternativ aus dem zugehörigen Ordner ausführen.
 
