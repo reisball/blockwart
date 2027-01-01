@@ -42,6 +42,8 @@ jobs:
         run: |
           python3 tests/verify.py
           python3 tests/catalog.py
+      - name: Check first-run setup and password boundaries
+        run: node tests/setup-passwords.mjs
       - name: Browser journeys with Chrome
         run: python3 tests/browser_suite.py
       - name: Build and boot the private package

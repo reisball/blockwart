@@ -479,7 +479,7 @@
                   autocomplete="new-password"
                   bind:value={next}
                   required
-                  minlength="12"
+                  minlength="8"
                 /></label
               >
               <small>{t("All your sessions and tokens will expire.")}</small><button

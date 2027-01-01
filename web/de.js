@@ -61,7 +61,7 @@ export const de = {
     "Frage zuerst, ob eine private Schnellreferenz mit täglicher Pflege gewünscht ist.",
   "Assign explicit object grants next.": "Gib diesem Konto als Nächstes einzelne Objekte frei.",
   "Assign to": "Freigeben für",
-  "At least 12 characters": "Mindestens 12 Zeichen",
+  "At least 8 characters": "Mindestens 8 Zeichen",
   Back: "Zurück",
   "Back to agent setup": "Zurück zum Agentenzugang",
   "Base URL": "Basisadresse",
@@ -98,7 +98,7 @@ export const de = {
   Choose: "Auswählen",
   "Choose Streamable HTTP. Store the bearer token in the client.":
     "Wähle Streamable HTTP. Hinterlege den Token im Client als Bearer-Token.",
-  "Choose a password with at least 12 characters.": "Passwort mit mindestens 12 Zeichen wählen.",
+  "Choose a password with at least 8 characters.": "Passwort mit mindestens 8 Zeichen wählen.",
   "Choose the Switch VLANs template. Set the role of a device or network to Switch. The VLAN list appears automatically.":
     "Wähle die Vorlage „VLANs für Switches“. Trage anschließend bei einem Gerät oder Netzwerk unter Rolle „Switch“ ein. Das Formular ergänzt die VLAN-Liste automatisch.",
   Close: "Schließen",
@@ -597,8 +597,8 @@ export const de = {
   "Use a trusted private HTTPS route to /mcp. Blockwart does not expose a network listener.":
     "Nur einen bereits eingerichteten, vertrauenswürdigen HTTPS-Zugang zu /mcp verwenden. Blockwart öffnet selbst keinen Netzwerkport nach außen.",
   "Use as a bearer token for REST and MCP.": "Für REST und MCP als Bearer-Token verwenden.",
-  "Use at least 12 characters. You can set up the local safe separately later.":
-    "Mindestens 12 Zeichen. Den lokalen Tresor richtest du später separat ein.",
+  "Use at least 8 characters. You can set up the local safe separately later.":
+    "Mindestens 8 Zeichen. Den lokalen Tresor richtest du später separat ein.",
   "Use device settings": "Geräteeinstellung übernehmen",
   "Use https://hostname/mcp without extra parameters.":
     "Erwartet wird https://hostname/mcp ohne weitere Parameter.",
