@@ -162,7 +162,7 @@ try {
     .locator("input:not(:checked)")
     .evaluateAll((inputs) => inputs.map((input) => input.parentElement.innerText.trim()));
   for (const name of extra) await quick.getByLabel(name, { exact: true }).check();
-  assert.equal(await cards.count(), 8);
+  assert.equal(await cards.count(), 10);
   await width();
   assert(
     await page
