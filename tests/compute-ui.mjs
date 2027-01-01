@@ -32,7 +32,7 @@ try {
   await page.locator('[data-item="metal-a"]').click();
   for (const amount of ["64 GiB", "62 GiB", "60 GiB", "2048 GiB"])
     await page.getByText(amount, { exact: true }).waitFor();
-  await page.getByRole("button",{name:/^Show more/}).click();
+  await page.getByRole("button", { name: /^Show more/ }).click();
   await page.locator(".chain").getByRole("button", { name: "Lab web", exact: true }).click();
   await page.locator(".chain").getByRole("button", { name: "Metal A", exact: true }).waitFor();
   await page.goBack();

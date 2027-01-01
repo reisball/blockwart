@@ -33,6 +33,15 @@ export function descendants(snap, root, recursive) {
     }
   return result;
 }
+export function inventoryStatus(row, label) {
+  const state = row.compute?.state;
+  return [
+    state && state !== "unknown" ? label(state) : "",
+    row.data.status !== "active" ? label(row.data.status) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 export function displayUnit(fact) {
   return fact.unit === "bytes" && fact.value >= 2 ** 30
     ? Number((fact.value / 2 ** 30).toFixed(3)) + " GiB"

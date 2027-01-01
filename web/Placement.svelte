@@ -9,7 +9,8 @@
     <section class="panel content">
       <div class="line">
         <strong>{dir === "up" ? t("Runs on") : t("Workloads")}</strong><small
-          >{t("Direct")} · {list.direct_count}{dir === "up" ? " · " + label(c.placement) : ""}</small
+          >{list.rows.length}
+          {dir === "up" && c.placement === "ambiguous" ? " · " + label(c.placement) : ""}</small
         >
       </div>
       <div class="chain">

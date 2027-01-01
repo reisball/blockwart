@@ -1,5 +1,11 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Last changed fields": "Zuletzt geänderte Felder",
+  "Managed fields": "Verwaltete Felder",
+  "Updated by": "Aktualisiert durch",
+  "Mark as": "Kennzeichnung",
+  "No special status": "Keine",
+  "Show field changes": "Feldänderungen anzeigen",
   "Attach file": "Datei anhängen",
   "Remove file": "Datei entfernen",
   "Remove file?": "Datei entfernen?",

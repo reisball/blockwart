@@ -1,10 +1,26 @@
 <script>
+  import { inventoryStatus } from "./compute.js";
   import Placement from "./Placement.svelte";
   import GuestConfig from "./GuestConfig.svelte";
   import ProjectReports from "./ProjectReports.svelte";
   import Fold from "./Fold.svelte";
   import { endpointType, endpointPort } from "./endpoints.js";
   let showEmpty = false;
+  function prettyField(path) {
+    if (path.startsWith("fields.")) return fieldLabel(path.slice(7), snap.definitions, t);
+    return (
+      {
+        "compute.type": t("Compute type"),
+        "compute.state": t("Runtime state"),
+        "nic.type": t("Interface type"),
+        "nic.mac": "MAC",
+        "nic.addresses": t("Addresses with prefix"),
+        "nic.untagged": t("Untagged traffic"),
+        "nic.assignment": t("IP assignment"),
+        "nic.tagged": t("Tagged VLANs"),
+      }[path] || path
+    );
+  }
   function downloadSkill(skill) {
     const link = document.createElement("a");
     link.download = "SKILL.md";
@@ -158,7 +174,7 @@
           label(row.compute?.function),
         ]
           .filter(Boolean)
-          .join(" · ")} · {label(d.status)} · Rev. {row.rev}</small
+          .join(" · ")}{d.status === "active" && d.kind !== "project" ? "" : " · " + label(d.status)} · Rev. {row.rev}</small
       >
       {#if row.compute && (row.sync || row.compute.state !== "unknown")}
         {@const current = !["missing", "disconnected", "paused", "stale"].includes(row.compute.freshness)}
@@ -243,12 +259,7 @@
                     d.compute?.type === "platform" &&
                     row.sync?.locked?.includes("fields.disk")
                       ? t("Root filesystem")
-                      : fieldLabel(k, snap.definitions, t)}{#if row.sync?.locked?.includes("fields." + k)}
-                      <span
-                        class="source-lock"
-                        title={t("Locked by data source")}
-                        aria-label={t("Locked by data source")}><Icon name="LockKeyhole" /></span
-                      >{/if}
+                      : fieldLabel(k, snap.definitions, t)}
                   </dt>
                   <dd>
                     {#if !value}<span class="muted">{t("Not set")}</span>
@@ -350,7 +361,9 @@
           {#each children as child}<button class="minor line plain" on:click={() => open(child.data.id)}
               ><span
                 >{child.data.name}<small
-                  >{label(child.compute?.type || child.data.kind)} · {label(child.data.status)}</small
+                  >{[label(child.compute?.type || child.data.kind), inventoryStatus(child, label)]
+                    .filter(Boolean)
+                    .join(" · ")}</small
                 ></span
               ><Icon name="ChevronRight" /></button
             >{/each}
@@ -509,14 +522,16 @@
               </div>
               <small
                 >{x.l.from === d.id ? "→" : "←"}
-                {caption({ kind: x.l.kind }, $lang)} · {label(x.other.data.status)}
+                {[caption({ kind: x.l.kind }, $lang), inventoryStatus(x.other, label)]
+                  .filter(Boolean)
+                  .join(" · ")}
                 {[
                   x.l.prefix,
                   x.l.protocol,
                   x.l.interface,
                   x.l.remote_interface,
                   x.l.note,
-                  managed ? snap.items[x.l.from].sync.label : x.l.source,
+                  managed ? "" : x.l.source,
                 ]
                   .filter(Boolean)
                   .join(" · ")}</small
@@ -544,16 +559,27 @@
     {/if}
     <section class="panel content" data-source-details>
       <h3>{t("Source details")}</h3>
-      <small>{t("Last updated")} · {$formatTime(row.modified)}</small>
-      {#if row.sync?.label}<span>{row.sync.label}</span>{/if}
+      {#if row.sync?.provider}
+        <span
+          >{t("Updated by")}
+          {row.sync.label || "Proxmox"} · {$formatTime(row.sync.updated_at || row.modified)}</span
+        >
+        <Fold title={t("Show field changes")}>
+          {#each [[t("Last changed fields"), row.sync.changed], [t("Managed fields"), row.sync.locked]] as [title, paths]}
+            {#if paths?.length}<div><small>{title}</small>{paths.map(prettyField).join(" · ")}</div>{/if}
+          {/each}
+        </Fold>
+      {:else}<small>{t("Last updated")} · {$formatTime(row.modified)}</small>{/if}
       {#if row.sync?.external_id}<span>{t("External ID")} · {row.sync.external_id}</span>{/if}
       {#if row.sync?.reported_name && row.sync.reported_name !== d.name}<span
           >{t("Reported name")} · {row.sync.reported_name}</span
         >{/if}
       {#if row.sync?.missing_since}<span>{t("Missing since")} · {$formatTime(row.sync.missing_since)}</span
         >{/if}
-      {#if row.compute?.observed_at}<small
-          >{t("Last sync")} · {$formatTime(row.compute.observed_at)} · {label(row.compute.freshness)}</small
+      {#if row.compute?.observed_at && (row.sync?.updated_at !== row.compute.observed_at || row.compute.freshness !== "observed")}<small
+          >{t("Last sync")} · {$formatTime(row.compute.observed_at)}{row.compute.freshness === "observed"
+            ? ""
+            : " · " + label(row.compute.freshness)}</small
         >{/if}
       {#if row.sync?.config?.status === "unavailable"}<GuestConfig
           part="system"

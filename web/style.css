@@ -1,8 +1,6 @@
-.source-lock { margin-inline-start:.35rem; color:var(--teal); display:inline-flex; vertical-align:middle; }
 .runtime {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;margin-top:8px}
-.runtime i{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle}
+.runtime .badge:not(.good) i{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle}
 .skill-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:none;line-height:1.6;margin:0}
-.source-lock svg {width: .85rem;height:.85rem;}
 :root {
   --bg: #f6f7f9;
   --paper: #fff;
@@ -824,7 +822,7 @@ footer {
 @media (max-width: 1100px) {
   .source-lock { margin-inline-start:.35rem; color:var(--teal); display:inline-flex; vertical-align:middle; }
 .runtime {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;margin-top:8px}
-.runtime i{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle}
+.runtime .badge:not(.good) i{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle}
 .skill-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:none;line-height:1.6;margin:0}
 .source-lock svg {width: .85rem;height:.85rem;}
 :root {

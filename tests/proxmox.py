@@ -201,6 +201,11 @@ with tempfile.TemporaryDirectory() as path:
         )
         assert edited["rev"] == obj["rev"] + 2
         assert edited["data"]["fields"]["cpu"] == "3 vCPU"
+        assert set(edited["sync"]["changed"]) == {
+            "fields.cpu",
+            "fields.memory",
+            "compute.state",
+        }
         assert {
             r["metric"]: r["value"] for r in edited["compute"]["resources"]
         } == dict(cpu=3, memory=3 * 1024**3, storage=8 * 1024**3)

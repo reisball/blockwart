@@ -1,6 +1,6 @@
 <script>
   import { endpointPort, endpointType, schemes, protocol } from "./endpoints.js";
-  import { types, states, descendants } from "./compute.js";
+  import { types, states, descendants, inventoryStatus } from "./compute.js";
   let filterOpen = false,
     computeType = "",
     runtime = "",
@@ -901,7 +901,7 @@
                 >{#each page === "projects" ? [...new Set([...projectStates, ...rows
                           .filter((r) => r.data.kind === "project")
                           .map((r) => r.data.status)
-                          .filter(Boolean)])] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
+                          .filter(Boolean)])] : page === "inventory" ? ["maintenance", "archived"] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
                     value={k}>{label(k)}</option
                   >{/each}</select
               >
@@ -1012,10 +1012,9 @@
                           >{/if}<small
                           >{row.ep || d.kind === "project"
                             ? [d.fields.summary, ...d.tags].filter(Boolean).join(" · ")
-                            : (row.compute ? d.id : snap.items[d.parent]?.data.name) ||
-                              d.fields.address ||
-                              d.tags.join(" · ") ||
-                              d.id}</small
+                            : d.fields.address ||
+                              snap.items[d.parent]?.data.name ||
+                              d.tags.join(" · ")}</small
                         ></span
                       ></span
                     >
@@ -1045,15 +1044,19 @@
                           >{label(row.ep.scope)}</small
                         >
                       {:else if row.compute}
-                        <span class="badge" class:good={d.status === "active"}>{label(d.status)}</span>
-                        <small
-                          >{[row.compute.technology, label(row.compute.state), label(row.compute.freshness)]
-                            .filter(Boolean)
-                            .join(" · ")}</small
-                        >
-                      {:else}<span class="badge" class:good={d.status === "active"}
+                        {#if inventoryStatus(row, label)}<span
+                            class="badge"
+                            class:good={["online", "running"].includes(row.compute.state) &&
+                              (!row.compute.freshness || row.compute.freshness === "observed")}
+                            >{inventoryStatus(row, label)}</span
+                          >{/if}
+                        {#if row.compute.freshness && row.compute.freshness !== "observed"}<small
+                            >{label(row.compute.freshness)}</small
+                          >{/if}
+                      {:else if d.status !== "active" || !inventoryKinds.includes(d.kind)}<span class="badge"
                           >{label(d.status) || "—"}</span
-                        >{/if}</span
+                        >
+                      {:else}—{/if}</span
                     >
                     <span class="muted">{fmt(new Date(row.modified))}</span><Icon
                       name="ChevronRight"

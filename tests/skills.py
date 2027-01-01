@@ -119,7 +119,7 @@ for filename, content in [
     assert (
         tool(reader, "inspect", id=skill, report_id=rid)["base64"] == report["base64"]
     )
-    api("save_object", dict(id=skill, rev=rev, key=key(), report=report), 400)
+    api("save_object", dict(id=skill, rev=rev, key=key(), report=report), 409)
     api(
         "save_object",
         dict(id=skill, rev=rev, key=key(), report=dict(report, name="../bad")),

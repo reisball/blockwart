@@ -91,6 +91,10 @@ try {
   await page.getByRole("button", { name: /Leere Felder anzeigen/ }).click();
   assert.equal(await page.locator('[data-field="disk"]').count(), 1);
   await page.getByRole("button", { name: /Leere Felder ausblenden/ }).click();
+  await page.locator("aside .chain").first().waitFor();
+  assert(interfaces.includes("02:00:00:00:00:11"));
+  await click("Feldänderungen anzeigen");
+  assert.match(await page.locator("[data-source-details]").innerText(), /CPU/);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: "test-runtime/inventory-sync-de.png" });
   assert.equal(await page.getByText(/192\.0\.2\.201\/24/).count(), 1);

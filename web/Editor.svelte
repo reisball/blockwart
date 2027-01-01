@@ -92,6 +92,7 @@
       <button aria-label={t("Close")} on:click={close}><Icon name="X" /></button>
     </header>
     <form on:submit|preventDefault={save} class="content">
+      {#if locks.length}<small>{t("Locked by data source")} · {edit.sync.label || "Proxmox"}</small>{/if}
       <Fold title={t("Basic information")} expanded={true}>
         <label>{t("Name or title")}<input required maxlength="240" bind:value={d.name} /></label>
         <div class="pair">
@@ -102,9 +103,15 @@
             ></label
           >
           <label
-            >Status<select bind:value={d.status}
+            >{["system", "host", "device", "service", "network", "interface"].includes(d.kind)
+              ? t("Mark as")
+              : "Status"}<select bind:value={d.status}
               >{#each d.kind === "project" ? [...new Set([...projectStates, ...(edit.rev ? [edit.data.status] : [])].filter(Boolean))] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
-                  value={k}>{label(k)}</option
+                  value={k}
+                  >{k === "active" &&
+                  ["system", "host", "device", "service", "network", "interface"].includes(d.kind)
+                    ? t("No special status")
+                    : label(k)}</option
                 >{/each}</select
             ></label
           >
@@ -222,9 +229,6 @@
           {@const locked = locks.includes("fields." + k)}
           <label data-field={k}
             >{fieldLabel(k, definitions, t)}
-            {#if locked}<small class="source-lock"
-                >{t("Locked by data source")} {edit.sync?.label || ""}</small
-              >{/if}
             {#if flags.includes(k) && ["true", "false", ""].includes(d.fields[k] || "")}<select
                 disabled={locked}
                 value={d.fields[k] || ""}
