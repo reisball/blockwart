@@ -1,5 +1,12 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Quick filters": "Schnellfilter",
+  "Unable to save in this browser.": "Speichern in diesem Browser nicht möglich.",
+  "Saved for your account in this browser.": "Für dein Konto in diesem Browser gespeichert.",
+  "group|Systems": "Systeme",
+  "group|Sites": "Standorte",
+  "group|Components": "Komponenten",
+  "group|Credential references": "Zugangsreferenzen",
   "Show sidebar": "Seitenleiste anzeigen",
   "Hide sidebar": "Seitenleiste ausblenden",
   "Expand sidebar": "Seitenleiste erweitern",

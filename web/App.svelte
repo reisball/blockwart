@@ -7,6 +7,8 @@
     execution = "",
     recursive = false;
   $: below = descendants(snap, execution, recursive);
+  import InventoryCards from "./InventoryCards.svelte";
+  import InventoryTypes from "./InventoryTypes.svelte";
   import Preferences from "./Preferences.svelte";
   import { translator } from "./preferences.js";
   import Setup from "./Setup.svelte";
@@ -31,6 +33,7 @@
     sid = "",
     q = "",
     kind = "",
+    inventoryTypes = [],
     status = "",
     menu = false,
     sidebar = "expanded",
@@ -100,7 +103,10 @@
       const text = normalized(JSON.stringify(d));
       if (!words.every((word) => text.includes(word))) return false;
     }
-    if (page === "inventory") return kinds.slice(0, 8).includes(d.kind);
+    if (page === "inventory")
+      return (
+        kinds.slice(0, 8).includes(d.kind) && (!inventoryTypes.length || inventoryTypes.includes(d.kind))
+      );
     if (page === "projects") return d.kind === "project";
     if (page === "runbooks") return d.kind === "runbook";
     if (page === "docs") return ["document", "page", "research"].includes(d.kind);
@@ -228,6 +234,7 @@
       setSession("");
       q = "";
       kind = "";
+      inventoryTypes = [];
       status = "";
       name = "";
       current = "";
@@ -253,6 +260,7 @@
         sid,
         q,
         kind,
+        inventoryTypes,
         status,
         scheme,
         port,
@@ -291,6 +299,7 @@
     sid = state.sid || "";
     q = state.q || "";
     kind = state.kind || "";
+    inventoryTypes = state.inventoryTypes || [];
     status = state.status || "";
     scheme = state.scheme || "";
     port = state.port || "";
@@ -311,7 +320,20 @@
       page: p,
       sid: id,
       ...(id
-        ? { q, kind, status, port, scheme, filterOpen, computeType, runtime, tech, execution, recursive }
+        ? {
+            q,
+            kind,
+            inventoryTypes,
+            status,
+            port,
+            scheme,
+            filterOpen,
+            computeType,
+            runtime,
+            tech,
+            execution,
+            recursive,
+          }
         : {}),
     };
     history.pushState(state, "", "/");
@@ -670,21 +692,14 @@
             />
           {:else}
             {#if page === "inventory"}
-              <div class="summary">
-                {#each [["host", "Server", "Hosts"], ["device", "Monitor", "Devices"], ["network", "Network", "Networks"], ["service", "Layers", "Services"]] as group}
-                  <button
-                    class:selected={kind === group[0]}
-                    on:click={() => (kind = kind === group[0] ? "" : group[0])}
-                    ><b class="tile"><Icon name={group[1]} size={21} /></b>
-                    <span
-                      ><small>{t(group[2], "group")}</small><strong
-                        >{rows.filter((r) => r.data.kind === group[0] && r.data.status !== "archived")
-                          .length}</strong
-                      ></span
-                    ></button
-                  >
-                {/each}
-              </div>{/if}
+              {#key me.id}<InventoryCards
+                  uid={me.id}
+                  {rows}
+                  {t}
+                  {label}
+                  bind:selected={inventoryTypes}
+                />{/key}
+            {/if}
             <div class="tools">
               <div class="search">
                 <Icon name="Search" /><input placeholder={t("Search …")} bind:value={q} />
@@ -703,12 +718,12 @@
                   max="65535"
                   bind:value={port}
                 />
+              {:else if page === "inventory"}
+                <InventoryTypes {t} {label} bind:selected={inventoryTypes} />
               {:else if !["projects", "runbooks"].includes(page)}
                 <select aria-label={t("Type")} bind:value={kind}
                   ><option value="">{t("All types")}</option>
-                  {#each page === "inventory" ? kinds.slice(0, 8) : [...kinds, ...work] as k}<option value={k}
-                      >{label(k)}</option
-                    >{/each}</select
+                  {#each [...kinds, ...work] as k}<option value={k}>{label(k)}</option>{/each}</select
                 >
               {/if}
               <select aria-label="Status" bind:value={status}
@@ -717,11 +732,12 @@
                     >{label(k)}</option
                   >{/each}</select
               >
-              {#if q || kind || status || scheme || port || computeType || runtime || tech || execution}<button
+              {#if q || kind || inventoryTypes.length || status || scheme || port || computeType || runtime || tech || execution}<button
                   aria-label={t("Reset")}
                   on:click={() => {
                     q = "";
                     kind = "";
+                    inventoryTypes = [];
                     status = "";
                     port = "";
                     scheme = computeType = runtime = tech = execution = "";

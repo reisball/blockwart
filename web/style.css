@@ -334,7 +334,7 @@ nav .brand {
   nav.rail .brand,nav.rail .profile,nav.rail .navlinks button {justify-content:center;padding-inline:0}
   nav.rail button.active {box-shadow:inset 3px 0 var(--teal)}
   nav.rail .navlinks button span {display:none}
-  nav.rail .navlinks button:is(:hover,:focus-visible) span {position:fixed;left:67px;display:block;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--paper);box-shadow:var(--shadow);pointer-events:none}
+  nav.rail .navlinks button:is(:hover,:focus) span {position:fixed;left:67px;display:block;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--paper);box-shadow:var(--shadow);pointer-events:none}
 }
 @media(max-width:900px){.navigation-tools {display:none}}
 .mobile {
@@ -358,6 +358,16 @@ header {
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
+.quick-settings {margin:0 0 12px}
+.quick-settings summary {display:inline-flex;align-items:center;color:var(--teal);gap:7px;min-height:32px}
+.quick-settings[open] {background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:12px}
+.type-options {display:flex;flex-wrap:wrap;gap:6px 16px}
+.type-options label.inline {margin:0;cursor:pointer;min-height:40px}
+.type-picker {max-width:100%;min-width:145px}
+.type-picker summary {padding:10px 12px;border:1px solid var(--line);background:var(--paper);border-radius:9px;overflow-wrap:anywhere}
+.type-picker[open] {flex-basis:100%}
+.type-picker[open] .type-options {background:var(--paper);padding:10px 14px;border:1px solid var(--line);border-radius:9px}
+.summary button {min-width:0;overflow-wrap:anywhere;white-space:normal}
 .summary {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
