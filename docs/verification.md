@@ -14,6 +14,19 @@
 | OpenClaw | Two distinct agents in one disposable CLI profile. Four read tools and eight editor tools. Existing deny rules preserved. No running gateway chat. |
 | Integrations | Local HTTP, Gatus, release, OpenBao KV v2 and TLS Proxmox fixtures. Scheduled reads, previews, errors and redaction at selected boundaries. |
 
+## Regression map
+
+| GitHub issues | Reproducible checks |
+| --- | --- |
+| #783, #784, #785, #786 | Build the ZIP and run `python3 tests/native.py` and `python3 tests/package_smoke.py`. See [Linux checks](linux.md#reproduce-the-checks) for the temporary user service. |
+| #787 | Run `unshare -Urn python3 tests/lan.py` with the ZIP. Two private namespaces exercise denied and permitted web and MCP clients, restart and removal. |
+| #788, #790 | `node tests/setup-passwords.mjs` covers the visible one-time key, password masking, and the independent account and safe boundaries. |
+| #792, #795, #796 | `python3 tests/verify.py` runs the disposable TLS adapter and old-catalog upgrade in tests/proxmox.py and tests/upgrade.py. |
+| #793, #794, #797 | The same suite runs tests/compute.py and the export round trip. The browser suite includes tests/compute-ui.mjs for the [mixed inventory](../examples/compute.json). |
+| #798, #799, #800, #801 | `python3 tests/browser_suite.py` ends with tests/inventory-ui.mjs covering stored fields, keyboard and touch, sidebar state, card counts, per-account preferences and combined type filters. |
+
+These checks use disposable data. They do not validate a physical LAN, production system service, live source, user data or external identity provider.
+
 ## Known limits
 
 - An open client can retain information previously delivered. The visible inventory is revalidated on navigation, focus and at ten-second intervals in the foreground. Background tabs, client memory, active dialogs and downloaded values need separate treatment. There is no instant remote purge.
