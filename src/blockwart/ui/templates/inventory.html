@@ -23,7 +23,7 @@
 {%- endmacro %}
 {% block refinements %}
   {% call filter_menu(t("inventory.filters"), "inventory-refine") %}
-    <form method="get" action="/" id="collection-query" class="collection-tools">
+    <form method="get" action="/" id="collection-query" class="collection-tools" aria-label="{{ t('inventory.tools') }}">
       <input type="hidden" name="inventory" value="{{ inventory_query.inventory }}" />
       {% if kind %}<input type="hidden" name="kind" value="{{ kind }}" />{% endif %}
       {% for field, values in inventory_options.items() %}

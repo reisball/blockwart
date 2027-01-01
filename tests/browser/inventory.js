@@ -1,18 +1,38 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
 
+// Wait for two identical frames: Chromium can still be painting the focus ring.
+async function stableImage(trigger) {
+  let previous;
+  for (let frame = 0; frame < 4; frame++) {
+    const current = await trigger.screenshot({ animations: "disabled" });
+    if (previous && current.equals(previous)) return current;
+    previous = current;
+  }
+  assert.fail("filter did not settle");
+}
+
 // Compare with the real catalog control under the same browser, font and theme.
 async function checkMenu(page, menu) {
   const trigger = menu.locator("summary");
   const heading = page.locator(".query-bar");
   const top = (await heading.boundingBox()).y;
-  const before = await trigger.screenshot({ animations: "disabled" });
+  const before = await stableImage(trigger);
   await trigger.press("Enter");
   assert.equal((await heading.boundingBox()).y, top, "opening a filter must not displace results");
   const panel = menu.locator(".filter-options");
   const box = await panel.boundingBox();
   assert.ok(box && box.width && box.height && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
   assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  // Even an empty inventory must fit a label and its selection side by side.
+  const exposure = panel.locator("select[name=exposure]");
+  if (await exposure.count()) {
+    assert.ok(await exposure.evaluate(el => {
+      const label = document.createRange();
+      label.selectNodeContents(el.parentElement.firstChild);
+      return label.getClientRects().length === 1;
+    }), "exposure label split across lines");
+  }
   const frame = await panel.evaluate(el => {
     const {position, borderRadius, padding, backgroundColor, boxShadow} = getComputedStyle(el);
     return {position, borderRadius, padding, backgroundColor, boxShadow};
@@ -29,7 +49,7 @@ async function checkMenu(page, menu) {
   await page.keyboard.press("Escape");
   assert.ok(await trigger.evaluate(el => el === document.activeElement && !el.parentNode.open));
   await trigger.evaluate(el => el.blur());
-  assert.ok(before.equals(await trigger.screenshot({ animations: "disabled" })), "filter did not reset");
+  assert.ok(before.equals(await stableImage(trigger)), "filter did not reset");
   return {style, frame};
 }
 
@@ -64,7 +84,9 @@ async function checkCollection(page, path, term, ref) {
 async function main() {
   const browser = await chromium.launch({executablePath: process.env.BLOCKWART_CHROMIUM});
   try {
-    for (const [width, lang, account] of [[320, "de", "operator"], [1440, "en", "operator"], [390, "en", "reader"]]) {
+    for (const [width, lang, account] of [
+      [320, "de", "operator"], [1440, "en", "operator"], [390, "en", "reader"], [320, "de", "empty"]
+    ]) {
       const page = await browser.newPage({baseURL: process.argv[2], viewport: {width, height: 844},
         colorScheme: width === 320 ? "dark" : "light"});
       page.setDefaultTimeout(7500);
@@ -86,14 +108,14 @@ async function main() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), theme);
       const rows = page.locator("tr[data-endpoint-id]");
-      if (account === "reader") {
+      assert.deepEqual(await checkMenu(page, refine), reference);
+      if (account === "reader" || account === "empty") {
         assert.equal(await rows.count(), 0);
         assert.ok(!(await page.content()).includes("demo.example.test"));
         assert.deepEqual(errors, []);
         await page.close();
         continue;
       }
-      assert.deepEqual(await checkMenu(page, refine), reference);
       assert.equal(await rows.count(), 1);
       await types.locator("summary").click();
       await types.locator('a[href*="kind=service"]').click();

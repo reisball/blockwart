@@ -277,6 +277,8 @@ dialog.modal-overlay .modal-window { min-width: 0; max-height: calc(100dvh - 2 *
   .inventory-views[data-table-views] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .inventory-views[data-table-views] a { padding-inline: 2px; text-align: center; overflow-wrap: anywhere; }
 }
+/* A short list of types must not squeeze the filter form. */
+.inventory-slice .catalog-filters { min-width: min(22rem, 100%); }
 .filter-menu.inventory-refine .filter-options { width: min(22rem, 100%); }
 .filter-options .collection-tools { display: grid; gap: 8px; padding: 6px; margin: 0; }
 .filter-options .collection-tools label { display: grid; grid-template-columns: 2fr 3fr; }

@@ -12,11 +12,15 @@ from blockwart.config import Settings
 from blockwart.main import create_app
 from blockwart.schemas.catalog import CatalogObjectIn
 from blockwart.services.catalog import upsert_object
+from blockwart.services.identity import create_human_principal
 
 
 def test_inventory_browser(alembic_database):
     with alembic_database.sessions.begin() as session:
         seed(session)
+        create_human_principal(
+            session, login="empty", display_name="No grants", password="synthetic-browser-password"
+        )
         upsert_object(session, CatalogObjectIn(
             id="gate-demo", kind="service", label="Application",
             data={"schema_version": 1, "endpoints": [
