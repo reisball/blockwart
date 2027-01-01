@@ -223,7 +223,9 @@ def test(root, args):
         verify()
         print("OK interrupted transaction gated writes and recovered", flush=True)
         broken = root / "broken.zip"
-        with zipfile.ZipFile(zip_path) as good, zipfile.ZipFile(broken, "w") as bad:
+        with zipfile.ZipFile(zip_path) as good, zipfile.ZipFile(
+            broken, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
+        ) as bad:
             for info in good.infolist():
                 data = good.read(info)
                 if info.filename == "Blockwart/VERSION":
@@ -231,7 +233,8 @@ def test(root, args):
                 if info.filename == "Blockwart/dist/app.css":
                     data = b"/* wrong build */"
                 bad.writestr(info.filename, data)
-        assert "restored and verified" in update(package=broken, ok=False)
+        failed = update(package=broken, ok=False)
+        assert "restored and verified" in failed, failed
         verify()
         assert checksum(app / "bin/blockwart-mcp") == checksum(
             base / "bin/blockwart-mcp"
