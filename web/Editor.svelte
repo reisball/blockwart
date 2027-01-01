@@ -7,6 +7,17 @@
   import Icon from "./Icon.svelte";
   import { api, problem, kinds, work, uuid, projectStates } from "./api.js";
   export let snap, definitions, edit, rows, t, label, close, saved, admin;
+  $: inventory = [
+    "site",
+    "uplink",
+    "component",
+    "system",
+    "host",
+    "device",
+    "service",
+    "network",
+    "interface",
+  ].includes(d.kind);
   $: locks = edit.sync?.locked || [];
   let latest = null,
     wiring = {},
@@ -103,15 +114,9 @@
             ></label
           >
           <label
-            >{["system", "host", "device", "service", "network", "interface"].includes(d.kind)
-              ? t("Mark as")
-              : "Status"}<select bind:value={d.status}
-              >{#each d.kind === "project" ? [...new Set([...projectStates, ...(edit.rev ? [edit.data.status] : [])].filter(Boolean))] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
-                  value={k}
-                  >{k === "active" &&
-                  ["system", "host", "device", "service", "network", "interface"].includes(d.kind)
-                    ? t("No special status")
-                    : label(k)}</option
+            >{inventory ? t("Mark as") : "Status"}<select bind:value={d.status}
+              >{#each d.kind === "project" ? [...new Set([...projectStates, ...(edit.rev ? [edit.data.status] : [])].filter(Boolean))] : inventory ? [...new Set(["active", "maintenance", "archived", d.status].filter(Boolean))] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
+                  value={k}>{k === "active" && inventory ? t("No special status") : label(k)}</option
                 >{/each}</select
             ></label
           >

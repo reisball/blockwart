@@ -13,6 +13,7 @@ mod projects;
 mod proxmox;
 mod read;
 mod references;
+mod routes;
 mod runbooks;
 mod safe;
 mod schema;
@@ -235,12 +236,15 @@ impl Server {
             return Err("forbidden");
         }
         let mut c = self.catalog.clone();
-        let result = c.mutate(a, op, v)?;
+        let mut result = c.mutate(a, op, v)?;
         if matches!(op, "link" | "import" | "save_object") {
             c.validate_new_placements(&self.catalog)?;
         }
         if preview {
             need(!matches!(op, "account" | "token" | "password"), "forbidden")?;
+            if op == "save_object" {
+                result["preview"] = self.catalog.save_preview(&c, a, s(&result, "id"));
+            }
             return Ok(result);
         }
         if keyed {
@@ -356,6 +360,9 @@ impl Server {
                         };
                         json!({"content":[{"type":"text","text":obj.to_string()}]})
                     }
+                    Err("parent_unavailable") => {
+                        json!({"isError":true,"content":[{"type":"text","text":"parent_unavailable. Save the parent first or verify access."}]})
+                    }
                     Err(e) => json!({"isError":true,"content":[{"type":"text","text":e}]}),
                 }
             }
@@ -419,7 +426,7 @@ async fn api(
         Err(e) => {
             let status = match e {
                 "login" => 401,
-                "forbidden" | "setup" => 403,
+                "forbidden" | "setup" | "parent_unavailable" => 403,
                 "missing" => 404,
                 "conflict" | "collision" => 409,
                 "limit" => 429,
@@ -428,7 +435,11 @@ async fn api(
             };
             (
                 StatusCode::from_u16(status).unwrap(),
-                Json(json!({"error":e})),
+                Json(if e == "parent_unavailable" {
+                    json!({"error":e,"hint":"Save the parent first or verify access."})
+                } else {
+                    json!({"error":e})
+                }),
             )
                 .into_response()
         }

@@ -224,6 +224,57 @@ impl Catalog {
                 let mut rows = vec![];
                 let mut ranking = std::collections::BTreeMap::new();
                 let q = s(v, "q").to_lowercase();
+                let exact = if let Some(raw) = v.get("exact_name") {
+                    let value = raw
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|x| !x.is_empty() && x.len() <= 240)
+                        .ok_or("exact_name")?;
+                    Some(value.to_lowercase())
+                } else {
+                    None
+                };
+                let selected = if let Some(fields) = v.get("select") {
+                    let fields = fields.as_array().ok_or("selection")?;
+                    let allowed = [
+                        "id",
+                        "name",
+                        "kind",
+                        "rev",
+                        "status",
+                        "compute_type",
+                        "technology",
+                        "runtime_state",
+                        "external_id",
+                        "address",
+                        "version",
+                    ];
+                    need(
+                        !fields.is_empty()
+                            && fields.len() <= allowed.len()
+                            && fields
+                                .iter()
+                                .all(|f| f.as_str().is_some_and(|k| allowed.contains(&k)))
+                            && fields
+                                .iter()
+                                .filter_map(V::as_str)
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .len()
+                                == fields.len()
+                            && ["compact", "context", "names_only"]
+                                .iter()
+                                .all(|k| v[*k] != true)
+                            && matches!(s(v, "unit"), "" | "object")
+                            && ["scheme", "scope", "endpoint_type"]
+                                .iter()
+                                .all(|k| s(v, k).is_empty())
+                            && num(v, "port") == 0,
+                        "selection",
+                    )?;
+                    Some(fields)
+                } else {
+                    None
+                };
                 let idx = crate::compute::Placement::visible(self, self.links(a));
                 let scope = s(v, "execution_host");
                 let reachable =
@@ -234,6 +285,12 @@ impl Catalog {
                     .filter_map(|k| self.visible_one(a, k).map(|r| (k.clone(), r)))
                 {
                     let d = &r["data"];
+                    if exact
+                        .as_ref()
+                        .is_some_and(|x| s(d, "name").trim().to_lowercase() != *x)
+                    {
+                        continue;
+                    }
                     if !s(v, "tag").is_empty()
                         && !self.items[&k]
                             .data
@@ -366,7 +423,25 @@ impl Catalog {
                     num(v, "limit").min(200) as usize
                 };
                 let mut page: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
-                if v["names_only"] != true
+                if let Some(fields) = selected {
+                    for row in &mut page {
+                        let i = s(row, "id");
+                        let d = &self.items[i].data;
+                        let info = self.summary_compute(&idx, i);
+                        let mut out = json!({});
+                        for field in fields.iter().filter_map(V::as_str) {
+                            out[field] = match field {
+                                "compute_type" => info["type"].clone(),
+                                "technology" => info["technology"].clone(),
+                                "runtime_state" => info["state"].clone(),
+                                "external_id" => self.provider_facts(a, i)["external_id"].clone(),
+                                "address" | "version" => json!(d.fields.get(field)),
+                                _ => row[field].clone(),
+                            }
+                        }
+                        *row = out;
+                    }
+                } else if v["names_only"] != true
                     && (!q.is_empty()
                         || v["context"] == true
                         || compact
@@ -402,7 +477,7 @@ impl Catalog {
                         }
                     }
                 }
-                if v["names_only"] != true {
+                if selected.is_none() && v["names_only"] != true {
                     for row in &mut page {
                         let info = self.summary_compute(&idx, s(row, "id"));
                         if !info.is_null() {

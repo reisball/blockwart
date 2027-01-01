@@ -301,17 +301,18 @@ impl Catalog {
                 d.parent = old.data.parent.clone()
             }
             if d.parent != old.data.parent {
+                if !d.parent.is_empty() {
+                    need(self.level(a, &d.parent) > 0, "parent_unavailable")?;
+                }
                 need(d.kind != "interface", "immutable")?;
                 need(self.admin(a), "forbidden")?
             }
         } else {
             need(rev == 0, "conflict")?;
-            need(
-                self.can_create(a) || (!d.parent.is_empty() && self.level(a, &d.parent) >= 3),
-                "forbidden",
-            )?;
-            if !d.parent.is_empty() {
-                need(self.level(a, &d.parent) >= 3, "forbidden")?
+            if d.parent.is_empty() {
+                need(self.can_create(a), "forbidden")?;
+            } else {
+                need(self.level(a, &d.parent) >= 3, "parent_unavailable")?
             }
         }
         let owner = existing.map(|e| e.owner.clone()).unwrap_or(a.uid.clone());
@@ -331,6 +332,7 @@ impl Catalog {
                     .and_then(|o| o.as_object_mut())
                 {
                     obs.remove(key);
+                    obs.remove(&format!("{key}_attempt"));
                 }
                 if let Some(plans) = self.schedules.get_mut(&i) {
                     plans.remove(key);
