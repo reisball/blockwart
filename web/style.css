@@ -260,6 +260,7 @@ nav .brand {
   padding: 0 14px 28px;
 }
 .navlinks button {
+  display:flex;
   border: 0;
   justify-content: flex-start;
   width: 100%;
@@ -327,33 +328,63 @@ nav .brand {
 }
 .navigation-tools {
   display:flex;
-  flex:none;
   align-items:center;
-  justify-content:space-between;
-  gap:2px;
-  padding:8px 12px;
-  border-top:1px solid var(--line);
+  gap:3px;
+  padding:0 15px 3px;
 }
 .navigation-tools .plain {
-  min-height:36px;
-  padding:6px;
-  gap:6px;
-  font-size:12px;
-  white-space:nowrap;
+  min-height:28px;
+  padding:4px 7px;
+  color:var(--muted);
 }
+.navigation-tools button span{display:none}
+.navigation-tools button:is(:hover,:focus-visible) span,
+nav.rail .navlinks button:is(:hover,:focus) span {
+  position:fixed;left:77px;z-index:8;display:block;padding:7px 12px;border:1px solid var(--line);border-radius:8px;
+  background:var(--ink);color:var(--paper);box-shadow:var(--shadow);pointer-events:none;white-space:nowrap;font-size:12px;
+}
+.restore-sidebar{
+ position:fixed;top:17px;left:0;z-index:4;border-left:none;border-radius:0 8px 8px 0;min-height:30px;padding:5px 4px;color:var(--muted);
+}
+.app.concealed .top{padding-left:34px}
+:root{--motion-duration:230ms;--motion-ease:cubic-bezier(.22,.7,.25,1);--motion:var(--motion-duration) var(--motion-ease)}
+@media(prefers-reduced-motion:reduce){:root{--motion-duration:0ms}}
+nav{transition:width var(--motion),transform var(--motion),visibility 0s;white-space:nowrap}
+.app{transition:margin-left var(--motion)}
+.navlinks{overflow-x:hidden}
+.navlinks button.admin-toggle{border-top:1px solid var(--line);margin-top:12px;border-radius:0;padding-top:10px}
+.admin-toggle i{display:flex;margin-left:auto;transition:transform var(--motion)}
+.admin-toggle i.turned{transform:rotate(90deg)}
+.fold{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows var(--motion),visibility 0s var(--motion-duration)}
+.fold>div{min-height:0;overflow:hidden}
+.fold.expanded{visibility:visible;grid-template-rows:1fr;transition-delay:0s}
 @media(min-width:901px){
   nav.rail {width:72px}
   .app.rail {margin-left:72px}
-  nav.concealed, nav.rail .brand span, nav.rail .group, nav.rail .profile :is(div,.avatar) {display:none}
+  nav.concealed{transform:translateX(-100%);visibility:hidden;transition-delay:0s,0s,var(--motion-duration)}
+  nav.rail .brand span,nav.rail .group,nav.rail .profile :is(div,.avatar),nav.rail .admin-toggle i{display:none}
   .app.concealed {margin-left:0}
   nav.rail .navlinks {padding:4px 10px 24px;scrollbar-width:thin}
   nav.rail .brand,nav.rail .profile,nav.rail .navlinks button {justify-content:center;padding-inline:0}
   nav.rail button.active {box-shadow:inset 3px 0 var(--teal)}
-  nav.rail .navigation-tools {flex-direction:column}
-  nav.rail .navigation-tools .plain {width:100%;justify-content:center}
-  nav.rail :is(.navlinks,.navigation-tools) button span {display:none}
-  nav.rail .navlinks button:is(:hover,:focus) span,
-  nav.rail .navigation-tools button:is(:hover,:focus-visible) span {position:fixed;left:67px;display:block;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--paper);box-shadow:var(--shadow);pointer-events:none}
+  nav.rail .navigation-tools {padding:0 3px 8px;gap:0;justify-content:center}
+  nav.rail .navlinks button span{display:none}
+}
+.top.searching .spacer{flex:1 1 0}
+.top .head-search{position:relative;max-width:440px;margin:0;flex:0 1 440px;z-index:4;min-width:0}
+.head-search input{padding-right:40px}
+.head-search .clear-search{position:absolute;right:5px;min-height:30px;min-width:30px;padding:0}
+.head-search .clear-search svg{position:static}
+.suggestions{display:none;position:absolute;top:calc(100% + 6px);right:0;width:100%;padding:6px;box-shadow:var(--shadow)}
+.head-search:focus-within .suggestions{display:grid}
+.suggestions button{justify-content:space-between;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.suggestions button strong{min-width:0}
+@media(max-width:900px){
+ .top.searching>:is(.crumb,svg,strong,.spacer){display:none}
+ .top.searching .head-search{flex:1}
+}
+@media(max-width:590px){
+ .top.searching>:not(.head-search,.mobile){display:none}
 }
 @media (min-width:901px) and (max-height:1060px) {
   nav .brand {height:66px;padding-block:12px}
@@ -811,13 +842,10 @@ footer {
   }
 }
 @media (max-width: 900px) {
-  nav {
-    display: none;
-  }
-  nav.shown {
-    display: flex;
-    width: min(270px, 90%);
-  }
+  nav {width:min(270px,90%);visibility:hidden;transform:translateX(-100%);transition-delay:0s,0s,var(--motion-duration)}
+  nav.shown {visibility:visible;transform:none;transition-delay:0s}
+  .app.concealed .top{padding-left:12px}
+  .app{transition:none}
   .app {
     margin: 0;
   }

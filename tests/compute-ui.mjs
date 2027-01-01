@@ -15,6 +15,7 @@ try {
   await page.getByLabel("Username").fill(login.name);
   await page.getByLabel("Password", { exact: true }).fill(login.password);
   await btn("Sign in").click();
+  await btn("Administration").click();
   await btn("Import").click();
   await page.getByLabel("Optional sample data").selectOption("compute");
   await btn("Preview example").click();

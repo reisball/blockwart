@@ -31,6 +31,7 @@ try {
   await page.getByLabel("Passwort").fill("Example-only-admin-123");
   await click("Anmelden");
 
+  await click("Verwaltung");
   const name = "Loopback-" + suffix;
   await click("Lokaler Tresor");
   await click("Zugang hinterlegen");
@@ -73,6 +74,7 @@ try {
   await click("Übernehmen");
   await page.getByText("Abgleich abgeschlossen.", { exact: true }).waitFor();
   await click("Inventar");
+  await click("Suche");
   await page.locator(".search input").first().fill("192.0.2.201");
   await page
     .locator("button.itemrow")

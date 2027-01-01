@@ -169,12 +169,14 @@ try {
     mask: [page.getByLabel("Agententoken", { exact: true })],
   });
   await click("Zum Inventar");
+  await click("Verwaltung");
   await click("Einstellungen");
   await click("Einrichtung öffnen");
   await click("Überspringen");
   await click("Beispiele ansehen");
   await button("Beispiel prüfen").waitFor();
   await page.reload();
+  await click("Verwaltung");
   await button("Benutzer & Agenten").waitFor();
   await click("Benutzer & Agenten");
   await page.locator("main").getByText("nova", { exact: true }).waitFor();

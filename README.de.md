@@ -56,7 +56,9 @@ Unter **Weblink hinzufügen** kannst du GitHub, Gitea, Artikel, Issues und Dokum
 
 **Schnellfilter** legt für dein Konto in diesem Browser fest, welche Karten im Inventar erscheinen. Auch ohne Karten bleibt die Auswahl erreichbar. Über Karten oder **Alle Typen** kannst du beispielsweise Hosts und Dienste zusammen anzeigen. Die Suche und weitere Filter grenzen die Treffer ein. **Alle Typen** hebt nur die Typauswahl auf.
 
-Links über deinem Profil schaffst du mit **Nur Symbole** oder **Ausblenden** mehr Platz. Tab oder Mauszeiger zeigt die Beschriftung der Symbole. Nur bei ausgeblendeter Leiste erscheint oben **Seitenleiste anzeigen**. Auf kleinen Bildschirmen bleibt das Menü erreichbar. Die Übersicht und der Editor verwenden dieselben Feldnamen und Werte der jeweiligen Revision. Leere optionale Felder sind als **Nicht eingetragen** erkennbar.
+Direkt unter dem Logo kannst du die Seitenleiste verkleinern oder ausblenden. Der Schalter am linken Rand stellt die vorherige Breite wieder her. Unter **Verwaltung** findest du unter anderem Datenimport und Feldschema. Die Lupe rechts oben oder Strg+K öffnet die Suche. Im Inventar filtert sie direkt. Mit Eingabe oder links über **Katalog durchsuchen** öffnest du die vollständige Trefferliste.
+
+Die Übersicht und der Editor verwenden dieselben Feldnamen und Werte der jeweiligen Revision. Leere optionale Felder sind als **Nicht eingetragen** erkennbar.
 
 Unter **Datenimport → Optionaler Beispieldatensatz** findest du auch **Hosts und Ausführung** und **Schnittstellen und Internetzugänge**. Der zweite [Beispielkatalog](examples/interfaces.json) zeigt unter **Site B** zwei LANs und zwei Internetanschlüsse. Folge **LAN B → net1 → Dual NIC guest**. Dort siehst du, wie die virtuelle Netzwerkkarte über Bridge B an Port 2 des NAS hängt. Eine VPN-Verbindung allein belegt keine Weiterleitung. Prüfe unter **Verbindungen** am VPN-Gegenüber die dokumentierte Route zur Zieladresse.
 

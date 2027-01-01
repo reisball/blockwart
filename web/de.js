@@ -1,5 +1,8 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "item|Search catalog": "Katalog durchsuchen",
+  "Close search": "Suche schließen",
+  "Show all matches": "Alle Treffer anzeigen",
   "field|Privileged": "Privilegiert",
   "field|Nesting": "Nesting",
   "field|Keyctl": "Keyctl",

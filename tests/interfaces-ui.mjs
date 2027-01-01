@@ -29,6 +29,7 @@ try {
   await page.getByLabel("Password", { exact: true }).fill(login.password);
   await btn("Sign in").click();
 
+  await btn("Administration").click();
   await btn("Import").click();
   await page.getByLabel("Optional sample data").selectOption("interfaces");
   await btn("Preview example").click();
@@ -54,6 +55,7 @@ try {
   const port = page.locator('[data-port="nw-v1"]');
   const path = page.locator("[data-interfaces]");
   const site = page.locator('[data-item="nw-b"]');
+  await btn("Search").click();
   await q.fill("Site B");
   await press(site);
   await lan.waitFor();

@@ -72,6 +72,7 @@
     origin = null;
   const nav = [
     ["inventory", "Boxes", "Inventory"],
+    ["search", "Search", "Search catalog"],
     ["external", "Globe", "Public endpoints"],
     ["topology", "Network", "Topology"],
     ["monitor", "Activity", "Monitoring"],
@@ -114,10 +115,7 @@
       return false;
     if (!status && d.status === "archived") return false;
     if ((status && d.status !== status) || (kind && kind !== d.kind)) return false;
-    if (words.length) {
-      const text = normalized(JSON.stringify(sync ? [d, sync] : d));
-      if (!words.every((word) => text.includes(word))) return false;
-    }
+    if (words.length && !matches(d, sync, words)) return false;
     if (page === "inventory")
       return inventoryKinds.includes(d.kind) && (!inventoryTypes.length || inventoryTypes.includes(d.kind));
     if (page === "projects") return d.kind === "project" && (!projectTag || d.tags.includes(projectTag));
@@ -151,6 +149,9 @@
   $: listing = page === "external" ? external : filtered;
   $: if (!$session) {
     snap = null;
+    adminOpen = false;
+    searchOpen = false;
+    term = "";
     graphSettings = {};
     graphStart = "";
     wizard = false;
@@ -261,9 +262,52 @@
       history.replaceState({ page: "inventory" }, "", "/");
     }
   }
-  let hideSidebar, showSidebar;
+  let hideSidebar,
+    showSidebar,
+    previousSidebar = "expanded",
+    adminOpen = false,
+    searchOpen = false,
+    searchInput,
+    searchButton,
+    term = "";
+  $: liveSearch = !sid && (page === "inventory" || page === "search");
+  $: query = liveSearch ? q : term;
+  $: suggestions =
+    searchOpen && query.trim() && (page !== "search" || sid)
+      ? rows
+          .filter(
+            (r) =>
+              r.data.status !== "archived" &&
+              matches(r.data, r.sync, query.split(/\s+/).map(normalized).filter(Boolean)),
+          )
+          .slice(0, 5)
+      : [];
+  function matches(d, sync, words) {
+    const text = normalized(JSON.stringify(sync ? [d, sync] : d));
+    return words.every((word) => text.includes(word));
+  }
+  async function beginSearch() {
+    menu = false;
+    searchOpen = true;
+    await tick();
+    searchInput?.focus();
+    searchInput?.select();
+    try {
+      await refresh(true);
+    } catch (e) {
+      err = problem(e, t);
+    }
+  }
+  async function endSearch() {
+    if (liveSearch) q = "";
+    term = "";
+    searchOpen = false;
+    await tick();
+    searchButton?.focus();
+  }
   async function setSidebarHidden(hidden) {
-    sidebar = hidden ? "hidden" : "expanded";
+    if (hidden) previousSidebar = sidebar;
+    sidebar = hidden ? "hidden" : previousSidebar;
     await tick();
     (hidden ? showSidebar : hideSidebar)?.focus({ preventScroll: true });
   }
@@ -320,6 +364,9 @@
     if (!snap.me.admin && ["accounts", "sources", "schema", "import"].includes(page)) page = "inventory";
     sid = state.sid || "";
     q = state.q || "";
+    if (nav.slice(10).some(([p]) => p === page)) adminOpen = true;
+    term = "";
+    searchOpen = !sid && (page === "search" || (page === "inventory" && !!q));
     kind = state.kind || "";
     inventoryTypes = state.inventoryTypes || [];
     projectTag = state.projectTag || "";
@@ -332,15 +379,17 @@
     edit = null;
     if (page === "history") await activity();
     await tick();
+    if (page === "search" && !sid && !state.focus) searchInput?.focus({ preventScroll: true });
     window.scrollTo(0, state.scroll || 0);
     if (state.focus)
       document.querySelector('[data-item="' + CSS.escape(state.focus) + '"]')?.focus({ preventScroll: true });
   }
-  function go(p, id = "", safeTarget = "") {
+  function go(p, id = "", safeTarget = "", queryText = "") {
     initialSafe = safeTarget;
     track();
     const state = {
       page: p,
+      q: queryText,
       sid: id,
       ...(id
         ? {
@@ -408,9 +457,15 @@
     }
   }
   function keyboard(e) {
+    if ($session && !edit && !wizard && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      beginSearch();
+      return;
+    }
     if (e.key === "Escape") {
       if (edit) close();
       else if (menu) menu = false;
+      else if (searchOpen && e.target.closest?.(".head-search")) endSearch();
       else if (sid) back();
     }
   }
@@ -469,25 +524,11 @@
     <div class="brand">
       <img src="/plattenblick.svg" alt="" width="40" height="40" /><span>Blockwart</span>
     </div>
-    <div class="navlinks">
-      {#each nav as item, j}
-        {#if j === 0 || j === 4 || j === 9}<div class="group">
-            {j === 0 ? t("Infrastructure") : j === 4 ? t("Workspace") : t("Administration")}
-          </div>{/if}
-        {#if !["accounts", "sources", "schema", "import"].includes(item[0]) || me.admin}
-          <button
-            aria-current={page === item[0] ? "page" : undefined}
-            aria-label={t(item[2], "item")}
-            class:active={page === item[0]}
-            on:click={() => go(item[0])}><Icon name={item[1]} /><span>{t(item[2], "item")}</span></button
-          >
-        {/if}
-      {/each}
-    </div>
     <div class="navigation-tools">
       <button
         class="plain"
         aria-controls="navigation"
+        title={sidebar === "icons" ? t("Expand sidebar") : t("Icons only")}
         aria-label={sidebar === "icons" ? t("Expand sidebar") : t("Icons only")}
         on:click={() => (sidebar = sidebar === "icons" ? "expanded" : "icons")}
       >
@@ -499,12 +540,54 @@
         class="plain"
         aria-controls="navigation"
         aria-expanded="true"
+        title={t("Hide sidebar")}
         aria-label={t("Hide sidebar")}
         on:click={() => setSidebarHidden(true)}
       >
         <Icon name="PanelLeft" size={17} />
         <span>{sidebar === "icons" ? t("Hide sidebar") : t("Hide")}</span>
       </button>
+    </div>
+    <div class="navlinks">
+      {#each [nav.slice(0, 5), nav.slice(5, 10), nav.slice(10)] as group, j}
+        {#if j === 2}
+          <button
+            class="admin-toggle"
+            aria-expanded={adminOpen}
+            aria-controls="admin-menu"
+            aria-label={t("Administration")}
+            on:click={() => (adminOpen = !adminOpen)}
+          >
+            <Icon name="SlidersHorizontal" /><span>{t("Administration")}</span><i class:turned={adminOpen}
+              ><Icon name="ChevronRight" size={15} /></i
+            >
+          </button>
+        {:else}
+          <div class="group">{j === 0 ? t("Infrastructure") : t("Workspace")}</div>
+        {/if}
+        <div
+          id={j === 2 ? "admin-menu" : undefined}
+          class:fold={j === 2}
+          class:expanded={adminOpen}
+          inert={j === 2 && !adminOpen}
+        >
+          <div>
+            {#each group as item}
+              {#if !["accounts", "sources", "schema", "import"].includes(item[0]) || me.admin}
+                <button
+                  data-page={item[0]}
+                  aria-current={page === item[0] ? "page" : undefined}
+                  aria-label={t(item[2], "item")}
+                  class:active={page === item[0]}
+                  on:click={() => go(item[0], "", "", item[0] === "search" && page === "inventory" ? q : "")}
+                >
+                  <Icon name={item[1]} /><span>{t(item[2], "item")}</span>
+                </button>
+              {/if}
+            {/each}
+          </div>
+        </div>
+      {/each}
     </div>
     <div class="profile">
       <span class="avatar">{me.name?.slice(0, 2).toUpperCase()}</span>
@@ -513,18 +596,20 @@
     </div>
   </nav>
   <main class="app" class:rail={sidebar === "icons"} class:concealed={sidebar === "hidden"}>
-    <div class="top">
-      {#if sidebar === "hidden"}
-        <button
-          bind:this={showSidebar}
-          class="plain restore-sidebar"
-          aria-controls="navigation"
-          aria-expanded="false"
-          on:click={() => setSidebarHidden(false)}
-        >
-          <Icon name="PanelLeftOpen" />{t("Show sidebar")}
-        </button>
-      {/if}
+    {#if sidebar === "hidden"}
+      <button
+        bind:this={showSidebar}
+        class="restore-sidebar"
+        aria-label={t("Show sidebar")}
+        title={t("Show sidebar")}
+        aria-controls="navigation"
+        aria-expanded="false"
+        on:click={() => setSidebarHidden(false)}
+      >
+        <Icon name="PanelLeftOpen" size={16} />
+      </button>
+    {/if}
+    <div class="top" class:searching={searchOpen}>
       <button
         class="mobile"
         aria-controls="navigation"
@@ -537,9 +622,48 @@
       ><Icon name="ChevronRight" size={14} /><strong
         >{page === "search" ? t("Search") : t(dest[2], "item")}</strong
       >
-      <span class="spacer"></span><button class="plain" aria-label={t("Search")} on:click={() => go("search")}
-        ><Icon name="Search" /></button
-      >
+      <span class="spacer"></span>
+      {#if searchOpen}
+        <form
+          class="search head-search"
+          role="search"
+          on:submit|preventDefault={() => go("search", "", "", query)}
+        >
+          <Icon name="Search" />
+          <input
+            bind:this={searchInput}
+            value={query}
+            on:input={(e) => {
+              if (liveSearch) q = e.currentTarget.value;
+              else term = e.currentTarget.value;
+            }}
+            placeholder={t("Search …")}
+            aria-label={t("Search catalog")}
+            autocomplete="off"
+          />
+          <button class="plain clear-search" type="button" aria-label={t("Close search")} on:click={endSearch}
+            ><Icon name="X" size={16} /></button
+          >
+          {#if query.trim() && (page !== "search" || sid)}
+            <div class="panel suggestions">
+              {#each suggestions as hit}
+                <button class="plain" type="button" on:click={() => go("search", hit.data.id, "", query)}>
+                  <strong>{hit.data.name}</strong><small>{label(hit.data.kind)}</small>
+                </button>
+              {/each}
+              <button type="submit">{t("Show all matches")} ↵</button>
+            </div>
+          {/if}
+        </form>
+      {:else}
+        <button
+          bind:this={searchButton}
+          class="plain"
+          aria-label={t("Search")}
+          title={t("Search") + " · Ctrl K"}
+          on:click={beginSearch}><Icon name="Search" /></button
+        >
+      {/if}
       <Preferences compact />
     </div>
     <div class="wrap">
@@ -740,9 +864,11 @@
                 />{/key}
             {/if}
             <div class="tools">
-              <div class="search">
-                <Icon name="Search" /><input placeholder={t("Search …")} bind:value={q} />
-              </div>
+              {#if !["inventory", "search"].includes(page)}
+                <div class="search">
+                  <Icon name="Search" /><input placeholder={t("Search …")} bind:value={q} />
+                </div>
+              {/if}
               {#if page === "external"}
                 <select aria-label={t("Protocol")} bind:value={scheme}
                   ><option value="">{t("Protocol")}</option><option value="https">HTTPS</option><option

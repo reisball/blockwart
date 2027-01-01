@@ -76,6 +76,21 @@ try {
   const record = () => api("inspect", { id: host });
   await page.goto(url);
   await login("Admin");
+  assert.equal(await btn("Administration").getAttribute("aria-expanded"), "false");
+  assert.equal(await btn("Import").count(), 0);
+  assert.equal(await page.locator(".tools .search").count(), 0);
+  await btn("Search").click();
+  await q.fill(prefix);
+  assert(await page.locator(".top .search input").isVisible());
+  await q.press("Enter");
+  await page.getByRole("heading", { name: "Search catalog" }).waitFor();
+  assert.equal(await q.inputValue(), prefix);
+  await btn("Inventory").click();
+  await btn("Search catalog").click();
+  await page.getByRole("heading", { name: "Search catalog" }).waitFor();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Escape");
+  await btn("Administration").click();
   await btn("Settings").click();
   const draft = page.getByLabel("Current password", { exact: true });
   await draft.fill("unsaved-fixture");
@@ -85,7 +100,7 @@ try {
     assert(
       await btn(name).evaluate(
         (b, selector) => !!b.closest(selector),
-        name === "Show sidebar" ? ".top" : "nav",
+        name === "Show sidebar" ? ".restore-sidebar" : "nav",
       ),
     );
     await btn(name).click();
@@ -104,6 +119,7 @@ try {
   await quick.getByLabel("Device", { exact: true }).check();
   assert.equal(await cards.count(), 3);
   await quick.locator("summary").click();
+  await btn("Search").click();
   await q.fill(prefix);
   assert.equal(await items.count(), 4);
   await page.locator('[data-card="host"]').click();
@@ -128,7 +144,7 @@ try {
   await active.hover();
   await active.locator("span").waitFor();
   await btn("Hide sidebar").click();
-  assert(!(await nav.isVisible()));
+  await nav.waitFor({ state: "hidden" });
   assert(await btn("Show sidebar").evaluate((b) => b === document.activeElement));
   await page.keyboard.press("Enter");
   assert(await nav.isVisible());
@@ -180,6 +196,7 @@ try {
   );
   for (const name of extra) await quick.getByLabel(name, { exact: true }).uncheck();
   await quick.locator("summary").tap();
+  await btn("Suche").tap();
   await q.fill(prefix);
   assert.equal(await items.count(), 4);
   await picker.locator("summary").tap();
@@ -204,30 +221,33 @@ try {
   await page.getByRole("dialog").getByRole("button", { name: "Schließen", exact: true }).tap();
   await page.setViewportSize({ width: 1280, height: 900 });
   await btn("Seitenleiste anzeigen").click();
+  await page.waitForFunction(() => document.querySelector("nav").getAnimations().length === 0);
   const tools = nav.locator(".navigation-tools");
   assert(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  const lastItem = nav.locator(".navlinks button").last();
+  const lastItem = nav.locator(".admin-toggle");
+  assert(await nav.locator("[data-page]").evaluateAll(links=>links.every(b=>b.getBoundingClientRect().right<=b.closest("nav").getBoundingClientRect().right+1)));
   const fits = async () =>
     assert(
       (await lastItem.boundingBox()).y + (await lastItem.boundingBox()).height <=
-        (await tools.boundingBox()).y,
+        (await nav.locator(".profile").boundingBox()).y,
     );
   await fits();
   await page.screenshot({ path: "test-runtime/sidebar-expanded-de.png" });
   await tools.getByRole("button", { name: "Nur Symbole" }).click();
   await tools.getByRole("button", { name: "Seitenleiste erweitern" }).hover();
   await tools.getByText("Seitenleiste erweitern").waitFor();
+  await page.waitForFunction(() => document.querySelector("nav").getAnimations().length === 0);
   await fits();
   await page.screenshot({ path: "test-runtime/sidebar-icons-de.png" });
   await btn("Seitenleiste ausblenden").focus();
   await page.keyboard.press("Enter");
-  await page.locator(".top").getByRole("button", { name: "Seitenleiste anzeigen" }).waitFor();
+  await page.getByRole("button", { name: "Seitenleiste anzeigen" }).waitFor();
   await page.keyboard.press("Enter");
   await tools.waitFor();
   await page.setViewportSize({ width: 901, height: 768 });
   assert(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await tools.getByRole("button", { name: "Seitenleiste ausblenden" }).click();
-  await page.locator(".top").getByRole("button", { name: "Seitenleiste anzeigen" }).click();
+  await page.getByRole("button", { name: "Seitenleiste anzeigen" }).click();
   await page.setViewportSize({ width: 1280, height: 900 });
   await btn("English").click();
   await btn("Logout").click();

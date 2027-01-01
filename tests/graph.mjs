@@ -34,6 +34,7 @@ try {
   await page.screenshot({ path: "test-runtime/path.png" });
   await click("Details öffnen");
   await page.getByRole("heading", { name: "Kamera B" }).waitFor();
+  await click("Verwaltung");
   await click("Feldschema");
   await page.getByRole("heading", { name: "Feldschema", exact: true }).waitFor();
   if (await button("VLANs für Switches").count()) {
