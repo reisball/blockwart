@@ -126,7 +126,8 @@ assert all(
     for x in web
     if x["id"] in ["logs", "wiki"]
 )
-assert tool("inspect", id="lxc1")["networks"] == {"source": "compute", "ids": ["wlan"]}
+assert tool("inspect", id="lxc1")["networks"] is None
+assert tool("inspect", id="compute")["networks"] == {"source": "compute", "ids": ["wlan"]}
 assert tool("trace", id="lxc1", ip="203.0.113.1")["routes"] == []
 assert tool("trace", id="edge", ip="203.0.113.1")["routes"][0]["to"] == "node"
 assert tool("trace", id="edge", ip="198.51.100.1")["routes"] == []

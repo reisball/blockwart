@@ -4,6 +4,7 @@ mod cards;
 mod compute;
 mod context;
 mod formats;
+mod interfaces;
 mod jobs;
 mod mcp_http;
 mod model;

@@ -50,6 +50,8 @@ pub struct Endpoint {
 #[serde(default, deny_unknown_fields)]
 pub struct Data {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub nic: Option<crate::interfaces::Nic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub compute: Option<crate::compute::Compute>,
     pub id: String,
     pub kind: String,
@@ -80,6 +82,8 @@ pub const KINDS: &[&str] = &[
     "host",
     "device",
     "network",
+    "uplink",
+    "interface",
     "system",
     "service",
     "credential",
@@ -91,6 +95,7 @@ pub const KINDS: &[&str] = &[
 impl Data {
     pub fn validate(&self) -> Result<()> {
         self.check_compute()?;
+        self.check_interface()?;
         need(
             good_id(&self.id)
                 && !self.name.trim().is_empty()
@@ -384,6 +389,17 @@ impl Catalog {
             }
             let d = &e.data;
             d.validate()?;
+            if matches!(d.kind.as_str(), "interface" | "uplink") {
+                let owner = &self.items.get(&d.parent).ok_or("parent")?.data.kind;
+                need(
+                    if d.kind == "uplink" {
+                        owner == "site"
+                    } else {
+                        matches!(owner.as_str(), "host" | "device" | "system")
+                    },
+                    "parent",
+                )?;
+            }
             self.validate_fields(d)?;
             need(
                 &d.id == key && self.users.contains_key(&e.owner),
@@ -403,6 +419,7 @@ impl Catalog {
                 need(!d.parent.is_empty(), "project")?
             }
         }
+        let mut memberships = Set::new();
         for (key, l) in &self.edges {
             need(good_id(&l.id) && &l.id == key && l.from != l.to, "edge")?;
             let f = self
@@ -417,6 +434,7 @@ impl Catalog {
                     "attached_to",
                     "uplinks_to",
                     "member_of",
+                    "gateway",
                     "reserved_by",
                     "routes_via",
                     "related_to",
@@ -448,12 +466,48 @@ impl Catalog {
                 .contains(&l.kind.as_str()),
                 "edge",
             )?;
+            if matches!(l.kind.as_str(), "member_of" | "attached_to") {
+                need(
+                    !f.data
+                        .nic
+                        .as_ref()
+                        .is_some_and(|n| n.connection == "unused")
+                        && !t
+                            .data
+                            .nic
+                            .as_ref()
+                            .is_some_and(|n| n.connection == "unused"),
+                    "unused",
+                )?;
+            }
             match l.kind.as_str() {
                 "routes_via" | "routes_to" => {
                     need(l.prefix.parse::<IpNet>().is_ok(), "prefix")?;
                     need(l.kind != "routes_to" || t.data.kind == "network", "edge")?
                 }
-                "member_of" => need(t.data.kind == "network", "edge")?,
+                "member_of" => need(
+                    t.data.kind == "network"
+                        && (f.data.kind != "interface" || memberships.insert(&l.from)),
+                    "edge",
+                )?,
+                "gateway" => need(
+                    matches!(f.data.kind.as_str(), "network" | "interface")
+                        && matches!(
+                            t.data.kind.as_str(),
+                            "device" | "host" | "system" | "interface"
+                        ),
+                    "edge",
+                )?,
+                "attached_to" if f.data.nic.is_some() || t.data.nic.is_some() => {
+                    need(f.data.nic.is_some() && t.data.nic.is_some(), "edge")?
+                }
+                "uplinks_to" if t.data.kind == "uplink" => need(
+                    matches!(
+                        f.data.kind.as_str(),
+                        "network" | "host" | "system" | "device" | "interface"
+                    ),
+                    "edge",
+                )?,
                 "operations_runbook_for" => need(
                     f.data.kind == "runbook"
                         && ["service", "system", "host"].contains(&t.data.kind.as_str()),

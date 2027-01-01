@@ -6,7 +6,15 @@ pub fn changes(old: Option<&Data>, new: &Data) -> Map<String, V> {
     let Some(old) = old else { return out };
     let (a, b) = (json!(old), json!(new));
     // Parent IDs are access-dependent. Never include a hidden parent in a diff.
-    for field in ["name", "status", "text", "endpoints", "tags", "compute"] {
+    for field in [
+        "name",
+        "status",
+        "text",
+        "endpoints",
+        "tags",
+        "compute",
+        "nic",
+    ] {
         if a[field] != b[field] {
             out.insert(field.into(), json!({"before":a[field],"after":b[field]}));
         }
