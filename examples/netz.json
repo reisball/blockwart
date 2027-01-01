@@ -1,0 +1,327 @@
+{
+  "format": "blockwart/1",
+  "items": [
+    {
+      "id": "west",
+      "name": "Labor West",
+      "kind": "site",
+      "status": "active",
+      "fields": {
+        "role": "Standort"
+      }
+    },
+    {
+      "id": "east",
+      "name": "Labor Ost",
+      "kind": "site",
+      "status": "active",
+      "fields": {
+        "role": "Standort"
+      }
+    },
+    {
+      "id": "wlan",
+      "name": "LAN West",
+      "kind": "network",
+      "status": "active",
+      "parent": "west",
+      "fields": {
+        "role": "LAN",
+        "prefix": "192.0.2.0/24"
+      }
+    },
+    {
+      "id": "elan",
+      "name": "LAN Ost A",
+      "kind": "network",
+      "status": "active",
+      "parent": "east",
+      "fields": {
+        "role": "LAN",
+        "prefix": "198.51.100.0/24"
+      }
+    },
+    {
+      "id": "elan2",
+      "name": "LAN Ost B",
+      "kind": "network",
+      "status": "active",
+      "parent": "east",
+      "fields": {
+        "role": "LAN",
+        "prefix": "203.0.113.0/24"
+      }
+    },
+    {
+      "id": "overlay",
+      "name": "Overlay",
+      "kind": "network",
+      "status": "active",
+      "fields": {
+        "role": "VPN"
+      }
+    },
+    {
+      "id": "router",
+      "name": "Router West",
+      "kind": "network",
+      "status": "active",
+      "parent": "west",
+      "fields": {
+        "role": "Router"
+      }
+    },
+    {
+      "id": "mesh",
+      "name": "Mesh West",
+      "kind": "network",
+      "status": "active",
+      "parent": "west",
+      "fields": {
+        "role": "Mesh"
+      }
+    },
+    {
+      "id": "compute",
+      "name": "Hypervisor",
+      "kind": "host",
+      "status": "active",
+      "parent": "west",
+      "fields": {
+        "role": "Proxmox"
+      }
+    },
+    {
+      "id": "edge",
+      "name": "Agent-Host",
+      "kind": "host",
+      "status": "active",
+      "parent": "west",
+      "fields": {
+        "role": "Gateway"
+      }
+    },
+    {
+      "id": "node",
+      "name": "Routing-VM",
+      "kind": "system",
+      "status": "active",
+      "parent": "east",
+      "fields": {
+        "role": "Gateway"
+      }
+    },
+    {
+      "id": "cam1",
+      "name": "Kamera A",
+      "kind": "device",
+      "status": "active",
+      "parent": "east",
+      "fields": {
+        "role": "Webcam"
+      }
+    },
+    {
+      "id": "cam2",
+      "name": "Kamera B",
+      "kind": "device",
+      "status": "active",
+      "parent": "east",
+      "fields": {
+        "role": "Webcam"
+      }
+    },
+    {
+      "id": "edge-svc",
+      "name": "Agent West",
+      "kind": "service",
+      "status": "active",
+      "parent": "edge",
+      "fields": {
+        "role": "Agent"
+      }
+    },
+    {
+      "id": "node-svc",
+      "name": "Node Ost",
+      "kind": "service",
+      "status": "active",
+      "parent": "node",
+      "fields": {
+        "role": "Agent"
+      }
+    },
+    {
+      "id": "lxc1",
+      "name": "LXC 1",
+      "kind": "system",
+      "status": "active",
+      "parent": "compute",
+      "fields": {
+        "role": "LXC"
+      }
+    },
+    {
+      "id": "lxc2",
+      "name": "LXC 2",
+      "kind": "system",
+      "status": "active",
+      "parent": "compute",
+      "fields": {
+        "role": "LXC"
+      }
+    },
+    {
+      "id": "lxc3",
+      "name": "LXC 3",
+      "kind": "system",
+      "status": "active",
+      "parent": "compute",
+      "fields": {
+        "role": "LXC"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "compute",
+      "kind": "hosts",
+      "to": "lxc1",
+      "source": "Synthetisches Testnetz",
+      "id": "net-0"
+    },
+    {
+      "from": "compute",
+      "kind": "hosts",
+      "to": "lxc2",
+      "source": "Synthetisches Testnetz",
+      "id": "net-1"
+    },
+    {
+      "from": "compute",
+      "kind": "hosts",
+      "to": "lxc3",
+      "source": "Synthetisches Testnetz",
+      "id": "net-2"
+    },
+    {
+      "from": "mesh",
+      "kind": "uplinks_to",
+      "to": "router",
+      "source": "Synthetisches Testnetz",
+      "id": "net-3",
+      "protocol": "Mesh"
+    },
+    {
+      "from": "compute",
+      "kind": "attached_to",
+      "to": "mesh",
+      "source": "Synthetisches Testnetz",
+      "id": "net-4",
+      "interface": "eth0",
+      "protocol": "Ethernet",
+      "remote_interface": "LAN 1"
+    },
+    {
+      "from": "router",
+      "kind": "member_of",
+      "to": "wlan",
+      "source": "Synthetisches Testnetz",
+      "id": "net-5"
+    },
+    {
+      "from": "mesh",
+      "kind": "member_of",
+      "to": "wlan",
+      "source": "Synthetisches Testnetz",
+      "id": "net-6"
+    },
+    {
+      "from": "compute",
+      "kind": "member_of",
+      "to": "wlan",
+      "source": "Synthetisches Testnetz",
+      "id": "net-7"
+    },
+    {
+      "from": "edge",
+      "kind": "member_of",
+      "to": "wlan",
+      "source": "Synthetisches Testnetz",
+      "id": "net-8"
+    },
+    {
+      "from": "edge",
+      "kind": "member_of",
+      "to": "overlay",
+      "source": "Synthetisches Testnetz",
+      "id": "net-9"
+    },
+    {
+      "from": "node",
+      "kind": "member_of",
+      "to": "overlay",
+      "source": "Synthetisches Testnetz",
+      "id": "net-10"
+    },
+    {
+      "from": "edge",
+      "kind": "tunnel_to",
+      "to": "node",
+      "source": "Synthetisches Testnetz",
+      "id": "net-11",
+      "protocol": "Tailscale"
+    },
+    {
+      "from": "node",
+      "kind": "member_of",
+      "to": "elan",
+      "source": "Synthetisches Testnetz",
+      "id": "net-12"
+    },
+    {
+      "from": "node",
+      "kind": "member_of",
+      "to": "elan2",
+      "source": "Synthetisches Testnetz",
+      "id": "net-13"
+    },
+    {
+      "from": "cam1",
+      "kind": "member_of",
+      "to": "elan",
+      "source": "Synthetisches Testnetz",
+      "id": "net-14"
+    },
+    {
+      "from": "cam2",
+      "kind": "member_of",
+      "to": "elan2",
+      "source": "Synthetisches Testnetz",
+      "id": "net-15"
+    },
+    {
+      "from": "edge",
+      "kind": "routes_via",
+      "to": "node",
+      "source": "Synthetisches Testnetz",
+      "id": "net-16",
+      "prefix": "203.0.113.0/24"
+    },
+    {
+      "from": "node",
+      "kind": "routes_to",
+      "to": "elan2",
+      "source": "Synthetisches Testnetz",
+      "id": "net-17",
+      "prefix": "203.0.113.0/24"
+    },
+    {
+      "from": "edge-svc",
+      "kind": "registered_with",
+      "to": "node-svc",
+      "source": "Synthetisches Testnetz",
+      "id": "net-18"
+    }
+  ]
+}

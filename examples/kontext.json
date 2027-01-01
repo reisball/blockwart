@@ -1,0 +1,283 @@
+{
+  "format": "blockwart/1",
+  "items": [
+    {
+      "id": "pc",
+      "kind": "host",
+      "name": "Rechenmaschine",
+      "status": "active",
+      "fields": {
+        "role": "Arbeitsrechner",
+        "os": "Windows",
+        "memory": "32 GB",
+        "cpu": "8 Kerne",
+        "aliases": "Desktop Labor"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "client",
+      "kind": "service",
+      "name": "OpenCloud",
+      "status": "active",
+      "fields": {
+        "summary": "Lokaler Dateidienst im Beispiel"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "gw",
+      "kind": "network",
+      "name": "Gateway Lab",
+      "status": "active",
+      "fields": {
+        "role": "Gateway"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "motion-a",
+      "kind": "device",
+      "name": "Bewegungssensor Flur",
+      "status": "active",
+      "fields": {
+        "room": "Flur",
+        "role": "Bewegungssensor"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "motion-b",
+      "kind": "device",
+      "name": "Bewegungssensor Küche",
+      "status": "active",
+      "fields": {
+        "room": "Küche",
+        "role": "Bewegungssensor"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "stick",
+      "kind": "device",
+      "name": "Zigbee-Antenne",
+      "status": "active",
+      "fields": {},
+      "endpoints": []
+    },
+    {
+      "id": "server",
+      "kind": "host",
+      "name": "Fabrik",
+      "status": "active",
+      "fields": {
+        "role": "Virtualisierung"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "ha",
+      "kind": "system",
+      "name": "Home Assistant LXC",
+      "status": "active",
+      "fields": {
+        "role": "LXC"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "bridge",
+      "kind": "service",
+      "name": "Sensor-Integration",
+      "status": "active",
+      "fields": {
+        "summary": "Bindet die Funkgeräte ein"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "rp",
+      "kind": "service",
+      "name": "Caddy",
+      "status": "active",
+      "fields": {
+        "role": "Reverse Proxy",
+        "summary": "Vermittelt dokumentierte HTTPS-Einstiege."
+      },
+      "endpoints": []
+    },
+    {
+      "id": "ct1",
+      "kind": "system",
+      "name": "LXC 21",
+      "status": "active",
+      "fields": {
+        "role": "LXC"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "ct2",
+      "kind": "system",
+      "name": "LXC 22",
+      "status": "active",
+      "fields": {
+        "role": "LXC"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "logs",
+      "kind": "service",
+      "name": "Splunk",
+      "status": "active",
+      "fields": {
+        "summary": "Auswertung synthetischer Ereignisse."
+      },
+      "endpoints": [
+        {
+          "id": "api",
+          "uri": "https://logs.example/api/events",
+          "scope": "public"
+        },
+        {
+          "id": "back",
+          "uri": "http://logs.example:8088/collector",
+          "scope": "internal"
+        }
+      ]
+    },
+    {
+      "id": "wiki",
+      "kind": "service",
+      "name": "Handbuch",
+      "status": "active",
+      "fields": {
+        "summary": "Interne Betriebsdokumentation."
+      },
+      "endpoints": [
+        {
+          "id": "web",
+          "uri": "http://wiki.example:3000/",
+          "scope": "lan"
+        }
+      ]
+    },
+    {
+      "id": "other",
+      "kind": "service",
+      "name": "Ungeklärter Dienst",
+      "status": "active",
+      "fields": {},
+      "endpoints": []
+    }
+  ],
+  "edges": [
+    {
+      "id": "case-0",
+      "from": "client",
+      "kind": "runs_on",
+      "to": "pc",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-1",
+      "from": "client",
+      "kind": "registered_with",
+      "to": "gw",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-2",
+      "from": "motion-a",
+      "kind": "attached_to",
+      "to": "stick",
+      "source": "Synthetisches Beispiel",
+      "protocol": "Zigbee"
+    },
+    {
+      "id": "case-3",
+      "from": "stick",
+      "kind": "attached_to",
+      "to": "server",
+      "source": "Synthetisches Beispiel",
+      "interface": "USB 2"
+    },
+    {
+      "id": "case-4",
+      "from": "stick",
+      "kind": "passed_through_to",
+      "to": "ha",
+      "source": "Synthetisches Beispiel",
+      "interface": "USB 2"
+    },
+    {
+      "id": "case-5",
+      "from": "server",
+      "kind": "hosts",
+      "to": "ha",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-6",
+      "from": "ha",
+      "kind": "hosts",
+      "to": "bridge",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-7",
+      "from": "stick",
+      "kind": "integrated_with",
+      "to": "bridge",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-8",
+      "from": "server",
+      "kind": "hosts",
+      "to": "ct1",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-9",
+      "from": "server",
+      "kind": "hosts",
+      "to": "ct2",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-10",
+      "from": "logs",
+      "kind": "runs_on",
+      "to": "ct1",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-11",
+      "from": "wiki",
+      "kind": "runs_on",
+      "to": "ct2",
+      "source": "Synthetisches Beispiel"
+    },
+    {
+      "id": "case-12",
+      "from": "logs",
+      "kind": "via",
+      "to": "rp",
+      "source": "Synthetisches Beispiel",
+      "public": "api",
+      "internal": "back",
+      "rewrite": "/api/events → /collector",
+      "tls": "Proxy",
+      "auth": "Backend"
+    },
+    {
+      "id": "case-13",
+      "from": "rp",
+      "kind": "exposes",
+      "to": "other",
+      "source": "Synthetisches Beispiel"
+    }
+  ]
+}

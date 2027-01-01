@@ -1,0 +1,198 @@
+{
+  "format": "blockwart/1",
+  "items": [
+    {
+      "id": "north",
+      "kind": "site",
+      "name": "Nord · Labor",
+      "status": "active"
+    },
+    {
+      "id": "south",
+      "kind": "site",
+      "name": "Süd · Labor",
+      "status": "active"
+    },
+    {
+      "id": "lan",
+      "kind": "network",
+      "name": "Labor LAN",
+      "parent": "north",
+      "status": "active"
+    },
+    {
+      "id": "vpn",
+      "kind": "network",
+      "name": "VPN",
+      "parent": "south",
+      "status": "active"
+    },
+    {
+      "id": "nas",
+      "kind": "host",
+      "name": "Atlas",
+      "parent": "north",
+      "status": "active"
+    },
+    {
+      "id": "switch",
+      "kind": "device",
+      "name": "Switch 01",
+      "parent": "north",
+      "status": "active"
+    },
+    {
+      "id": "vm",
+      "kind": "system",
+      "name": "Medien-VM",
+      "parent": "nas",
+      "status": "active"
+    },
+    {
+      "id": "photos",
+      "kind": "service",
+      "name": "Fotodienst",
+      "parent": "vm",
+      "status": "active",
+      "fields": {
+        "version": "1.0",
+        "health": "unbekannt"
+      },
+      "tags": [
+        "Fotos",
+        "Beispiel"
+      ],
+      "endpoints": [
+        {
+          "id": "pub",
+          "uri": "https://photos.example/album",
+          "scope": "public"
+        },
+        {
+          "id": "lan",
+          "uri": "http://inside.example:8080/",
+          "scope": "internal"
+        }
+      ]
+    },
+    {
+      "id": "proxy",
+      "kind": "service",
+      "name": "Web-Proxy",
+      "parent": "north",
+      "status": "active"
+    },
+    {
+      "id": "doc",
+      "kind": "document",
+      "name": "Aufbau der Fotogalerie",
+      "status": "active",
+      "text": "Der Dienst läuft auf der Medien-VM. Der dokumentierte externe Zugang endet am Proxy."
+    },
+    {
+      "id": "run",
+      "kind": "runbook",
+      "name": "Galerie wiederherstellen",
+      "status": "active",
+      "fields": {
+        "steps": "Sicherungsstand prüfen\nTestkopie wiederherstellen\nFreigaben vergleichen",
+        "check": "Ein Testalbum öffnen und Anzahl der Bilder vergleichen."
+      }
+    },
+    {
+      "id": "project",
+      "kind": "project",
+      "name": "Speicher erweitern",
+      "status": "active"
+    },
+    {
+      "id": "req",
+      "kind": "requirement",
+      "name": "Alben erhalten",
+      "parent": "project",
+      "status": "active",
+      "fields": {
+        "criteria": "Alle Testalben und Beschreibungen bleiben erhalten."
+      }
+    },
+    {
+      "id": "proof",
+      "kind": "evidence",
+      "name": "Testprotokoll",
+      "parent": "project",
+      "status": "active"
+    },
+    {
+      "id": "research",
+      "kind": "research",
+      "name": "Speicherbedarf",
+      "parent": "project",
+      "status": "active"
+    },
+    {
+      "id": "trial",
+      "kind": "experiment",
+      "name": "Wiederanlauf testen",
+      "parent": "project",
+      "status": "active"
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge0",
+      "from": "photos",
+      "to": "proxy",
+      "kind": "via",
+      "public": "pub",
+      "internal": "lan",
+      "note": "/album → / · TLS am Proxy"
+    },
+    {
+      "id": "edge1",
+      "from": "run",
+      "to": "photos",
+      "kind": "operations_runbook_for"
+    },
+    {
+      "id": "edge2",
+      "from": "doc",
+      "to": "photos",
+      "kind": "documents"
+    },
+    {
+      "id": "edge3",
+      "from": "project",
+      "to": "photos",
+      "kind": "applies_to"
+    },
+    {
+      "id": "edge4",
+      "from": "proof",
+      "to": "req",
+      "kind": "evidence_for",
+      "source_rev": 1,
+      "target_rev": 1,
+      "note": "Alle Testalben verglichen"
+    },
+    {
+      "id": "edge5",
+      "from": "nas",
+      "to": "lan",
+      "kind": "member_of"
+    },
+    {
+      "id": "edge6",
+      "from": "nas",
+      "to": "switch",
+      "kind": "attached_to",
+      "note": "Port 3"
+    },
+    {
+      "id": "edge7",
+      "from": "nas",
+      "to": "vpn",
+      "kind": "routes_via",
+      "prefix": "192.0.2.42/32"
+    }
+  ]
+}

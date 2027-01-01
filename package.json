@@ -1,0 +1,1 @@
+{"name":"blockwart-local","private":true,"type":"module","scripts":{"build":"node build.mjs"},"devDependencies":{"@dagrejs/dagre":"^1.1.5","esbuild":"0.25.12","lucide":"^0.468.0","playwright-core":"1.56.1","prettier":"^3.6.2","prettier-plugin-svelte":"^3.4.0","svelte":"5.64.0"}}

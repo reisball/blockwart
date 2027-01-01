@@ -1,0 +1,774 @@
+<script>
+  import Preferences from "./Preferences.svelte";
+  import { translator } from "./preferences.js";
+  import Setup from "./Setup.svelte";
+  import Sources from "./Sources.svelte";
+  import Safe from "./Safe.svelte";
+  import Icon from "./Icon.svelte";
+  import Graph from "./Graph.svelte";
+  import Schema from "./Schema.svelte";
+  import Users from "./Users.svelte";
+  import Editor from "./Editor.svelte";
+  import Detail from "./Detail.svelte";
+  import Import from "./Import.svelte";
+  import { api, problem, lang, session, setSession, icon, work, kinds, labels } from "./api.js";
+  import { onMount, tick } from "svelte";
+  let wizard = false;
+  let initialSafe = "",
+    activityQuery = "",
+    graphStart = "",
+    graphMode = true,
+    intranet = false;
+  let page = "inventory",
+    sid = "",
+    q = "",
+    kind = "",
+    status = "",
+    menu = false,
+    setup = false,
+    name = "",
+    password = "",
+    key = "",
+    snap = null,
+    loading = true,
+    err = "",
+    busy = false,
+    edit = null,
+    events = [],
+    audit = false,
+    msg = "",
+    current = "",
+    next = "",
+    scope = "",
+    scheme = "",
+    port = "",
+    origin = null;
+  const nav = [
+    ["inventory", "Boxes", "Inventory"],
+    ["external", "Globe", "Public endpoints"],
+    ["topology", "Network", "Topology"],
+    ["monitor", "Activity", "Monitoring"],
+    ["projects", "FolderKanban", "Projects"],
+    ["runbooks", "BookOpen", "Runbooks"],
+    ["docs", "FileText", "Documentation"],
+    ["reports", "ChartNoAxesColumn", "Reports"],
+    ["history", "History", "Activity"],
+    ["sources", "Database", "Data sources"],
+    ["safe", "LockKeyhole", "Local safe"],
+    ["accounts", "Users", "Users & agents"],
+    ["schema", "SlidersHorizontal", "Field schema"],
+    ["import", "Upload", "Import"],
+    ["settings", "Settings", "Settings"],
+  ];
+  $: t = $translator;
+  $: label = (k) =>
+    $lang === "de" ? labels[k] || k : k?.replaceAll("_", " ").replace(/^./, (m) => m.toUpperCase()) || "";
+  $: dest = nav.find((x) => x[0] === page) || nav[0];
+  $: me = snap?.me || {};
+  $: rows = Object.values(snap?.items || {}).sort((a, b) =>
+    a.data.name.localeCompare(b.data.name, $lang, { numeric: true }),
+  );
+  function normalized(value) {
+    return value.toLowerCase().replace(/[^\p{Alphabetic}\p{Number}]/gu, "");
+  }
+  $: words = q.split(/\s+/).map(normalized).filter(Boolean);
+  $: filtered = rows.filter(({ data: d }) => {
+    if (!status && d.status === "archived") return false;
+    if ((status && d.status !== status) || (kind && kind !== d.kind)) return false;
+    if (words.length) {
+      const text = normalized(JSON.stringify(d));
+      if (!words.every((word) => text.includes(word))) return false;
+    }
+    if (page === "inventory") return kinds.slice(0, 8).includes(d.kind);
+    if (page === "projects") return d.kind === "project";
+    if (page === "runbooks") return d.kind === "runbook";
+    if (page === "docs") return ["document", "page", "research"].includes(d.kind);
+    if (page === "monitor")
+      return (
+        d.fields.monitor ||
+        d.fields.release_url ||
+        (d.kind === "service" && d.fields.repository) ||
+        d.fields.health
+      );
+    return true;
+  });
+  $: external = filtered.flatMap((r) =>
+    r.data.endpoints
+      .filter((ep) => {
+        let u = new URL(ep.uri);
+        return (
+          (intranet
+            ? r.data.kind === "service" &&
+              ["http:", "https:"].includes(u.protocol) &&
+              ["lan", "internal", "local"].includes(ep.scope)
+            : ep.scope === "public") &&
+          (!scheme || u.protocol === scheme + ":") &&
+          (!port || Number(port) === Number(u.port || { "http:": 80, "https:": 443 }[u.protocol]))
+        );
+      })
+      .map((ep) => ({ ...r, ep })),
+  );
+  $: listing = page === "external" ? external : filtered;
+  $: if (!$session) {
+    snap = null;
+    wizard = false;
+    edit = null;
+    sid = "";
+    events = [];
+    page = "inventory";
+  }
+  $: fmt = new Intl.DateTimeFormat($lang, { day: "2-digit", month: "short", year: "numeric" }).format;
+  async function start() {
+    try {
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      key = fragment.get("setup") || "";
+      history.replaceState({ page: "inventory" }, "", location.pathname);
+      setup = (await api("status")).setup;
+      if ($session) await refresh();
+    } catch (e) {
+      err = problem(e, t);
+    } finally {
+      loading = false;
+    }
+  }
+  let backgroundCheck = false;
+  let refreshId = 0;
+  async function checkForChanges() {
+    if (backgroundCheck || !$session || !snap || document.hidden || wizard) return;
+    backgroundCheck = true;
+    try {
+      await refresh(true);
+    } catch (e) {
+      if ($session) err = problem(e, t);
+    } finally {
+      backgroundCheck = false;
+    }
+  }
+  onMount(() => {
+    start();
+    const timer = setInterval(checkForChanges, 10000);
+    window.addEventListener("focus", checkForChanges);
+    document.addEventListener("visibilitychange", checkForChanges);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", checkForChanges);
+      document.removeEventListener("visibilitychange", checkForChanges);
+    };
+  });
+  async function refresh(conditional = false) {
+    const sessionId = $session;
+    const stamp = ++refreshId;
+    const data = await api("snapshot", conditional && snap?.etag ? { if_none_match: snap.etag } : {});
+    if (sessionId !== $session || stamp !== refreshId || data.unchanged) return;
+    const lostAccess =
+      snap &&
+      ((snap.me.admin && !data.me.admin) ||
+        Object.keys(snap.items).some((id) => !data.items[id] || data.items[id].level < snap.items[id].level));
+    snap = data;
+    if (lostAccess) {
+      if (edit && (edit.rev ? !(data.items[edit.data.id]?.level >= 3) : !data.me.create)) edit = null;
+      if (sid && !data.items[sid]) sid = "";
+      events = [];
+      if (!data.me.admin) audit = false;
+      if (page === "history") await activity();
+    }
+    if (!data.me.admin && ["accounts", "sources", "schema", "import"].includes(page)) go("inventory");
+  }
+  async function welcome() {
+    await refresh();
+    key = "";
+    wizard = true;
+    setup = false;
+  }
+  async function finishWizard(dest) {
+    await refresh();
+    wizard = false;
+    go(dest);
+  }
+  async function login() {
+    busy = true;
+    err = "";
+    try {
+      const answer = await api("login", { name, password, setup: key });
+      setSession(answer.session);
+      password = "";
+      key = "";
+      setup = false;
+      await refresh();
+    } catch (e) {
+      err = problem(e, t);
+    } finally {
+      busy = false;
+    }
+  }
+  async function logout() {
+    try {
+      await api("logout");
+    } finally {
+      setSession("");
+      q = "";
+      kind = "";
+      status = "";
+      name = "";
+      current = "";
+      next = "";
+      password = "";
+      err = "";
+      msg = "";
+      audit = false;
+      history.replaceState({ page: "inventory" }, "", "/");
+    }
+  }
+  function siteOf(row, snap) {
+    let x = row;
+    while (x) {
+      if (x.data.kind === "site") return x.data.id;
+      x = snap.items[x.data.parent];
+    }
+  }
+  function track() {
+    history.replaceState(
+      {
+        page,
+        sid,
+        q,
+        kind,
+        status,
+        scheme,
+        port,
+        scroll: window.scrollY,
+        focus: document.activeElement?.dataset?.item,
+      },
+      "",
+      "/",
+    );
+  }
+  async function navigate(state) {
+    if (!state) return;
+    try {
+      if ($session && snap) await refresh(true);
+    } catch (e) {
+      err = problem(e, t);
+      return;
+    }
+    if (!$session || !snap) return;
+    page = state.page || "inventory";
+    if (!snap.me.admin && ["accounts", "sources", "schema", "import"].includes(page)) page = "inventory";
+    sid = state.sid || "";
+    q = state.q || "";
+    kind = state.kind || "";
+    status = state.status || "";
+    scheme = state.scheme || "";
+    port = state.port || "";
+    err = "";
+    msg = "";
+    menu = false;
+    edit = null;
+    if (page === "history") await activity();
+    await tick();
+    window.scrollTo(0, state.scroll || 0);
+    if (state.focus)
+      document.querySelector('[data-item="' + CSS.escape(state.focus) + '"]')?.focus({ preventScroll: true });
+  }
+  function go(p, id = "", safeTarget = "") {
+    initialSafe = safeTarget;
+    track();
+    const state = { page: p, sid: id, ...(id ? { q, kind, status, port, scheme } : {}) };
+    history.pushState(state, "", "/");
+    navigate(state);
+  }
+  function open(id) {
+    go(page, id);
+  }
+  function mapObject(id) {
+    graphStart = id;
+    graphMode = true;
+    go("topology");
+  }
+  function back() {
+    history.back();
+  }
+  function create(k, parent = "") {
+    edit = {
+      rev: 0,
+      data: {
+        id: "",
+        name: "",
+        kind: k,
+        parent,
+        status: work.includes(k) ? "open" : "active",
+        fields: {},
+        text: "",
+        endpoints: [],
+        tags: [],
+      },
+    };
+  }
+  function close() {
+    if (confirm(t("Discard draft?"))) edit = null;
+  }
+  async function saved(id) {
+    await refresh();
+    edit = null;
+    if (sid !== id) open(id);
+  }
+  async function activity() {
+    try {
+      events = await api("history", { audit });
+    } catch (e) {
+      err = problem(e, t);
+    }
+  }
+  function keyboard(e) {
+    if (e.key === "Escape") {
+      if (edit) close();
+      else if (menu) menu = false;
+      else if (sid) back();
+    }
+  }
+  async function change() {
+    try {
+      await api("password", { current, password: next });
+      await logout();
+    } catch (e) {
+      err = problem(e, t);
+    }
+  }
+  async function backup() {
+    try {
+      msg = "runtime/" + (await api("backup")).file;
+    } catch (e) {
+      err = problem(e, t);
+    }
+  }
+</script>
+
+<svelte:window on:keydown={keyboard} on:popstate={(e) => navigate(e.state)} />
+{#if loading}<main class="center">Blockwart</main>
+{:else if setup || (wizard && $session && me.admin)}
+  <Setup first={setup} setupKey={key} {t} {me} ready={welcome} finish={finishWizard} />
+{:else if !$session || !snap}
+  <main class="login center">
+    <form class="panel content" on:submit|preventDefault={login}>
+      <div class="brand"><img src="/plattenblick.svg" alt="" width="40" height="40" />Blockwart</div>
+      <div class="line">
+        <h1>{t("Sign in")}</h1>
+        <Preferences />
+      </div>
+      <label>{t("Username")}<input required autocomplete="username" bind:value={name} /></label>
+      <label
+        >{t("Password")}<input
+          required
+          type="password"
+          minlength="1"
+          autocomplete="current-password"
+          bind:value={password}
+        /></label
+      >
+
+      {#if err}<div class="error">{err}</div>{/if}
+      <button class="primary" disabled={busy}>{t("Sign in")}<Icon name="ArrowRight" /></button>
+    </form>
+  </main>
+{:else}
+  {#if menu}<button class="scrim" aria-label={t("Close")} on:click={() => (menu = false)}></button>{/if}
+  <nav class:shown={menu}>
+    <div class="brand"><img src="/plattenblick.svg" alt="" width="40" height="40" />Blockwart</div>
+    <div class="navlinks">
+      {#each nav as item, j}
+        {#if j === 0 || j === 4 || j === 9}<div class="group">
+            {j === 0 ? t("Infrastructure") : j === 4 ? t("Workspace") : t("Administration")}
+          </div>{/if}
+        {#if !["accounts", "sources", "schema", "import"].includes(item[0]) || me.admin}
+          <button class:active={page === item[0]} on:click={() => go(item[0])}
+            ><Icon name={item[1]} />{t(item[2], "item")}</button
+          >
+        {/if}
+      {/each}
+    </div>
+    <div class="profile">
+      <span class="avatar">{me.name?.slice(0, 2).toUpperCase()}</span>
+      <div><strong>{me.name}</strong><small>{label(me.role)}</small></div>
+      <button aria-label={t("Logout")} class="plain" on:click={logout}><Icon name="LogOut" /></button>
+    </div>
+  </nav>
+  <main class="app">
+    <div class="top">
+      <button class="mobile" aria-label={t("Menu")} on:click={() => (menu = true)}
+        ><Icon name="Menu" /></button
+      >
+      <button class="plain crumb" on:click={() => go("inventory")}
+        ><Icon name="Database" size={16} /> {t("Local catalog")}</button
+      ><Icon name="ChevronRight" size={14} /><strong
+        >{page === "search" ? t("Search") : t(dest[2], "item")}</strong
+      >
+      <span class="spacer"></span><button class="plain" aria-label={t("Search")} on:click={() => go("search")}
+        ><Icon name="Search" /></button
+      >
+      <Preferences compact />
+    </div>
+    <div class="wrap">
+      {#if err}<p class="error">{err}</p>{/if}
+      {#if sid && snap.items[sid]}
+        {#key sid + ":" + snap.items[sid].level}<Detail
+            showSafe={(id) => go("safe", "", id)}
+            {snap}
+            {rows}
+            row={snap.items[sid]}
+            {t}
+            {label}
+            edit={(r) => (edit = r)}
+            {open}
+            {mapObject}
+            {create}
+            {back}
+            {refresh}
+          />{/key}
+      {:else}
+        <div class="line title">
+          <div>
+            <h1>
+              {page === "external" && intranet
+                ? t("Internal web services")
+                : page === "search"
+                  ? t("Search catalog")
+                  : t(dest[2], "item")}
+            </h1>
+            {#if page === "accounts"}<p>
+                {t("Manage access, grants and personal tokens.")}
+              </p>
+            {:else if page === "inventory"}<p>
+                {t("Devices, systems and services in one place.")}
+              </p>
+            {:else if page === "external"}<p>
+                {t("Documented endpoints · no live probe")}
+              </p>{/if}
+          </div>
+          {#if ["inventory", "projects", "runbooks", "docs", "topology"].includes(page) && me.create}
+            <button
+              class="primary"
+              on:click={() =>
+                create(
+                  { projects: "project", runbooks: "runbook", docs: "document", topology: "network" }[page] ||
+                    "host",
+                )}><Icon name="Plus" />{t("New item")}</button
+            >
+          {/if}
+        </div>
+        {#if page === "sources" && me.admin}<Sources {snap} {rows} {refresh} {open} {go} {t} />
+        {:else if page === "safe"}<Safe {snap} {rows} {t} {open} initial={initialSafe} />
+        {:else if page === "accounts" && me.admin}<Users {rows} {me} {t} {label} {refresh} />
+        {:else if page === "schema" && me.admin}<Schema {snap} {refresh} {label} {t} />
+        {:else if page === "import" && me.admin}<Import {refresh} {go} {t} />
+        {:else if page === "settings"}
+          <div class="duo">
+            <Preferences settings />
+            <form class="panel content" on:submit|preventDefault={change}>
+              <h2>{t("Change password")}</h2>
+              <label
+                >{t("Current password")}<input
+                  type="password"
+                  autocomplete="current-password"
+                  bind:value={current}
+                  required
+                /></label
+              >
+              <label
+                >{t("New password")}<input
+                  type="password"
+                  autocomplete="new-password"
+                  bind:value={next}
+                  required
+                  minlength="12"
+                /></label
+              >
+              <small>{t("All your sessions and tokens will expire.")}</small><button
+                >{t("Change password")}</button
+              >
+            </form>
+            <section class="panel content">
+              <h2>{t("Local storage")}</h2>
+              <p>SurrealDB · SurrealKV</p>
+              {#if me.admin}<button
+                  on:click={() => {
+                    wizard = true;
+                    window.scrollTo(0, 0);
+                  }}><Icon name="Bot" />{t("Open setup")}</button
+                >{/if}
+              {#if me.admin}<button on:click={backup}><Icon name="Database" />{t("Create backup")}</button
+                ><small
+                  >{msg ||
+                    t(
+                      "Includes password hashes, references and encrypted local secrets. Access tokens and schedules are disabled on restore.",
+                    )}</small
+                >{/if}
+            </section>
+          </div>
+        {:else if page === "history"}
+          {#if me.admin}<label class="inline"
+              ><input
+                type="checkbox"
+                bind:checked={audit}
+                on:change={() => setTimeout(activity, 0)}
+              />Audit</label
+            >{/if}
+          <div class="panel content">
+            <input
+              type="search"
+              bind:value={activityQuery}
+              placeholder={t("Object, account, field or value")}
+            />
+            {#each events.filter((e) => [JSON.stringify(e), snap.items[e.target]?.data.name]
+                .join(" ")
+                .toLowerCase()
+                .includes(activityQuery.toLowerCase())) as e}<details class="minor">
+                <summary
+                  >{fmt(new Date(e.at))} · {e.actor}
+                  {e.access?.label || ""} · {e.action}
+                  {e.imported ? " · Import" : ""}
+                  {e.changes?.["fields.version"]
+                    ? (e.changes["fields.version"].before ?? "—") +
+                      " → " +
+                      (e.changes["fields.version"].after ?? "—")
+                    : ""} · {snap.items[e.target]?.data.name || e.detail?.name || ""}</summary
+                >
+                <pre>{JSON.stringify(e, null, 2)}</pre>
+              </details>{:else}<p>{t("No events")}</p>{/each}
+          </div>
+        {:else if page === "reports"}
+          <div class="duo">
+            <section class="panel content">
+              <h2>{t("Items by type")}</h2>
+              {#each [...kinds, ...work] as k}{@const n = rows.filter((r) => r.data.kind === k).length}
+                {#if n}<div class="stat">
+                    <strong>{label(k)}</strong><progress value={n} max={rows.length}></progress><b>{n}</b>
+                  </div>{/if}
+              {/each}
+            </section>
+            <section class="panel content">
+              <h2>{t("Needs attention")}</h2>
+              {#each rows as r}
+                {@const gaps = [
+                  r.data.endpoints.some((e) => e.scope === "unknown") && t("Unknown scope"),
+                  r.data.kind === "service" &&
+                    !snap.edges.some(
+                      (e) => e.kind === "documents" && (e.from === r.data.id || e.to === r.data.id),
+                    ) &&
+                    t("No visible documentation"),
+                  r.data.kind === "requirement" &&
+                    !snap.edges.some(
+                      (e) =>
+                        e.kind === "evidence_for" &&
+                        e.to === r.data.id &&
+                        e.target_rev === r.rev &&
+                        snap.items[e.from].rev === e.source_rev,
+                    ) &&
+                    t("Missing current evidence"),
+                ].filter(Boolean)}
+                {#if gaps.length}<button class="plain minor" on:click={() => open(r.data.id)}
+                    >{r.data.name} · {gaps.join(", ")}</button
+                  >{/if}
+              {/each}
+            </section>
+          </div>
+        {:else}
+          {#if page === "topology"}
+            <div class="tabs">
+              <button class:active={graphMode} on:click={() => (graphMode = true)}>{t("Graph")}</button
+              ><button class:active={!graphMode} on:click={() => (graphMode = false)}>{t("Sites")}</button>
+            </div>
+          {/if}
+          {#if page === "external"}<div class="tabs">
+              <button class:active={!intranet} on:click={() => (intranet = false)}>{t("Public")}</button
+              ><button class:active={intranet} on:click={() => (intranet = true)}
+                >{t("Internal · Web")}</button
+              >
+            </div>{/if}
+          {#if page === "topology" && graphMode}<Graph
+              {snap}
+              {rows}
+              {t}
+              {label}
+              {open}
+              initial={snap.items[graphStart] ? graphStart : ""}
+            />
+          {:else}
+            {#if page === "inventory"}
+              <div class="summary">
+                {#each [["host", "Server", "Hosts"], ["device", "Monitor", "Devices"], ["network", "Network", "Networks"], ["service", "Layers", "Services"]] as group}
+                  <button
+                    class:selected={kind === group[0]}
+                    on:click={() => (kind = kind === group[0] ? "" : group[0])}
+                    ><b class="tile"><Icon name={group[1]} size={21} /></b>
+                    <span
+                      ><small>{t(group[2], "group")}</small><strong
+                        >{rows.filter((r) => r.data.kind === group[0] && r.data.status !== "archived")
+                          .length}</strong
+                      ></span
+                    ></button
+                  >
+                {/each}
+              </div>{/if}
+            <div class="tools">
+              <div class="search">
+                <Icon name="Search" /><input placeholder={t("Search …")} bind:value={q} />
+              </div>
+              {#if page === "external"}
+                <select aria-label={t("Protocol")} bind:value={scheme}
+                  ><option value="">{t("Protocol")}</option><option value="https">HTTPS</option><option
+                    value="http">HTTP</option
+                  ></select
+                >
+                <input
+                  aria-label="Port"
+                  type="number"
+                  placeholder="Port"
+                  min="1"
+                  max="65535"
+                  bind:value={port}
+                />
+              {:else if !["projects", "runbooks"].includes(page)}
+                <select aria-label={t("Type")} bind:value={kind}
+                  ><option value="">{t("All types")}</option>
+                  {#each page === "inventory" ? kinds.slice(0, 8) : [...kinds, ...work] as k}<option value={k}
+                      >{label(k)}</option
+                    >{/each}</select
+                >
+              {/if}
+              <select aria-label="Status" bind:value={status}
+                ><option value="">{t("Status")}</option
+                >{#each ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option value={k}
+                    >{label(k)}</option
+                  >{/each}</select
+              >
+              {#if q || kind || status || scheme || port}<button
+                  aria-label={t("Reset")}
+                  on:click={() => {
+                    q = "";
+                    kind = "";
+                    status = "";
+                    port = "";
+                    scheme = "";
+                  }}><Icon name="X" /></button
+                >{/if}
+            </div>
+            {#if page === "topology"}
+              <div class="topology">
+                {#each [null, ...rows.filter((r) => r.data.kind === "site")] as site}
+                  {@const members = filtered.filter(
+                    (r) => r.data.kind !== "site" && siteOf(r, snap) === site?.data.id,
+                  )}
+                  {#if members.length || site}<section class="panel content">
+                      <h3><Icon name="MapPin" />{site?.data.name || t("Unassigned")}</h3>
+                      {#if site}<button class="plain" on:click={() => open(site.data.id)}
+                          >{t("Open site")}</button
+                        >{/if}
+                      {#each members as r}<div class="minor">
+                          <button class="plain" on:click={() => open(r.data.id)}
+                            ><Icon name={icon[r.data.kind]} />{r.data.name}</button
+                          >
+                          <small>{snap.items[r.data.parent]?.data.name || ""}</small>
+                          {#each snap.edges.filter((l) => l.from === r.data.id || l.to === r.data.id) as l}
+                            {@const other = l.from === r.data.id ? l.to : l.from}
+                            <button class="plain small" on:click={() => open(other)}
+                              >{l.from === r.data.id ? "→" : "←"}
+                              {l.kind}
+                              {l.prefix} · {snap.items[other].data.name}</button
+                            >{/each}
+                        </div>{/each}
+                    </section>{/if}{/each}
+              </div>
+            {:else}
+              <section class="panel list" class:endpointlist={page === "external"}>
+                <div class="itemrow headings">
+                  <span>Name · {listing.length}</span><span
+                    >{page === "external" ? t("Address") : t("Type")}</span
+                  ><span>{page === "monitor" ? "Monitor" : "Status"}</span><span>{t("Modified")}</span><span
+                  ></span>
+                </div>
+                {#each listing as row}
+                  {@const d = row.data}
+                  <button
+                    class="row itemrow"
+                    data-item={d.id + (row.ep?.id || "")}
+                    on:click={() => open(d.id)}
+                  >
+                    <span class="identity"
+                      ><b class="tile" class:purple={d.kind === "service"}
+                        ><Icon name={icon[d.kind]} size={19} /></b
+                      ><span
+                        ><strong>{d.name}</strong><small
+                          >{row.ep
+                            ? d.fields.summary || ""
+                            : snap.items[d.parent]?.data.name ||
+                              d.fields.address ||
+                              d.tags.join(" · ") ||
+                              d.id}</small
+                        ></span
+                      ></span
+                    >
+                    <span
+                      >{row.ep?.uri || (d.fields.pve_id ? d.fields.role : label(d.kind))}{#if row.ep}<small
+                          >{[
+                            snap.items[d.parent]?.data.name,
+                            ...snap.edges
+                              .filter((l) => l.kind === "runs_on" && l.from === d.id)
+                              .map((l) => snap.items[l.to].data.name),
+                            ...snap.edges
+                              .filter((l) => l.kind === "hosts" && l.to === d.id)
+                              .map((l) => snap.items[l.from].data.name),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}</small
+                        >{/if}</span
+                    >
+                    <span
+                      >{#if page === "monitor"}{label(row.observations?.monitor?.state) || "—"}<small
+                          >{[d.fields.version, row.observations?.release_url?.version]
+                            .filter(Boolean)
+                            .join(" → ")}</small
+                        >
+                      {:else if d.fields.pve_status}<span
+                          class="badge"
+                          class:good={!d.fields.pve_missing &&
+                            ["running", "online"].includes(d.fields.pve_status)}
+                          >{d.fields.pve_missing ? t("Missing") : label(d.fields.pve_status)}</span
+                        >{:else}<span class="badge" class:good={d.status === "active"}
+                          >{label(d.status) || "—"}</span
+                        >{/if}</span
+                    >
+                    <span class="muted">{fmt(new Date(row.modified))}</span><Icon
+                      name="ChevronRight"
+                      size={16}
+                    /></button
+                  >
+                {:else}
+                  <div class="empty">
+                    <b class="tile large"><Icon name={rows.length ? "Search" : "Boxes"} size={29} /></b>
+                    <h2>
+                      {rows.length ? t("No matches") : t("Your catalog is empty")}
+                    </h2>
+                    {#if !rows.length && me.admin}<p>
+                        {t("Create an item or preview an example import.")}
+                      </p>
+                      <button on:click={() => go("import")}><Icon name="Upload" />{t("Open import")}</button
+                      >{/if}
+                  </div>{/each}
+              </section>
+            {/if}
+          {/if}
+        {/if}
+      {/if}
+    </div>
+  </main>
+  {#if edit}<Editor
+      definitions={snap.definitions}
+      {edit}
+      {rows}
+      {t}
+      {label}
+      {close}
+      {saved}
+      admin={me.admin}
+    />{/if}
+{/if}

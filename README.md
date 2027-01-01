@@ -1,92 +1,39 @@
-<h1 align="center">Blockwart</h1>
+<p align="center"><img src="web/plattenblick.svg" alt="Plattenblick, a watchful apartment block" width="82"></p>
 
-<p align="center">
-  <strong>Know what runs where, what depends on it, and how to keep it running.</strong><br>
-  A self-hosted infrastructure knowledge base for people and AI agents.
-</p>
+# Blockwart
 
-<div align="center">
+**0.3.0 · development build.** This is a fresh start with an embedded database. Use an empty directory and synthetic data. This branch is not an in-place upgrade or a published release.
 
-[![CI on main](https://github.com/reisball/blockwart/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/reisball/blockwart/actions/workflows/ci.yml)
-[![Apache License 2.0](https://img.shields.io/badge/license-Apache%202.0-0969da)](LICENSE)
+**A local infrastructure catalog for people and agents.** Follow a service from its public URL through a proxy to a container and its host. Check the installed version, see who changed it and open the relevant runbook. The web app, JSON API and MCP tools use the same Rust process and catalog permissions.
 
-[Features](#features) · [Screenshots](#screenshots) · [Quickstart](docs/quickstart.md) · [Documentation](docs/README.md)
+[Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Agent setup](Agent-Start.md) · [Build and test](docs/development.md) · [CI](docs/development.md#continuous-integration) · [Deutsch](README.de.md)
 
-</div>
+![English inventory with synthetic hosts, devices, networks and services in dark mode](docs/inventory.png)
 
-## 💡 Why Blockwart?
+## First run
 
-**What could go offline if I reboot this server?**
+**Local pilot** on Windows with WSL, Ubuntu and x86-64. The server listens on IPv4 loopback. The catalog starts empty. No network scan, remote provisioning or database migration runs at startup.
 
-Start with the physical machine. Follow its virtual machines and containers to the
-services they host, then see which other services depend on them. Open the linked
-runbook to find out what to check after the reboot.
+- **Using the packaged build** — extract `Blockwart-lokal.zip` into a new private folder, enter `Blockwart` and open [Start.cmd](Start.cmd). The default address is [localhost on port 39741](http://127.0.0.1:39741/). Use [Stop.cmd](Stop.cmd) from the same folder to stop it.
+- **Using a source checkout** — follow [Build from source](docs/development.md) before starting. Generated assets, runtime files, credentials and binaries are excluded from Git.
+- **With an agent** — give it the [installation guide](Agent-Start.md). It can check prerequisites and prepare OpenClaw configuration. The first human administrator sets the password locally.
 
-Whether you run a home lab or share operations with a team, Blockwart keeps that
-knowledge with the systems it describes. You can explore the connections in the
-browser or ask an AI assistant to look them up in the same catalog.
+Enter the one-time setup key shown by the launcher. Create your administrator, optionally add an agent, then choose **Import → Preview example**. English is the default even on a German system. Switch to Deutsch or change the theme before signing in. Settings also supports following the device theme.
 
-<a name="features"></a>
+## What you can do
 
-## ✨ Features
+| Task | Where to start |
+| --- | --- |
+| Find a machine by alias, follow a VPN route or inspect a public path | [Inventory and topology](docs/catalog.md) |
+| Track project decisions, revisions, evidence and runbooks | [Knowledge and projects](docs/catalog.md#knowledge-and-projects) |
+| Add a VLAN field to switches without changes to the database or forms | [Custom fields](docs/catalog.md#custom-fields) |
+| Assign a human or agent access to a subtree or a shared secret | [Access and credentials](docs/security.md) |
+| Import JSON, CSV or Markdown, sync Proxmox, check HTTP, Gatus and releases | [Sources and checks](docs/integrations.md) |
+| Ask an agent for a short profile, record an update or review the audit trail | [MCP and API](docs/agents.md) · [Skill](skills/blockwart/SKILL.md) |
+| Back up the catalog and rehearse recovery | [Operations](docs/operations.md) |
 
-### Understand your infrastructure
+## Scope and trust
 
-- **[Infrastructure catalog](docs/domain-model.md)** — Find a service by name, address or port and trace it back to the hardware it runs on. Keep track of attached devices, from sensors to power supplies.
-- **[Network paths](docs/network-paths.md)** — See which networks a system belongs to and which documented route matches a destination IP.
-- **[Dependencies and impact](docs/graph-explorer.md)** — Explore connections in a diagram or a text list. Follow each link to see why a change might affect another service.
-- **[Monitoring](docs/service-monitoring.md) and [release tracking](docs/release-monitoring.md)** — Track service health with HTTP or Gatus and spot new releases on GitHub. Find failed checks and overdue reviews in [Needs attention](docs/attention.md).
+Use this build for a supervised single-host pilot. The UI refreshes visible inventory during navigation and periodically. Already delivered information can persist in an open client. Authorized safe reads return plaintext to that client. Use test secrets and keep the service on loopback. Read the [release checks and outstanding work](docs/verification.md) before enabling real integrations or delegating administration.
 
-### Document procedures and manage projects
-
-- **[Runbooks](docs/runbooks.md)** — Attach recovery steps and verification checks to a service.
-- **[Projects and tasks](docs/project-management.md)** — Track requirements, project decisions, blockers and evidence alongside the systems a project changes. [Search across projects](docs/project-workspace.md#cross-project-workspace-search) to find a task or a project milestone.
-- **[Research](docs/project-research.md) and [experiments](docs/project-experiments.md)** — Connect a question to its sources, test runs and observations so others can see how you reached an answer.
-
-### Work with people, agents and tools
-
-- **[Permissions](docs/auth-rbac.md) and [credentials](docs/credential-safe.md)** — Grant access to individual objects or a whole branch of the catalog. Reference credentials in your existing store or use the optional OpenBao safe.
-- **[AI assistants](docs/mcp.md)** — Let an assistant find a runbook, explain dependencies or update a task through the Model Context Protocol (MCP), within its own permissions.
-- **[REST API](docs/api-v1.md) and [imports](docs/markdown-import.md)** — Connect your own tools, preview catalog edits and bring in structured Markdown and YAML records.
-- **[Activity](docs/activity-feed.md) and [audit history](docs/audit-event-parts.md)** — See what changed across the catalog, then open a record’s history to find out who edited it and when.
-
-<a name="screenshots"></a>
-
-## 📸 Screenshots
-
-**What runs where?** Select a row to see its placement, status and visible
-relationships. Edit the overview in place or open the full object for more.
-
-![The example inventory with the selected service on the right](docs/images/quickstart-table.png)
-
-**Where does the service run?** The topology view shows a fictional service,
-its runtime and the physical machine underneath.
-
-![Topology connecting Example host to Example runtime and Example service](docs/images/quickstart-topology.png)
-
-<details>
-<summary><strong>How are these objects connected?</strong> Explore documented paths</summary>
-
-The [graph](docs/graph-explorer.md) distinguishes placement, operational dependencies
-and references. Follow the arrows or use the text view to inspect each step.
-
-![Graph centered on the example service, showing its runtime and runbook](docs/images/quickstart-graph.png)
-
-</details>
-
-<details>
-<summary><strong>How do I check it?</strong> View the linked inspection runbook</summary>
-
-The draft runbook lists the access needed, what to inspect and how to verify the result.
-Blockwart shows the instructions without executing them.
-
-![Inspect Example service runbook with prerequisites, inspection steps and verification](docs/images/quickstart-runbook.png)
-
-</details>
-
-## 📚 Documentation
-
-[Take the guided tour](docs/quickstart.md#4-take-the-tour) ·
-[Install and operate Blockwart](docs/deployment.md) ·
-[Connect an AI agent](docs/agent-quickstart.md) ·
-[Browse all guides](docs/README.md)
+Built with Rust, Axum, embedded SurrealDB with SurrealKV and Svelte. [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

@@ -1,6 +1,0 @@
-{# Also used inside the inventory's scroll/state boundary. #}
-{% macro document_heading(extra_class="") -%}
-  <header class="shell-heading work-heading{% if extra_class %} {{ extra_class }}{% endif %}"{% if request.method == "GET" %} data-back-label="{{ t('nav.back') }}"{% endif %}>
-    {{ caller() }}
-  </header>
-{%- endmacro %}

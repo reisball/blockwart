@@ -1,0 +1,108 @@
+# Blockwart lokal
+
+**0.3.0 · Entwicklungsstand.** Diese Version startet mit einer eigenen eingebetteten Datenbank. Verwende ein leeres Verzeichnis und Testdaten. Der Branch ist kein veröffentlichtes Release und kein Update für eine vorhandene Installation.
+
+[Aus dem Quellcode bauen](docs/development.md#build-from-source) · [CI und Tests](docs/development.md#continuous-integration)
+
+[English](README.md) · [Dokumentation](docs/README.md) · [Entwicklung](docs/development.md)
+
+Beim ersten Besuch ist Englisch voreingestellt. Deutsch sowie Hell- und Dunkelmodus lassen sich vor der Anmeldung und in der Anwendung umschalten. Unter **Einstellungen** kann das Gerätedesign übernommen werden. Die Auswahl wird in diesem Browser pro Adresse gespeichert.
+
+Eigenständiger Neubau für einen Windows-Rechner mit WSL und der Distribution Ubuntu. Die mitgelieferte Linux-Binärdatei läuft unter x86-64. Der Webclient ist bereits gebaut. Rust, Node.js und Python sind zum Öffnen der UI nicht erforderlich. Python 3.10 oder neuer wird für den optionalen MCP-Adapter benötigt.
+
+## Start des privaten Pilotbetriebs
+
+[Freigabe, Voraussetzungen und Rückweg](Pilot.md) · [Werkzeugprüfung und Messwerte](MCP-Pruefung.md) · [Skill](skills/blockwart/SKILL.md)
+
+MCP über Streamable HTTP läuft im selben Rust-Prozess unter `/mcp`. Für den optionalen lokalen stdio-Adapter, die OpenClaw-Vorschau und die Schnellreferenz wird Python ab 3.10 benötigt. Im Assistenten kann der Benutzer für jeden Agenten getrennt entscheiden, ob er den Skill und eine privat gepflegte Kurzliste möchte. Blockwart verändert keine OpenClaw-Installation und richtet keine Netzwerkfreigabe ein.
+
+## Einrichtung mit Agent
+
+Vor dem ersten Start kann ein Agent direkt die lokale Datei [Agent-Start.md](Agent-Start.de.md) lesen. Für den laufenden Katalog gibt es auch [die Anleitung über den lokalen Standardport](http://127.0.0.1:39741/?agent=setup). Im Einrichtungsassistenten kopiert „Link kopieren“ die Adresse des aktuellen Ports. Dieser Link funktioniert nur auf demselben Rechner. Der Inhalt ist eine Anleitung ohne Zugriffsschlüssel. Die Anleitung erteilt keine Berechtigung und löst selbst keine Installation aus.
+
+Für eine zusätzliche, leere Kopie prüft `Install.ps1 -Destination 'C:\Apps\Blockwart' -Port 39741 -Check` die Voraussetzungen. Der übergeordnete Ordner muss existieren und der Zielordner neu sein. Mit `-Start` anstelle von `-Check` kopiert das Skript die Startdateien, prüft die Kopie und startet im Hintergrund. Das Ziel erhält die gewählte Portnummer als Port.txt. Die Kopie enthält die Laufzeit und Anleitungen, der vollständige Quellcode liegt im Ausgangspaket. Auf dem Zielrechner zeigt `python -X utf8 agentcheck.py` den Einrichtungsstatus. Mit gesetztem BLOCKWART_TOKEN prüft es die tatsächlich verfügbaren Funktionen. Es liest keine Inventardaten.
+
+## Erste Schritte
+
+1. **Start.cmd** im entpackten Ordner ausführen. Die Anwendung läuft auf [127.0.0.1:39741](http://127.0.0.1:39741/). Beim ersten Start zeigt der Editor den einmaligen Schlüssel aus `runtime/setup.key`. Alternativ die Datei lokal öffnen. Jeder Neustart vor der Ersteinrichtung ersetzt den Einrichtungsschlüssel.
+2. Schlüssel, Benutzernamen und ein eigenes Passwort mit mindestens zwölf Zeichen eingeben. Der erste Zugang ist ein menschlicher Administrator. Der Schlüssel wird nach erfolgreicher Einrichtung entfernt. Anmeldesitzungen gelten acht Stunden.
+3. Optional einen Agenten einrichten, Token sicher übernehmen und über „Token testen“ den MCP-Werkzeugkatalog abrufen. Alternativ überspringen. Unter **Einstellungen → Einrichtung öffnen** kannst du den zweiten Schritt erneut aufrufen.
+4. Unter **Datenimport** eine Vorschau öffnen. „Betrieb & IP-Vergabe“ zeigt die Schichten eines Dienstes, einen zweiten Standort und eine IP-Reservierung. „Dienste & Verbindungen“ zeigt Proxyregeln und Sensoren. „Zwei Standorte & Routing“ enthält VPN, Netzbereiche und Kameras. „Katalog & Wissen“ enthält Doku, Runbook, Projekt und Belege. Alle Beispiele sind synthetisch. Erst die Bestätigung legt Objekte an.
+5. Über **Stop.cmd** den eigenen Neubau beenden. Nur eine Instanz mit diesem Port starten. Die Daten bleiben unter `runtime/` erhalten. Die ZIP-Datei enthält keine Laufzeitdaten.
+
+Es findet keine Übernahme aus einer bestehenden Blockwart-Installation statt. Die Anwendung greift weder auf Bestandsdatenbanken noch auf andere Blockwart-Instanzen zu. Es gibt keinen Netzwerk-Scan. Der Webserver lauscht nur auf dem lokalen IPv4-Loopback-Interface. Für einen Betrieb im LAN fehlen insbesondere eine abgestimmte TLS-Konfiguration, ein passendes Sitzungsmodell und eine Sicherheitsprüfung.
+
+## Inventar, Wege und Wissen
+
+Für einen Server einen **Host** mit Hardwareangaben anlegen. Proxmox, VMs, LXC und Docker lassen sich als **System** mit eigener Rolle anlegen. Für den eigentlichen Dienst gibt es Kurzbeschreibung, Aliase, installierte Version, Repository und beliebig viele Endpunkte mit Bereich und URL. Der Port kommt aus der Adresse. Eine Host-Zuordnung ordnet Einträge und steuert Teilbaumfreigaben. Die Beziehung „Läuft auf“ dokumentiert den tatsächlichen Betrieb. Auch mehrere Beziehungen sind möglich.
+
+- **Topologie** zeigt den sichtbaren Graphen und eine Standortansicht. Einen Startpunkt und optional ein Ziel wählen. Die Pfeile geben die dokumentierte Richtung an. Der kürzeste sichtbare Verbindungsweg beweist keine tatsächliche Erreichbarkeit. IPv4- und IPv6-Routen werden je Ausgangspunkt nach dem längsten passenden Präfix ausgewählt.
+- **Öffentliche Zugänge** und **Intern · Web** filtern Endpunkte. In den Dienstdetails sind alle Endpunkte des freigegebenen Dienstes sichtbar. Eine Weiterleitung verbindet einen öffentlichen Pfad mit dem internen Ziel und einer eigenen Proxy-Referenz. Ohne Freigabe auf den Proxy fehlen die Beziehung und der Pfad.
+- **Verbindungen** erfasst unter anderem Router, Netzmitgliedschaft, Tunnel, Schnittstellen, Durchreichung, Integrationen, Quellen und Prüfdatum. Bei einer DHCP-Reservierung „IP-Vergabe“ setzen und „IP reserviert durch“ zum Router hinzufügen. Installationstag und Zeitpunkt der Erfassung bleiben getrennt.
+- **Dokumentation**, **Runbooks** und **Projekte** unterstützen strukturierte Einträge, Kommentare und Versionsstände. Zur Projektarbeit gehören Forschung, Fragen, Anforderungen, Aufgaben, Entscheidungen, Experimente, Belege, Repository-, Issue- und Commit-Verweise sowie Chronikeinträge. Für Nachweise und Zitate werden die Revisionsstände gespeichert. Die Chronik lässt sich nach dem Anlegen nicht überschreiben.
+- **Aktivität** und **Verlauf** zeigen Konto, Zugriffsmethode, Uhrzeit und geänderte Felder. Bei API-Zugriffen wird das Token über Namen und ID zugeordnet. Ein importierter Versionsstand belegt nur den Importzeitpunkt. Für die tatsächliche Installation gibt es ein separates Datum.
+- **Feldschema** erweitert die Formulare und die Validierung, etwa mit der VLAN-Vorlage für Switches. Neue Schlüssel beginnen mit `x_`. Das Feld gilt für Typ und optional Rolle. Ein separater Schematoken darf neue optionale Felder hinzufügen. Pflichtfelder und Änderungen an bestehenden Definitionen erfordern Administration.
+
+## Konten und Agenten
+
+Unter **Benutzer & Agenten → Zugang anlegen** Person oder Agent wählen. „Gezielte Freigaben“ beschränkt die Sicht auf eigene Objekte und explizite Freigaben. Rechte für ein Objekt oder seinen Teilbaum sind Lesen, Kommentieren, Bearbeiten und Objekt verwalten. Die globale Rolle Leser oder Bearbeiter gilt dagegen im ganzen Katalog. Freigaben addieren sich. Es gibt keine negativen Ausnahmen zu einer globalen Rolle.
+
+Für einen Agenten genügt normalerweise ein eigener Blockwart-Token. Ein vorhandener Schlüssel bleibt bei Änderungen seiner Freigaben gültig. Unter **Rechte ändern** lassen sich auch der Zugriffsmodus und der Tresorzugriff am selben Token anpassen. Rechte werden bei jedem Aufruf geprüft. Ein Client mit zwischengespeicherter Werkzeugliste muss sie gegebenenfalls neu abrufen. Optional ist „Gültig bis zum Widerruf“ für Agenten verfügbar. Abgelaufene oder offengelegte Schlüssel ersetzen. Beim Sperren eines Kontos und beim Zurücksetzen des Passworts werden bestehende Tokens widerrufen. Vollzugriffstokens verfallen auch beim Verlust der Adminrolle.
+
+Für einen administrativen Agenten **Administrator** und **Vollzugriff (Admin)** wählen und ausdrücklich bestätigen. Für die lokale Tresorverwaltung und Datenquellen zusätzlich den Tresor am Token aktivieren. Für den externen OpenBao-Zugriff das zugehörige Kontorecht setzen. Ein solcher Agent kann Konten, Rechte und Tokens verwalten und sich neue Berechtigungen verschaffen. Nur einem entsprechend vertrauenswürdigen Client geben.
+
+## Zugangsdaten
+
+### Ein Verweis auf eine andere Ablage
+
+Beim Objekt unter **Zugänge & Referenzen** die Art und die Kennung eintragen, etwa einen Eintrag in Vaultwarden, im Credential Safe oder in OpenBao. Nur Kennungen und Pfade verwenden. Diese Verweise liegen als Metadaten in der lokalen Datenbank und in Sicherungen. Am Objekt sieht das zugewiesene Konto seinen eigenen Verweis. Die Objektverwaltung sieht bei fremden Verweisen nur die Kontonamen. Ein fehlender eigener Eintrag bedeutet, dass kein eigener Zugang dokumentiert ist.
+
+### Lokaler Tresor für Agenten
+
+1. **Lokaler Tresor** als Administrator mit einem unabhängigen Entsperrsatz ab 16 Zeichen einrichten. Diesen separat sichern. Es gibt keine Wiederherstellung des Entsperrsatzes. Nach Serverneustart oder manueller Sperre ist der Tresor gesperrt. Abmelden allein sperrt ihn nicht.
+2. Beim Agenten Leserecht am Zielobjekt, den persönlichen Tresorbereich und den Tresorzugriff am Token freigeben. Ein Lesetoken kann keine Werte schreiben. Für eigene Schreibvorgänge braucht der Agent einen schreibenden Token und Schreibrecht im jeweiligen Bereich. Dafür genügt am Katalogobjekt Leserecht.
+3. Vom Objekt über **Lokaler Tresor → Zugang hinterlegen** einen Eintrag speichern. Persönlich und das gewünschte Konto wählen. Die UI gruppiert nach Objekt und Empfänger. Über das Plus neben dem Namen weitere Einträge anlegen, beispielsweise einen Token pro Repository. Die Bezeichnung ist sichtbare Metadaten. Nur der geschützte Wert gehört ins Geheimnisfeld.
+4. Für einen geteilten Wert einen **gemeinsamen Bereich** mit namentlichen Lese- und Schreibrechten anlegen. Das Geheimnis einmal in diesem Bereich speichern. Mitgliedschaft gilt für alle dortigen Einträge, zusätzlich bleibt Leserecht am jeweiligen Zielobjekt erforderlich. Ein Administrator muss selbst Mitglied sein, um dort zu lesen. Wer Bereiche administriert, kann deren Mitgliedschaft ändern.
+5. Mit **Ersetzen** den gespeicherten Wert austauschen. Die Ausgabe eines neuen Tokens bei GitHub, Proxmox oder anderen Systemen bleibt Sache des jeweiligen Anbieters. Ein Entzug in Blockwart verhindert künftige Abrufe. Bereits gelesene Werte müssen bei Bedarf beim Anbieter widerrufen werden.
+
+Persönlich für einen Agenten angelegte Werte kann die erstellende Administration weiterhin lesen und verwalten. Ein fremdes persönliches Wallet lässt sich über die normale Objektübersicht nicht öffnen. Datenbank, Sicherungen und das Administratorkonto sind Vertrauensgrenzen. Geschützte Werte werden mit XChaCha20-Poly1305 verschlüsselt, der Schlüssel wird mit Argon2id aus dem Entsperrsatz abgeleitet. Bezeichnungen, Zuordnungen, Ereignisse und übrige Katalogdaten sind nicht verschlüsselt. Bei einem autorisierten Abruf landet der Wert als Klartext beim Client und kann dort in Modellkontext, Verlauf oder Logs gelangen. Für sensible Vorgänge einen vertrauenswürdigen lokalen Client verwenden. Keine Zugangsdaten in Freitext, URLs, Importdateien oder Kommentare schreiben.
+
+OpenBao bleibt optional. Der Server liest `BAO_ADDR` und `BAO_TOKEN` aus seiner eigenen Prozessumgebung. Die Anbindung verwendet KV v2 unter `secret` und den Schlüssel `blockwart/<Objekt-ID>`. Werte im externen Tresor werden nicht mitgesichert. Die integrierte Alternative wurde lokal gebaut und getestet, ein unabhängiges Sicherheitsaudit steht aus.
+
+## Proxmox als Datenquelle
+
+1. Host bei einem einzelnen Knoten oder Standort bei mehreren Knoten anlegen. Bestehende Teilbaumfreigaben des Ziels prüfen.
+2. Im eigenen persönlichen Tresorbereich am Zielobjekt einen dedizierten Proxmox-Lesetoken im Format `benutzer@realm!tokenname=wert` speichern. Nur eigenes, persönlich angelegtes Zugangsmaterial ist für diese Bindung auswählbar.
+3. Unter **Datenquellen → Quelle hinzufügen** den Namen, die HTTPS-Basisadresse (z. B. `https://pve.example:8006`), Ziel und Tresoreintrag wählen. Bei privater Zertifizierungsstelle deren öffentliches CA-Zertifikat als PEM eintragen. Private Schlüssel gehören dort nicht hinein.
+4. **Import prüfen**, die Knoten und Gäste vergleichen und übernehmen. Blockwart ruft die API-Version und die Cluster-Ressourcen ab. Die Versionsangabe gilt für den abgefragten API-Server. Stand und Ressourcen der einzelnen Gäste stammen aus der Ressourcenliste. Vorlagen und Speicherobjekte werden übersprungen.
+5. Optional einen Abgleich ab 300 Sekunden planen, vorbelegt sind 900 Sekunden. Der erste geplante Abruf erfolgt zeitnah. Für weitere Abfragen muss der Tresor entsperrt sein. Der Zeitplan gehört zur registrierten Quelle und bleibt unabhängig von der auslösenden Sitzung bestehen. Mit „Anhalten“ oder „Quelle trennen“ beenden.
+
+Identität ist die Kombination aus Quelle und Knotennamen bzw. Gasttyp und VM-ID. Eine Verschiebung ändert die Betriebsbeziehung. Eigene Notizen und Namen bleiben erhalten. Die beobachteten Werte liegen in separaten Feldern mit dem Präfix `pve_`. Neue oder nach einer Lücke zurückgekehrte Gäste brauchen eine manuelle Übernahme. Bei fehlenden Objekten bleiben die letzten Werte sichtbar. Ein fehlender Gast kann auch auf geänderte API-Rechte zurückgehen. Eine ohne beobachtete Lücke wiederverwendete VM-ID erkennt der Connector nicht sicher. Bei einer getrennten und neu registrierten Quelle entsteht ein neuer Identitätsbereich. Es gibt keinen automatischen Abgleich mit bereits manuell angelegten VMs. Keine Schreibzugriffe auf den Hypervisor.
+
+### Health und Releases
+
+Am Dienst lässt sich eine HTTP- oder Gatus-URL eintragen. Für ein GitHub-Repository im Format `https://github.com/owner/repo` wird die Release-API abgeleitet. Eine eigene Release-URL geht vor. Die gespeicherten Ziele bleiben zunächst inaktiv. Eine Administration kann das exakte Ziel einmalig bestätigen oder einen Zeitplan einrichten. HTTP ab 60 Sekunden, Releases ab 900 Sekunden. Zeitangaben sind Sollintervalle. Prüfungen laufen nacheinander. URL- oder Quellenwechsel setzt die jeweilige Freigabe zurück. `BW_ALLOWED_HOSTS` erlaubt optional einzelne Hosts für manuelle Prüfungen ohne separate URL-Bestätigung. Standardmäßig leer lassen.
+
+Der Vergleich meldet übereinstimmende oder abweichende Versionszeichenfolgen und ignoriert ein führendes kleines v. Keine automatische Installation, keine Sortierung beliebiger Versionsformate. Die installierte Version pflegt ein Benutzer oder Agent. Die letzte Beobachtung ersetzt keine Verfügbarkeitshistorie.
+
+## Dateien, Sicherung und Wiederanlauf
+
+Über **Datenimport** JSON nach [Beispiel](examples/beispiel.json), UTF-8-CSV oder Markdown laden. CSV braucht die Kopfzeile `id,kind,name`. Optional sind `parent,status,text,tags` und `field.<name>` möglich. Komma oder Semikolon als Trennzeichen, Tags durch | trennen. Markdown legt einen Dokumententwurf an. Der Server prüft die Vorschau und verwirft veraltete Pläne. Aktualisierungen ersetzen den kompletten Datensatz der jeweiligen ID. Bei vielen Änderungen während der Vorschau erneut prüfen. Ein JSON-Export enthält Katalogobjekte, Felddefinitionen, Beziehungen und frühere Fassungen. Er überträgt keine Konten, Tresorwerte, Zugangsreferenzen, Kommentare oder aktiven Zeitpläne.
+
+**Einstellungen → Sicherung erstellen** schreibt eine lokale JSON-Datei nach `runtime/`. Diese Sicherung enthält unter anderem Passwort-Hashes, Verweispfade, Historie, Quellkonfiguration und verschlüsselte lokale Werte. Geschützt und getrennt vom Entsperrsatz aufbewahren. Anwendungstokens, Sitzungen und aktive Zeitpläne müssen nach der Wiederherstellung neu eingerichtet werden.
+
+Wiederherstellung in einem frischen, separaten Ordner in Ubuntu aus dem Anwendungsverzeichnis ausführen. Den Dateinamen durch die konkrete Sicherungsdatei ersetzen. Ein befülltes Ziel wird abgewiesen.
+
+```bash
+umask 077
+BW_DIR=restore-test ./bin/blockwart-mcp runtime/backup-XYZ.json
+BW_DIR=restore-test BW_PORT=39743 ./bin/blockwart-mcp
+```
+
+Danach nur die separate Kopie unter `http://127.0.0.1:39743/` prüfen. Der Wiederanlauf ersetzt die laufende Instanz nicht.
+
+## Technik und Prüfstand
+
+Rust, Axum und eingebettete SurrealDB mit SurrealKV. Svelte liefert den lokalen Client, ohne externe CDN-Anfragen. Der Katalog wird aktuell je Änderung als zusammenhängender Stand gespeichert. Das vereinfacht atomare Änderungen und begrenzt die Skalierung. Ein einzelner schreibender Prozess, speicherbasierte Suche, keine Hochverfügbarkeit und keine manipulationssichere externe Auditablage. Der UI-Graph begrenzt einen Ausschnitt auf 90 Knoten und 180 Kanten. Für größere Datenmengen vom gewünschten Objekt aus navigieren.
+
+[Agenten und Schnittstellen](Agenten.md) · [Prüfprotokoll und Grenzen](Pruefung.md) · [Werkzeugdefinitionen](tools.json)

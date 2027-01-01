@@ -1,0 +1,49 @@
+name: Blockwart CI
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blockwart-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '3'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Build Svelte and check documentation
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          python3 tests/docs.py
+      - name: Build Rust and run unit tests
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          cargo +1.101.0 build --locked
+          cargo +1.101.0 test --locked
+          install -Dm755 target/debug/blockwart-local bin/blockwart-mcp
+      - name: API, storage, permissions and MCP
+        run: |
+          python3 tests/verify.py
+          python3 tests/catalog.py
+      - name: Browser journeys with Chrome
+        run: python3 tests/browser_suite.py
+      - name: Build and boot the private package
+        run: |
+          python3 package-local.py
+          python3 tests/package_smoke.py

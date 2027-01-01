@@ -1,0 +1,460 @@
+<script>
+  import { fields as fieldNames } from "./fields.js";
+  import { formatTime } from "./preferences.js";
+  import Operations from "./Operations.svelte";
+  import References from "./References.svelte";
+  import { caption } from "./graph.js";
+  import Icon from "./Icon.svelte";
+  import { api, problem, icon, work, uuid, relations, lang } from "./api.js";
+  import { onMount } from "svelte";
+  export let showSafe, mapObject, snap, rows, row, t, label, edit, create, open, back, refresh;
+  let info = null,
+    eventQuery = "",
+    remote = "",
+    protocol = "",
+    port = "",
+    source = "",
+    verified = "",
+    rewrite = "",
+    tls = "",
+    auth = "",
+    graph = null,
+    depth = 3,
+    error = "",
+    events = [],
+    comment = "",
+    relation = "related_to",
+    target = "",
+    note = "",
+    prefix = "",
+    pub = "",
+    internal = "",
+    ip = "",
+    routes = null,
+    mode = "info",
+    secret = "",
+    version = 0,
+    notice = "",
+    past = null;
+  $: d = row.data;
+  $: links = snap.edges.filter((l) => l.from === d.id || l.to === d.id);
+  $: children = rows.filter((r) => r.data.parent === d.id);
+  $: parent = snap.items[d.parent];
+  $: related = links
+    .map((l) => ({ l, other: snap.items[l.from === d.id ? l.to : l.from] }))
+    .filter((x) => x.other);
+  async function load() {
+    [events, info] = await Promise.all([api("history", { id: d.id }), api("inspect", { id: d.id })]);
+  }
+  onMount(() => {
+    load().catch((e) => (error = problem(e, t)));
+  });
+  async function act(op, params = {}) {
+    error = "";
+    notice = "";
+    try {
+      const out = await api(op, { id: d.id, key: uuid(), ...params });
+      if (op === "trace") {
+        if (out.routes) routes = out.routes;
+        else graph = out;
+        return;
+      }
+      if (op === "vault") {
+        secret = out.value || "";
+        version = out.version || 0;
+        notice = t("Vault operation completed.");
+      }
+      if (op === "comment") comment = "";
+      if (op === "link") {
+        target = "";
+        note = "";
+        prefix = "";
+      }
+      await refresh();
+      if (op === "retire") {
+        back();
+        return;
+      }
+      await load();
+    } catch (e) {
+      error = problem(e, t);
+    }
+  }
+  function link() {
+    const pin = ["evidence_for", "cites", "informed_by"].includes(relation);
+    const l = {
+      from: d.id,
+      to: target,
+      kind: relation,
+      note,
+      protocol,
+      remote_interface: remote,
+      interface: port,
+      source,
+      verified_at: verified,
+      ...(relation === "via" ? { rewrite, tls, auth } : {}),
+      prefix: ["routes_via", "routes_to"].includes(relation) ? prefix : "",
+      public: relation === "via" ? pub : "",
+      internal: relation === "via" ? internal : "",
+      source_rev: pin ? row.rev : 0,
+      target_rev: pin ? snap.items[target]?.rev || 0 : 0,
+    };
+    act("link", { add: [l], remove: [], bases: { [d.id]: snap.bases[d.id] } });
+  }
+  function remove(l) {
+    if (confirm(t("Remove link?")))
+      act("link", { add: [], remove: [l.id], bases: { [l.from]: snap.bases[l.from] } });
+  }
+  function vault(action) {
+    if (action === "read" || confirm(t("Change vault?")))
+      act("vault", { mode: action, version, value: action === "write" ? secret : undefined });
+  }
+</script>
+
+<button class="plain" on:click={back}><Icon name="ArrowLeft" />{t("Back")}</button>
+<div class="line title">
+  <div class="identity">
+    <b class="tile large"><Icon name={icon[d.kind]} size={26} /></b>
+    <div>
+      <h1>{d.name}</h1>
+      <small>{label(d.kind)} · {label(d.status)} · Rev. {row.rev}</small>
+    </div>
+  </div>
+  {#if row.level >= 3 && d.kind !== "chronicle"}<button on:click={() => edit(row)}
+      ><Icon name="Pencil" />{t("Edit")}</button
+    >{/if}
+</div>
+<div class="tabs">
+  {#each [["info", t("Overview")], ["links", t("Links")], ["history", t("History")]] as tab}
+    <button
+      class:active={mode === tab[0]}
+      on:click={() => {
+        mode = tab[0];
+        secret = "";
+        past = null;
+      }}>{tab[1]}</button
+    >{/each}
+</div>
+{#if error}<p class="error">{error}</p>{/if}{#if notice}<p class="success">{notice}</p>{/if}
+<div class="duo">
+  <div class="stack">
+    {#if mode === "info"}
+      {#if row.sync}<section class="panel content">
+          <div class="line">
+            <strong>Proxmox VE · {row.sync.api_version || "—"}</strong>
+            {#if d.fields.pve_status}<span
+                class="badge"
+                class:good={!d.fields.pve_missing && ["running", "online"].includes(d.fields.pve_status)}
+                >{d.fields.pve_missing ? t("No longer reported") : label(d.fields.pve_status)}</span
+              >{/if}
+          </div>
+          {#if d.fields.pve_id}<div>
+              {[
+                d.fields.pve_id,
+                d.fields.pve_cpu && d.fields.pve_cpu + " CPU",
+                d.fields.pve_ram && d.fields.pve_ram + " RAM",
+                d.fields.pve_disk && d.fields.pve_disk + " Disk",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </div>{/if}
+          <small
+            >{row.sync.as_of
+              ? t("Last sync") + " · " + $formatTime(row.sync.as_of)
+              : t("No import yet")}</small
+          >
+          {#if row.sync.last_error || d.fields.pve_missing}<p class="notice">
+              {t("Last known state. Current operation unconfirmed.")}
+            </p>{/if}
+        </section>{/if}
+      {#if info}<Operations {snap} {info} {row} {open} {act} {refresh} {load} {label} {t} />{/if}
+      <section class="panel content">
+        <div class="line"><strong>{t("Details")}</strong><small>{$formatTime(row.modified)}</small></div>
+        {#if d.tags.length}<div class="chips">
+            {#each d.tags as tag}<span class="badge">{tag}</span>{/each}
+          </div>{/if}
+        {#if d.text}<p class="prose">{d.text}</p>{/if}
+        {#each Object.entries(d.fields).filter(([k]) => !(k in row.checks) && k !== "installed_at" && !(d.kind === "service" && (k === "version" || (k === "repository" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(d.fields.repository))))) as [k, value]}
+          <div class="minor">
+            <strong>{snap.definitions[k]?.label || t(fieldNames[k] || k, "field")}</strong>
+            {#if k === "steps"}<ol>
+                {#each value.split("\n").filter(Boolean) as step}<li>{step}</li>{/each}
+              </ol>
+            {:else if k === "address_mode"}{label(value)}{:else}<p class="prose">{value}</p>{/if}
+          </div>
+        {/each}
+        {#if d.endpoints.length}<h3>{t("All endpoints")}</h3>
+          {#each d.endpoints as ep}
+            <div class="minor">
+              <span class="badge" class:good={ep.scope === "public"}>{label(ep.scope)}</span>
+              <code>{ep.uri}</code>{#if info?.operations?.endpoints.find((e) => e.id === ep.id)?.port}<small
+                  >Port {info.operations.endpoints.find((e) => e.id === ep.id).port}</small
+                >{/if}
+              {#each related.filter((x) => x.l.kind === "via" && x.l.from === d.id && x.l.public === ep.id) as x}<small
+                  >→ {x.other.data.name} → {d.endpoints.find((e) => e.id === x.l.internal)?.uri} · {x.l
+                    .note}</small
+                >{/each}
+            </div>
+          {/each}{/if}
+        {#if snap.networks[d.id]}{@const net = snap.networks[d.id]}
+          <div class="minor">
+            <strong>{t("Networks")}</strong>
+            {#each net.ids as i}<button class="plain" on:click={() => open(i)}
+                >{snap.items[i].data.name}</button
+              >{/each}
+            {#if net.source !== d.id}<small>{t("Inherited from")} {snap.items[net.source].data.name}</small
+              >{/if}
+          </div>{/if}
+        {#if links.some((l) => l.kind === "via" && l.to === d.id)}
+          <h3>{t("Documented rules")}</h3>
+          {#each links.filter((l) => l.kind === "via" && l.to === d.id) as l}
+            {@const svc = snap.items[l.from].data}
+            <div class="subpanel">
+              <button class="plain" on:click={() => open(svc.id)}
+                >{svc.name}<Icon name="ChevronRight" /></button
+              >
+              <p>{svc.fields.summary || ""}</p>
+              <code
+                >{svc.endpoints.find((e) => e.id === l.public)?.uri} → {svc.endpoints.find(
+                  (e) => e.id === l.internal,
+                )?.uri}</code
+              >
+              <small
+                >{[l.rewrite, l.tls, l.auth, l.note, l.source, l.verified_at]
+                  .filter(Boolean)
+                  .join(" · ")}</small
+              >
+            </div>
+          {/each}{/if}
+        <small>ID · {d.id}</small>
+      </section>
+      {#if d.kind === "credential" && snap.me.vault}
+        <section class="panel content">
+          <h3>OpenBao</h3>
+          <label>{t("Protected value")}<input type="password" autocomplete="off" bind:value={secret} /></label
+          >
+          <label>Version<input type="number" min="0" bind:value={version} /></label>
+          <div class="chips">
+            <button on:click={() => vault("read")}>{t("Read")}</button><button
+              on:click={() => navigator.clipboard.writeText(secret)}>{t("Copy")}</button
+            >
+            {#if snap.me.vault === "manage" && row.level >= 3}{#each ["write", "delete", "restore"] as op}<button
+                  on:click={() => vault(op)}>{op}</button
+                >{/each}{/if}
+          </div>
+        </section>
+      {/if}
+      {#if ["site", "host", "system", "project"].includes(d.kind) || children.length}
+        <section class="panel content">
+          <div class="line">
+            <h3>{d.kind === "project" ? t("Project work") : t("Children")}</h3>
+            {#if row.level >= 3}<button
+                on:click={() =>
+                  create(
+                    d.kind === "project" ? "task" : ["host", "system"].includes(d.kind) ? "system" : "device",
+                    d.id,
+                  )}><Icon name="Plus" />{t("Add")}</button
+              >{/if}
+          </div>
+          {#each children as child}<button class="minor line plain" on:click={() => open(child.data.id)}
+              ><span
+                >{child.data.name}<small>{label(child.data.kind)} · {label(child.data.status)}</small></span
+              ><Icon name="ChevronRight" /></button
+            >{/each}
+        </section>{/if}
+    {:else if mode === "links"}
+      {#if row.level >= 3}<form class="panel content" on:submit|preventDefault={link}>
+          <h3>{t("New link")}</h3>
+          <label
+            >{t("Relation")}<select bind:value={relation}
+              >{#each relations as type}<option value={type}>{caption({ kind: type }, $lang)} · {type}</option
+                >{/each}</select
+            ></label
+          >
+          <label
+            >{t("Target")}<select required bind:value={target}
+              ><option value="">{t("Select target")}</option
+              >{#each rows.filter((r) => r.data.id !== d.id) as r}<option value={r.data.id}
+                  >{r.data.name} · {label(r.data.kind)} · v{r.rev}</option
+                >{/each}</select
+            ></label
+          >
+          {#if ["routes_via", "routes_to"].includes(relation)}<input
+              required
+              placeholder="192.0.2.42/32"
+              bind:value={prefix}
+            />{/if}
+          {#if relation === "via"}
+            <select required bind:value={pub}
+              ><option value="">{t("Public")}</option
+              >{#each d.endpoints.filter((e) => e.scope === "public") as ep}<option value={ep.id}
+                  >{ep.uri}</option
+                >{/each}</select
+            >
+            <select required bind:value={internal}
+              ><option value="">{t("Internal")}</option
+              >{#each d.endpoints.filter((e) => e.scope !== "public") as ep}<option value={ep.id}
+                  >{ep.uri}</option
+                >{/each}</select
+            >{/if}
+          {#if relation === "via"}<label>Rewrite<input bind:value={rewrite} /></label>
+            <div class="pair">
+              <label>TLS<input bind:value={tls} /></label><label>Auth<input bind:value={auth} /></label>
+            </div>{/if}
+          <div class="pair">
+            <label>{t("Protocol")}<input bind:value={protocol} /></label><label
+              >{t("Interface / port")}<input bind:value={port} /></label
+            >
+          </div>
+          <label>{t("Remote port")}<input bind:value={remote} /></label>
+          <div class="pair">
+            <label>{t("Source")}<input bind:value={source} /></label><label
+              >{t("Verified")}<input type="date" bind:value={verified} /></label
+            >
+          </div>
+          <label
+            >{t("Notes or criteria")}<input required={relation === "evidence_for"} bind:value={note} /></label
+          >
+          <button class="primary">{t("Link")}</button>
+        </form>{/if}
+      <section class="panel content">
+        <h3>{t("Trace links")}</h3>
+        <div class="line">
+          <input type="number" min="1" max="8" bind:value={depth} /><button
+            on:click={() => act("trace", { depth })}>{t("Show hops")}</button
+          >
+        </div>
+        {#if graph}
+          {#each graph.edges as l}<div class="minor">
+              <small>{t("Hop")} {l.hop} · {caption({ kind: l.kind }, $lang)}</small>
+              <button class="plain" on:click={() => open(l.from)}>{snap.items[l.from]?.data.name}</button> →
+              <button class="plain" on:click={() => open(l.to)}>{snap.items[l.to]?.data.name}</button>
+              <small>{[l.protocol, l.interface, l.note, l.source].filter(Boolean).join(" · ")}</small>
+            </div>{/each}
+          {#if graph.limited}<small>{t("Partial graph")}</small>{/if}
+        {/if}
+      </section>
+      <section class="panel content">
+        <h3>{t("Documented route")}</h3>
+        <div class="line">
+          <input placeholder="IPv4 / IPv6" bind:value={ip} /><button
+            disabled={!ip}
+            on:click={() => act("trace", { ip })}>{t("Check")}</button
+          >
+        </div>
+        {#if routes}{#each routes as route}<p>
+              {route.prefix} → {snap.items[route.to].data.name}
+            </p>{:else}<small>{t("No visible route documented")}</small>{/each}{/if}
+      </section>
+    {:else}
+      <section class="panel content">
+        <h3>{t("Changes and discussion")}</h3>
+        <input
+          type="search"
+          placeholder={t("Field, value, account or token label")}
+          bind:value={eventQuery}
+        />
+        {#each events.filter((e) => JSON.stringify(e)
+            .toLowerCase()
+            .includes(eventQuery.toLowerCase())) as e}<div class="minor">
+            <strong>{e.actor}</strong> · {e.action}
+            {e.rev ? "· v" + e.rev : ""}
+            <small
+              >{$formatTime(e.at)} · {e.access?.label || e.access?.kind || ""}
+              {e.imported ? " · Import" : ""}</small
+            >
+            {#each Object.entries(e.changes || {}) as [field, delta]}
+              <div class="minor">
+                <strong>{field.replace(/^fields\./, "")}</strong>
+                <p class="prose">
+                  {typeof delta.before === "object" ? JSON.stringify(delta.before) : delta.before} → {typeof delta.after ===
+                  "object"
+                    ? JSON.stringify(delta.after)
+                    : delta.after}
+                </p>
+              </div>
+            {/each}
+            {#if ["link", "unlink"].includes(e.action)}<p>
+                {caption({ kind: e.detail.kind }, $lang)} · {snap.items[e.detail.to]?.data.name}
+                {e.detail.protocol || ""}
+              </p>{/if}
+            {#if e.action === "comment"}<p class="prose">{e.detail.text}</p>
+            {:else}<details>
+                <summary>{t("Show revision")}</summary>
+                <pre>{JSON.stringify(e.detail, null, 2)}</pre>
+              </details>{/if}
+          </div>
+        {/each}
+      </section>
+    {/if}
+  </div>
+  <aside class="stack">
+    <button on:click={() => mapObject(d.id)}><Icon name="Network" />{t("Show on graph")}</button>
+    {#if info?.access}<References {row} {snap} {t} access={info.access} {load} {showSafe} />{/if}
+    <section class="panel content">
+      <h3>{t("Linked")}</h3>
+      {#if parent}<button class="plain minor" on:click={() => open(d.parent)}
+          ><Icon name="Boxes" />{parent.data.name}</button
+        >{/if}
+      {#each related as x}
+        <div class="minor">
+          <div class="line">
+            <button class="plain" on:click={() => open(x.other.data.id)}
+              ><Icon name={icon[x.other.data.kind]} />{x.other.data.name}</button
+            >
+            {#if mode === "links" && snap.items[x.l.from].level >= 3}<button
+                aria-label={t("Remove")}
+                on:click={() => remove(x.l)}><Icon name="Trash2" /></button
+              >{/if}
+          </div>
+          <small
+            >{x.l.from === d.id ? "→" : "←"}
+            {caption({ kind: x.l.kind }, $lang)} · {label(x.other.data.status)}
+            {[x.l.prefix, x.l.protocol, x.l.interface, x.l.remote_interface, x.l.note, x.l.source]
+              .filter(Boolean)
+              .join(" · ")}</small
+          >
+          {#if x.l.target_rev}
+            <small
+              >v{x.l.source_rev} → v{x.l.target_rev}
+              {x.l.target_rev !== snap.items[x.l.to].rev || x.l.source_rev !== snap.items[x.l.from].rev
+                ? t("· earlier version")
+                : ""}</small
+            >
+            <button
+              class="plain"
+              on:click={async () =>
+                (past = await api("inspect", {
+                  id: x.other.data.id,
+                  rev: x.l.from === d.id ? x.l.target_rev : x.l.source_rev,
+                }))}>{t("Read revision")}</button
+            >{/if}
+        </div>
+      {:else}<small>{t("No visible links")}</small>{/each}
+      {#if past}<pre>{JSON.stringify(past.data, null, 2)}</pre>{/if}
+    </section>
+    <section class="panel content">
+      <h3>{t("Comments")}</h3>
+      {#if row.level >= 2}<form
+          class="stack"
+          on:submit|preventDefault={async () => {
+            if (comment.trim()) await act("comment", { text: comment });
+          }}
+        >
+          <textarea required bind:value={comment} placeholder={t("Write a comment …")}></textarea><button
+            >{t("Comment")}</button
+          >
+        </form>{/if}
+      {#each events.filter((e) => e.action === "comment") as e}<div class="minor">
+          <strong>{e.actor}</strong><small>{$formatTime(e.at)}</small>
+          <p class="prose">{e.detail.text}</p>
+        </div>{/each}
+    </section>
+    {#if snap.me.admin}<button
+        class="plain danger"
+        on:click={() => {
+          if (confirm(t("Delete item and links?"))) act("retire", { rev: row.rev });
+        }}><Icon name="Trash2" />{t("Delete item")}</button
+      >{/if}
+  </aside>
+</div>

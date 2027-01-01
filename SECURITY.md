@@ -1,28 +1,7 @@
-# Security Policy
+# Security
 
-Blockwart stores operational knowledge and credential references. A security
-report may itself reveal sensitive infrastructure or authentication details,
-so do not open a public issue for a vulnerability.
+This build targets an isolated local pilot. See [access and credential boundaries](docs/security.md) and [recovery](docs/operations.md).
 
-## Reporting a vulnerability
+Report suspected vulnerabilities privately to the repository owner. Include the build identifier, affected operation, role, expected result and a minimal synthetic example. Remove tokens, secrets, private URLs, screenshots containing credentials and personal information. Do not attach live catalogs or backup files.
 
-Use GitHub's private vulnerability reporting flow from the repository's
-**Security** tab. Include the affected version or commit, impact, minimal
-reproduction steps, and any proposed mitigation. Do not include live
-credentials, production catalog exports, or unrelated personal data.
-
-If private vulnerability reporting is temporarily unavailable, open a public
-issue that asks the maintainer to establish a private reporting channel. Do
-not include vulnerability details in that issue.
-
-## Supported versions
-
-Security fixes target the current `main` branch. Older tags and published
-releases do not have a separate backport or maintenance guarantee. A release
-version alone does not establish that it includes later security fixes; check
-the relevant advisory and fixed commit. Deployment operators remain responsible
-for protecting their
-catalog database, credentials, reverse proxy, backups, and runtime secrets.
-
-The product's technical security model is documented in
-[`docs/security.md`](docs/security.md).
+If a credential may have been exposed, revoke it at its issuing service and review dependent accounts and jobs. An application token and an upstream service credential are separate. A local grant change cannot invalidate a value already copied elsewhere.

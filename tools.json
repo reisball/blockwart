@@ -1,0 +1,1115 @@
+[
+  {
+    "name": "blockwart.find",
+    "description": "Find by name, alias, VLAN or endpoint. q returns 3 briefs including placement and history. names_only=true for short lists. Pass ETag via if_none_match.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "unit": {
+          "enum": [
+            "object",
+            "endpoint",
+            "web"
+          ],
+          "description": "web selects HTTP(S) services."
+        },
+        "scope": {
+          "enum": [
+            "public",
+            "internal",
+            "intranet",
+            "lan",
+            "local",
+            "unknown",
+            "vpn"
+          ],
+          "description": "intranet includes internal, lan and local."
+        },
+        "scheme": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer",
+          "maximum": 200
+        },
+        "vlan": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4094
+        },
+        "context": {
+          "type": "boolean"
+        },
+        "compact": {
+          "type": "boolean"
+        },
+        "if_none_match": {
+          "type": "string"
+        },
+        "names_only": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "blockwart.inspect",
+    "description": "Read id or up to 12 ids. Select sections, rev for history, view=brief/report/graph or schema=true for types and fields.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "schema": {
+          "type": "boolean"
+        },
+        "depth": {
+          "type": "integer",
+          "maximum": 5,
+          "minimum": 1
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 12,
+          "minItems": 1
+        },
+        "view": {
+          "enum": [
+            "brief",
+            "report",
+            "graph"
+          ]
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "data",
+              "links",
+              "related",
+              "access",
+              "base",
+              "context",
+              "placement",
+              "operations",
+              "publications",
+              "networks",
+              "infrastructure",
+              "sync",
+              "checks",
+              "observations",
+              "level",
+              "modified",
+              "rev",
+              "name",
+              "kind"
+            ]
+          },
+          "minItems": 1
+        },
+        "if_none_match": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "blockwart.trace",
+    "description": "Visible neighbors of id, shortest path to to, or documented route for ip. grouping includes the hierarchy.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "kind": {
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "in",
+            "out",
+            "both"
+          ]
+        },
+        "to": {
+          "type": "string"
+        },
+        "grouping": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "blockwart.history",
+    "description": "Recent changes by actor, field or since (RFC 3339). Default 10 compact, compact=false for details. Admin only for audit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "q": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "compact": {
+          "type": "boolean"
+        },
+        "audit": {
+          "type": "boolean"
+        },
+        "since": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "blockwart.save_object",
+    "description": "Create with data and rev=0. Use the project ID as parent for project work. data replaces the record. Patch via id, rev and fields (null deletes a field). Unique key per operation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "required": [
+            "name",
+            "kind"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "parent": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "endpoints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "uri",
+                  "scope"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "uri": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "public",
+                      "internal",
+                      "local",
+                      "lan",
+                      "vpn",
+                      "unknown"
+                    ]
+                  }
+                }
+              }
+            },
+            "fields": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "minProperties": 1
+        },
+        "preview": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rev",
+        "key"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "data"
+          ]
+        },
+        {
+          "required": [
+            "id",
+            "fields"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "blockwart.link",
+    "description": "Batch changes. Map each source ID in bases to its inspect.sections=[base] value. Evidence needs source_rev and target_rev. Unique key per operation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "add": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "hosts",
+                  "reserved_by",
+                  "attached_to",
+                  "uplinks_to",
+                  "member_of",
+                  "routes_via",
+                  "routes_to",
+                  "peers_with",
+                  "tunnel_to",
+                  "related_to",
+                  "uses",
+                  "depends_on",
+                  "supports",
+                  "feeds",
+                  "exposes",
+                  "documents",
+                  "operations_runbook_for",
+                  "applies_to",
+                  "blocked_by",
+                  "evidence_for",
+                  "implements",
+                  "informed_by",
+                  "precedes",
+                  "supersedes",
+                  "cites",
+                  "via",
+                  "runs_on",
+                  "registered_with",
+                  "passed_through_to",
+                  "integrated_with",
+                  "communicates_via"
+                ]
+              },
+              "note": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "public": {
+                "type": "string"
+              },
+              "internal": {
+                "type": "string"
+              },
+              "protocol": {
+                "type": "string"
+              },
+              "interface": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "verified_at": {
+                "type": "string"
+              },
+              "rewrite": {
+                "type": "string"
+              },
+              "tls": {
+                "type": "string"
+              },
+              "auth": {
+                "type": "string"
+              },
+              "source_rev": {
+                "type": "integer"
+              },
+              "target_rev": {
+                "type": "integer"
+              },
+              "remote_interface": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "kind"
+            ]
+          }
+        },
+        "remove": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bases": {
+          "type": "object"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "add",
+        "remove",
+        "bases",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.comment",
+    "description": "Append comment to id. Unique key per operation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.define_field",
+    "description": "Define a field for a type or role. Send preview=true first, then the same definition with the returned plan. Keys start with x_. VLAN example 10,20-22.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^x_[a-z0-9_]+$"
+            },
+            "label": {
+              "type": "string"
+            },
+            "help": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "description": "hardware covers devices and networks. Otherwise use a catalog type."
+            },
+            "role": {
+              "type": "string"
+            },
+            "widget": {
+              "enum": [
+                "text",
+                "integer",
+                "boolean",
+                "select",
+                "vlans",
+                "ipv4",
+                "cidr",
+                "url"
+              ]
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rev": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "kind",
+            "widget"
+          ]
+        },
+        "preview": {
+          "type": "boolean"
+        },
+        "plan": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.accounts",
+    "description": "Find accounts by q or id. Use id or compact=false for permissions and token metadata.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "compact": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "blockwart.account",
+    "description": "Create a person or agent. Update with full accounts(id) record and rev. Password changes revoke tokens. Optional token uses token parameters and returns a secret.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "agent",
+            "human"
+          ]
+        },
+        "role": {
+          "enum": [
+            "scoped",
+            "reader",
+            "editor",
+            "admin"
+          ]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "create": {
+          "type": "boolean"
+        },
+        "schema": {
+          "type": "boolean"
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string"
+              },
+              "tree": {
+                "type": "boolean"
+              },
+              "level": {
+                "enum": [
+                  "read",
+                  "comment",
+                  "edit",
+                  "manage"
+                ]
+              }
+            },
+            "required": [
+              "level",
+              "tree",
+              "target"
+            ]
+          }
+        },
+        "vault": {
+          "enum": [
+            "",
+            "read",
+            "manage"
+          ]
+        },
+        "password": {
+          "type": "string"
+        },
+        "token": {
+          "type": "object"
+        },
+        "personal": {
+          "enum": [
+            "",
+            "read",
+            "write"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "role"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.token",
+    "description": "Issue with label, mode, days (agents can be permanent). Replace via old, revoke via old+revoke. Adjust via adjust+old+rev+mode+safe. full requires confirmed. Issuance returns a secret.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "read",
+            "write",
+            "schema",
+            "full"
+          ]
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "old": {
+          "type": "string"
+        },
+        "revoke": {
+          "type": "boolean"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "safe": {
+          "type": "boolean"
+        },
+        "adjust": {
+          "type": "boolean"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "permanent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.backup",
+    "description": "Create a backup in the local data directory.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.import",
+    "description": "Preview a JSON file object or filename and text (CSV, Markdown, JSON). Confirm with plan and apply=true.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object"
+        },
+        "apply": {
+          "type": "boolean"
+        },
+        "update": {
+          "type": "boolean"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "required": [
+            "filename",
+            "text"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "blockwart.export",
+    "description": "Full catalog with versions. Large response. Use backup for local recovery.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "blockwart.retire",
+    "description": "Delete item and links. Requires current rev and unique key.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "rev",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.probe",
+    "description": "One check. Unapproved targets need exact URL, rev and user confirmation via confirmed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "monitor",
+            "release_url"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "rev": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "field"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.vault",
+    "description": "OpenBao KV v2. read returns plaintext. Changes require expected version.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "read",
+            "write",
+            "delete",
+            "restore"
+          ]
+        },
+        "value": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "mode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.schedule",
+    "description": "Schedule checks. Get url, rev and previous interval from inspect.sections=[checks]. Enable with confirmed. Seconds, 0 stops, minimum 60 for monitor or 900 for release_url.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "monitor",
+            "release_url"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "integer"
+        },
+        "previous": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "field",
+        "rev",
+        "previous",
+        "seconds"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.reference",
+    "description": "External reference without secrets. Create with rev=0. Update or remove with reference and rev. Admin can set principal.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "principal": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "remove": {
+          "type": "boolean"
+        },
+        "store": {
+          "enum": [
+            "credential_safe",
+            "vaultwarden",
+            "openbao",
+            "other"
+          ]
+        },
+        "method": {
+          "enum": [
+            "ssh_public_key",
+            "certificate",
+            "login",
+            "api",
+            "other"
+          ]
+        },
+        "locator": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "rev",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.safe",
+    "description": "Local safe. list by id. read with id+entry returns plaintext. write with id+label+value+rev and optional area. Admin manages areas. Unlock, lock or delete require confirmed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "principal": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "list",
+            "read",
+            "write",
+            "delete",
+            "area",
+            "initialize",
+            "lock",
+            "unlock"
+          ]
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "area": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "members": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "read",
+              "write"
+            ]
+          }
+        },
+        "passphrase": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "blockwart.source",
+    "description": "Proxmox HTTPS. Register with provider, name, base, target, entry, confirmed. Review preview plan before apply. seconds=0 stops, minimum 300 otherwise. Admin with safe access.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "list",
+            "register",
+            "preview",
+            "apply",
+            "schedule",
+            "disconnect"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "provider": {
+          "enum": [
+            "proxmox"
+          ]
+        },
+        "base": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "ca": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "seconds": {
+          "type": "integer"
+        },
+        "confirmed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

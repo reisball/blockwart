@@ -1,0 +1,200 @@
+{
+  "format": "blockwart/1",
+  "items": [
+    {
+      "id": "lab-site",
+      "kind": "site",
+      "name": "Labor West",
+      "status": "active",
+      "parent": "",
+      "fields": {},
+      "endpoints": []
+    },
+    {
+      "id": "lab-box",
+      "kind": "host",
+      "name": "Werkstatt-Server",
+      "status": "active",
+      "parent": "lab-site",
+      "fields": {
+        "cpu": "8 Kerne",
+        "gpu": "Grafikadapter A",
+        "memory": "32 GiB",
+        "disk": "2 TB",
+        "installed_at": "2026-03-09"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "lab-hv",
+      "kind": "system",
+      "name": "Hypervisor",
+      "status": "active",
+      "parent": "lab-box",
+      "fields": {
+        "role": "Proxmox"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "lab-vm",
+      "kind": "system",
+      "name": "Testmaschine",
+      "status": "active",
+      "parent": "lab-hv",
+      "fields": {
+        "role": "VM",
+        "os": "Linux"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "lab-lxc",
+      "kind": "system",
+      "name": "Suchsystem",
+      "status": "active",
+      "parent": "lab-hv",
+      "fields": {
+        "role": "LXC",
+        "memory": "4 GiB"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "lab-container",
+      "kind": "system",
+      "name": "Suche im Container",
+      "status": "active",
+      "parent": "lab-lxc",
+      "fields": {
+        "role": "Docker"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "lab-search",
+      "kind": "service",
+      "name": "Beispielsuche",
+      "status": "active",
+      "parent": "lab-container",
+      "fields": {
+        "summary": "Lokaler Suchdienst im Testlabor",
+        "version": "0.4.2",
+        "repository": "https://github.com/example/example-search",
+        "provider": "http",
+        "monitor": "http://search.example:8080/api/health"
+      },
+      "endpoints": [
+        {
+          "id": "web",
+          "uri": "http://search.example:8080/",
+          "scope": "internal"
+        }
+      ]
+    },
+    {
+      "id": "lab-other",
+      "kind": "site",
+      "name": "Labor Ost",
+      "status": "active",
+      "parent": "",
+      "fields": {},
+      "endpoints": []
+    },
+    {
+      "id": "lab-lan",
+      "kind": "network",
+      "name": "Labornetz Ost",
+      "status": "active",
+      "parent": "lab-other",
+      "fields": {
+        "prefix": "192.0.2.0/24"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "lab-dhcp",
+      "kind": "device",
+      "name": "Router Ost",
+      "status": "active",
+      "parent": "lab-other",
+      "fields": {
+        "role": "Router",
+        "address": "192.0.2.1"
+      },
+      "endpoints": []
+    },
+    {
+      "id": "lab-edge",
+      "kind": "host",
+      "name": "Zugangsknoten Ost",
+      "status": "active",
+      "parent": "lab-other",
+      "fields": {
+        "address": "192.0.2.14",
+        "address_mode": "reserved",
+        "hardware": "Raspberry Pi",
+        "installed_at": "2026-10-12"
+      },
+      "endpoints": []
+    }
+  ],
+  "edges": [
+    {
+      "id": "lab-hv-box",
+      "from": "lab-hv",
+      "kind": "runs_on",
+      "to": "lab-box",
+      "protocol": ""
+    },
+    {
+      "id": "lab-lxc-hv",
+      "from": "lab-lxc",
+      "kind": "runs_on",
+      "to": "lab-hv",
+      "protocol": ""
+    },
+    {
+      "id": "lab-vm-hv",
+      "from": "lab-vm",
+      "kind": "runs_on",
+      "to": "lab-hv",
+      "protocol": ""
+    },
+    {
+      "id": "lab-container-lxc",
+      "from": "lab-container",
+      "kind": "runs_on",
+      "to": "lab-lxc",
+      "protocol": ""
+    },
+    {
+      "id": "lab-search-container",
+      "from": "lab-search",
+      "kind": "runs_on",
+      "to": "lab-container",
+      "protocol": ""
+    },
+    {
+      "id": "lab-edge-dhcp",
+      "from": "lab-edge",
+      "kind": "reserved_by",
+      "to": "lab-dhcp",
+      "protocol": "DHCP"
+    },
+    {
+      "id": "lab-edge-lan",
+      "from": "lab-edge",
+      "kind": "member_of",
+      "to": "lab-lan",
+      "protocol": ""
+    },
+    {
+      "id": "lab-edge-vm",
+      "from": "lab-edge",
+      "kind": "tunnel_to",
+      "to": "lab-vm",
+      "protocol": "Tailscale"
+    }
+  ]
+}
