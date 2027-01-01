@@ -1,6 +1,6 @@
 <script>
   import Icon from "./Icon.svelte";
-  import { draw, site, colors } from "./graph.js";
+  import { draw, site, colors, vlanSummary } from "./graph.js";
   import { lang, icon } from "./api.js";
   import { tick } from "svelte";
   export let snap,
@@ -8,18 +8,22 @@
     t,
     label,
     open,
+    settings = {},
     initial = "";
-  let root = initial,
-    end = "",
-    depth = 2,
-    selected = Object.keys(colors).filter((x) => x !== "grouping"),
+  let root = snap.items[settings.root] ? settings.root : initial,
+    end = snap.items[settings.end] ? settings.end : "",
+    depth = settings.depth ?? (snap.items[initial]?.data.compute?.type === "vm" ? 3 : 2),
+    selected = settings.selected ?? Object.keys(colors).filter((x) => x !== "grouping"),
     viewer,
     w = 0,
     h = 0,
     zoom = 1,
     info = null,
     pan = null,
-    term = "";
+    term = settings.term || "";
+  $: settings = { root, end, depth, selected, term };
+  $: if (root && !snap.items[root]) root = "";
+  $: if (end && !snap.items[end]) end = "";
   $: graph = draw(snap, root, end, Number(depth), selected, $lang);
   $: if (graph && w && h) fit(graph, w, h);
   $: targets = rows.filter((r) =>
@@ -42,7 +46,10 @@
     selected = selected.includes(name) ? selected.filter((x) => x !== name) : [...selected, name];
   }
   function focus(id) {
-    term = "";
+    term = settings.term || "";
+    $: settings = { root, end, depth, selected, term };
+    $: if (root && !snap.items[root]) root = "";
+    $: if (end && !snap.items[end]) end = "";
     end = "";
     root = id;
     info = null;
@@ -191,7 +198,7 @@
               on:click={() => (info = n)}
               on:keydown={(e) => e.key === "Enter" && (info = n)}
             >
-              <title>{n.data.name}</title>
+              <title>{[n.data.name, vlanSummary(n.data.nic, $lang)].filter(Boolean).join(" · ")}</title>
               <rect
                 width="188"
                 height="70"
@@ -208,7 +215,12 @@
               >
               <text x="13" y="57" font-size="11" fill="var(--teal)"
                 >{shorten(
-                  n.data.fields.address || n.data.fields.prefix || site(n.data, snap)?.name || "",
+                  vlanSummary(n.data.nic, $lang) ||
+                    n.data.nic?.addresses?.[0] ||
+                    n.data.fields.address ||
+                    n.data.fields.prefix ||
+                    site(n.data, snap)?.name ||
+                    "",
                   28,
                 )}</text
               >
@@ -226,10 +238,11 @@
         >
       </div>
       {#if info.data}<p>
-          {info.data.fields.summary || info.data.fields.hardware || info.data.fields.role || ""} · {site(
-            info.data,
-            snap,
-          )?.name || "—"}
+          {vlanSummary(info.data.nic, $lang) ||
+            info.data.fields.summary ||
+            info.data.fields.hardware ||
+            info.data.fields.role ||
+            ""} · {site(info.data, snap)?.name || "—"}
         </p>
         <div class="chips">
           <button on:click={() => focus(info.id)}>{t("Set start")}</button

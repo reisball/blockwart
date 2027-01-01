@@ -306,6 +306,7 @@ impl Catalog {
                 d.parent = old.data.parent.clone()
             }
             if d.parent != old.data.parent {
+                need(d.kind != "interface", "immutable")?;
                 need(self.admin(a), "forbidden")?
             }
         } else {
@@ -551,7 +552,11 @@ impl Catalog {
                 } else {
                     parse(v["data"].clone())?
                 };
-                self.save(a, d, num(v, "rev"))?
+                let result = self.save(a, d, num(v, "rev"))?;
+                if let Some(w) = v.get("wiring") {
+                    self.wire(a, s(&result, "id"), w, num(v, "rev"))?;
+                }
+                result
             }
             "comment" => {
                 need(self.level(a, i) >= 2, "forbidden")?;
@@ -574,6 +579,11 @@ impl Catalog {
                 need(
                     !self.safe.records.values().any(|e| e.target == i),
                     "safe_in_use",
+                )?;
+                need(
+                    r.data.kind != "interface"
+                        || !self.edges.values().any(|e| e.from == i || e.to == i),
+                    "interface_in_use",
                 )?;
                 r.deleted = true;
                 self.schedules.remove(i);

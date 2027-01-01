@@ -1,10 +1,27 @@
 <script>
+  import InterfaceEditor from "./InterfaceEditor.svelte";
   import ComputeEditor from "./ComputeEditor.svelte";
   import { applicableFields, fieldLabel } from "./fields.js";
   import Icon from "./Icon.svelte";
   import { api, problem, kinds, work, uuid } from "./api.js";
-  export let definitions, edit, rows, t, label, close, saved, admin;
-  let latest = null;
+  export let snap, definitions, edit, rows, t, label, close, saved, admin;
+  let latest = null,
+    wiring = {},
+    base = snap.bases[edit.data.id],
+    edges = snap.edges;
+  function parentAllowed(kind, owner) {
+    if (kind === "interface") return ["host", "device", "system"].includes(owner);
+    if (kind === "uplink") return owner === "site";
+    return !work.includes(kind) || owner === "project";
+  }
+  function changeKind(e) {
+    delete d.compute;
+    delete d.nic;
+    wiring = {};
+    if (!parentAllowed(e.currentTarget.value, snap.items[d.parent]?.data.kind)) d.parent = "";
+  }
+  $: if (d.kind === "interface" && !d.nic)
+    d.nic = { type: "unknown", assignment: "unknown", connection: "unknown" };
   let d = structuredClone(edit.data),
     busy = false,
     error = "",
@@ -32,6 +49,7 @@
         key,
         data,
         rev: edit.rev,
+        wiring: Object.keys(wiring).length ? { base, ...wiring } : undefined,
       });
       await saved(answer.id);
     } catch (e) {
@@ -61,7 +79,7 @@
       <label>{t("Name or title")}<input required maxlength="240" bind:value={d.name} /></label>
       <div class="pair">
         <label
-          >{t("Type")}<select disabled={!!edit.rev} bind:value={d.kind} on:change={() => delete d.compute}
+          >{t("Type")}<select disabled={!!edit.rev} bind:value={d.kind} on:change={changeKind}
             >{#each work.includes(d.kind) ? work : kinds as k}<option value={k}>{label(k)}</option
               >{/each}</select
           ></label
@@ -82,16 +100,19 @@
         />{/if}
       <label
         >{t("Parent")}<select
-          required={work.includes(d.kind)}
-          disabled={!!edit.rev && !admin}
+          required={work.includes(d.kind) || ["interface", "uplink"].includes(d.kind)}
+          disabled={!!edit.rev && (!admin || d.kind === "interface")}
           bind:value={d.parent}
         >
           <option value="">{t("No parent")}</option>
-          {#each rows.filter((r) => r.data.id !== d.id && (!work.includes(d.kind) || r.data.kind === "project")) as row}<option
+          {#each rows.filter((r) => r.data.id !== d.id && parentAllowed(d.kind, r.data.kind)) as row}<option
               value={row.data.id}>{row.data.name} · {label(row.data.kind)}</option
             >{/each}
         </select></label
       >
+      {#if ["interface", "network"].includes(d.kind)}
+        {#key key + d.kind}<InterfaceEditor {edges} {snap} {rows} bind:d bind:wiring {t} {label} />{/key}
+      {/if}
       <label>{t("Tags")}<input placeholder="LAN, Linux" bind:value={tags} /></label>
       {#if d.kind === "credential"}<div class="notice">
           {t("Metadata only. Store secrets in the local safe or OpenBao.")}
@@ -191,39 +212,41 @@
           on:click={addField}><Icon name="Plus" />{t("Field")}</button
         >
       </div>
-      <div class="line">
-        <h3>{t("Endpoints")}</h3>
-        <button
-          type="button"
-          on:click={() => (d.endpoints = [...d.endpoints, { id: uuid(), uri: "", scope: "unknown" }])}
-          ><Icon name="Plus" />{t("Address")}</button
-        >
-      </div>
-      {#each d.endpoints as ep, j}
-        <div class="subpanel">
-          <label
-            >URL<input
-              required
-              type="url"
-              bind:value={ep.uri}
-              placeholder="https://photos.example/album"
-            /></label
+      {#if !["site", "interface", "uplink"].includes(d.kind)}
+        <div class="line">
+          <h3>{t("Endpoints")}</h3>
+          <button
+            type="button"
+            on:click={() => (d.endpoints = [...d.endpoints, { id: uuid(), uri: "", scope: "unknown" }])}
+            ><Icon name="Plus" />{t("Address")}</button
           >
-          <div class="line">
-            <select aria-label={t("Scope")} bind:value={ep.scope}
-              >{#each ["internal", "public", "unknown", "lan", "vpn", "local"] as k}<option value={k}
-                  >{label(k)}</option
-                >{/each}</select
-            >
-            <button
-              type="button"
-              aria-label={t("Remove")}
-              on:click={() => (d.endpoints = d.endpoints.filter((_, n) => n !== j))}
-              ><Icon name="Trash2" /></button
-            >
-          </div>
         </div>
-      {/each}
+        {#each d.endpoints as ep, j}
+          <div class="subpanel">
+            <label
+              >URL<input
+                required
+                type="url"
+                bind:value={ep.uri}
+                placeholder="https://photos.example/album"
+              /></label
+            >
+            <div class="line">
+              <select aria-label={t("Scope")} bind:value={ep.scope}
+                >{#each ["internal", "public", "unknown", "lan", "vpn", "local"] as k}<option value={k}
+                    >{label(k)}</option
+                  >{/each}</select
+              >
+              <button
+                type="button"
+                aria-label={t("Remove")}
+                on:click={() => (d.endpoints = d.endpoints.filter((_, n) => n !== j))}
+                ><Icon name="Trash2" /></button
+              >
+            </div>
+          </div>
+        {/each}
+      {:else if d.endpoints.length}<small>{t("Existing endpoints are preserved in Overview.")}</small>{/if}
       {#if error}<div class="error">{error}</div>{/if}
       {#if latest}
         <details open>
@@ -238,6 +261,9 @@
           type="button"
           on:click={() => {
             if (confirm(t("Replace draft with current revision?"))) {
+              wiring = {};
+              base = latest.base;
+              edges = latest.links;
               d = structuredClone(latest.data);
               tags = d.tags.join(", ");
               edit = { data: d, rev: latest.rev };

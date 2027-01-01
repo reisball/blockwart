@@ -163,7 +163,8 @@
               "rev",
               "name",
               "kind",
-              "compute"
+              "compute",
+              "topology"
             ]
           },
           "minItems": 1
@@ -430,6 +431,92 @@
                   }
                 }
               }
+            },
+            "nic": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type"
+              ],
+              "properties": {
+                "type": {
+                  "enum": [
+                    "unknown",
+                    "physical",
+                    "virtual",
+                    "bridge",
+                    "switch_port",
+                    "vlan",
+                    "tunnel"
+                  ]
+                },
+                "mac": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "addresses": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "IPv4/IPv6 with prefixes. [] means none, null unknown."
+                },
+                "assignment": {
+                  "enum": [
+                    "",
+                    "unknown",
+                    "static",
+                    "dhcp",
+                    "reserved",
+                    "slaac",
+                    "mixed",
+                    "none"
+                  ]
+                },
+                "connection": {
+                  "enum": [
+                    "",
+                    "unknown",
+                    "unused"
+                  ]
+                },
+                "tagged": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Tagged VLAN list, e.g. 20,30-32. Empty means none."
+                },
+                "untagged": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4094
+                    },
+                    {
+                      "enum": [
+                        "plain",
+                        "none",
+                        null
+                      ]
+                    }
+                  ]
+                },
+                "pvid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 4094
+                }
+              }
             }
           }
         },
@@ -454,6 +541,28 @@
         },
         "preview": {
           "type": "boolean"
+        },
+        "wiring": {
+          "type": "object",
+          "description": "Optional outgoing IDs. Include inspect.base on updates. Omit unchanged links, empty string removes.",
+          "additionalProperties": false,
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "member_of": {
+              "type": "string"
+            },
+            "attached_to": {
+              "type": "string"
+            },
+            "gateway": {
+              "type": "string"
+            },
+            "uplinks_to": {
+              "type": "string"
+            }
+          }
         }
       },
       "required": [
@@ -526,7 +635,8 @@
                   "registered_with",
                   "passed_through_to",
                   "integrated_with",
-                  "communicates_via"
+                  "communicates_via",
+                  "gateway"
                 ]
               },
               "note": {

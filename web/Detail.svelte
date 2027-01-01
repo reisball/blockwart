@@ -1,12 +1,12 @@
 <script>
   import { applicableFields, fieldLabel } from "./fields.js";
   import { formatTime } from "./preferences.js";
+  import NetworkView from "./NetworkView.svelte";
   import Operations from "./Operations.svelte";
   import References from "./References.svelte";
   import { caption } from "./graph.js";
   import Icon from "./Icon.svelte";
   import { api, problem, icon, work, uuid, relations, lang } from "./api.js";
-  import { onMount } from "svelte";
   export let showSafe, mapObject, snap, rows, row, t, label, edit, create, open, back, refresh;
   let info = null,
     eventQuery = "",
@@ -38,17 +38,33 @@
     past = null;
   $: d = row.data;
   $: links = snap.edges.filter((l) => l.from === d.id || l.to === d.id);
-  $: children = rows.filter((r) => r.data.parent === d.id);
+  $: children = rows.filter(
+    (r) =>
+      r.data.parent === d.id &&
+      r.data.kind !== "interface" &&
+      !(d.kind === "site" && ["network", "uplink"].includes(r.data.kind)),
+  );
   $: parent = snap.items[d.parent];
   $: related = links
     .map((l) => ({ l, other: snap.items[l.from === d.id ? l.to : l.from] }))
     .filter((x) => x.other);
+  let request = 0;
   async function load() {
-    [events, info] = await Promise.all([api("history", { id: d.id }), api("inspect", { id: d.id })]);
+    const n = ++request;
+    const [history, detail] = await Promise.all([api("history", { id: d.id }), api("inspect", { id: d.id })]);
+    if (n === request) {
+      events = history;
+      info = detail;
+    }
   }
-  onMount(() => {
+  $: etag = snap.etag;
+  $: if (etag) {
+    info = null;
+    events = [];
+    graph = null;
+    routes = null;
     load().catch((e) => (error = problem(e, t)));
-  });
+  }
   async function act(op, params = {}) {
     error = "";
     notice = "";
@@ -160,77 +176,80 @@
               {t("Last known state. Current operation unconfirmed.")}
             </p>{/if}
         </section>{/if}
+      {#if info?.topology}<NetworkView view={info.topology} {row} {open} {create} {t} {label} />{/if}
       {#if info}<Operations {snap} {info} {row} {open} {act} {refresh} {load} {label} {t} />{/if}
-      <section class="panel content">
-        <div class="line"><strong>{t("Details")}</strong><small>{$formatTime(row.modified)}</small></div>
-        {#if d.tags.length}<div class="chips">
-            {#each d.tags as tag}<span class="badge">{tag}</span>{/each}
-          </div>{/if}
-        {#if d.text}<p class="prose">{d.text}</p>{/if}
-        {#if d.fields}
-          <dl class="field-grid">
-            {#each applicableFields(d, snap.definitions).keys as k (k)}
-              {@const value = d.fields[k]}
-              <div data-field={k} class:wide={k === "steps" || value?.length > 54}>
-                <dt>{fieldLabel(k, snap.definitions, t)}</dt>
-                <dd>
-                  {#if !value}<span class="muted">{t("Not set")}</span>
-                  {:else if k === "steps"}<ol>
-                      {#each value.split("\n").filter(Boolean) as step}<li>{step}</li>{/each}
-                    </ol>
-                  {:else if k === "address_mode"}{label(value)}
-                  {:else if snap.definitions[k]?.widget === "boolean"}{value === "true" ? t("Yes") : t("No")}
-                  {:else}{value}{/if}
-                </dd>
+      {#if !d.nic || d.tags.length || d.text || applicableFields(d, snap.definitions).keys.length}
+        <section class="panel content">
+          <div class="line"><strong>{t("Details")}</strong><small>{$formatTime(row.modified)}</small></div>
+          {#if d.tags.length}<div class="chips">
+              {#each d.tags as tag}<span class="badge">{tag}</span>{/each}
+            </div>{/if}
+          {#if d.text}<p class="prose">{d.text}</p>{/if}
+          {#if d.fields}
+            <dl class="field-grid">
+              {#each applicableFields(d, snap.definitions).keys as k (k)}
+                {@const value = d.fields[k]}
+                <div data-field={k} class:wide={k === "steps" || value?.length > 54}>
+                  <dt>{fieldLabel(k, snap.definitions, t)}</dt>
+                  <dd>
+                    {#if !value}<span class="muted">{t("Not set")}</span>
+                    {:else if k === "steps"}<ol>
+                        {#each value.split("\n").filter(Boolean) as step}<li>{step}</li>{/each}
+                      </ol>
+                    {:else if k === "address_mode"}{label(value)}
+                    {:else if snap.definitions[k]?.widget === "boolean"}{value === "true"
+                        ? t("Yes")
+                        : t("No")}
+                    {:else}{value}{/if}
+                  </dd>
+                </div>
+              {/each}
+            </dl>
+          {:else}<p role="alert" class="error">{t("Fields unavailable. Reload the object.")}</p>{/if}
+          {#if d.endpoints.length}<h3>{t("All endpoints")}</h3>
+            {#each d.endpoints as ep}
+              <div class="minor">
+                <span class="badge" class:good={ep.scope === "public"}>{label(ep.scope)}</span>
+                <code>{ep.uri}</code>{#if info?.operations?.endpoints.find((e) => e.id === ep.id)?.port}<small
+                    >Port {info.operations.endpoints.find((e) => e.id === ep.id).port}</small
+                  >{/if}
+                {#each related.filter((x) => x.l.kind === "via" && x.l.from === d.id && x.l.public === ep.id) as x}<small
+                    >→ {x.other.data.name} → {d.endpoints.find((e) => e.id === x.l.internal)?.uri} · {x.l
+                      .note}</small
+                  >{/each}
               </div>
-            {/each}
-          </dl>
-        {:else}<p role="alert" class="error">{t("Fields unavailable. Reload the object.")}</p>{/if}
-        {#if d.endpoints.length}<h3>{t("All endpoints")}</h3>
-          {#each d.endpoints as ep}
+            {/each}{/if}
+          {#if !d.nic && snap.networks[d.id]}{@const net = snap.networks[d.id]}
             <div class="minor">
-              <span class="badge" class:good={ep.scope === "public"}>{label(ep.scope)}</span>
-              <code>{ep.uri}</code>{#if info?.operations?.endpoints.find((e) => e.id === ep.id)?.port}<small
-                  >Port {info.operations.endpoints.find((e) => e.id === ep.id).port}</small
-                >{/if}
-              {#each related.filter((x) => x.l.kind === "via" && x.l.from === d.id && x.l.public === ep.id) as x}<small
-                  >→ {x.other.data.name} → {d.endpoints.find((e) => e.id === x.l.internal)?.uri} · {x.l
-                    .note}</small
+              <strong>{t("Networks")}</strong>
+              {#each net.ids as i}<button class="plain" on:click={() => open(i)}
+                  >{snap.items[i].data.name}</button
                 >{/each}
-            </div>
-          {/each}{/if}
-        {#if snap.networks[d.id]}{@const net = snap.networks[d.id]}
-          <div class="minor">
-            <strong>{t("Networks")}</strong>
-            {#each net.ids as i}<button class="plain" on:click={() => open(i)}
-                >{snap.items[i].data.name}</button
-              >{/each}
-            {#if net.source !== d.id}<small>{t("Inherited from")} {snap.items[net.source].data.name}</small
-              >{/if}
-          </div>{/if}
-        {#if links.some((l) => l.kind === "via" && l.to === d.id)}
-          <h3>{t("Documented rules")}</h3>
-          {#each links.filter((l) => l.kind === "via" && l.to === d.id) as l}
-            {@const svc = snap.items[l.from].data}
-            <div class="subpanel">
-              <button class="plain" on:click={() => open(svc.id)}
-                >{svc.name}<Icon name="ChevronRight" /></button
-              >
-              <p>{svc.fields.summary || ""}</p>
-              <code
-                >{svc.endpoints.find((e) => e.id === l.public)?.uri} → {svc.endpoints.find(
-                  (e) => e.id === l.internal,
-                )?.uri}</code
-              >
-              <small
-                >{[l.rewrite, l.tls, l.auth, l.note, l.source, l.verified_at]
-                  .filter(Boolean)
-                  .join(" · ")}</small
-              >
-            </div>
-          {/each}{/if}
-        <small>ID · {d.id}</small>
-      </section>
+            </div>{/if}
+          {#if links.some((l) => l.kind === "via" && l.to === d.id)}
+            <h3>{t("Documented rules")}</h3>
+            {#each links.filter((l) => l.kind === "via" && l.to === d.id) as l}
+              {@const svc = snap.items[l.from].data}
+              <div class="subpanel">
+                <button class="plain" on:click={() => open(svc.id)}
+                  >{svc.name}<Icon name="ChevronRight" /></button
+                >
+                <p>{svc.fields.summary || ""}</p>
+                <code
+                  >{svc.endpoints.find((e) => e.id === l.public)?.uri} → {svc.endpoints.find(
+                    (e) => e.id === l.internal,
+                  )?.uri}</code
+                >
+                <small
+                  >{[l.rewrite, l.tls, l.auth, l.note, l.source, l.verified_at]
+                    .filter(Boolean)
+                    .join(" · ")}</small
+                >
+              </div>
+            {/each}{/if}
+          <small>ID · {d.id}</small>
+        </section>
+      {/if}
       {#if d.kind === "credential" && snap.me.vault}
         <section class="panel content">
           <h3>OpenBao</h3>

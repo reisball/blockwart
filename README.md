@@ -29,6 +29,7 @@ On the server, privately retrieve `setup.key` from the data directory. The Windo
 | --- | --- |
 | Find a machine by alias, follow a VPN route or inspect a public path | [Inventory and topology](docs/catalog.md) |
 | Track project decisions, revisions, evidence and runbooks | [Knowledge and projects](docs/catalog.md#knowledge-and-projects) |
+| Identify the VM interface on a LAN, its bridge, physical port, gateway and Internet uplink | [Interfaces and uplinks](docs/catalog.md#interfaces-and-uplinks) · [API example](docs/agents.md#interface-lookup) |
 | Identify physical hosts, virtual machines, containers and direct or nested services | [Compute and placement](docs/catalog.md#compute-and-placement) |
 | Add a VLAN field to switches without changes to the database or forms | [Custom fields](docs/catalog.md#custom-fields) |
 | Assign a human or agent access to a subtree or a shared secret | [Access and credentials](docs/security.md) |

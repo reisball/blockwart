@@ -35,6 +35,35 @@ Offer the [skill](../skills/blockwart/SKILL.md) and ask before managing a privat
 
 Use POST to `/api/<operation>` with JSON and the Authorization Bearer header. For example send `{"q":"Atlas","names_only":true}` to `/api/find`. Use `/api/status` locally for basic startup and setup status. A 409 indicates a conflicting revision or identifier. A 401 requires fresh authentication. The server checks authorization on every operation. Do not copy tokens or plaintext safe results into chat or logs.
 
+## Interface lookup
+
+Use the [two-site example](catalog.md#interfaces-and-uplinks). POST the same arguments to `/api/inspect` or call `blockwart.inspect`. Object and subtree grants apply before resolving links or computing path flags.
+
+- `{"id":"nw-b","sections":["topology"]}` returns site networks with prefixes, explicit gateways, uplinks and member interfaces. Each member has its own addresses. The owner summary can be null.
+- `{"id":"nw-vm","sections":["compute","topology"]}` separates execution placement from interfaces. Each attachment hop includes `from`, `id`, `depth` and `type`. A walk stops at 32 visible edges per interface. Check `limited` and `ambiguous` before describing a path. Empty means no visible record. The separate `networks` section holds only direct memberships on the queried object.
+- `blockwart.find` accepts `{"kind":"interface","vlan":20}`. Use `blockwart.trace` with `{"id":"nw-peer","ip":"10.20.0.7"}` to check outgoing route prefixes. Empty routes are a valid answer. Use `tunnels` and `incoming_tunnels` for VPN peers independently.
+
+Create a new adapter with `blockwart.save_object` or `POST /api/save_object` using a fresh operation key. The server allocates the ID.
+
+```json
+{
+  "key": "fixture-only-create-extra-nic",
+  "rev": 0,
+  "data": {
+    "kind": "interface", "parent": "nw-vm", "name": "net2",
+    "nic": {
+      "type": "virtual", "addresses": ["10.20.0.8/24"],
+      "assignment": "static", "mac": null, "tagged": "20"
+    }
+  },
+  "wiring": {"member_of": "nw-lan-b", "attached_to": "nw-br-b"}
+}
+```
+
+For edits request sections `data`, `rev`, `base` and `links`. Preserve the returned ID, parent and other data. Supply `rev` and `wiring.base` from that read. Only include links to change. An empty target removes a link. A stale base or an ambiguous replacement fails the entire save. A NIC has at most one direct network. Use `gateway` for its gateway or a network gateway. On a network use `uplinks_to` for its site uplink. Use `blockwart.link` with explicit edges and source bases for routes, tunnels and individual changes in a set. History records the item revision and link changes.
+
+Omitted or null `mac`, `addresses` and `tagged` mean unknown. Use empty strings or an empty address array for explicit absence. Each address requires a prefix. Tagged VLAN lists support non-overlapping ranges from 1 through 4094. Set `untagged` to an integer VLAN ID, `"plain"` (frames without a VLAN ID), `"none"`, or null (unknown). Optional `pvid` records the ingress ID separately. For example `{"type":"switch_port","untagged":10,"pvid":10,"tagged":""}` models SW1. The other end can be `{"type":"physical","untagged":"plain","tagged":""}`. A path hop describes only that port's tagging. A VLAN number can occur at multiple sites. Filter by owner or check network identity before acting. Set `connection` to `unused` for a known spare port. See [tool schemas](../tools.json) for the value sets.
+
 ## Execution lookup
 
 Use the [mixed example](../examples/compute.json) to reproduce these JSON arguments through either HTTP POST /api/find or MCP blockwart.find. Use the same caller and apply normal pagination.

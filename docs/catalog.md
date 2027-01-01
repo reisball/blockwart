@@ -4,7 +4,7 @@
 
 ## Work in Inventory
 
-- Open **Quick filters** above the cards to choose any of the eight standard inventory types. The initial four are hosts, devices, networks and services. Hiding all cards keeps the settings control. Your selection is saved per account in this browser. Counts include the visible, non-archived inventory for that type regardless of the current search.
+- Open **Quick filters** above the cards to choose any of the ten standard inventory types. The initial four are hosts, devices, networks and services. Hiding all cards keeps the settings control. Your selection is saved per account in this browser. Counts include the visible, non-archived inventory for that type regardless of the current search.
 - Use the type picker or cards to toggle one or more types. A host or service matches when both are selected. Search, status and compute filters further narrow that set. **All types** clears only the type selection. Use the reset button to clear all filters.
 - On a wide screen use **Icons only**, **Expand sidebar** or **Hide sidebar** in the top bar. Focus or hover an icon to reveal its label. **Show sidebar** restores hidden navigation. Small screens use **Menu**. Changing the layout leaves the page and form state intact.
 - **Overview** and **Edit** use the same applicable fields, including role-specific definitions. A missing optional value shows **Not set**. Compare the revision number when checking a change. Source fields are read-only and manual specifications stay independent of observed capacity. Object permissions determine whether **Edit** is available.
@@ -40,6 +40,27 @@ Start with a site and a physical host. Add the CPU, RAM, storage, OS and an alia
 Use the parent for ownership and navigation. Use typed edges to record technical facts. A service can run on a container and depend on another service. A USB coordinator can be attached to a host and passed through to a guest. Connecting two entries does not grant access to either one.
 
 **Try it.** Preview the [service and network example](../examples/betrieb.json), then open the topology. Select a starting point and a destination. Inspect individual links for direction, ports and provenance. The graph shows at most 90 nodes and 180 links in a view. Narrow the starting point for larger sites.
+
+## Interfaces and uplinks
+
+In a disposable catalog open **Import → Optional sample data → Interfaces and uplinks**. Check **Preview example** and confirm. The [JSON fixture](../examples/interfaces.json) also works through the [API and MCP](agents.md#interface-lookup).
+
+1. Site A has one LAN. Site B has two. Open **Site B → LAN B → net1 → Dual NIC guest**. The VM also has net0 on LAN A. Network views list only their own member interfaces. The VM overview shows the two attachment paths. Net1 attaches to Bridge B and then Port 2 on the four-port NAS. Port 3 is unused and Port 4 is undocumented.
+2. Open **Show on graph**. Choose a destination or inspect the neighborhood. Interface ownership appears with networking. General catalog grouping has its own layer. Arrows record individual claims. Multiple branches, loops and truncated walks are marked. Use Back to return to the selected objects and filters.
+3. At **VPN peer → Links** check the documented route to `10.20.0.7`. Initially there is none. Add `routes_to` from the peer to LAN B with prefix `10.20.0.0/24`. Check again and remove that route. The tunnel to Site A and the two VM memberships remain. A path through a bridge, a shared computer, or a VPN alone establishes no forwarding. Use a separate observation for live reachability.
+
+### Record your own connections
+
+- Add each Internet connection under its site with **Add uplink**. Use **Add network** to preselect the site and type. Record a CIDR prefix, a gateway and an uplink independently. Multiple networks may select the same uplink. **Children → Add** still creates other objects. Existing site endpoints remain visible and are preserved on edit. Create new endpoints on services.
+- On a host, device or system choose **Add interface**. Each record has a stable ID and fixed owner. Use a distinct VLAN interface for a different routed subnet. Enter IPv4 and IPv6 addresses with prefixes, assignment method, MAC, VLANs, gateway and the exact peer interface. Multiple guest adapters may point to one bridge. Use **Links** for explicit routes, tunnels and branching attachments.
+- A blank MAC, address list or VLAN list means unknown. Mark **Explicitly absent** for a confirmed empty value. Set **Unused** only after disconnecting membership and attachment links. Remove all links before deleting an interface.
+- Ownership controls subtree access. A grant on the guest alone leaves interface objects private. Grant a specific interface or the guest subtree where needed. Seeing a port alone gives no access to the owner, network, bridge or siblings. Network links never change grants. Old free-text port labels remain unchanged. Review legacy memberships explicitly. Parent groups and execution hosts no longer supply inferred memberships.
+
+### VLANs on individual ports
+
+Follow **Dual NIC guest → net0 → Bridge A → Port 1 → SW1**. The NAS sends untagged traffic. SW1 has untagged VLAN 10 and ingress PVID 10. SW2 carries tagged VLANs `20,30-32`. The two sides of each connection are documented independently. In the graph select a port to see the full VLAN summary. No role or custom field is required for per-port VLANs.
+
+On SW2 replace the tagged list with `20,30,32` to remove VLAN 31. Reopen SW1 and the NAS. Their values remain unchanged. Set untagged traffic to **Unknown** for an undocumented port, **None** to document an absence or **Untagged without VLAN ID** for an ordinary NIC. An assigned untagged VLAN cannot also appear in the tagged list. PVID records ingress handling separately. A matching VLAN number at a different site establishes no connection. The optional switch-wide `x_vlans` list stays independent.
 
 ## Endpoints and routes
 

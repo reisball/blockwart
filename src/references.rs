@@ -182,6 +182,8 @@ impl Catalog {
                     "reserved_by"
                         | "tunnel_to"
                         | "member_of"
+                        | "gateway"
+                        | "uplinks_to"
                         | "routes_via"
                         | "routes_to"
                         | "registered_with"

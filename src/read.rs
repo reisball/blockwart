@@ -36,24 +36,13 @@ impl Catalog {
                 for k in items.keys() {
                     let links = outgoing.get(k.as_str()).cloned().unwrap_or_default();
                     bases.insert(k.clone(), json!(hash(&json!(links).to_string())));
-                    let mut node = k.as_str();
-                    for _ in 0..100 {
-                        let Some(r) = items.get(node) else { break };
-                        let members: Vec<_> = outgoing
-                            .get(node)
-                            .into_iter()
-                            .flatten()
-                            .filter(|l| l.kind == "member_of")
-                            .map(|l| &l.to)
-                            .collect();
-                        if !members.is_empty() {
-                            nets.insert(k.clone(), json!({"source":node,"ids":members}));
-                            break;
-                        }
-                        if !matches!(s(&r["data"], "kind"), "system" | "service") {
-                            break;
-                        }
-                        node = s(&r["data"], "parent");
+                    let members: Vec<_> = links
+                        .iter()
+                        .filter(|l| l.kind == "member_of")
+                        .map(|l| &l.to)
+                        .collect();
+                    if !members.is_empty() {
+                        nets.insert(k.clone(), json!({"source":k,"ids":members}));
                     }
                 }
                 Ok(crate::cards::stamped(
@@ -115,7 +104,7 @@ impl Catalog {
                 }
                 if v["schema"] == true {
                     return Ok(
-                        json!({"definitions":self.definitions,"compute_types":crate::compute::TYPES,"runtime_states":crate::compute::STATES,"kinds":KINDS,"work":WORK,"can_define":self.can_define(a)}),
+                        json!({"definitions":self.definitions,"interface_types":crate::interfaces::TYPES,"compute_types":crate::compute::TYPES,"runtime_states":crate::compute::STATES,"kinds":KINDS,"work":WORK,"can_define":self.can_define(a)}),
                     );
                 }
                 if self.level(a, i) == 0 {
@@ -161,30 +150,20 @@ impl Catalog {
                     row["related"] = json!(related);
                 }
                 if wants("networks") {
-                    let mut node = i;
-                    row["networks"] = V::Null;
-                    for _ in 0..100 {
-                        if self.level(a, node) == 0 {
-                            break;
-                        }
-                        let members = self
-                            .edges
-                            .values()
-                            .filter(|l| {
-                                l.from == node && l.kind == "member_of" && self.level(a, &l.to) > 0
-                            })
-                            .map(|l| &l.to)
-                            .collect::<Vec<_>>();
-                        if !members.is_empty() {
-                            row["networks"] = json!({"source":node,"ids":members});
-                            break;
-                        }
-                        let d = &self.items[node].data;
-                        if !matches!(d.kind.as_str(), "service" | "system") {
-                            break;
-                        }
-                        node = &d.parent;
-                    }
+                    let members: Vec<_> = self
+                        .links(a)
+                        .into_iter()
+                        .filter(|l| l.from == i && l.kind == "member_of")
+                        .map(|l| &l.to)
+                        .collect();
+                    row["networks"] = if members.is_empty() {
+                        V::Null
+                    } else {
+                        json!({"source":i,"ids":members})
+                    };
+                }
+                if wants("topology") {
+                    row["topology"] = self.topology(a, i);
                 }
                 if wants("compute") {
                     row["compute"] = self.compute_view(a, i);
@@ -265,13 +244,21 @@ impl Catalog {
                         }
                     }
                     if let Some(n) = v["vlan"].as_u64() {
-                        if !self.definitions.values().any(|f| {
-                            f.widget == "vlans"
-                                && d["fields"][&f.key].as_str().is_some_and(|x| {
-                                    crate::schema::vlan_ids(x)
-                                        .is_ok_and(|set| n <= 4094 && set.contains(&(n as u16)))
-                                })
-                        }) {
+                        let nic = &d["nic"];
+                        if nic["untagged"].as_u64() != Some(n)
+                            && nic["pvid"].as_u64() != Some(n)
+                            && !nic["tagged"].as_str().is_some_and(|x| {
+                                crate::schema::vlan_ids(x)
+                                    .is_ok_and(|set| n <= 4094 && set.contains(&(n as u16)))
+                            })
+                            && !self.definitions.values().any(|f| {
+                                f.widget == "vlans"
+                                    && d["fields"][&f.key].as_str().is_some_and(|x| {
+                                        crate::schema::vlan_ids(x)
+                                            .is_ok_and(|set| n <= 4094 && set.contains(&(n as u16)))
+                                    })
+                            })
+                        {
                             continue;
                         }
                     }

@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 assert(existsSync("test-runtime/suite/running") && !existsSync("test-runtime/suite/done"));
 const url = "http://localhost:39764/";
@@ -11,22 +11,15 @@ const errors = [];
 page.on("pageerror", (err) => errors.push(err.message));
 try {
   const login = { name: "Admin", password: "Example-only-admin-123" };
-  const session = (await (await page.request.post(url + "api/login", { data: login })).json()).session;
-  const file = JSON.parse(readFileSync("examples/compute.json", "utf8"));
-  const upload = async (data) => {
-    const r = await page.request.post(url + "api/import", {
-      headers: { Authorization: "Bearer " + session },
-      data,
-    });
-    assert.equal(r.status(), 200);
-    return r.json();
-  };
-  const { plan } = await upload({ file });
-  await upload({ file, plan, apply: true });
   await page.goto(url);
   await page.getByLabel("Username").fill(login.name);
   await page.getByLabel("Password", { exact: true }).fill(login.password);
   await btn("Sign in").click();
+  await btn("Import").click();
+  await page.getByLabel("Optional sample data").selectOption("compute");
+  await btn("Preview example").click();
+  await btn("Confirm import").click();
+  await btn("Open inventory").click();
   const controls = page.locator(".compute-filter");
   await controls.locator("summary").focus();
   await page.keyboard.press("Enter");

@@ -24,6 +24,7 @@
 | #792, #795, #796 | `python3 tests/verify.py` runs the disposable TLS adapter and old-catalog upgrade in tests/proxmox.py and tests/upgrade.py. |
 | #793, #794, #797 | The same suite runs tests/compute.py and the export round trip. The browser suite includes tests/compute-ui.mjs for the [mixed inventory](../examples/compute.json). |
 | #798, #799, #800, #801 | `python3 tests/browser_suite.py` ends with tests/inventory-ui.mjs covering stored fields, keyboard and touch, sidebar state, card counts, per-account preferences and combined type filters. |
+| [#804](https://github.com/reisball/blockwart/issues/804) | [Interface fixture](../examples/interfaces.json), [API and MCP tests](../tests/interfaces.py) in `tests/verify.py`, [desktop and mobile journeys](../tests/interfaces-ui.mjs) in `tests/browser_suite.py`. Check two sites, independent and shared uplinks, rename and move, tagged trunks, untagged traffic and ingress PVID, independent switch metadata, ambiguous paths, explicit routing, access boundaries, legacy labels, editing, import preview, graph and Back. |
 
 These checks use disposable data. They do not validate a physical LAN, production system service, live source, user data or external identity provider.
 

@@ -21,11 +21,23 @@
   import Editor from "./Editor.svelte";
   import Detail from "./Detail.svelte";
   import Import from "./Import.svelte";
-  import { api, problem, lang, session, setSession, icon, work, kinds, labels } from "./api.js";
+  import {
+    api,
+    problem,
+    lang,
+    session,
+    setSession,
+    icon,
+    work,
+    kinds,
+    inventoryKinds,
+    labels,
+  } from "./api.js";
   import { onMount, tick } from "svelte";
   let wizard = false;
   let initialSafe = "",
     activityQuery = "",
+    graphSettings = {},
     graphStart = "",
     graphMode = true,
     intranet = false;
@@ -104,9 +116,7 @@
       if (!words.every((word) => text.includes(word))) return false;
     }
     if (page === "inventory")
-      return (
-        kinds.slice(0, 8).includes(d.kind) && (!inventoryTypes.length || inventoryTypes.includes(d.kind))
-      );
+      return inventoryKinds.includes(d.kind) && (!inventoryTypes.length || inventoryTypes.includes(d.kind));
     if (page === "projects") return d.kind === "project";
     if (page === "runbooks") return d.kind === "runbook";
     if (page === "docs") return ["document", "page", "research"].includes(d.kind);
@@ -138,6 +148,8 @@
   $: listing = page === "external" ? external : filtered;
   $: if (!$session) {
     snap = null;
+    graphSettings = {};
+    graphStart = "";
     wizard = false;
     edit = null;
     sid = "";
@@ -344,6 +356,7 @@
   }
   function mapObject(id) {
     graphStart = id;
+    graphSettings = {};
     graphMode = true;
     go("topology");
   }
@@ -688,6 +701,7 @@
               {t}
               {label}
               {open}
+              bind:settings={graphSettings}
               initial={snap.items[graphStart] ? graphStart : ""}
             />
           {:else}
@@ -896,6 +910,7 @@
     </div>
   </main>
   {#if edit}<Editor
+      {snap}
       definitions={snap.definitions}
       {edit}
       {rows}
