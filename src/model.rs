@@ -42,9 +42,33 @@ pub fn good_id(i: &str) -> bool {
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Endpoint {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
     pub id: String,
     pub scope: String,
     pub uri: String,
+}
+impl Endpoint {
+    pub fn access_type(&self, url: &reqwest::Url) -> String {
+        if !self.kind.is_empty() {
+            return self.kind.clone();
+        }
+        match url.scheme() {
+            "http" | "https" => "Web".into(),
+            other => other.to_ascii_uppercase(),
+        }
+    }
+    pub fn port(url: &reqwest::Url) -> Option<u16> {
+        url.port_or_known_default().or_else(|| match url.scheme() {
+            "ssh" | "sftp" => Some(22),
+            "rdp" => Some(3389),
+            "mqtt" => Some(1883),
+            "mqtts" => Some(8883),
+            "vnc" => Some(5900),
+            "smb" => Some(445),
+            _ => None,
+        })
+    }
 }
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -146,6 +170,9 @@ impl Data {
         for ep in &self.endpoints {
             need(
                 good_id(&ep.id)
+                    && ep.kind.len() <= 64
+                    && ep.kind.trim() == ep.kind
+                    && !ep.kind.chars().any(char::is_control)
                     && ids.insert(&ep.id)
                     && ["public", "internal", "local", "vpn", "lan", "unknown"]
                         .contains(&ep.scope.as_str()),

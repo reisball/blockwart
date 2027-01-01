@@ -32,6 +32,7 @@ try {
   await page.locator('[data-item="metal-a"]').click();
   for (const amount of ["64 GiB", "62 GiB", "60 GiB", "2048 GiB"])
     await page.getByText(amount, { exact: true }).waitFor();
+  await page.getByRole("button",{name:/^Show more/}).click();
   await page.locator(".chain").getByRole("button", { name: "Lab web", exact: true }).click();
   await page.locator(".chain").getByRole("button", { name: "Metal A", exact: true }).waitFor();
   await page.goBack();
@@ -54,6 +55,7 @@ try {
   await page.getByText(/Laufzeitstatus/).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
   await btn("Bearbeiten").first().click();
+  await btn("Ausführung").click();
   await page.getByRole("dialog").getByLabel("Ausführungstyp").selectOption("application_container");
   await page.getByRole("dialog").getByLabel("Technologie").fill("OCI");
   await page.getByRole("dialog").getByRole("button", { name: "Speichern" }).click();

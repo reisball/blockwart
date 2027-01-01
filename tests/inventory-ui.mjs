@@ -167,6 +167,7 @@ try {
   for (const key of ["cpu", "os", "memory", "extra", field])
     assert.equal((await value(key).innerText()).trim(), fields[key]);
   await btn("Edit").first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Details" }).click();
   for (const [k, v] of Object.entries(fields)) assert.equal(await input(k).inputValue(), v, k);
   assert.equal(await input("gpu").inputValue(), "");
   await input("cpu").fill("Updated CPU");
@@ -214,6 +215,7 @@ try {
   assert.equal((await value("gpu").innerText()).trim(), "Nicht eingetragen");
   await width();
   await btn("Bearbeiten").first().tap();
+  await page.getByRole("dialog").getByRole("button", { name: "Details" }).tap();
   assert.equal(await input("cpu").inputValue(), "Updated CPU");
   assert.equal(await input(field).inputValue(), "S4");
   await width();
@@ -225,7 +227,15 @@ try {
   const tools = nav.locator(".navigation-tools");
   assert(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth));
   const lastItem = nav.locator(".admin-toggle");
-  assert(await nav.locator("[data-page]").evaluateAll(links=>links.every(b=>b.getBoundingClientRect().right<=b.closest("nav").getBoundingClientRect().right+1)));
+  assert(
+    await nav
+      .locator("[data-page]")
+      .evaluateAll((links) =>
+        links.every(
+          (b) => b.getBoundingClientRect().right <= b.closest("nav").getBoundingClientRect().right + 1,
+        ),
+      ),
+  );
   const fits = async () =>
     assert(
       (await lastItem.boundingBox()).y + (await lastItem.boundingBox()).height <=

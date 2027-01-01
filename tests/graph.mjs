@@ -74,8 +74,8 @@ try {
   await click("Widerrufen");
   await button("Widerrufen").waitFor({ state: "detached" });
   await click("Abbrechen");
-  await click("Öffentliche Zugänge");
-  await click("Intern · Web");
+  await click("Endpunkte");
+  await click("Intern");
   await page.locator(".row").filter({ hasText: "Splunk" }).waitFor();
   await click("Datenimport");
   for (const [ext, content] of [

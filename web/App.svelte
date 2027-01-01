@@ -1,4 +1,5 @@
 <script>
+  import { endpointPort, endpointType, schemes, protocol } from "./endpoints.js";
   import { types, states, descendants } from "./compute.js";
   let filterOpen = false,
     computeType = "",
@@ -73,12 +74,11 @@
   const nav = [
     ["inventory", "Boxes", "Inventory"],
     ["search", "Search", "Search catalog"],
-    ["external", "Globe", "Public endpoints"],
+    ["external", "Globe", "Endpoints"],
     ["topology", "Network", "Topology"],
     ["monitor", "Activity", "Monitoring"],
     ["projects", "FolderKanban", "Projects"],
     ["runbooks", "BookOpen", "Runbooks"],
-    ["docs", "FileText", "Documentation"],
     ["reports", "ChartNoAxesColumn", "Reports"],
     ["history", "History", "Activity"],
     ["sources", "Database", "Data sources"],
@@ -119,8 +119,7 @@
     if (page === "inventory")
       return inventoryKinds.includes(d.kind) && (!inventoryTypes.length || inventoryTypes.includes(d.kind));
     if (page === "projects") return d.kind === "project" && (!projectTag || d.tags.includes(projectTag));
-    if (page === "runbooks") return d.kind === "runbook";
-    if (page === "docs") return ["document", "page", "research"].includes(d.kind);
+    if (page === "runbooks") return ["runbook", "document", "page", "research"].includes(d.kind);
     if (page === "monitor")
       return (
         d.fields.monitor ||
@@ -133,15 +132,10 @@
   $: external = filtered.flatMap((r) =>
     r.data.endpoints
       .filter((ep) => {
-        let u = new URL(ep.uri);
         return (
-          (intranet
-            ? r.data.kind === "service" &&
-              ["http:", "https:"].includes(u.protocol) &&
-              ["lan", "internal", "local"].includes(ep.scope)
-            : ep.scope === "public") &&
-          (!scheme || u.protocol === scheme + ":") &&
-          (!port || Number(port) === Number(u.port || { "http:": 80, "https:": 443 }[u.protocol]))
+          (intranet ? ["lan", "internal", "local", "vpn"].includes(ep.scope) : ep.scope === "public") &&
+          (!scheme || protocol(ep.uri) === scheme) &&
+          (!port || Number(port) === Number(endpointPort(ep.uri)))
         );
       })
       .map((ep) => ({ ...r, ep })),
@@ -328,6 +322,7 @@
         inventoryTypes,
         projectTag,
         status,
+        intranet,
         scheme,
         port,
         filterOpen,
@@ -364,13 +359,14 @@
     if (!snap.me.admin && ["accounts", "sources", "schema", "import"].includes(page)) page = "inventory";
     sid = state.sid || "";
     q = state.q || "";
-    if (nav.slice(10).some(([p]) => p === page)) adminOpen = true;
+    if (nav.slice(9).some(([p]) => p === page)) adminOpen = true;
     term = "";
     searchOpen = !sid && (page === "search" || (page === "inventory" && !!q));
     kind = state.kind || "";
     inventoryTypes = state.inventoryTypes || [];
     projectTag = state.projectTag || "";
     status = state.status || "";
+    intranet = !!state.intranet;
     scheme = state.scheme || "";
     port = state.port || "";
     err = "";
@@ -399,6 +395,7 @@
             projectTag,
             status,
             port,
+            intranet,
             scheme,
             filterOpen,
             computeType,
@@ -549,7 +546,7 @@
       </button>
     </div>
     <div class="navlinks">
-      {#each [nav.slice(0, 5), nav.slice(5, 10), nav.slice(10)] as group, j}
+      {#each [nav.slice(0, 5), nav.slice(5, 9), nav.slice(9)] as group, j}
         {#if j === 2}
           <button
             class="admin-toggle"
@@ -687,11 +684,7 @@
         <div class="line title">
           <div>
             <h1>
-              {page === "external" && intranet
-                ? t("Internal web services")
-                : page === "search"
-                  ? t("Search catalog")
-                  : t(dest[2], "item")}
+              {page === "search" ? t("Search catalog") : t(dest[2], "item")}
             </h1>
             {#if page === "accounts"}<p>
                 {t("Manage access, grants and personal tokens.")}
@@ -703,14 +696,12 @@
                 {t("Documented endpoints · no live probe")}
               </p>{/if}
           </div>
-          {#if ["inventory", "projects", "runbooks", "docs", "topology"].includes(page) && me.create}
+          {#if ["inventory", "projects", "runbooks", "topology"].includes(page) && me.create}
             <button
               class="primary"
               on:click={() =>
-                create(
-                  { projects: "project", runbooks: "runbook", docs: "document", topology: "network" }[page] ||
-                    "host",
-                )}><Icon name="Plus" />{t("New item")}</button
+                create({ projects: "project", runbooks: "runbook", topology: "network" }[page] || "host")}
+              ><Icon name="Plus" />{t("New item")}</button
             >
           {/if}
         </div>
@@ -812,7 +803,9 @@
                   r.data.endpoints.some((e) => e.scope === "unknown") && t("Unknown scope"),
                   r.data.kind === "service" &&
                     !snap.edges.some(
-                      (e) => e.kind === "documents" && (e.from === r.data.id || e.to === r.data.id),
+                      (e) =>
+                        ["documents", "operations_runbook_for", "applies_to"].includes(e.kind) &&
+                        (e.from === r.data.id || e.to === r.data.id),
                     ) &&
                     t("No visible documentation"),
                   r.data.kind === "requirement" &&
@@ -840,9 +833,7 @@
           {/if}
           {#if page === "external"}<div class="tabs">
               <button class:active={!intranet} on:click={() => (intranet = false)}>{t("Public")}</button
-              ><button class:active={intranet} on:click={() => (intranet = true)}
-                >{t("Internal · Web")}</button
-              >
+              ><button class:active={intranet} on:click={() => (intranet = true)}>{t("Internal")}</button>
             </div>{/if}
           {#if page === "topology" && graphMode}<Graph
               {snap}
@@ -871,9 +862,10 @@
               {/if}
               {#if page === "external"}
                 <select aria-label={t("Protocol")} bind:value={scheme}
-                  ><option value="">{t("Protocol")}</option><option value="https">HTTPS</option><option
-                    value="http">HTTP</option
-                  ></select
+                  ><option value="">{t("Protocol")}</option
+                  >{#each new Set( [...schemes, ...rows.flatMap( (r) => r.data.endpoints.map( (e) => protocol(e.uri), ), )], ) as p}<option
+                      value={p}>{p.toUpperCase()}</option
+                    >{/each}</select
                 >
                 <input
                   aria-label="Port"
@@ -892,7 +884,13 @@
                         .filter((r) => r.data.kind === "project")
                         .flatMap((r) => r.data.tags))].sort() as tag}<option value={tag}>{tag}</option>{/each}
                 </select>
-              {:else if page !== "runbooks"}
+              {:else if page === "runbooks"}<select bind:value={kind} aria-label={t("Type")}
+                  ><option value="">{t("All types")}</option
+                  >{#each ["runbook", "document", "page", "research"] as k}<option value={k}
+                      >{label(k)}</option
+                    >{/each}</select
+                >
+              {:else}
                 <select aria-label={t("Type")} bind:value={kind}
                   ><option value="">{t("All types")}</option>
                   {#each [...kinds, ...work] as k}<option value={k}>{label(k)}</option>{/each}</select
@@ -990,8 +988,13 @@
                 <div class="itemrow headings">
                   <span>Name · {listing.length}</span><span
                     >{page === "external" ? t("Address") : t("Type")}</span
-                  ><span>{page === "monitor" ? "Monitor" : "Status"}</span><span>{t("Modified")}</span><span
-                  ></span>
+                  ><span
+                    >{page === "monitor"
+                      ? "Monitor"
+                      : page === "external"
+                        ? t("Access type")
+                        : "Status"}</span
+                  ><span>{t("Modified")}</span><span></span>
                 </div>
                 {#each listing as row}
                   {@const d = row.data}
@@ -1018,6 +1021,8 @@
                     >
                     <span
                       >{row.ep?.uri || label(row.compute?.type || d.kind)}{#if row.ep}<small
+                          class="compact-type">{endpointType(row.ep)}</small
+                        ><small
                           >{[
                             ...snap.edges
                               .filter((l) => l.kind === "runs_on" && l.from === d.id)
@@ -1035,6 +1040,9 @@
                           >{[d.fields.version, row.observations?.release_url?.version]
                             .filter(Boolean)
                             .join(" → ")}</small
+                        >
+                      {:else if row.ep}<span class="badge">{endpointType(row.ep)}</span><small
+                          >{label(row.ep.scope)}</small
                         >
                       {:else if row.compute}
                         <span class="badge" class:good={d.status === "active"}>{label(d.status)}</span>

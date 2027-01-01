@@ -1,7 +1,12 @@
 <script>
   import { api, problem } from "./api.js";
   import Icon from "./Icon.svelte";
-  export let entry, reports, t, canEdit, save;
+  export let entry,
+    reports,
+    t,
+    canEdit,
+    save,
+    skill = false;
   let busy = false,
     error = "",
     picker;
@@ -49,8 +54,9 @@
       <button on:click={() => get(r.id)}><Icon name="Download" size={14} />{r.name} · {r.bytes} B</button>
       {#if canEdit}<button
           class="plain"
-          aria-label={t("Remove report") + " " + r.name}
-          on:click={() => confirm(t("Remove report?")) && save(entry, { remove_report: r.id })}
+          aria-label={(skill ? t("Remove file") : t("Remove report")) + " " + r.name}
+          on:click={() =>
+            confirm(skill ? t("Remove file?") : t("Remove report?")) && save(entry, { remove_report: r.id })}
           ><Icon name="Trash2" size={14} /></button
         >{/if}
     {/each}
@@ -58,7 +64,7 @@
       <input
         hidden
         type="file"
-        accept=".pdf,.md,.txt,.csv,.json"
+        accept={skill ? undefined : ".pdf,.md,.txt,.csv,.json"}
         bind:this={picker}
         on:change={(e) => {
           send(e.currentTarget.files[0]);
@@ -67,9 +73,12 @@
       />
       <button
         class="plain"
-        title={t("Choose a PDF, TXT, MD, JSON or CSV report up to 1 MiB.")}
+        title={skill
+          ? t("Upload a file up to 1 MiB. Review attachments before use.")
+          : t("Choose a PDF, TXT, MD, JSON or CSV report up to 1 MiB.")}
         disabled={busy}
-        on:click={() => picker.click()}><Icon name="Upload" size={14} />{t("Attach report")}</button
+        on:click={() => picker.click()}
+        ><Icon name="Upload" size={14} />{skill ? t("Attach file") : t("Attach report")}</button
       >
     {/if}
   </div>

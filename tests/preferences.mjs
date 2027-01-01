@@ -65,9 +65,9 @@ try {
   await check("en", "dark");
   await btn("Administration").click();
   const nav = page.locator("nav [data-page]");
-  assert.equal(await nav.count(), 16);
+  assert.equal(await nav.count(), 15);
   const english = await nav.allTextContents();
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 15; i++) {
     await nav.nth(i).click();
     await head(english[i].trim());
     await btn("Deutsch").click();
@@ -150,7 +150,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    "OK English default on German OS, Plattenblick, sign-in, device/light/dark, 16 sections, settings, draft across tabs, logout, reload, four widths",
+    "OK English default on German OS, Plattenblick, sign-in, device/light/dark, 15 sections, settings, draft across tabs, logout, reload, four widths",
   );
 } finally {
   await browser.close();

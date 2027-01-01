@@ -114,6 +114,8 @@ try {
   await click("Deutsch");
   await button("Bearbeiten").first().click();
   const dialog = page.getByRole("dialog");
+  await click("Ausführung");
+  await dialog.getByRole("button", { name: "Details" }).click();
   assert(await dialog.getByLabel("Ausführungstyp").isDisabled());
   const cpu = dialog.locator('[data-field="cpu"] input');
   assert.equal(await cpu.inputValue(), "2 vCPU");
@@ -134,6 +136,7 @@ try {
     .filter({ hasText: new RegExp("^" + pve.guest) })
     .click();
   await button("Bearbeiten").first().click();
+  await dialog.getByRole("button", { name: "Details" }).click();
   assert(await cpu.isEnabled());
   assert.equal(await cpu.inputValue(), "2 vCPU");
   await cpu.fill("6 vCPU");

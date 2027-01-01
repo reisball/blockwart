@@ -13,6 +13,7 @@ mod projects;
 mod proxmox;
 mod read;
 mod references;
+mod runbooks;
 mod safe;
 mod schema;
 mod sources;

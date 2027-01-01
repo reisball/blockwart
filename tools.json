@@ -35,8 +35,9 @@
             "unknown",
             "vpn"
           ],
-          "description": "intranet includes internal, lan and local."
+          "description": "intranet includes internal, lan, local and vpn."
         },
+        "endpoint_type":{"type":"string","description":"Access type, e.g. Web, SSH, API or a custom label."},
         "scheme": {
           "type": "string"
         },
@@ -169,7 +170,8 @@
               "compute",
               "topology",
               "project",
-              "reports"
+              "reports",
+              "skill"
             ]
           },
           "minItems": 1
@@ -179,7 +181,7 @@
         },
         "report_id": {
           "type": "string",
-          "description": "Download one report with its project or finding id."
+          "description": "Download one file with its project, finding or runbook id."
         }
       },
       "additionalProperties": false
@@ -318,6 +320,7 @@
                   "id": {
                     "type": "string"
                   },
+                  "kind":{"type":"string","maxLength":64,"description":"Optional access type. Defaults to Web for HTTP(S), otherwise the protocol."},
                   "uri": {
                     "type": "string"
                   },
@@ -641,6 +644,7 @@
         "preview": {
           "type": "boolean"
         },
+        "assignments":{"type":"object","description":"Runbook targets and nested skills. Replace visible assignments by object IDs. Include current link base on edit.","required":["ids"],"properties":{"base":{"type":"string"},"ids":{"type":"array","maxItems":100,"items":{"type":"string"}}},"additionalProperties":false},
         "wiring": {
           "type": "object",
           "description": "Optional outgoing IDs. Include inspect.base on updates. Omit unchanged links, empty string removes.",
@@ -736,7 +740,7 @@
             "name",
             "base64"
           ],
-          "description": "Attach to a project or finding by id, up to 1 MiB. PDF, TXT, MD, JSON or CSV."
+          "description": "Attach an immutable file by id, up to 1 MiB. Any runbook attachment. Project or finding reports allow PDF, TXT, MD, JSON, CSV."
         },
         "remove_report": {
           "type": "string"
