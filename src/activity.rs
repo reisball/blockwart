@@ -141,7 +141,7 @@ impl Catalog {
         let d = &self.items[i].data;
         let endpoints=d.endpoints.iter().filter_map(|ep|{
             let url=reqwest::Url::parse(&ep.uri).ok()?;
-            Some(json!({"id":ep.id,"uri":ep.uri,"scope":ep.scope,"port":url.port_or_known_default(),"protocol":url.scheme()}))
+            Some(json!({"id":ep.id,"uri":ep.uri,"scope":ep.scope,"kind":ep.access_type(&url),"port":Endpoint::port(&url),"protocol":url.scheme()}))
         }).collect::<Vec<_>>();
         let mut recent = V::Null;
         let mut version = V::Null;

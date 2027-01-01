@@ -31,6 +31,7 @@ try {
   await page.getByLabel("Passwort").fill("Example-only-admin-123");
   await click("Anmelden");
 
+  await click("Verwaltung");
   const name = "Loopback-" + suffix;
   await click("Lokaler Tresor");
   await click("Zugang hinterlegen");
@@ -73,6 +74,7 @@ try {
   await click("Übernehmen");
   await page.getByText("Abgleich abgeschlossen.", { exact: true }).waitFor();
   await click("Inventar");
+  await click("Suche");
   await page.locator(".search input").first().fill("192.0.2.201");
   await page
     .locator("button.itemrow")
@@ -89,6 +91,10 @@ try {
   await page.getByRole("button", { name: /Leere Felder anzeigen/ }).click();
   assert.equal(await page.locator('[data-field="disk"]').count(), 1);
   await page.getByRole("button", { name: /Leere Felder ausblenden/ }).click();
+  await page.locator("aside .chain").first().waitFor();
+  assert(interfaces.includes("02:00:00:00:00:11"));
+  await click("Feldänderungen anzeigen");
+  assert.match(await page.locator("[data-source-details]").innerText(), /CPU/);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: "test-runtime/inventory-sync-de.png" });
   assert.equal(await page.getByText(/192\.0\.2\.201\/24/).count(), 1);
@@ -112,6 +118,8 @@ try {
   await click("Deutsch");
   await button("Bearbeiten").first().click();
   const dialog = page.getByRole("dialog");
+  await click("Ausführung");
+  await dialog.getByRole("button", { name: "Details" }).click();
   assert(await dialog.getByLabel("Ausführungstyp").isDisabled());
   const cpu = dialog.locator('[data-field="cpu"] input');
   assert.equal(await cpu.inputValue(), "2 vCPU");
@@ -132,6 +140,7 @@ try {
     .filter({ hasText: new RegExp("^" + pve.guest) })
     .click();
   await button("Bearbeiten").first().click();
+  await dialog.getByRole("button", { name: "Details" }).click();
   assert(await cpu.isEnabled());
   assert.equal(await cpu.inputValue(), "2 vCPU");
   await cpu.fill("6 vCPU");

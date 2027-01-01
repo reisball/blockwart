@@ -221,9 +221,12 @@ impl Catalog {
                 missing.push("scope")
             }
             if d.kind == "service"
-                && !links
-                    .iter()
-                    .any(|l| l.kind == "documents" && (l.from == *id || l.to == *id))
+                && !links.iter().any(|l| {
+                    matches!(
+                        l.kind.as_str(),
+                        "documents" | "operations_runbook_for" | "applies_to"
+                    ) && (l.from == *id || l.to == *id)
+                })
             {
                 missing.push("documentation")
             }

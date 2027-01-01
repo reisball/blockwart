@@ -1,5 +1,33 @@
 <script>
+  import { inventoryStatus } from "./compute.js";
+  import Placement from "./Placement.svelte";
+  import GuestConfig from "./GuestConfig.svelte";
+  import ProjectReports from "./ProjectReports.svelte";
+  import Fold from "./Fold.svelte";
+  import { endpointType, endpointPort } from "./endpoints.js";
   let showEmpty = false;
+  function prettyField(path) {
+    if (path.startsWith("fields.")) return fieldLabel(path.slice(7), snap.definitions, t);
+    return (
+      {
+        "compute.type": t("Compute type"),
+        "compute.state": t("Runtime state"),
+        "nic.type": t("Interface type"),
+        "nic.mac": "MAC",
+        "nic.addresses": t("Addresses with prefix"),
+        "nic.untagged": t("Untagged traffic"),
+        "nic.assignment": t("IP assignment"),
+        "nic.tagged": t("Tagged VLANs"),
+      }[path] || path
+    );
+  }
+  function downloadSkill(skill) {
+    const link = document.createElement("a");
+    link.download = "SKILL.md";
+    link.href = URL.createObjectURL(new Blob([skill.markdown], { type: "text/markdown;charset=utf-8" }));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  }
   import { applicableFields, fieldLabel, flags } from "./fields.js";
   import { formatTime } from "./preferences.js";
   import ProjectView from "./ProjectView.svelte";
@@ -50,6 +78,9 @@
   $: related = links
     .map((l) => ({ l, other: snap.items[l.from === d.id ? l.to : l.from] }))
     .filter((x) => x.other);
+  $: linked = related.filter(
+    (x) => mode !== "info" || !info?.compute || !["runs_on", "hosts"].includes(x.l.kind),
+  );
   let request = 0;
   async function load() {
     const n = ++request;
@@ -135,7 +166,26 @@
     <b class="tile large"><Icon name={icon[d.kind]} size={26} /></b>
     <div>
       <h1>{d.name}</h1>
-      <small>{label(row.compute?.type || d.kind)} · {label(d.status)} · Rev. {row.rev}</small>
+      <small
+        >{[
+          label(row.compute?.type || d.kind),
+          row.compute?.product,
+          row.compute?.technology,
+          label(row.compute?.function),
+        ]
+          .filter(Boolean)
+          .join(" · ")}{d.status === "active" && d.kind !== "project" ? "" : " · " + label(d.status)} · Rev. {row.rev}</small
+      >
+      {#if row.compute && (row.sync || row.compute.state !== "unknown")}
+        {@const current = !["missing", "disconnected", "paused", "stale"].includes(row.compute.freshness)}
+        <div class="runtime">
+          <span>{t("Runtime state")}</span><b
+            class="badge"
+            class:good={current && ["online", "running"].includes(row.compute.state)}
+            ><i></i>{label(row.compute.state)}</b
+          >{#if !current}<small>{t("Last known state. Current operation unconfirmed.")}</small>{/if}
+        </div>
+      {/if}
     </div>
   </div>
   {#if row.level >= 3 && d.fields && d.kind !== "chronicle"}<button on:click={() => edit(row)}
@@ -160,18 +210,45 @@
 <div class="duo">
   <div class="stack">
     {#if mode === "info"}
+      {#if d.kind === "runbook" && info?.skill}
+        <section class="panel content">
+          <div class="line">
+            <strong>SKILL.md</strong><button on:click={() => downloadSkill(info.skill)}
+              ><Icon name="Download" />{t("Download skill")}</button
+            >
+          </div>
+          <pre class="skill-preview">{info.skill.markdown}</pre>
+          {#each info.skill.nested as nested}<button on:click={() => open(nested.id)}
+              ><Icon name="BookOpen" />{nested.name} · v{nested.rev}</button
+            >{/each}
+          <strong>{t("Skill files")}</strong>
+          <small>{t("Upload a file up to 1 MiB. Review attachments before use.")}</small>
+          <ProjectReports
+            skill={true}
+            entry={d}
+            reports={info.reports}
+            canEdit={row.level >= 3}
+            save={(_, params) => act("save_object", { rev: row.rev, ...params })}
+            {t}
+          />
+        </section>
+      {/if}
       {@const keys = applicableFields(d, snap.definitions).keys.filter(
         (k) =>
+          !(
+            d.kind === "runbook" &&
+            ["summary", "when", "steps", "check", "rollback", "prerequisites"].includes(k)
+          ) &&
           !(row.sync && k.startsWith("pve_")) &&
           (d.kind !== "project" || !["summary", "motivation", "goal"].includes(k)),
       )}
       {#if (!d.nic && d.kind !== "project") || d.text || d.endpoints.length || keys.some((k) => d.kind !== "project" || d.fields[k]) || (d.kind !== "project" && d.tags.length)}
         <section class="panel content">
-          <div class="line"><strong>{t("Details")}</strong><small>{$formatTime(row.modified)}</small></div>
+          <div class="line"><strong>{t("Details")}</strong></div>
           {#if d.kind !== "project" && d.tags.length}<div class="chips">
               {#each d.tags as tag}<span class="badge">{tag}</span>{/each}
             </div>{/if}
-          {#if d.text}<p class="prose">{d.text}</p>{/if}
+          {#if d.text && d.kind !== "runbook"}<p class="prose">{d.text}</p>{/if}
           {#if d.fields}
             <dl class="field-grid">
               {#each keys.filter((k) => !row.sync || showEmpty || d.fields[k]) as k (k)}
@@ -182,12 +259,7 @@
                     d.compute?.type === "platform" &&
                     row.sync?.locked?.includes("fields.disk")
                       ? t("Root filesystem")
-                      : fieldLabel(k, snap.definitions, t)}{#if row.sync?.locked?.includes("fields." + k)}
-                      <span
-                        class="source-lock"
-                        title={t("Locked by data source")}
-                        aria-label={t("Locked by data source")}><Icon name="LockKeyhole" /></span
-                      >{/if}
+                      : fieldLabel(k, snap.definitions, t)}
                   </dt>
                   <dd>
                     {#if !value}<span class="muted">{t("Not set")}</span>
@@ -209,8 +281,8 @@
             {#each d.endpoints as ep}
               <div class="minor">
                 <span class="badge" class:good={ep.scope === "public"}>{label(ep.scope)}</span>
-                <code>{ep.uri}</code>{#if info?.operations?.endpoints.find((e) => e.id === ep.id)?.port}<small
-                    >Port {info.operations.endpoints.find((e) => e.id === ep.id).port}</small
+                <b>{endpointType(ep)}</b> <code>{ep.uri}</code>{#if endpointPort(ep.uri)}<small
+                    >Port {endpointPort(ep.uri)}</small
                   >{/if}
                 {#each related.filter((x) => x.l.kind === "via" && x.l.from === d.id && x.l.public === ep.id) as x}<small
                     >→ {x.other.data.name} → {d.endpoints.find((e) => e.id === x.l.internal)?.uri} · {x.l
@@ -289,7 +361,9 @@
           {#each children as child}<button class="minor line plain" on:click={() => open(child.data.id)}
               ><span
                 >{child.data.name}<small
-                  >{label(child.compute?.type || child.data.kind)} · {label(child.data.status)}</small
+                  >{[label(child.compute?.type || child.data.kind), inventoryStatus(child, label)]
+                    .filter(Boolean)
+                    .join(" · ")}</small
                 ></span
               ><Icon name="ChevronRight" /></button
             >{/each}
@@ -422,59 +496,98 @@
   </div>
   <aside class="stack">
     <button on:click={() => mapObject(d.id)}><Icon name="Network" />{t("Show on graph")}</button>
+    {#if mode === "info" && info?.compute}<Placement c={info.compute} {snap} {open} {label} {t} />{/if}
     {#if info?.access}<References {row} {snap} {t} access={info.access} {load} {showSafe} />{/if}
-    {#if d.kind !== "project" || mode !== "info" || parent}
+    {#if parent || linked.length || mode === "links"}
       <section class="panel content">
-        <h3>{t("Linked")}</h3>
-        {#if parent}<button class="plain minor" on:click={() => open(d.parent)}
-            ><Icon name="Boxes" />{t("Catalog parent")} · {parent.data.name}</button
-          >{/if}
-        {#each related as x}
-          {@const managed = x.l.id === "pve-" + x.l.from && snap.items[x.l.from].sync?.managed}
-          <div class="minor">
-            <div class="line">
-              <button class="plain" on:click={() => open(x.other.data.id)}
-                ><Icon name={icon[x.other.data.kind]} />{x.other.data.name}</button
+        <Fold
+          title={t("Linked")}
+          expanded={linked.length <= 6 || mode === "links"}
+          hint={String(linked.length + (parent ? 1 : 0))}
+        >
+          {#if parent}<button class="plain minor" on:click={() => open(d.parent)}
+              ><Icon name="Boxes" />{t("Catalog parent")} · {parent.data.name}</button
+            >{/if}
+          {#each linked as x}
+            {@const managed = x.l.id === "pve-" + x.l.from && snap.items[x.l.from].sync?.managed}
+            <div class="minor">
+              <div class="line">
+                <button class="plain" on:click={() => open(x.other.data.id)}
+                  ><Icon name={icon[x.other.data.kind]} />{x.other.data.name}</button
+                >
+                {#if mode === "links" && !managed && snap.items[x.l.from].level >= 3}<button
+                    aria-label={t("Remove")}
+                    on:click={() => remove(x.l)}><Icon name="Trash2" /></button
+                  >{/if}
+              </div>
+              <small
+                >{x.l.from === d.id ? "→" : "←"}
+                {[caption({ kind: x.l.kind }, $lang), inventoryStatus(x.other, label)]
+                  .filter(Boolean)
+                  .join(" · ")}
+                {[
+                  x.l.prefix,
+                  x.l.protocol,
+                  x.l.interface,
+                  x.l.remote_interface,
+                  x.l.note,
+                  managed ? "" : x.l.source,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}</small
               >
-              {#if mode === "links" && !managed && snap.items[x.l.from].level >= 3}<button
-                  aria-label={t("Remove")}
-                  on:click={() => remove(x.l)}><Icon name="Trash2" /></button
+              {#if x.l.target_rev}
+                <small
+                  >v{x.l.source_rev} → v{x.l.target_rev}
+                  {x.l.target_rev !== snap.items[x.l.to].rev || x.l.source_rev !== snap.items[x.l.from].rev
+                    ? t("· earlier version")
+                    : ""}</small
+                >
+                <button
+                  class="plain"
+                  on:click={async () =>
+                    (past = await api("inspect", {
+                      id: x.other.data.id,
+                      rev: x.l.from === d.id ? x.l.target_rev : x.l.source_rev,
+                    }))}>{t("Read revision")}</button
                 >{/if}
             </div>
-            <small
-              >{x.l.from === d.id ? "→" : "←"}
-              {caption({ kind: x.l.kind }, $lang)} · {label(x.other.data.status)}
-              {[
-                x.l.prefix,
-                x.l.protocol,
-                x.l.interface,
-                x.l.remote_interface,
-                x.l.note,
-                managed ? snap.items[x.l.from].sync.label : x.l.source,
-              ]
-                .filter(Boolean)
-                .join(" · ")}</small
-            >
-            {#if x.l.target_rev}
-              <small
-                >v{x.l.source_rev} → v{x.l.target_rev}
-                {x.l.target_rev !== snap.items[x.l.to].rev || x.l.source_rev !== snap.items[x.l.from].rev
-                  ? t("· earlier version")
-                  : ""}</small
-              >
-              <button
-                class="plain"
-                on:click={async () =>
-                  (past = await api("inspect", {
-                    id: x.other.data.id,
-                    rev: x.l.from === d.id ? x.l.target_rev : x.l.source_rev,
-                  }))}>{t("Read revision")}</button
-              >{/if}
-          </div>
-        {:else}<small>{t("No visible links")}</small>{/each}
+          {:else}{#if !parent}<small>{t("No visible links")}</small>{/if}{/each}
+        </Fold>
         {#if past}<pre>{JSON.stringify(past.data, null, 2)}</pre>{/if}
       </section>
     {/if}
+    <section class="panel content" data-source-details>
+      <h3>{t("Source details")}</h3>
+      {#if row.sync?.provider}
+        <span
+          >{t("Updated by")}
+          {row.sync.label || "Proxmox"} · {$formatTime(row.sync.updated_at || row.modified)}</span
+        >
+        <Fold title={t("Show field changes")}>
+          {#each [[t("Last changed fields"), row.sync.changed], [t("Managed fields"), row.sync.locked]] as [title, paths]}
+            {#if paths?.length}<div><small>{title}</small>{paths.map(prettyField).join(" · ")}</div>{/if}
+          {/each}
+        </Fold>
+      {:else}<small>{t("Last updated")} · {$formatTime(row.modified)}</small>{/if}
+      {#if row.sync?.external_id}<span>{t("External ID")} · {row.sync.external_id}</span>{/if}
+      {#if row.sync?.reported_name && row.sync.reported_name !== d.name}<span
+          >{t("Reported name")} · {row.sync.reported_name}</span
+        >{/if}
+      {#if row.sync?.missing_since}<span>{t("Missing since")} · {$formatTime(row.sync.missing_since)}</span
+        >{/if}
+      {#if row.compute?.observed_at && (row.sync?.updated_at !== row.compute.observed_at || row.compute.freshness !== "observed")}<small
+          >{t("Last sync")} · {$formatTime(row.compute.observed_at)}{row.compute.freshness === "observed"
+            ? ""
+            : " · " + label(row.compute.freshness)}</small
+        >{/if}
+      {#if row.sync?.config?.status === "unavailable"}<GuestConfig
+          part="system"
+          config={row.sync.config}
+          {t}
+        />{/if}
+      <small>ID · {d.id}</small>
+    </section>
     <section class="panel content">
       <h3>{t("Comments")}</h3>
       {#if row.level >= 2}<form

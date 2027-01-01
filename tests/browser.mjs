@@ -24,9 +24,10 @@ try {
   await fill(page.getByLabel("Benutzername"), "Admin");
   await fill(page.getByLabel("Passwort"), "Example-only-admin-123");
   await click("Anmelden");
+  await click("Verwaltung");
   await button("Benutzer & Agenten").waitFor();
   await page.screenshot({ path: "test-runtime/inventory.png" });
-  await click("Öffentliche Zugänge");
+  await click("Endpunkte");
   await page.locator(".row").filter({ hasText: "Fotodienst" }).click();
   await page.getByText("http://inside.example:8080/", { exact: true }).waitFor();
   await click("Zurück");

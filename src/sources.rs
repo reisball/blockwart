@@ -36,6 +36,7 @@ pub struct Source {
     locks: Map<String, Map<String, String>>,
     ports: Map<String, Map<String, String>>,
     fingerprints: Map<String, String>,
+    changed: Map<String, (String, Vec<String>)>,
     paused: bool,
     review: bool,
     rev: u64,
@@ -672,6 +673,11 @@ impl Catalog {
         let mut observation = None;
         for src in self.sources.values() {
             if let Some(locks) = src.locks.get(i) {
+                out["provider"] = json!(src.provider);
+                if let Some((at, fields)) = src.changed.get(i) {
+                    out["updated_at"] = json!(at);
+                    out["changed"] = json!(fields);
+                }
                 out["locked"] = json!(locks.keys().collect::<Vec<_>>());
                 out["managed"] = json!(true);
             }

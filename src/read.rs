@@ -165,6 +165,9 @@ impl Catalog {
                         json!({"source":i,"ids":members})
                     };
                 }
+                if wants("skill") && self.items[i].data.kind == "runbook" {
+                    row["skill"] = self.skill(a, i);
+                }
                 if wants("project") && self.items[i].data.kind == "project" {
                     row["project"] = self.project_view(a, i);
                 }
@@ -308,6 +311,7 @@ impl Catalog {
                     }
                     if matches!(s(v, "unit"), "endpoint" | "web")
                         || !s(v, "scheme").is_empty()
+                        || !s(v, "endpoint_type").is_empty()
                         || !s(v, "scope").is_empty()
                         || num(v, "port") > 0
                     {
@@ -323,18 +327,23 @@ impl Catalog {
                             }
                             if (match s(v, "scope") {
                                 "" => false,
-                                "intranet" => {
-                                    !matches!(ep.scope.as_str(), "lan" | "internal" | "local")
-                                }
+                                "intranet" => !matches!(
+                                    ep.scope.as_str(),
+                                    "lan" | "internal" | "local" | "vpn"
+                                ),
                                 x => ep.scope != x,
-                            }) || (!s(v, "scheme").is_empty() && s(v, "scheme") != url.scheme())
+                            }) || (!s(v, "scheme").is_empty()
+                                && !s(v, "scheme").eq_ignore_ascii_case(url.scheme()))
+                                || (!s(v, "endpoint_type").is_empty()
+                                    && !ep
+                                        .access_type(&url)
+                                        .eq_ignore_ascii_case(s(v, "endpoint_type")))
                                 || (num(v, "port") > 0
-                                    && num(v, "port")
-                                        != url.port_or_known_default().unwrap_or(0) as u64)
+                                    && num(v, "port") != Endpoint::port(&url).unwrap_or(0) as u64)
                             {
                                 continue;
                             }
-                            rows.push(json!({"id":k,"name":d["name"],"endpoint":ep,"rev":r["rev"]}))
+                            rows.push(json!({"id":k,"name":d["name"],"endpoint":ep,"endpoint_type":ep.access_type(&url),"protocol":url.scheme(),"port":Endpoint::port(&url),"rev":r["rev"]}))
                         }
                     } else {
                         rows.push(json!({"id":k,"name":d["name"],"kind":d["kind"],"status":d["status"],"rev":r["rev"]}))

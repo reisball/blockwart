@@ -347,6 +347,44 @@ impl Source {
         }
         list
     }
+    fn save_inventory(
+        c: &mut Catalog,
+        a: &Actor,
+        d: Data,
+        rev: u64,
+        locks: &Locks,
+        changes: &mut Map<String, (String, Vec<String>)>,
+    ) -> Result<()> {
+        let i = d.id.clone();
+        let old = c.items.get(&i);
+        if old.is_some_and(|o| o.data == d) {
+            return Ok(());
+        }
+        let before = json!(old.map(|o| &o.data));
+        let after = json!(d);
+        let mut paths: Vec<_> = locks
+            .keys()
+            .filter(|k| read(&before, k) != read(&after, k))
+            .cloned()
+            .collect();
+        if let Some(prev) = c
+            .sources
+            .get(s(&a.access, "source"))
+            .and_then(|src| src.locks.get(&i))
+        {
+            paths.extend(
+                prev.keys()
+                    .filter(|k| !locks.contains_key(*k) && read(&before, k) != read(&after, k))
+                    .cloned(),
+            );
+        }
+        c.save(a, d, rev)?;
+        if !paths.is_empty() {
+            let at = c.items[&i].modified.clone();
+            changes.insert(i, (at, paths));
+        }
+        Ok(())
+    }
     pub(super) fn inventory(
         &mut self,
         c: &mut Catalog,
@@ -365,9 +403,7 @@ impl Source {
             }
         }
         projection.write(&mut d, self.locks.entry(i.clone()).or_default(), sample)?;
-        if c.items.get(&i).is_none_or(|o| o.data != d) {
-            c.save(a, d, rev)?;
-        }
+        Self::save_inventory(c, a, d, rev, &self.locks[&i], &mut self.changed)?;
         if let Some(rows) = sample.config["interfaces"].as_array() {
             let ids = self.ports.entry(i.clone()).or_default();
             for (slot, id) in ids.iter() {
@@ -399,12 +435,17 @@ impl Source {
                 });
                 Projection::interface(row).write(
                     &mut nic,
-                    self.locks.entry(key).or_default(),
+                    self.locks.entry(key.clone()).or_default(),
                     sample,
                 )?;
-                if existing.is_none_or(|o| o.data != nic) {
-                    c.save(a, nic, existing.map_or(0, |o| o.rev))?;
-                }
+                Self::save_inventory(
+                    c,
+                    a,
+                    nic,
+                    existing.map_or(0, |o| o.rev),
+                    &self.locks[&key],
+                    &mut self.changed,
+                )?;
             }
         }
         Ok(())

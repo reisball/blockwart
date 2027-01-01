@@ -46,13 +46,11 @@
 
 {#if info.compute}<ComputeView
     subject={row.data.id}
-    name={row.data.name}
     c={info.compute}
     sync={info.sync}
     {snap}
     {t}
     {label}
-    {open}
   />{/if}
 {#if op || connections.length || row.data.fields.installed_at}
   <section class="panel content">

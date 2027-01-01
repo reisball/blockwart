@@ -34,6 +34,7 @@ try {
   await page.screenshot({ path: "test-runtime/path.png" });
   await click("Details öffnen");
   await page.getByRole("heading", { name: "Kamera B" }).waitFor();
+  await click("Verwaltung");
   await click("Feldschema");
   await page.getByRole("heading", { name: "Feldschema", exact: true }).waitFor();
   if (await button("VLANs für Switches").count()) {
@@ -73,8 +74,8 @@ try {
   await click("Widerrufen");
   await button("Widerrufen").waitFor({ state: "detached" });
   await click("Abbrechen");
-  await click("Öffentliche Zugänge");
-  await click("Intern · Web");
+  await click("Endpunkte");
+  await click("Intern");
   await page.locator(".row").filter({ hasText: "Splunk" }).waitFor();
   await click("Datenimport");
   for (const [ext, content] of [

@@ -189,7 +189,7 @@ export const labels = {
   vpn: "VPN",
   lan: "LAN",
   running: "Läuft",
-  stopped: "Gestoppt",
+  stopped: "Aus",
   online: "Online",
   offline: "Offline",
   active: "Aktiv",

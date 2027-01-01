@@ -582,6 +582,9 @@ impl Catalog {
                 };
                 self.validate_brief(a, &mut d)?;
                 let result = self.save(a, d, num(v, "rev"))?;
+                if let Some(assignments) = v.get("assignments") {
+                    self.assign_runbook(a, s(&result, "id"), assignments, num(v, "rev"))?;
+                }
                 if let Some(w) = v.get("wiring") {
                     self.wire(a, s(&result, "id"), w, num(v, "rev"))?;
                 }

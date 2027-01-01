@@ -63,7 +63,8 @@ try {
   await btn("Sign in").click();
   await head("Inventory");
   await check("en", "dark");
-  const nav = page.locator("nav .navlinks button");
+  await btn("Administration").click();
+  const nav = page.locator("nav [data-page]");
   assert.equal(await nav.count(), 15);
   const english = await nav.allTextContents();
   for (let i = 0; i < 15; i++) {

@@ -6,8 +6,19 @@
 
 - Open **Quick filters** above the cards to choose any of the ten standard inventory types. The initial four are hosts, devices, networks and services. Hiding all cards keeps the settings control. Your selection is saved per account in this browser. Counts include the visible, non-archived inventory for that type regardless of the current search.
 - Use the type picker or cards to toggle one or more types. A host or service matches when both are selected. Search, status and compute filters further narrow that set. **All types** clears only the type selection. Use the reset button to clear all filters.
-- On a wide screen use **Icons only** or **Hide** above your profile in the left sidebar. Focus or hover an icon to reveal its label. Choose **Expand sidebar** in the icon rail. When hidden, **Show sidebar** appears in the header. Small screens use **Menu**. Changing the layout leaves the page and form state intact.
+- In the header, select **Search** or press Ctrl/Cmd+K. Typing in Inventory narrows its list and suggests catalog entries. Enter opens the full catalog results. **Infrastructure → Search catalog** opens that view directly. Escape clears a header search.
+- The compact controls below the logo switch to icons or hide the sidebar. Restore the previous width from the left edge. Mobile uses **Menu**. The layout respects reduced motion and retains drafts. Expand **Administration** to reach sources, safe, accounts, field schema, import and settings. Availability depends on your rights.
 - **Overview** and **Edit** use the same applicable fields, including role-specific definitions. For imported records, **Show empty fields** reveals missing optional values. A lock marks a source-managed field. Deselect it or deactivate the source to keep the value and edit it locally. Compare the revision number when checking a change. Source fields are read-only and manual specifications stay independent of observed capacity. Object permissions determine whether **Edit** is available.
+
+The editor uses collapsible groups. A hidden required field opens its group on validation. Motion follows the system preference. The title and inventory use runtime state where known. Archive and maintenance remain explicit. Inspect source details for the last change, time, external ID and managed field list. The right column groups execution paths and workloads, with the first five visible by default.
+
+## Skills and runbooks
+
+**Runbooks → New item** creates an editable skill. Supply a short description, when to use it, prerequisites, steps, verification and rollback. Text accepts Markdown. **Related objects** assigns existing inventory and nested skills. A user sees only accessible targets. Earlier documents, pages and research are available in the same list. Filter by type to narrow the results.
+
+Use **Attach file** after saving. Each attachment is an opaque download up to 1 MiB, sharing the catalog attachment budget with project reports. Remove and attach another file to replace it. The history contains names and metadata. Removed bytes are recoverable only from an earlier backup. Keep secrets in the safe. Review all scripts and templates before use. Blockwart never executes them. Download SKILL.md and put the files it names under `assets/`.
+
+For agents request `blockwart.inspect` with `sections:["skill"]`. Follow visible nested IDs only as needed and keep a visited set. File bytes require an explicit `report_id` and the runbook ID. Send `assignments.ids` with `blockwart.save_object` and the current `assignments.base` on edits. The list replaces visible assignments only. Omit it for an instructions-only change. The existing `report` and `remove_report` operations use the current object revision.
 
 ## Compute and placement
 
@@ -64,7 +75,7 @@ On SW2 replace the tagged list with `20,30,32` to remove VLAN 31. Reopen SW1 and
 
 ## Endpoints and routes
 
-Give each endpoint an ID, a URL and a scope. A service with an internal HTTP endpoint and a public HTTPS endpoint shows both in its full details. **Public endpoints** filters by documented reachability. **Internal · Web** selects HTTP or HTTPS services marked internal, LAN or local. Scope does not determine read permissions.
+Give each endpoint an ID, a URL and a scope. A service with an internal HTTP endpoint and a public HTTPS endpoint shows both in its full details. **Endpoints** filters all visible addresses by **Public** or **Internal** (internal, LAN, local and VPN). Leave unknown scopes unclassified. The protocol is the URI scheme. The optional access type `kind` can describe an API, SSH access or a custom purpose. Without a type, HTTP(S) defaults to Web, other schemes to their protocol. For example, `{"unit":"endpoint","scope":"intranet","scheme":"ssh","port":22}` also finds `ssh://host.example`. `endpoint_type` filters by effective type. An explicit port takes priority. Scope does not determine read permissions.
 
 For a reverse proxy, record the public and internal endpoints and link to the proxy with `via`. Without permission on the proxy, readers still see the service's own endpoints. A hidden intermediate cannot serve as a visible path.
 
