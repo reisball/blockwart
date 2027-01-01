@@ -1,4 +1,4 @@
-"""Real package lifecycle. Supply --previous for a trusted prior 0.3.0 ZIP."""
+"""Real package lifecycle. Supply --previous for a trusted prior ZIP."""
 
 import argparse, fcntl, hashlib, json, os, socket, subprocess as sp, sys, tempfile, time, uuid, zipfile
 from pathlib import Path
@@ -36,7 +36,8 @@ def boot(root, previous, unit):
         # validation additionally runs with the prior package outside CI.
         for f in ["VERSION", "updates.py", "blockwart"]:
             (app / f).unlink()
-    assert not (app / "VERSION").exists()
+    if (app / "VERSION").exists():
+        assert previous and (app / "VERSION").read_text().strip() != version
     (app / "custom.txt").write_text("keep")
     if unit:
         unit_path = root / unit

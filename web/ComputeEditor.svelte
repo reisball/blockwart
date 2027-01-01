@@ -1,6 +1,6 @@
 <script>
   import { types, states } from "./compute.js";
-  export let d, t, label, managed;
+  export let d, t, label, locks;
   $: type =
     d.kind === "host" ? "physical_host" : d.kind === "service" ? "service" : d.compute?.type || "unknown";
   $: scopes =
@@ -27,7 +27,7 @@
   {#if d.kind === "system"}
     <label
       >{t("Compute type")}<select
-        disabled={managed}
+        disabled={locks.includes("compute.type")}
         value={type}
         on:change={(e) => change("type", e.target.value)}
       >
@@ -65,16 +65,16 @@
       /></label
     >
   </div>
-  {#if !managed}
-    <label
-      >{t("Runtime state")}<select
-        value={d.compute?.state || ""}
-        on:change={(e) => change("state", e.target.value)}
-      >
-        <option value="">—</option>{#each states as k}<option value={k}>{label(k)}</option>{/each}</select
-      ></label
+
+  <label
+    >{t("Runtime state")}<select
+      disabled={locks.includes("compute.state")}
+      value={d.compute?.state || ""}
+      on:change={(e) => change("state", e.target.value)}
     >
-  {/if}
+      <option value="">—</option>{#each states as k}<option value={k}>{label(k)}</option>{/each}</select
+    ></label
+  >
   <small>{t("Use a runs_on link for execution. The parent controls grouping and inherited access.")}</small>
   {#each d.compute?.resources || [] as fact, i}
     <div class="compute-controls">

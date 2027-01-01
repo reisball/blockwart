@@ -36,5 +36,5 @@ export function descendants(snap, root, recursive) {
 export function displayUnit(fact) {
   return fact.unit === "bytes" && fact.value >= 2 ** 30
     ? Number((fact.value / 2 ** 30).toFixed(3)) + " GiB"
-    : fact.value + " " + fact.unit;
+    : fact.value + " " + ({ vcpu: "vCPU", logical_cpu: "logical CPU" }[fact.unit] || fact.unit);
 }

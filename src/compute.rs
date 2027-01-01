@@ -321,7 +321,9 @@ impl Catalog {
         }
         if let Some((source, obs, fresh)) = self.sample(i) {
             row["source"] = json!(source);
-            row["state"] = json!(obs.state);
+            if !matches!(fresh, "paused" | "disconnected") && !obs.state.is_empty() {
+                row["state"] = json!(obs.state);
+            }
             row["observed_at"] = json!(obs.observed_at);
             row["freshness"] = json!(fresh);
         }
@@ -346,8 +348,14 @@ impl Catalog {
         if let Some(manual) = &self.items[i].data.compute {
             collect(&manual.resources, "manual", &manual.observed_at)
         }
-        if let Some((src, sample, _)) = self.sample(i) {
-            collect(&sample.resources, src, &sample.observed_at)
+        if let Some((provider, sample, _)) = self.sample(i) {
+            if let Some(src) = self.sources.values().find(|src| src.sample(i).is_some()) {
+                collect(
+                    &src.measurements(&self.items[i].data),
+                    provider,
+                    &sample.observed_at,
+                );
+            }
         }
         facts
     }

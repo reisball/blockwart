@@ -1,5 +1,6 @@
 <script>
-  import { applicableFields, fieldLabel } from "./fields.js";
+  let showEmpty = false;
+  import { applicableFields, fieldLabel, flags } from "./fields.js";
   import { formatTime } from "./preferences.js";
   import ProjectView from "./ProjectView.svelte";
   import NetworkView from "./NetworkView.svelte";
@@ -159,8 +160,6 @@
 <div class="duo">
   <div class="stack">
     {#if mode === "info"}
-      {#if info?.topology}<NetworkView view={info.topology} {row} {open} {create} {t} {label} />{/if}
-      {#if info}<Operations {snap} {info} {row} {open} {act} {refresh} {load} {label} {t} />{/if}
       {@const keys = applicableFields(d, snap.definitions).keys.filter(
         (k) =>
           !(row.sync && k.startsWith("pve_")) &&
@@ -175,17 +174,29 @@
           {#if d.text}<p class="prose">{d.text}</p>{/if}
           {#if d.fields}
             <dl class="field-grid">
-              {#each keys as k (k)}
+              {#each keys.filter((k) => !row.sync || showEmpty || d.fields[k]) as k (k)}
                 {@const value = d.fields[k]}
                 <div data-field={k} class:wide={k === "steps" || value?.length > 54}>
-                  <dt>{fieldLabel(k, snap.definitions, t)}</dt>
+                  <dt>
+                    {k === "disk" &&
+                    d.compute?.type === "platform" &&
+                    row.sync?.locked?.includes("fields.disk")
+                      ? t("Root filesystem")
+                      : fieldLabel(k, snap.definitions, t)}{#if row.sync?.locked?.includes("fields." + k)}
+                      <span
+                        class="source-lock"
+                        title={t("Locked by data source")}
+                        aria-label={t("Locked by data source")}><Icon name="LockKeyhole" /></span
+                      >{/if}
+                  </dt>
                   <dd>
                     {#if !value}<span class="muted">{t("Not set")}</span>
                     {:else if k === "steps"}<ol>
                         {#each value.split("\n").filter(Boolean) as step}<li>{step}</li>{/each}
                       </ol>
                     {:else if k === "address_mode"}{label(value)}
-                    {:else if snap.definitions[k]?.widget === "boolean"}{value === "true"
+                    {:else if snap.definitions[k]?.widget === "boolean" || (flags.includes(k) && ["true", "false"].includes(value))}{value ===
+                      "true"
                         ? t("Yes")
                         : t("No")}
                     {:else}{value}{/if}
@@ -235,9 +246,18 @@
                 >
               </div>
             {/each}{/if}
-          <small>ID · {d.id}</small>
+          {#if row.sync && keys.some((k) => !d.fields[k])}<button
+              class="plain"
+              aria-expanded={showEmpty}
+              on:click={() => (showEmpty = !showEmpty)}
+              >{showEmpty ? t("Hide empty fields") : t("Show empty fields")} · {keys.filter(
+                (k) => !d.fields[k],
+              ).length}</button
+            >{/if}
         </section>
       {/if}
+      {#if info}<Operations {snap} {info} {row} {open} {act} {refresh} {load} {label} {t} />{/if}
+      {#if info?.topology}<NetworkView view={info.topology} {row} {open} {create} {t} {label} />{/if}
       {#if d.kind === "credential" && snap.me.vault}
         <section class="panel content">
           <h3>OpenBao</h3>

@@ -508,7 +508,14 @@ async fn main() -> anyhow::Result<()> {
         setup: String::new(),
         root,
     };
-    if pending {
+    let filled = server
+        .catalog
+        .fill_inventory()
+        .map_err(anyhow::Error::msg)?;
+    if filled {
+        server.catalog.check().map_err(anyhow::Error::msg)?;
+    }
+    if pending || filled {
         anyhow::ensure!(
             !server.catalog.users.is_empty() && std::env::args().len() == 1,
             "An update requires an initialized catalog"
@@ -529,6 +536,7 @@ async fn main() -> anyhow::Result<()> {
             "Restore requires an empty destination"
         );
         let mut copy: Catalog = serde_json::from_slice(&std::fs::read(path)?)?;
+        copy.fill_inventory().map_err(anyhow::Error::msg)?;
         copy.check().map_err(anyhow::Error::msg)?;
         copy.validate_stored_reports().map_err(anyhow::Error::msg)?;
         copy.tokens.clear();

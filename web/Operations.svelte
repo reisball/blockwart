@@ -45,6 +45,7 @@
 </script>
 
 {#if info.compute}<ComputeView
+    subject={row.data.id}
     name={row.data.name}
     c={info.compute}
     sync={info.sync}
