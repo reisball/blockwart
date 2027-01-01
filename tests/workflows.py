@@ -176,10 +176,11 @@ field = dict(
     name="Test",
     status="kein-definierter-status",
 )
-record(
-    "unrecognised_task_status_http",
-    request("save_object", dict(key=key(), data=field, rev=0), admin, None)[0],
-)
+invalid_status = request(
+    "save_object", dict(key=key(), data=field, rev=0), admin, None
+)[0]
+assert invalid_status == 400
+record("unrecognised_task_status_http", invalid_status)
 req = "req-" + prefix
 evid = "ev-" + prefix
 put(req, "requirement", "Ziel", parent=project)

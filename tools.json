@@ -66,6 +66,8 @@
           "type": "string"
         },
         "select":{"type":"array","minItems":1,"maxItems":11,"uniqueItems":true,"items":{"enum":["id","name","kind","rev","status","compute_type","technology","runtime_state","external_id","address","version"]},"description":"Object columns only. Omit compact, context and names_only. Missing values are null."},
+        "relationships":{"type":"boolean","description":"Visible direct open project and assigned runbook counts with samples. Select id if using select."},
+        "work":{"type":"object","description":"Compact tracked work across visible projects. Party filters accept me, any, none, account:<ID> or ref:<key>.","properties":{"assignee":{"type":"string"},"waiting_on":{"type":"string"},"priority":{"enum":["low","normal","high","urgent"]},"progress":{"enum":["open","completed","blocked"]},"project_states":{"type":"array","items":{"type":"string"}}},"additionalProperties":false},
         "exact_name":{"type":"string","description":"Trimmed Unicode lowercase match. Combined with q and all filters."},
         "names_only": {
           "type": "boolean"
@@ -146,6 +148,10 @@
             "graph"
           ]
         },
+        "project_sections":{"type":"array","description":"Use with sections=[project]. Compact per-section pages. Include checkpoint in sections to resume in history.","uniqueItems":true,"minItems":1,"items":{"enum":["brief","tasks","questions","next_steps","completed","blockers","decisions","infrastructure","services","goals","findings","references","source_code","other","reports"]}},
+        "project_limit":{"type":"integer","minimum":1,"maximum":50},
+        "project_cursors":{"type":"object","description":"Project ID to section name to continuation.","additionalProperties":{"type":"object","additionalProperties":{"type":"string"}}},
+        "neighbors":{"type":"object","description":"With sections=[neighbors], one row per direct visible edge.","additionalProperties":false,"properties":{"direction":{"enum":["in","out","both"]},"kinds":{"type":"array","items":{"type":"string"}},"compute_types":{"type":"array","items":{"type":"string"}},"statuses":{"type":"array","items":{"type":"string"}},"relations":{"type":"array","items":{"type":"string"}},"limit":{"type":"integer","minimum":1,"maximum":50},"continuation":{"type":"string"}}},
         "sections": {
           "type": "array",
           "items": {
@@ -153,6 +159,8 @@
               "data",
               "links",
               "related",
+              "neighbors",
+              "checkpoint",
               "access",
               "base",
               "context",
@@ -248,6 +256,9 @@
         "q": {
           "type": "string"
         },
+        "project_feed":{"type":"boolean","description":"Use project id and optional checkpoint, through and limit. Resume ordered changes to visible children and links."},
+        "checkpoint":{"type":"string"},
+        "through":{"type":"string"},
         "actor": {
           "type": "string"
         },
