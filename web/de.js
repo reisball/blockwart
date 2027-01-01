@@ -1,5 +1,17 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Software updates": "Softwareupdates",
+  "Checks GitHub on request. Only an operator on the host can install updates.": "GitHub wird nur auf Anforderung abgefragt. Updates lassen sich direkt auf dem Host installieren.",
+  "Checking…": "Prüfe…",
+  "Check for updates": "Nach Updates suchen",
+  "Update check failed. Try again later.": "Update-Prüfung fehlgeschlagen. Versuche es später erneut.",
+  "No compatible stable package has been published.": "Es wurde noch kein passendes stabiles Paket veröffentlicht.",
+  "Update available": "Update verfügbar",
+  "Blockwart is up to date.": "Blockwart ist auf dem neuesten Stand.",
+  "Release notes": "Änderungen",
+  "View release on GitHub": "Release auf GitHub ansehen",
+  "How to update": "Update durchführen",
+  "In the installation directory, run the command as the installation owner. Expect a short interruption. Sign in again and unlock the safe afterwards.": "Führe den Befehl im Installationsordner als Eigentümer der Installation aus. Der Dienst wird kurz unterbrochen. Melde dich anschließend erneut an und entsperre den Tresor.",
   "Enter a short summary of up to 500 characters.": "Gib eine Kurzbeschreibung mit bis zu 500 Zeichen ein.",
   "Select a project status.": "Wähle einen Projektstatus.",
   "Use a named HTTP or HTTPS link without credentials.":

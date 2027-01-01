@@ -2,6 +2,8 @@
 
 [Documentation](README.md) · [First start](getting-started.md) · [Access](security.md)
 
+For an application upgrade use [Updates and rollback](updates.md). A JSON restore revokes application tokens and pauses scheduled work.
+
 ## Operating model
 
 Use one writer per data directory. Default to loopback. The Windows launcher starts a background WSL process and writes local output to `runtime/server.log`. On Linux you can opt into the [systemd template](linux.md#optional-systemd-service). Keep the local data, setup key, logs and backups outside version control.

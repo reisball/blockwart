@@ -18,6 +18,8 @@ For an existing local installation, POST an empty JSON object to /api/status on 
 
 This checks startup and setup status. With BLOCKWART_TOKEN set it lists available capabilities without fetching inventory.
 
+For a requested software update, follow the [update guide](docs/updates.md). Use the operator's authorized host access. Verify the same MCP identity afterwards.
+
 ## 2. Install only if needed
 
 On Linux verify the package, then use `python3 install.py ~/blockwart --check` and repeat without `--check` for the agreed destination. Choose the agreed access mode explicitly in unattended use. Start `./run-local.sh` from the new folder or configure the documented systemd unit. Run `python3 agentcheck.py` for addresses and status.

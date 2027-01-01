@@ -5,6 +5,7 @@
 | I want to… | Read |
 | --- | --- |
 | Install on Linux, configure the private LAN listener and systemd | [Linux and HTTPS](linux.md) |
+| Update an installed package and retain agent access | [Updates and rollback](updates.md) |
 | Start a local catalog, switch language or change appearance | [Getting started](getting-started.md) |
 | Capture an idea, track findings and attach reports | [Project walkthrough](projects.md) |
 | Model a service, endpoint, route, document or project | [Catalog guide](catalog.md) |
