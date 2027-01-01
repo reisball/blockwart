@@ -660,39 +660,18 @@ impl Catalog {
             })
     }
     pub fn trace(&self, a: &Actor, v: &V) -> Result<V> {
+        need(
+            v.get("continuation").is_none() || (s(v, "ip").is_empty() && s(v, "to").is_empty()),
+            "continuation",
+        )?;
         if !s(v, "to").is_empty() {
             return self.shortest(a, v);
         }
         let root = s(v, "id");
         need(self.level(a, root) > 0, "missing")?;
-        let edges = self.links(a);
         if !s(v, "ip").is_empty() {
-            let ip = s(v, "ip")
-                .parse::<std::net::IpAddr>()
-                .map_err(|_| "prefix")?;
-            let routes: Vec<_> = edges
-                .iter()
-                .filter_map(|l| {
-                    if !matches!(l.kind.as_str(), "routes_via" | "routes_to") || l.from != root {
-                        return None;
-                    }
-                    let net = l.prefix.parse::<IpNet>().ok()?;
-                    net.contains(&ip).then_some((net.prefix_len(), l))
-                })
-                .collect();
-            let longest = routes.iter().map(|x| x.0).max();
-            return Ok(
-                json!({"routes":routes.iter().filter(|x|Some(x.0)==longest).map(|x|x.1).collect::<Vec<_>>()}),
-            );
+            return self.lookup_ip(a, root, s(v, "ip").parse().map_err(|_| "prefix")?);
         }
-        let graph = self.graph(a);
-        Ok(self.walk(
-            &graph,
-            root,
-            num(v, "depth").clamp(1, 8),
-            60,
-            s(v, "kind"),
-            s(v, "direction"),
-        ))
+        self.trace_page(a, v)
     }
 }

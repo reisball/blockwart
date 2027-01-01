@@ -118,6 +118,42 @@ with tempfile.TemporaryDirectory() as path:
         assert not row()["count"]
         batch = apply(preview())
         assert batch["count"] == 3 and batch["success"]
+        base_query = dict(
+            kind="system",
+            limit=50,
+            execution_host=next(
+                r["id"]
+                for r in api(
+                    "find", dict(compute_type="platform", execution_host=host)
+                )["rows"]
+            ),
+        )
+        projection = ["id", "name", "external_id", "runtime_state"]
+        # Keep identical filters and page sizes across the three representations.
+        full, compact, selected = [
+            api("find", dict(base_query, **extra))
+            for extra in [{}, dict(compact=True), dict(select=projection)]
+        ]
+        assert selected["count"] == 2
+        assert (
+            [x["id"] for x in selected["rows"]]
+            == [x["id"] for x in full["rows"]]
+            == [x["id"] for x in compact["rows"]]
+        )
+        for x in selected["rows"]:
+            detail = api("inspect", dict(id=x["id"]))
+            assert (
+                set(x) == set(projection)
+                and x["external_id"] == detail["sync"]["external_id"]
+                and x["runtime_state"] == detail["compute"]["state"]
+            )
+        print(
+            "Search payload bytes",
+            *[
+                len(json.dumps(r, separators=(",", ":"), ensure_ascii=False).encode())
+                for r in [full, compact, selected]
+            ]
+        )
         lxc = api("find", {"q": "Fixture-LXC-" + salt, "compact": True})["rows"][0]
         assert lxc["compute"]["state"] == "stopped"
         assert not any(k.startswith("pve_") for k in lxc.get("facts", {}))
@@ -735,6 +771,9 @@ with tempfile.TemporaryDirectory() as path:
                 cpu=False,
             )
         )
+        assert api(
+            "find", dict(exact_name=guest()["data"]["name"], select=["external_id"])
+        )["rows"][0] == {"external_id": None}
         remaining = guest()["sync"]
         assert set(remaining["locked"]) == {
             "fields.memory",

@@ -3,7 +3,8 @@ use std::collections::{BTreeSet, VecDeque};
 
 pub fn stamped(v: &V, mut answer: V) -> V {
     // Hash only the authorized projection, never the global catalog or its epoch.
-    let stamp = hash(&answer.to_string())[..24].to_owned();
+    let stamp =
+        hash(&json!([v.get("select"), v.get("exact_name"), answer]).to_string())[..24].to_owned();
     if s(v, "if_none_match") == stamp {
         return json!({"unchanged":true,"etag":stamp});
     }

@@ -102,6 +102,19 @@ impl Catalog {
         kind: &str,
         direction: &str,
     ) -> V {
+        self.walk_page(edges, root, depth, cap, kind, direction, 0)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn walk_page(
+        &self,
+        edges: &[Edge],
+        root: &str,
+        depth: u64,
+        cap: usize,
+        kind: &str,
+        direction: &str,
+        skip: usize,
+    ) -> V {
         let mut queue = VecDeque::from([(root, 0)]);
         let mut visited = BTreeSet::from([root]);
         let mut included = BTreeSet::new();
@@ -132,7 +145,12 @@ impl Catalog {
                 }
                 if visited.insert(other) {
                     queue.push_back((other, d + 1));
-                    nodes.push(self.brief(other))
+                    if included.len() > skip {
+                        nodes.push(self.brief(other))
+                    }
+                }
+                if included.len() <= skip {
+                    continue;
                 }
                 let mut edge = json!(e);
                 edge.as_object_mut()
@@ -147,6 +165,51 @@ impl Catalog {
             }
         }
         json!({"start":self.brief(root),"nodes":nodes,"edges":steps,"limited":limited,"depth":depth})
+    }
+    pub fn trace_page(&self, a: &Actor, v: &V) -> Result<V> {
+        let root = s(v, "id");
+        let depth = num(v, "depth").clamp(1, 8);
+        let kind = s(v, "kind");
+        let direction = s(v, "direction");
+        let graph = self.graph(a);
+        let cursor = s(v, "continuation");
+        let skip = if let Some(token) = v.get("continuation") {
+            let (n, _) = token
+                .as_str()
+                .and_then(|t| t.split_once('.'))
+                .ok_or("continuation")?;
+            n.parse::<usize>()
+                .ok()
+                .filter(|n| *n > 0 && *n % 60 == 0 && *n <= graph.len())
+                .ok_or("continuation")?
+        } else {
+            0
+        };
+        let mut page = self.walk_page(&graph, root, depth, 60, kind, direction, skip);
+        let limited = page["limited"] == true;
+        if limited || skip != 0 {
+            // Authorize the graph anew, then bind the offset to this visible view and query.
+            let nodes = graph
+                .iter()
+                .flat_map(|l| [l.from.as_str(), l.to.as_str()])
+                .map(|id| (id, self.items[id].rev))
+                .collect::<BTreeMap<_, _>>();
+            let stamp =
+                hash(&json!([a.uid, root, depth, kind, direction, graph, nodes]).to_string());
+            let token = |n| format!("{n}.{}", hash(&format!("{stamp}/{n}")));
+            if skip != 0 {
+                need(
+                    cursor == token(skip)
+                        && page["edges"].as_array().is_some_and(|r| !r.is_empty()),
+                    "continuation",
+                )?;
+            }
+            if limited {
+                page["continuation"] = json!(token(skip + 60));
+            }
+        }
+        page["complete"] = json!(!limited);
+        Ok(page)
     }
 }
 impl Catalog {

@@ -104,8 +104,8 @@
     try {
       const out = await api(op, { id: d.id, key: uuid(), ...params });
       if (op === "trace") {
-        if (out.routes) routes = out.routes;
-        else graph = out;
+        if (out.routes) routes = out;
+        else graph = params.continuation ? { ...out, edges: [...graph.edges, ...out.edges] } : out;
         return;
       }
       if (op === "vault") {
@@ -437,7 +437,10 @@
               <button class="plain" on:click={() => open(l.to)}>{snap.items[l.to]?.data.name}</button>
               <small>{[l.protocol, l.interface, l.note, l.source].filter(Boolean).join(" · ")}</small>
             </div>{/each}
-          {#if graph.limited}<small>{t("Partial graph")}</small>{/if}
+          {#if graph.limited}<small>{t("Partial graph")}</small>
+            <button on:click={() => act("trace", { depth: graph.depth, continuation: graph.continuation })}
+              >{t("Show more")}</button
+            >{/if}
         {/if}
       </section>
       <section class="panel content">
@@ -448,8 +451,27 @@
             on:click={() => act("trace", { ip })}>{t("Check")}</button
           >
         </div>
-        {#if routes}{#each routes as route}<p>
-              {route.prefix} → {snap.items[route.to].data.name}
+        {#if routes}
+          <small
+            >{[
+              snap.items[routes.origin]?.data.name,
+              {
+                connected: t("Directly connected"),
+                explicit: t("Explicit route"),
+                missing_context: t("Missing network or placement information"),
+                ambiguous: t("Multiple paths"),
+                multiple_targets: t("Multiple execution targets"),
+                conflicting_evidence: t("Conflicting network information"),
+              }[routes.resolution],
+            ]
+              .filter(Boolean)
+              .join(" · ")}</small
+          >
+          {#each routes.routes as route}<p>
+              {route.prefix} → {snap.items[route.to]?.data.name}
+              {#if route.basis === "connected"}<small
+                  >{snap.items[route.interface]?.data.name} · {route.address}</small
+                >{/if}
             </p>{:else}<small>{t("No visible route documented")}</small>{/each}{/if}
       </section>
     {:else}

@@ -64,6 +64,8 @@ export function problem(e, t) {
       vault_uncertain: t("Outcome uncertain. Reconcile before retrying."),
       config: t("Local configuration missing."),
       format: t("Unknown format or invalid fields."),
+      parent_unavailable: t("Save the parent first or verify access."),
+      continuation: t("The graph or query changed. Restart the trace."),
       source_locked: t("The data source manages this field. Reload the object."),
       immutable: t("Type or chronology entry is immutable."),
     }[e.message] || t("Check failed · ") + e.message

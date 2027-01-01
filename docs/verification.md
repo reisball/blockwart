@@ -28,6 +28,7 @@
 | [#806](https://github.com/reisball/blockwart/issues/806) | The same suites run [MCP and authorization cases](../tests/projects.py), [browser journeys](../tests/projects-ui.mjs) and [export and import](../tests/roundtrip.py). Exercise the [project example](projects.md), finding edits, report access and independent service placement. |
 | [#808](https://github.com/reisball/blockwart/issues/808) | [Update test](../tests/update.py) checks installation, token continuity, restricted access, cold copy, interrupted switch, recovery and failed health checks. See [reproduction](updates.md#reproduce) for a previous ZIP, systemd and private LAN variants. The preferences test uses synthetic release responses. |
 | [#816](https://github.com/reisball/blockwart/issues/816), [#823](https://github.com/reisball/blockwart/issues/823) | [API and MCP](../tests/skills.py) and [browser](../tests/skills-ui.mjs) cover mixed endpoints, assigned skills, nested references and attachments. |
+| #817, #819, #820, #824, #825 | [Query tests](../tests/queries.py) compare visible BFS with a reference graph, connected and explicit routes, before/after previews and exact matches. [Provider tests](../tests/proxmox.py) compare response sizes and field visibility. |
 | [#827](https://github.com/reisball/blockwart/issues/827) | [Source UI](../tests/source-ui.mjs), [compute UI](../tests/compute-ui.mjs) and [TLS](../tests/proxmox.py) cover runtime status, field history and placement. |
 | [#814](https://github.com/reisball/blockwart/issues/814) | [Inventory](../tests/inventory-ui.mjs), [live refresh](../tests/live-ui.mjs) and [preferences](../tests/preferences.mjs) exercise sidebar motion, keyboard navigation, collapsed administration, header search, authorization and search history. |
 | [#815](https://github.com/reisball/blockwart/issues/815) | [Proxmox](../tests/proxmox.py) and [browser](../tests/source-ui.mjs) and [real package upgrade](../tests/update_source.py) exercise real fields, typed interfaces, save guards, planned replacements, resume, deactivation, disconnect and retained values. |
@@ -46,6 +47,7 @@
 | [#807](https://github.com/reisball/blockwart/pull/807) | #806 project briefs, work, findings, links and reports |
 | [#810](https://github.com/reisball/blockwart/pull/810) | #808 package update, cold backup, rollback and release check |
 | [#812](https://github.com/reisball/blockwart/pull/812) | #809 layout controls inside the sidebar |
+| [#828](https://github.com/reisball/blockwart/pull/828) | #814 navigation and search, #816 editing and endpoints, #823 runbooks, #827 runtime status and field history |
 | [#822](https://github.com/reisball/blockwart/pull/822) | #815 shared inventory, offline upgrade, field ownership, release and review |
 | [#813](https://github.com/reisball/blockwart/pull/813) | #811 configurable Proxmox observations, interface details, independent IP reporting and permission checks |
 

@@ -94,3 +94,21 @@ Attach documents and runbooks to the objects they describe. Record prerequisites
 Create a project and attach questions, research, requirements, decisions, tasks, experiments and evidence under that project. Keep GitHub issue, commit and version references alongside the work. Chronology entries are append-only. A link from evidence to a requirement identifies both revisions. Changing the requirement leaves its historical evidence intact and reopens the current evidence gap.
 
 Use **Activity** for actor, time, field and value. On a conflict, compare the saved revision with your draft before submitting again. Reports summarize visible types and selected gaps, including missing scope, service documentation and evidence.
+
+## Bounded reads and previews
+
+Use the same JSON for POST `/api/find` or MCP `blockwart.find`.
+
+```json
+{"execution_host":"platform-a","select":["id","name","external_id","runtime_state"],"limit":50}
+```
+
+The catalog ID is stable. The provider ID is local to the source. Missing or withheld values are null. Additional selectors are `kind`, `rev`, `status`, `compute_type`, `technology`, `address` and `version`. Choose distinct fields on object queries without compact, context, endpoint or names-only options. On the same two synthetic guests in tests/proxmox.py the default, compact and selected responses measured 755, 2087 and 307 UTF-8 bytes including metadata (minified JSON, no transport envelope). Sizes vary with the data.
+
+Use `{"exact_name":"Search","kind":"service","select":["id","rev"]}` for editing. This trims outer whitespace on both names and applies Unicode lowercase, preserving accents, composition, punctuation and internal spaces. Free text `q` adds a separate AND predicate. Visibility and all filters precede counting. Follow next offsets and narrow by parent or execution_host. Never choose the first of several matches for a write. Read the chosen ID and use its current revision.
+
+POST `/api/save_object` or call `blockwart.save_object` with preview true to see the proposed revision, changed values and effects. The diff omits parent IDs and limits itself to 64 entries with an 8 KiB approximate budget. Inspect omitted values separately. A proposed ID is temporary. Save the parent first and use its returned ID, or check access. Repeat the write without preview at the reviewed revision. A stale revision needs fresh review.
+
+POST `/api/trace` or call `blockwart.trace` with `{"id":"metal-a","direction":"in","depth":5}`. While complete is false, resend the original request with the returned continuation. Each page contains at most 60 edges. Accumulate nodes by ID across pages, including start. Breadth-first traversal emits each visible edge once. Discard partial results and restart on a continuation error (changed visible graph, actor or query). Dependency evidence alone cannot predict an outage.
+
+With `{"id":"lab-db","ip":"192.0.2.20"}`, resolution describes the most specific visible routes. Explicit routes take part alongside connected prefixes from an assigned interface and its network membership. Connected rows include the address, interface and membership ID. The service's own routes take priority over resolving a unique direct execution target (origin, placement). Multiple targets, missing evidence, contradicting prefixes, no match and tied alternatives have separate results. No parent traversal, inferred gateway, VM boundary crossing or connectivity test occurs.

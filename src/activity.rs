@@ -36,6 +36,62 @@ pub fn changes(old: Option<&Data>, new: &Data) -> Map<String, V> {
     out
 }
 impl Catalog {
+    pub fn save_preview(&self, next: &Catalog, a: &Actor, i: &str) -> V {
+        let old = self.items.get(i);
+        let row = &next.items[i];
+        let base = old.map_or(0, |r| r.rev);
+        let mut delta = changes(
+            Some(&old.map(|r| r.data.clone()).unwrap_or_default()),
+            &row.data,
+        );
+        if old.is_none() {
+            delta.insert("kind".into(), json!({"before":null,"after":row.data.kind}));
+        }
+        let mut fields = Map::new();
+        let mut budget = 8192usize;
+        let mut omitted = 0;
+        for (path, mut change) in delta {
+            let size = change.to_string().len() + path.len() + 32;
+            if size > budget || fields.len() >= 64 {
+                omitted += 1;
+                continue;
+            }
+            budget -= size;
+            change["operation"] = json!(if change["after"].is_null() {
+                "remove"
+            } else if base == 0 || change["before"].is_null() {
+                "add"
+            } else {
+                "change"
+            });
+            fields.insert(path, change);
+        }
+        let mut effects = vec![];
+        for key in ["monitor", "release_url"] {
+            let plan = |c: &Catalog| c.schedules.get(i).is_some_and(|p| p.contains_key(key));
+            if plan(self) && !plan(next) {
+                effects.push(json!({"reset_schedule":key}));
+            }
+            if self.observations.get(i).and_then(|v| v.get(key)).is_some()
+                && next.observations.get(i).and_then(|v| v.get(key)).is_none()
+            {
+                effects.push(json!({"clear_observation":key}));
+            }
+        }
+        if self.link_hash(a, i) != next.link_hash(a, i) {
+            effects.push(json!({"links_changed":true}))
+        }
+        if old
+            .is_some_and(|r| r.data.parent != row.data.parent && self.level(a, &r.data.parent) > 0)
+        {
+            effects.push(json!({"parent_changed":true}))
+        }
+        if self.report_list(a, i) != next.report_list(a, i) {
+            effects.push(json!({"attachments_changed":true}))
+        }
+        json!({"operation":if base==0{"create"}else{"update"},"base_rev":base,"proposed_rev":row.rev,"committed":false,"id_persisted":base!=0,"changes":fields,"omitted":omitted,"effects":effects})
+    }
+
     pub fn event_name<'a>(&'a self, e: &'a Event) -> &'a str {
         if !e.actor_name.is_empty() {
             &e.actor_name

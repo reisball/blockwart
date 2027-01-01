@@ -65,6 +65,8 @@
         "if_none_match": {
           "type": "string"
         },
+        "select":{"type":"array","minItems":1,"maxItems":11,"uniqueItems":true,"items":{"enum":["id","name","kind","rev","status","compute_type","technology","runtime_state","external_id","address","version"]},"description":"Object columns only. Omit compact, context and names_only. Missing values are null."},
+        "exact_name":{"type":"string","description":"Trimmed Unicode lowercase match. Combined with q and all filters."},
         "names_only": {
           "type": "boolean"
         },
@@ -220,6 +222,7 @@
         "to": {
           "type": "string"
         },
+        "continuation":{"type":"string","description":"Next trace page. Repeat id, kind, depth and direction. Restart on continuation error."},
         "grouping": {
           "type": "boolean"
         }
