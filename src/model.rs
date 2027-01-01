@@ -49,6 +49,8 @@ pub struct Endpoint {
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Data {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compute: Option<crate::compute::Compute>,
     pub id: String,
     pub kind: String,
     pub name: String,
@@ -88,6 +90,7 @@ pub const KINDS: &[&str] = &[
 ];
 impl Data {
     pub fn validate(&self) -> Result<()> {
+        self.check_compute()?;
         need(
             good_id(&self.id)
                 && !self.name.trim().is_empty()
@@ -245,6 +248,12 @@ pub struct Catalog {
     pub observations: Map<String, V>,
     #[serde(default)]
     pub sources: Map<String, crate::sources::Source>,
+    #[serde(default)]
+    pub disconnected: Map<String, String>,
+    #[serde(default)]
+    pub last_samples: Map<String, (String, crate::compute::Sample)>,
+    #[serde(skip)]
+    pub safe_locked: bool,
     #[serde(default)]
     pub safe: crate::safe::Safe,
     #[serde(default)]
@@ -488,7 +497,7 @@ impl Catalog {
             d.parent.clear()
         }
         Some(
-            json!({"data":d,"rev":r.rev,"level":level,"modified":r.modified,"observations":self.observations.get(i),"checks": self.checks(i),"sync":self.provider_facts(i)}),
+            json!({"data":d,"rev":r.rev,"level":level,"modified":r.modified,"observations":self.observations.get(i),"checks": self.checks(i),"sync":self.provider_facts(a,i)}),
         )
     }
     pub fn visible(&self, a: &Actor) -> Map<String, V> {
@@ -525,6 +534,7 @@ impl Catalog {
                         || e.action.starts_with("vault.")
                         || e.action.starts_with("schema.")
                         || e.action.starts_with("reference.")
+                        || e.action.starts_with("source.")
                         || e.action.starts_with("safe."))
                 {
                     return None;

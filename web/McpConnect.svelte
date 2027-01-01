@@ -30,7 +30,9 @@
   $: validId = /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id) && !["constructor", "prototype"].includes(id);
   $: server = "bw_" + id.replaceAll("_", "_u").replaceAll("-", "_h");
   $: env = "BLOCKWART_" + server.toUpperCase() + "_TOKEN";
-  $: local = location.origin + "/mcp";
+  let network;
+  $: local = (network?.local || location.origin + "/") + "mcp";
+  $: canTest = location.protocol === "http:" || network?.test_mcp;
   $: url = remote ? remoteUrl : local;
   function validRemote(value) {
     try {
@@ -118,6 +120,9 @@
     }
   }
   onMount(() => {
+    api("connection")
+      .then((r) => (network = r))
+      .catch(() => {});
     status();
     const timer = setInterval(() => {
       if (!document.hidden && !last && !error) status();
@@ -203,6 +208,16 @@
         "Gateway on another machine or in a container",
       )}</label
     >
+    {#if network?.private?.mcp}
+      <button
+        type="button"
+        on:click={() => {
+          remote = true;
+          remoteUrl = network.private.mcp;
+          copied = "";
+        }}>{t("Private LAN")} · {network.private.mcp}</button
+      >
+    {/if}
     {#if remote}
       <label
         >{t("Private HTTPS URL")}<input
@@ -293,7 +308,9 @@
       {t("Choose Streamable HTTP. Store the bearer token in the client.")}
     </p>
     <div class="line">
-      <code>{local}</code><button type="button" on:click={() => copy(local, "url")}
+      <code>{network?.private?.mcp || local}</code><button
+        type="button"
+        on:click={() => copy(network?.private?.mcp || local, "url")}
         ><Icon name="Copy" />{copied === "url" ? t("Copied") : t("Copy URL")}</button
       >
     </div>
@@ -306,7 +323,7 @@
       </p>
     </details>
   {/if}
-  {#if secret}
+  {#if secret && canTest}
     <div class="chips">
       <button type="button" disabled={busy} on:click={test}
         ><Icon name="ShieldCheck" />{t("Test token")}</button

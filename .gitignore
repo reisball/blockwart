@@ -11,6 +11,8 @@ rust-env.sh
 *.zip
 dist/
 Port.txt
+Access.json
+*.crt
 *.sha256
 *.pem
 *.key

@@ -73,7 +73,7 @@
         >{t("Start")}<select bind:value={root} on:change={() => (end = "")}>
           <option value="">{t("All nodes")}</option>
           {#each targets as row}<option value={row.data.id}
-              >{row.data.name} · {row.data.fields.role || label(row.data.kind)}</option
+              >{row.data.name} · {label(row.compute?.type || row.data.kind)}</option
             >{/each}</select
         ></label
       >
@@ -201,7 +201,7 @@
                 fill={n.id === root ? "var(--soft)" : "var(--paper)"}
               />
               <text x="13" y="19" font-size="11" fill="var(--muted)"
-                >{shorten(n.data.fields.role || label(n.data.kind), 28)}</text
+                >{shorten(label(snap.items[n.id].compute?.type || n.data.kind), 28)}</text
               >
               <text x="13" y="39" font-size="14" font-weight="650" fill="var(--ink)"
                 >{shorten(n.data.name, 21)}</text

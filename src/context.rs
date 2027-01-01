@@ -75,7 +75,7 @@ impl Catalog {
                 facts.insert(k, value.chars().take(140).collect::<String>());
             }
         }
-        json!({"id":i,"name":d.name,"kind":d.kind,"status":d.status,"rev":e.rev,"facts":facts,"tags":d.tags.iter().take(6).collect::<Vec<_>>()})
+        json!({"id":i,"name":d.name,"kind":d.kind,"compute_type":d.class(),"status":d.status,"rev":e.rev,"facts":facts,"tags":d.tags.iter().take(6).collect::<Vec<_>>()})
     }
     pub fn graph(&self, a: &Actor) -> Vec<Edge> {
         let mut edges: Vec<_> = self.links(a).into_iter().cloned().collect();
@@ -163,15 +163,6 @@ impl Catalog {
                 let target = match e.kind.as_str() {
                     "runs_on" if e.from == node => e.to.as_str(),
                     "hosts" if e.to == node => e.from.as_str(),
-                    "contains"
-                        if e.to == node
-                            && !edges.iter().any(|x| {
-                                x.kind == "runs_on" && x.from == node
-                                    || x.kind == "hosts" && x.to == node
-                            }) =>
-                    {
-                        e.from.as_str()
-                    }
                     _ => continue,
                 };
                 if seen.contains(target)

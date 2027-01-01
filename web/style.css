@@ -949,6 +949,10 @@ footer {
     grid-row: 1;
   }
 }
+.compute-filter {margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.compute-controls {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px;margin:12px 0;align-items:end}
+.compute-controls label,.compute-controls select,.compute-controls input {min-width:0;max-width:100%}
+.compute-source {overflow-wrap:anywhere;display:block}
 .chain {display:grid;gap:6px;min-width:0}
 .chain-item {border-left:2px solid #68b7ad;padding:2px 0 2px 10px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:center;gap:0 12px}
 .chain-item button.plain{padding:0;justify-content:flex-start;min-height:26px;height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left;}

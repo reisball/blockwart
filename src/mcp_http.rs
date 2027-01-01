@@ -1,5 +1,5 @@
 //! Stateless Streamable HTTP. Axum supplies 405 for GET (no standalone SSE).
-//! The same loopback Host and Origin checks apply as for the local web UI.
+//! The same listener-specific Host and Origin checks apply as for the local web UI.
 use super::*;
 
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];

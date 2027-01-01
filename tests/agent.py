@@ -75,7 +75,11 @@ assert card["id"] == "photos" and {r["id"] for r in card["work"]} >= {
     "project",
 }
 assert {e["scope"] for e in card["endpoints"]} == {"public", "internal"}
-assert card["activity"] and card["placement"]
+assert (
+    card["activity"]
+    and not card.get("placement")
+    and card["compute"]["placement"] == "unknown"
+)  # grouping alone is not execution
 tiny = tool(reader, "find", **q)
 assert all(
     x not in str(tiny)

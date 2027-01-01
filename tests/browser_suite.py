@@ -29,6 +29,7 @@ with subprocess.Popen([sys.executable, "tests/ui_fixture.py"], env=env) as fixtu
             "source-ui",
             "workflows",
             "live-ui",
+            "compute-ui",
         ):
             if fixture.poll() is not None:
                 sys.exit("UI fixture exited during testing")

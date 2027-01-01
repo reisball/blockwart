@@ -1,0 +1,259 @@
+{
+  "format": "blockwart/1",
+  "items": [
+    {
+      "id": "lab-group",
+      "kind": "site",
+      "name": "Synthetic lab",
+      "status": "active",
+      "parent": ""
+    },
+    {
+      "id": "metal-a",
+      "kind": "host",
+      "name": "Metal A",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "physical_host",
+        "resources": [
+          {
+            "metric": "memory",
+            "scope": "installed",
+            "value": 64,
+            "unit": "GiB"
+          }
+        ]
+      }
+    },
+    {
+      "id": "metal-b",
+      "kind": "host",
+      "name": "Metal B",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "physical_host",
+        "resources": []
+      }
+    },
+    {
+      "id": "metal-c",
+      "kind": "host",
+      "name": "Metal C",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "physical_host",
+        "resources": []
+      }
+    },
+    {
+      "id": "platform-a",
+      "kind": "system",
+      "name": "Lab hypervisor",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "platform",
+        "resources": [
+          {
+            "metric": "cpu",
+            "scope": "capacity",
+            "value": 16,
+            "unit": "logical_cpu"
+          },
+          {
+            "metric": "memory",
+            "scope": "capacity",
+            "value": 62,
+            "unit": "GiB"
+          },
+          {
+            "metric": "storage",
+            "scope": "root_filesystem",
+            "value": 60,
+            "unit": "GiB"
+          },
+          {
+            "metric": "storage",
+            "scope": "datastore",
+            "value": 2048,
+            "unit": "GiB"
+          }
+        ],
+        "function": "virtualization",
+        "product": "libvirt",
+        "technology": "KVM"
+      }
+    },
+    {
+      "id": "guest-vm",
+      "kind": "system",
+      "name": "Lab guest",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "vm",
+        "resources": [
+          {
+            "metric": "cpu",
+            "scope": "allocation",
+            "value": 2,
+            "unit": "vcpu"
+          },
+          {
+            "metric": "memory",
+            "scope": "allocation",
+            "value": 4,
+            "unit": "GiB"
+          }
+        ],
+        "technology": "KVM",
+        "state": "running"
+      }
+    },
+    {
+      "id": "guest-oci",
+      "kind": "system",
+      "name": "Lab container",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "application_container",
+        "resources": [],
+        "technology": "OCI"
+      }
+    },
+    {
+      "id": "lab-web",
+      "kind": "service",
+      "name": "Lab web",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "service",
+        "resources": [],
+        "state": "stopped"
+      }
+    },
+    {
+      "id": "guest-lxc",
+      "kind": "system",
+      "name": "Lab guest",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "system_container",
+        "resources": [],
+        "technology": "LXC",
+        "state": "stopped"
+      }
+    },
+    {
+      "id": "lab-db",
+      "kind": "service",
+      "name": "Lab database",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "service",
+        "resources": []
+      }
+    },
+    {
+      "id": "lab-backup",
+      "kind": "service",
+      "name": "Lab backup",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "service",
+        "resources": []
+      }
+    },
+    {
+      "id": "lab-chat",
+      "kind": "service",
+      "name": "Lab chat",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "service",
+        "resources": []
+      }
+    },
+    {
+      "id": "lab-floating",
+      "kind": "system",
+      "name": "Lab unknown location",
+      "status": "active",
+      "parent": "lab-group",
+      "compute": {
+        "type": "vm",
+        "resources": []
+      }
+    },
+    {
+      "id": "lab-custom",
+      "kind": "system",
+      "name": "Lab hypervisor",
+      "status": "active",
+      "parent": "lab-group",
+      "fields": {
+        "role": "Build worker",
+        "rack_hint": "manual"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "place-platform-a",
+      "from": "platform-a",
+      "kind": "runs_on",
+      "to": "metal-a"
+    },
+    {
+      "id": "place-guest-vm",
+      "from": "guest-vm",
+      "kind": "runs_on",
+      "to": "platform-a"
+    },
+    {
+      "id": "place-guest-oci",
+      "from": "guest-oci",
+      "kind": "runs_on",
+      "to": "guest-vm"
+    },
+    {
+      "id": "place-lab-web",
+      "from": "lab-web",
+      "kind": "runs_on",
+      "to": "guest-oci"
+    },
+    {
+      "id": "place-guest-lxc",
+      "from": "guest-lxc",
+      "kind": "runs_on",
+      "to": "platform-a"
+    },
+    {
+      "id": "place-lab-db",
+      "from": "lab-db",
+      "kind": "runs_on",
+      "to": "guest-lxc"
+    },
+    {
+      "id": "place-lab-backup",
+      "from": "lab-backup",
+      "kind": "runs_on",
+      "to": "metal-b"
+    },
+    {
+      "id": "place-lab-chat",
+      "from": "lab-chat",
+      "kind": "runs_on",
+      "to": "metal-c"
+    }
+  ]
+}

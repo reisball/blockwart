@@ -1,7 +1,7 @@
 [
   {
     "name": "blockwart.find",
-    "description": "Find by name, alias, VLAN or endpoint. q returns 3 briefs including placement and history. names_only=true for short lists. Pass ETag via if_none_match.",
+    "description": "Search objects or endpoints. Filter execution_host by ID, recursive for descendants. q gives 3 briefs. names_only omits context. status is lifecycle.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -65,6 +65,37 @@
           "type": "string"
         },
         "names_only": {
+          "type": "boolean"
+        },
+        "compute_type": {
+          "enum": [
+            "physical_host",
+            "platform",
+            "vm",
+            "system_container",
+            "application_container",
+            "service",
+            "unknown"
+          ]
+        },
+        "runtime_state": {
+          "enum": [
+            "running",
+            "stopped",
+            "paused",
+            "suspended",
+            "offline",
+            "online",
+            "unknown"
+          ]
+        },
+        "technology": {
+          "type": "string"
+        },
+        "execution_host": {
+          "type": "string"
+        },
+        "recursive": {
           "type": "boolean"
         }
       },
@@ -131,7 +162,8 @@
               "modified",
               "rev",
               "name",
-              "kind"
+              "kind",
+              "compute"
             ]
           },
           "minItems": 1
@@ -302,6 +334,101 @@
               "type": "array",
               "items": {
                 "type": "string"
+              }
+            },
+            "compute": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "enum": [
+                    "physical_host",
+                    "platform",
+                    "vm",
+                    "system_container",
+                    "application_container",
+                    "service",
+                    "unknown",
+                    ""
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "running",
+                    "stopped",
+                    "paused",
+                    "suspended",
+                    "offline",
+                    "online",
+                    "unknown",
+                    ""
+                  ]
+                },
+                "technology": {
+                  "type": "string"
+                },
+                "product": {
+                  "type": "string"
+                },
+                "function": {
+                  "enum": [
+                    "virtualization",
+                    "container_runtime",
+                    "other",
+                    ""
+                  ]
+                },
+                "observed_at": {
+                  "type": "string"
+                },
+                "resources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "metric",
+                      "scope",
+                      "unit",
+                      "value"
+                    ],
+                    "properties": {
+                      "metric": {
+                        "enum": [
+                          "memory",
+                          "storage",
+                          "cpu"
+                        ]
+                      },
+                      "scope": {
+                        "enum": [
+                          "installed",
+                          "capacity",
+                          "root_filesystem",
+                          "datastore",
+                          "allocation",
+                          "usage"
+                        ]
+                      },
+                      "unit": {
+                        "enum": [
+                          "bytes",
+                          "GiB",
+                          "logical_cpu",
+                          "vcpu",
+                          "cores",
+                          "percent"
+                        ]
+                      },
+                      "value": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "observed_at": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -1056,7 +1183,7 @@
   },
   {
     "name": "blockwart.source",
-    "description": "Proxmox HTTPS. Register with provider, name, base, target, entry, confirmed. Review preview plan before apply. seconds=0 stops, minimum 300 otherwise. Admin with safe access.",
+    "description": "Admin Proxmox. Configure existing ID with rev, full settings and confirmed. Changed trust/target requires rebind and own safe entry. Review preview plan before apply.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1067,7 +1194,8 @@
             "preview",
             "apply",
             "schedule",
-            "disconnect"
+            "disconnect",
+            "configure"
           ]
         },
         "id": {
@@ -1103,6 +1231,18 @@
           "type": "integer"
         },
         "confirmed": {
+          "type": "boolean"
+        },
+        "node_hosts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "rebind": {
+          "type": "boolean"
+        },
+        "confirm_new_source": {
           "type": "boolean"
         }
       },

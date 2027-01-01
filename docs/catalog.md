@@ -2,6 +2,30 @@
 
 [Documentation](README.md) · [Examples](../examples/kontext.json) · [Access rules](security.md)
 
+## Compute and placement
+
+Import [the mixed example](../examples/compute.json) into a disposable catalog. Use **Inventory → Compute filters**. Choose physical host to see three machines. Choose Metal A and enable nested workloads to find the web application and database. Open either one to trace each layer. Metal B and Metal C host services directly.
+
+The object ID stays stable across renames and moves. A host represents one machine with location, hardware, management references and optional OS. A service represents an application with its own endpoints and health checks. The `host` and `service` kinds determine the compute types `physical_host` and `service`. Use a `system` with `compute.type` for the other layers.
+
+| Type | Meaning and examples |
+| --- | --- |
+| platform | Installation with function virtualization, container_runtime or other. Record product, version, management endpoint and references here. A monitored management UI may be a separate service. |
+| vm | VM with a guest OS, technology such as QEMU and its own access. |
+| system_container | System container such as LXC. |
+| application_container | Application container such as OCI. |
+| unknown | Unclassified system. Historic systems default to this. A role, product name or vendor field alone cannot classify a record. |
+
+Use **Links** to create a `runs_on` edge from workload to host or system. The inverse `hosts` means the same thing. One direction suffices. Physical hosts are roots. VMs can run on platforms, hosts or unclassified systems. A runtime may live in a VM. Omit undocumented layers. Multiple service targets are valid. Classified systems have at most one direct target. A site or administrative parent only groups objects and governs subtree grants. Keep roles and custom field definitions independent. Attach access references at the relevant object. Read permission on a guest grants no access to the host.
+
+To move a workload atomically send `link` with old IDs in `remove`, new edges in `add` and current outgoing link hashes in `bases`. Only the source can move its own edge. Conflicting manual edges block the change. Review the actor, time, unlink and link in history. New cycles, self-links and contradictory placements are rejected. An ambiguous legacy placement is labeled. Resolve conflicting edges before relying on its path.
+
+## Resource observations
+
+Enter manual facts under **Add resource**. Use installed for physical specifications, capacity for platform-visible CPU and memory, allocation for guest limits, and usage only for a measurement. Root filesystem and datastore are separate storage scopes. Facts carry a subject, metric, scope, value, unit, source and observation time (null when unknown). The host can show both installed 64 GiB and platform-reported 62 GiB. Never add those figures. A 60 GiB root filesystem says nothing about total datastore space. A missing observation differs from zero.
+
+Lifecycle status, runtime state and service health are independent. An active guest can be stopped. A running guest can contain a stopped service. Source freshness is observed, stale, paused, missing or disconnected. A failed refresh retains the last successful measurement and timestamp. Scheduled results age out after the interval plus 60 seconds, manual sync results after 24 hours. Locking a scheduled source's safe pauses refreshes. Manual facts remain independent.
+
 ## Build the chain
 
 Start with a site and a physical host. Add the CPU, RAM, storage, OS and an alias people actually use. Add systems for the hypervisor, a VM or LXC and any nested container. Add a service with its installed version, repository URL and a short description.

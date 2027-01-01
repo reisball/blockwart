@@ -14,8 +14,13 @@ function Get-BlockwartLocalStatus {
 }
 $status=Get-BlockwartLocalStatus
 if ($status -and !(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'runtime/server.pid'))){throw 'Another catalog already uses this port.'}
+if (!$status -and !$NoBrowser -and !(Test-Path -LiteralPath 'runtime') -and !(Test-Path -LiteralPath 'Access.json')) {
+    $lang=if ((Get-UICulture).TwoLetterISOLanguageName -eq 'de') {'de'} else {'en'}
+    & wsl.exe -d Ubuntu -- python3 access.py --lang $lang
+    if($LASTEXITCODE -ne 0){throw 'Setup cancelled. Check WSL Python 3 and the requested network prerequisites.'}
+}
 if (!$status) {
-    $p=Start-Process -FilePath 'wsl.exe' -WorkingDirectory $PSScriptRoot -ArgumentList "-d Ubuntu -- bash run-local.sh $port" -WindowStyle Hidden -PassThru
+    $p=Start-Process -FilePath 'wsl.exe' -WorkingDirectory $PSScriptRoot -ArgumentList "-d Ubuntu -- bash run-local.sh" -WindowStyle Hidden -PassThru
     for ($i=0;$i -lt 24;$i++) {
         Start-Sleep -Milliseconds 350
         $status=Get-BlockwartLocalStatus

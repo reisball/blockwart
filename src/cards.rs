@@ -24,7 +24,7 @@ impl Catalog {
     pub fn card(&self, a: &Actor, i: &str, graph: &[Edge]) -> V {
         let r = &self.items[i];
         let d = &r.data;
-        let mut card = json!({"id":i,"rev":r.rev,"name":d.name,"kind":d.kind,"status":d.status,"facts":self.brief(i)["facts"],"access":self.access(a,i,false)["documented"],"sync":self.provider_facts(i)});
+        let mut card = json!({"id":i,"rev":r.rev,"name":d.name,"kind":d.kind,"status":d.status,"facts":self.brief(i)["facts"],"access":self.access(a,i,false)["documented"],"sync":self.provider_facts(a,i)});
         let mut parent = d.parent.as_str();
         while self.level(a, parent) > 0 {
             let p = &self.items[parent].data;
@@ -53,6 +53,7 @@ impl Catalog {
         if !recent.is_null() {
             card["version_change"] = json!([recent["at"],recent["actor"],recent["access"]["label"],{"before":trimmed(&recent["change"]["before"]),"after":trimmed(&recent["change"]["after"])}]);
         }
+        card["compute"] = self.summary_compute(&crate::compute::Placement::visible(self, graph), i);
         let placement = self.placement(graph, i);
         let mut where_ = vec![];
         for p in &placement {

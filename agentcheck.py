@@ -38,10 +38,11 @@ def post(name, data, token=""):
 try:
     status = post("status", {})
     out = {"url": base, "ready": status["ready"], "setup": status["setup"]}
+    out["connection"] = post("connection", {})
     token = os.environ.get("BLOCKWART_TOKEN", "")
     if status["setup"]:
         out["next"] = (
-            "Set up the administrator in the browser. Start.cmd displays the key locally."
+            "Use the current setup.key privately on the server (BW_DIR or runtime, /var/lib/blockwart for the system service). A pre-setup restart replaces it. Setup removes it. On Windows Start.cmd opens it."
         )
     elif not token:
         out["next"] = (
@@ -64,4 +65,8 @@ try:
 except urllib.error.HTTPError as error:
     sys.exit("HTTP " + str(error.code) + " - check local port and permissions.")
 except (OSError, ValueError, KeyError):
-    sys.exit("Invalid response from " + base + " - check Start.cmd and the port.")
+    sys.exit(
+        "Invalid response from "
+        + base
+        + " - check the service or run-local.sh, Windows Start.cmd and the port."
+    )

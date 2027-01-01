@@ -1,4 +1,12 @@
 <script>
+  import { types, states, descendants } from "./compute.js";
+  let filterOpen = false,
+    computeType = "",
+    runtime = "",
+    tech = "",
+    execution = "",
+    recursive = false;
+  $: below = descendants(snap, execution, recursive);
   import Preferences from "./Preferences.svelte";
   import { translator } from "./preferences.js";
   import Setup from "./Setup.svelte";
@@ -62,7 +70,11 @@
   ];
   $: t = $translator;
   $: label = (k) =>
-    $lang === "de" ? labels[k] || k : k?.replaceAll("_", " ").replace(/^./, (m) => m.toUpperCase()) || "";
+    k === "vm"
+      ? "VM"
+      : $lang === "de"
+        ? labels[k] || k
+        : k?.replaceAll("_", " ").replace(/^./, (m) => m.toUpperCase()) || "";
   $: dest = nav.find((x) => x[0] === page) || nav[0];
   $: me = snap?.me || {};
   $: rows = Object.values(snap?.items || {}).sort((a, b) =>
@@ -72,7 +84,15 @@
     return value.toLowerCase().replace(/[^\p{Alphabetic}\p{Number}]/gu, "");
   }
   $: words = q.split(/\s+/).map(normalized).filter(Boolean);
-  $: filtered = rows.filter(({ data: d }) => {
+  $: filtered = rows.filter(({ data: d, compute }) => {
+    if (
+      page === "inventory" &&
+      ((computeType && compute?.type !== computeType) ||
+        (runtime && compute?.state !== runtime) ||
+        (tech && compute?.technology !== tech) ||
+        (below && !below.has(d.id)))
+    )
+      return false;
     if (!status && d.status === "archived") return false;
     if ((status && d.status !== status) || (kind && kind !== d.kind)) return false;
     if (words.length) {
@@ -120,8 +140,7 @@
   $: fmt = new Intl.DateTimeFormat($lang, { day: "2-digit", month: "short", year: "numeric" }).format;
   async function start() {
     try {
-      const fragment = new URLSearchParams(location.hash.slice(1));
-      key = fragment.get("setup") || "";
+      key = "";
       history.replaceState({ page: "inventory" }, "", location.pathname);
       setup = (await api("status")).setup;
       if ($session) await refresh();
@@ -236,6 +255,12 @@
         status,
         scheme,
         port,
+        filterOpen,
+        computeType,
+        runtime,
+        tech,
+        execution,
+        recursive,
         scroll: window.scrollY,
         focus: document.activeElement?.dataset?.item,
       },
@@ -252,6 +277,14 @@
       return;
     }
     if (!$session || !snap) return;
+    ({
+      filterOpen = false,
+      computeType = "",
+      runtime = "",
+      tech = "",
+      execution = "",
+      recursive = false,
+    } = state);
     page = state.page || "inventory";
     if (!snap.me.admin && ["accounts", "sources", "schema", "import"].includes(page)) page = "inventory";
     sid = state.sid || "";
@@ -273,7 +306,13 @@
   function go(p, id = "", safeTarget = "") {
     initialSafe = safeTarget;
     track();
-    const state = { page: p, sid: id, ...(id ? { q, kind, status, port, scheme } : {}) };
+    const state = {
+      page: p,
+      sid: id,
+      ...(id
+        ? { q, kind, status, port, scheme, filterOpen, computeType, runtime, tech, execution, recursive }
+        : {}),
+    };
     history.pushState(state, "", "/");
     navigate(state);
   }
@@ -641,17 +680,56 @@
                     >{label(k)}</option
                   >{/each}</select
               >
-              {#if q || kind || status || scheme || port}<button
+              {#if q || kind || status || scheme || port || computeType || runtime || tech || execution}<button
                   aria-label={t("Reset")}
                   on:click={() => {
                     q = "";
                     kind = "";
                     status = "";
                     port = "";
-                    scheme = "";
+                    scheme = computeType = runtime = tech = execution = "";
+                    recursive = false;
                   }}><Icon name="X" /></button
                 >{/if}
             </div>
+            {#if page === "inventory"}
+              <details class="compute-filter" bind:open={filterOpen}>
+                <summary>{t("Compute filters")} · {listing.length}</summary>
+                <div class="compute-controls">
+                  <label
+                    >{t("Compute type")}<select bind:value={computeType}
+                      ><option value="">{t("All types")}</option>{#each types as k}<option value={k}
+                          >{label(k)}</option
+                        >{/each}</select
+                    ></label
+                  >
+                  <label
+                    >{t("Technology")}<select bind:value={tech}
+                      ><option value="">—</option>{#each [...new Set(rows
+                            .map((r) => r.compute?.technology)
+                            .filter(Boolean))].sort() as k}<option value={k}>{k}</option>{/each}</select
+                    ></label
+                  >
+                  <label
+                    >{t("Runtime state")}<select bind:value={runtime}
+                      ><option value="">—</option>{#each states as k}<option value={k}>{label(k)}</option
+                        >{/each}</select
+                    ></label
+                  >
+                  <label
+                    >{t("Execution host")}<select bind:value={execution}
+                      ><option value="">—</option
+                      >{#each rows.filter((r) => ["host", "system"].includes(r.data.kind)) as r}<option
+                          value={r.data.id}>{r.data.name} · {r.data.id}</option
+                        >{/each}</select
+                    ></label
+                  >
+                  <label class="inline"
+                    ><input type="checkbox" bind:checked={recursive} />{t("Include nested workloads")}</label
+                  >
+                </div>
+              </details>
+            {/if}
             {#if page === "topology"}
               <div class="topology">
                 {#each [null, ...rows.filter((r) => r.data.kind === "site")] as site}
@@ -700,7 +778,7 @@
                         ><strong>{d.name}</strong><small
                           >{row.ep
                             ? d.fields.summary || ""
-                            : snap.items[d.parent]?.data.name ||
+                            : (row.compute ? d.id : snap.items[d.parent]?.data.name) ||
                               d.fields.address ||
                               d.tags.join(" · ") ||
                               d.id}</small
@@ -708,9 +786,8 @@
                       ></span
                     >
                     <span
-                      >{row.ep?.uri || (d.fields.pve_id ? d.fields.role : label(d.kind))}{#if row.ep}<small
+                      >{row.ep?.uri || label(row.compute?.type || d.kind)}{#if row.ep}<small
                           >{[
-                            snap.items[d.parent]?.data.name,
                             ...snap.edges
                               .filter((l) => l.kind === "runs_on" && l.from === d.id)
                               .map((l) => snap.items[l.to].data.name),
@@ -728,12 +805,14 @@
                             .filter(Boolean)
                             .join(" → ")}</small
                         >
-                      {:else if d.fields.pve_status}<span
-                          class="badge"
-                          class:good={!d.fields.pve_missing &&
-                            ["running", "online"].includes(d.fields.pve_status)}
-                          >{d.fields.pve_missing ? t("Missing") : label(d.fields.pve_status)}</span
-                        >{:else}<span class="badge" class:good={d.status === "active"}
+                      {:else if row.compute}
+                        <span class="badge" class:good={d.status === "active"}>{label(d.status)}</span>
+                        <small
+                          >{[row.compute.technology, label(row.compute.state), label(row.compute.freshness)]
+                            .filter(Boolean)
+                            .join(" · ")}</small
+                        >
+                      {:else}<span class="badge" class:good={d.status === "active"}
                           >{label(d.status) || "—"}</span
                         >{/if}</span
                     >

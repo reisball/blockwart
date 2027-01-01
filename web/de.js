@@ -1,5 +1,51 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "This URL was disconnected. Confirm a separate inventory with new identities.":
+    "Diese URL war bereits verbunden. Separates Inventar mit neuen Identitäten bestätigen.",
+  "A restart replaces an unused key. Creating the administrator removes it. Receive it privately and enter your own password.":
+    "Ein Neustart ersetzt einen ungenutzten Schlüssel. Nach der Einrichtung wird er gelöscht. Lass ihn dir vertraulich geben und wähle dein eigenes Passwort.",
+  "Add resource": "Ressource hinzufügen",
+  "Bind my own credential": "Eigenen Zugang hinterlegen",
+  "Catalog parent": "Kataloggruppe",
+  "Changing the URL, CA or target requires a new binding. Existing catalog parents stay unchanged.":
+    "Bei Änderungen an URL, CA oder Ziel muss der Zugang neu zugeordnet werden. Bestehende Kataloggruppen bleiben erhalten.",
+  Classify: "Typ zuordnen",
+  "Compute filters": "Filter für Ausführungsumgebungen",
+  "Compute type": "Ausführungstyp",
+  "Datastore size unknown": "Größe des Datenspeichers unbekannt",
+  Direct: "Direkt",
+  "Edit source": "Datenquelle bearbeiten",
+  "Execution host": "Ausgeführt auf",
+  "Include nested workloads": "Verschachtelte Systeme einbeziehen",
+  Metric: "Messgröße",
+  "Node mapping": "Knotenzuordnung",
+  "On server": "Auf dem Server",
+  "On the server, use runtime/setup.key or setup.key in the configured data directory. Windows Start.cmd opens it. For the Linux service use /var/lib/blockwart/setup.key.":
+    "Auf dem Server liegt der Schlüssel in runtime/setup.key oder als setup.key im gewählten Datenverzeichnis. Unter Windows öffnet ihn Start.cmd. Der Linux-Dienst verwendet /var/lib/blockwart/setup.key.",
+  "Only on this computer": "Nur auf diesem Computer",
+  "Placement conflict": "Widersprüchliche Zuordnung",
+  "Platform function": "Plattformfunktion",
+  "Private LAN": "Privates LAN",
+  "Private LAN and local access": "Privates LAN und lokaler Zugriff",
+  Product: "Produkt",
+  Resources: "Ressourcen",
+  "Review changes before restarting sync.": "Änderungen vor dem Fortsetzen der Synchronisierung prüfen.",
+  "Runs on": "Läuft auf",
+  "Runtime state": "Laufzeitstatus",
+  "Select a personal credential and confirm the new binding.":
+    "Persönlichen Zugang wählen und die neue Zuordnung bestätigen.",
+  "Showing the first 64. Use the inventory filters for more.":
+    "Die ersten 64 Einträge werden angezeigt. Weitere über die Inventarfilter suchen.",
+  Technology: "Technologie",
+  Unit: "Einheit",
+  "Update this connection?": "Diese Verbindung aktualisieren?",
+  "Usage unknown": "Verbrauch unbekannt",
+  "Use a runs_on link for execution. The parent controls grouping and inherited access.":
+    "Den Ausführungsort über „läuft auf“ (runs_on) verknüpfen. Die Kataloggruppe legt vererbte Rechte fest.",
+  "Use one node=host ID per line.": "Pro Zeile einen Eintrag im Format Knoten=Host-ID angeben.",
+  Value: "Wert",
+  Via: "Über",
+  Workloads: "Ausgeführte Systeme und Dienste",
   "(expired)": "(abgelaufen)",
   "A mandatory value is missing. Update existing records first.":
     "Ein Pflichtfeld fehlt. Bestehende Einträge zuerst ergänzen.",

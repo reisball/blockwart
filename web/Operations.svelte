@@ -1,4 +1,5 @@
 <script>
+  import ComputeView from "./ComputeView.svelte";
   import { formatTime } from "./preferences.js";
   import { onMount } from "svelte";
   export let info, snap, row, t, open, act, label, refresh, load;
@@ -37,33 +38,12 @@
   }
 </script>
 
-{#if op || info.placement.length || infra?.connections.length || row.data.fields.installed_at}
+{#if info.compute}<ComputeView c={info.compute} {snap} {t} {label} {open} />{/if}
+{#if op || infra?.connections.length || row.data.fields.installed_at}
   <section class="panel content">
     <div class="line">
       <strong>{t("Environment")}</strong><small>{t("Recorded")} · {$formatTime(infra.created_at)}</small>
     </div>
-    {#if info.placement.length}
-      <div class="chain">
-        {#each [...info.placement].reverse() as p}
-          <div class="chain-item">
-            <button class="plain" on:click={() => open(p.item.id)}>{p.item.name}</button>
-            <small
-              >{[
-                p.item.facts.role || label(p.item.kind),
-                p.item.facts.cpu,
-                p.item.facts.gpu,
-                p.item.facts.memory,
-              ]
-                .filter(Boolean)
-                .join(" · ")}</small
-            >
-            <small
-              >{p.relation === "contains" ? t("Groups") : t("Hosts")} → {snap.items[p.from]?.data.name}</small
-            >
-          </div>
-        {/each}
-      </div>
-    {/if}
     {#if infra.installed_at}<div>{t("Installed on")} · {infra.installed_at}</div>{/if}
     {#each infra.connections as l}
       <div class="minor">

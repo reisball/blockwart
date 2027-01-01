@@ -1,6 +1,6 @@
 # Blockwart · privater Pilot
 
-**Entscheidung** Für einen betreuten Pilotbetrieb auf einem einzelnen Windows-Rechner mit WSL Ubuntu x86-64 geeignet. Die Anwendung startet mit leerem Katalog und bindet nur an 127.0.0.1. Produktionsdaten wurden nicht übernommen. Es wurde kein externes System umgestellt.
+**Entscheidung** Für einen betreuten Pilotbetrieb auf einem einzelnen Linux-x86-64-Rechner oder Windows mit WSL Ubuntu geeignet. Standard ist IPv4-Loopback. Für optionale private HTTPS-Freigaben gilt die [Installationsanleitung](docs/linux.md). Produktionsdaten wurden nicht übernommen. Es wurde kein externes System umgestellt.
 
 ## Start
 
