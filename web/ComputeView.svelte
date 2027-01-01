@@ -2,7 +2,8 @@
   import { formatTime } from "./preferences.js";
   import { displayUnit } from "./compute.js";
   import GuestConfig from "./GuestConfig.svelte";
-  export let c, t, label, open, snap, sync;
+  export let c, t, label, open, snap, sync, name;
+  $: reportedName = sync?.reported_name !== name && sync?.reported_name;
 </script>
 
 <section class="panel content">
@@ -11,12 +12,12 @@
       >{[c.product, c.technology, label(c.function)].filter(Boolean).join(" · ")}</small
     >
   </div>
-  {#if sync?.label || sync?.external_id || sync?.reported_name}
+  {#if sync?.label || sync?.external_id || reportedName}
     <div>
       {[
         sync.label,
         sync.external_id && t("External ID") + " · " + sync.external_id,
-        sync.reported_name && t("Reported name") + " · " + sync.reported_name,
+        reportedName && t("Reported name") + " · " + reportedName,
       ]
         .filter(Boolean)
         .join(" · ")}
@@ -38,7 +39,7 @@
   {:else if sync && ["stale", "missing", "paused", "disconnected"].includes(c.freshness)}<p class="notice">
       {t("Last known state. Current operation unconfirmed.")}
     </p>{/if}
-  <GuestConfig config={sync?.config} reported={sync?.reported_network} {t} />
+  <GuestConfig part="system" config={sync?.config} {t} />
   {#each ["up", "down"] as dir}
     {@const list = c[dir]}
     {#if list.rows.length || (dir === "up" && c.type !== "physical_host")}

@@ -76,6 +76,13 @@ try {
   await page.locator(".search input").first().fill("192.0.2.201");
   await page.locator("button.itemrow").filter({ hasText: pve.guest }).click();
   await page.getByText(/Nesting · An/).waitFor();
+  const interfaces = await page.locator("[data-interfaces]").innerText();
+  assert(
+    interfaces.includes("IPv4 DHCP") &&
+      interfaces.includes("192.0.2.201/24") &&
+      !interfaces.includes("Nicht eingetragen"),
+  );
+  assert.equal(await page.getByText(/192\.0\.2\.201\/24/).count(), 1);
   const text = await page.locator("body").innerText();
   for (const word of [
     "Lab source",

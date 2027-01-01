@@ -1,16 +1,22 @@
 <script>
-  export let config, reported, t;
+  export let config,
+    reported = null,
+    t,
+    part = "all";
+  function address(ip) {
+    return ip === "dhcp" ? "DHCP" : ip === "auto" ? t("Automatic") : ip === "manual" ? t("Manual") : ip;
+  }
   $: f = config?.features;
   $: onOff = (flag) => (flag ? t("On") : t("Off"));
 </script>
 
 {#if config}
-  {#if config.status === "unavailable"}
+  {#if config.status === "unavailable" && part !== "network"}
     <p class="notice">{t("Guest configuration unavailable. Check VM.Audit and connectivity.")}</p>
   {:else}
-    {#if config.interfaces}
+    {#if config.interfaces && part !== "system"}
       <section class="guest-group">
-        <strong>{t("Network cards")}</strong>
+        <strong>{t("Configured network cards")}</strong>
         {#each config.interfaces as nic}
           <div class="guest-row">
             <b>{[nic.slot, nic.name, nic.model || nic.type].filter(Boolean).join(" · ")}</b>
@@ -26,7 +32,10 @@
             >
             {#if nic.origin}
               <span
-                >{nic.origin === "cloud-init" ? "Cloud-Init" : "LXC"} · {[nic.ip, nic.ip6]
+                >{nic.origin === "cloud-init" ? "Cloud-Init" : "LXC"} · {[
+                  nic.ip && "IPv4 " + address(nic.ip),
+                  nic.ip6 && "IPv6 " + address(nic.ip6),
+                ]
                   .filter(Boolean)
                   .join(" · ")}</span
               >
@@ -50,7 +59,7 @@
           >{/if}
       </section>
     {/if}
-    {#if f}
+    {#if f && part !== "network"}
       <section class="guest-group">
         <strong>{t("Guest options")}</strong>
         <div class="chips">
@@ -64,7 +73,7 @@
         </div>
       </section>
     {/if}
-    {#if config.devices}
+    {#if config.devices && part !== "network"}
       <section class="guest-group">
         <strong>{t("PCI and devices")}</strong>
         {#each config.devices as device}
@@ -88,7 +97,7 @@
   {/if}
 {/if}
 
-{#if reported}
+{#if reported && part !== "system"}
   <section class="guest-group">
     <strong>{t("Reported IP addresses")}</strong>
     {#if reported.status === "unavailable"}
@@ -122,7 +131,7 @@
   }
   .guest-row {
     gap: 0.18rem;
-    border-inline-start: 2px solid currentColor;
+    border-inline-start: 2px solid var(--teal);
     padding-inline-start: 0.75rem;
     font-size: 0.92em;
   }

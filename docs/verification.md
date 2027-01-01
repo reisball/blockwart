@@ -42,6 +42,7 @@
 | [#807](https://github.com/reisball/blockwart/pull/807) | #806 project briefs, work, findings, links and reports |
 | [#810](https://github.com/reisball/blockwart/pull/810) | #808 package update, cold backup, rollback and release check |
 | [#812](https://github.com/reisball/blockwart/pull/812) | #809 layout controls inside the sidebar |
+| [#813](https://github.com/reisball/blockwart/pull/813) | #811 configurable Proxmox observations, interface details, independent IP reporting and permission checks |
 
 These checks use disposable data. They do not validate a physical LAN, production system service, live source, user data or external identity provider.
 

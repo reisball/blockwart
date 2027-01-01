@@ -44,7 +44,15 @@
   }
 </script>
 
-{#if info.compute}<ComputeView c={info.compute} sync={info.sync} {snap} {t} {label} {open} />{/if}
+{#if info.compute}<ComputeView
+    name={row.data.name}
+    c={info.compute}
+    sync={info.sync}
+    {snap}
+    {t}
+    {label}
+    {open}
+  />{/if}
 {#if op || connections.length || row.data.fields.installed_at}
   <section class="panel content">
     <div class="line">

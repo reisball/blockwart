@@ -410,12 +410,13 @@
             ><Icon name="Boxes" />{t("Catalog parent")} · {parent.data.name}</button
           >{/if}
         {#each related as x}
+          {@const managed = x.l.id === "pve-" + x.l.from && snap.items[x.l.from].sync?.managed}
           <div class="minor">
             <div class="line">
               <button class="plain" on:click={() => open(x.other.data.id)}
                 ><Icon name={icon[x.other.data.kind]} />{x.other.data.name}</button
               >
-              {#if mode === "links" && snap.items[x.l.from].level >= 3}<button
+              {#if mode === "links" && !managed && snap.items[x.l.from].level >= 3}<button
                   aria-label={t("Remove")}
                   on:click={() => remove(x.l)}><Icon name="Trash2" /></button
                 >{/if}
@@ -423,7 +424,14 @@
             <small
               >{x.l.from === d.id ? "→" : "←"}
               {caption({ kind: x.l.kind }, $lang)} · {label(x.other.data.status)}
-              {[x.l.prefix, x.l.protocol, x.l.interface, x.l.remote_interface, x.l.note, x.l.source]
+              {[
+                x.l.prefix,
+                x.l.protocol,
+                x.l.interface,
+                x.l.remote_interface,
+                x.l.note,
+                managed ? snap.items[x.l.from].sync.label : x.l.source,
+              ]
                 .filter(Boolean)
                 .join(" · ")}</small
             >
