@@ -609,6 +609,9 @@ impl Catalog {
                 }
                 let mut v = json!(e);
                 if !audit {
+                    if e.access["kind"] == "source" && !self.admin(a) {
+                        v["access"] = json!({"kind":"source"});
+                    }
                     if e.action.starts_with("report.") && !self.can_report(a, &e.target, 1) {
                         return None;
                     }

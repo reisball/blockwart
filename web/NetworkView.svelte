@@ -1,6 +1,9 @@
 <script>
   import { vlanSummary } from "./graph.js";
   import { lang } from "./api.js";
+  import { formatTime } from "./preferences.js";
+  import GuestConfig from "./GuestConfig.svelte";
+  $: observed = row.sync?.config?.interfaces || row.sync?.reported_network;
   export let view, row, open, create, t, label;
   $: d = row.data;
   $: site = d.kind === "site";
@@ -68,6 +71,19 @@
           >{t("Add interface")}</button
         >{/if}
     </div>
+    {#if observed}
+      <small
+        >{[
+          row.sync.label || t("Source observation"),
+          label(row.compute?.freshness),
+          row.compute?.observed_at && $formatTime(row.compute.observed_at),
+        ]
+          .filter(Boolean)
+          .join(" · ")}</small
+      >
+      <GuestConfig part="network" config={row.sync.config} reported={row.sync.reported_network} {t} />
+      {#if view.interfaces.length}<strong>{t("Documented interfaces")}</strong>{/if}
+    {/if}
     {#if view.interfaces.length}<small
         >{t("Documented connections do not establish forwarding or live reachability.")}</small
       >{/if}
@@ -132,7 +148,8 @@
             <button on:click={() => open(route.target.id)}>{route.target.name}</button>
           </div>{/each}
       </div>
-    {:else}<small>{t("Not set")}</small>{/each}
+    {:else}{#if !observed && row.sync?.config?.status !== "unavailable"}<small>{t("Not set")}</small
+        >{/if}{/each}
   </section>
 {/if}
 {#if view.tunnels.length || view.incoming_tunnels.length || (view.routes.length && !d.nic)}

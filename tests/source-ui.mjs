@@ -1,6 +1,13 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync, existsSync } from "node:fs";
+assert(
+  process.env.BW_TEST_PORT === "39764" &&
+    existsSync("test-runtime/suite/running") &&
+    !existsSync("test-runtime/suite/done"),
+);
+const pve = JSON.parse(readFileSync("test-runtime/suite/pve.json", "utf8"));
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
@@ -17,7 +24,7 @@ const button = (name) => page.getByRole("button", { name, exact: true });
 const click = async (name) => button(name).click();
 const suffix = randomUUID().slice(0, 5);
 try {
-  const base = "http://127.0.0.1:" + (process.env.BW_TEST_PORT === "39764" ? "39764" : "39742");
+  const base = "http://127.0.0.1:39764";
   await page.goto(base + "/");
   await page.getByRole("button", { name: "Deutsch", exact: true }).click();
   await page.getByLabel("Benutzername").fill("Admin");
@@ -29,18 +36,80 @@ try {
   await click("Zugang hinterlegen");
   await page.getByLabel(/Zielobjekt/).selectOption("nas");
   await page.getByLabel("Bezeichnung", { exact: true }).fill(name);
-  await page.getByLabel("Neuer geschützter Wert", { exact: true }).fill("fixture@pve!api=" + randomUUID());
+  await page.getByLabel("Neuer geschützter Wert", { exact: true }).fill(pve.token);
   await click("Verschlüsselt speichern");
   await page.getByText(name, { exact: true }).waitFor();
   await click("Datenquellen");
   await click("Quelle hinzufügen");
   await page.getByLabel("Name der Quelle").fill(name);
-  await page.getByLabel("Basisadresse").fill("https://127.0.0.1:39749");
+  await page.getByLabel("Basisadresse").fill("https://127.0.0.1:" + pve.port);
   await page.getByLabel(/Host oder Standort/).selectOption("nas");
   await page.getByLabel(/Persönlicher Tresoreintrag/).selectOption({ label: name });
+  await page.getByText("Eigene Zertifizierungsstelle", { exact: true }).click();
+  await page.getByLabel("CA · PEM").fill(pve.ca);
+  assert(await page.getByLabel("Externe ID anzeigen").isChecked());
+  assert(!(await page.getByLabel("Schnittstellen und konfigurierte IP-Adressen").isChecked()));
+  await page.getByLabel("Bezeichnung am Objekt (optional)").fill("Lab source");
+  await page.getByLabel("Speicherplatz", { exact: true }).uncheck();
+  for (const key of [
+    "Schnittstellen und konfigurierte IP-Adressen",
+    "Privilegien, Nesting und Startoptionen",
+    "PCI- und Geräteweitergabe",
+    "Adressen laufender Gäste abfragen",
+  ])
+    await page.getByLabel(key).check();
   page.on("dialog", (d) => d.accept());
   await click("Quelle registrieren");
   await page.getByRole("heading", { name }).waitFor();
+  await click("Datenquelle bearbeiten");
+  assert(await page.getByLabel("Adressen laufender Gäste abfragen").isChecked());
+  assert(!(await page.getByLabel("Speicherplatz", { exact: true }).isChecked()));
+  await page.getByLabel("Namensänderungen des Gasts oder Knotens anzeigen").check();
+  await click("Speichern");
+  await page.getByLabel("Externe ID anzeigen").waitFor({ state: "detached" });
+  await click("Import prüfen");
+  await page.getByText("Unprivilegiert", { exact: true }).waitFor();
+  await page.getByText(/Primäre GPU/).waitFor();
+  await click("Übernehmen");
+  await page.getByText("Abgleich abgeschlossen.", { exact: true }).waitFor();
+  await click("Inventar");
+  await page.locator(".search input").first().fill("192.0.2.201");
+  await page.locator("button.itemrow").filter({ hasText: pve.guest }).click();
+  await page.getByText(/Nesting · An/).waitFor();
+  const interfaces = await page.locator("[data-interfaces]").innerText();
+  assert(
+    interfaces.includes("IPv4 DHCP") &&
+      interfaces.includes("192.0.2.201/24") &&
+      !interfaces.includes("Nicht eingetragen"),
+  );
+  assert.equal(await page.getByText(/192\.0\.2\.201\/24/).count(), 1);
+  const text = await page.locator("body").innerText();
+  for (const word of [
+    "Lab source",
+    "lxc/101",
+    "192.0.2.31/24",
+    "VLAN 17",
+    "/dev/dri/renderD128",
+    "192.0.2.201/24",
+    "Unprivilegiert",
+  ])
+    assert(text.includes(word), word);
+  for (const word of ["9.1.1", "Proxmox VE", "pve_cpu", "pve_ram"]) assert(!text.includes(word), word);
+  await click("English");
+  await page.getByText("Reported IP addresses", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 320, height: 780 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await click("Deutsch");
+  await button("Bearbeiten").first().click();
+  const dialog = page.getByRole("dialog");
+  assert(await dialog.getByLabel("Ausführungstyp").isDisabled());
+  await dialog.getByLabel("Technologie").fill("Custom Linux");
+  await dialog.getByLabel("Produkt", { exact: true }).fill("Manual product");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByText(/Manual product · Custom Linux/).waitFor();
+  await click("Datenquellen");
   await page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name }) })
@@ -52,7 +121,9 @@ try {
   await item.getByRole("button", { name: "Löschen" }).click();
   await item.waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
-  console.log("OK UI personal safe, data source registration and disconnect without external request");
+  console.log(
+    "OK local TLS, personal safe, field selection, preview, real sync, address search, typed edits, EN/DE, 320px, disconnect",
+  );
 } finally {
   await browser.close();
 }

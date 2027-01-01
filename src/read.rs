@@ -263,7 +263,22 @@ impl Catalog {
                     }
                     if let Some(n) = v["vlan"].as_u64() {
                         let nic = &d["nic"];
-                        if nic["untagged"].as_u64() != Some(n)
+                        let observed =
+                            r["sync"]["config"]["interfaces"]
+                                .as_array()
+                                .is_some_and(|nics| {
+                                    nics.iter().any(|nic| {
+                                        nic["vlan"].as_u64() == Some(n)
+                                            || nic["trunks"].as_str().is_some_and(|x| {
+                                                crate::schema::vlan_ids(&x.replace(';', ","))
+                                                    .is_ok_and(|set| {
+                                                        n <= 4094 && set.contains(&(n as u16))
+                                                    })
+                                            })
+                                    })
+                                });
+                        if !observed
+                            && nic["untagged"].as_u64() != Some(n)
                             && nic["pvid"].as_u64() != Some(n)
                             && !nic["tagged"].as_str().is_some_and(|x| {
                                 crate::schema::vlan_ids(x)

@@ -1,7 +1,8 @@
 """Start a disposable UI test server for fifteen minutes or until the done marker."""
 
 from pathlib import Path
-import subprocess, os, time
+import subprocess, os, time, tempfile, json
+from pve_fixture import start, secret, rows, cfg_base, guest_config
 
 p = Path("test-runtime/suite")
 assert __debug__
@@ -28,11 +29,31 @@ try:
     assert proc.poll() is None and (p / "setup.key").exists()
     for test in ["flow", "context", "operations"]:
         subprocess.run(["python3", "tests/" + test + ".py"], check=True, env=env)
-    (p / "running").write_text("OK")
-    for i in range(1800):
-        if (p / "done").exists():
-            break
-        time.sleep(0.5)
+    with tempfile.TemporaryDirectory() as temp:
+        guest_config[cfg_base + "lxc/101/interfaces"] = [
+            dict(name="eth1", inet="192.0.2.201/24")
+        ]
+        fixture = start(temp)
+        try:
+            (p / "pve.json").write_text(
+                json.dumps(
+                    dict(
+                        port=fixture.server_port,
+                        ca=(Path(temp) / "ca.pem").read_text(),
+                        token=secret,
+                        guest=rows[1]["name"],
+                    )
+                )
+            )
+            (p / "running").write_text("OK")
+            for i in range(1800):
+                if (p / "done").exists():
+                    break
+                time.sleep(0.5)
+        finally:
+            fixture.shutdown()
+            fixture.server_close()
+            (p / "pve.json").unlink(missing_ok=True)
 finally:
     proc.terminate()
     proc.wait(15)

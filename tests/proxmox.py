@@ -1,14 +1,25 @@
 """Local HTTPS fixture. Never points to a hypervisor. WSL, OpenSSL and synthetic account required."""
 
-import http.server, ssl, subprocess, tempfile, uuid, threading, time, json
+import tempfile, time, json
+from concurrent.futures import ThreadPoolExecutor
+from pve_fixture import (
+    start,
+    Fixture,
+    salt,
+    secret,
+    hits,
+    guest_config,
+    key,
+    rows,
+    canary,
+    lxc_path,
+    vm_path,
+    cfg_base,
+)
 from pathlib import Path
 from flow import call, password, folder
 
 assert __debug__
-
-
-def key():
-    return uuid.uuid4().hex
 
 
 owner = call("login", {"name": "Admin", "password": password})["session"]
@@ -49,132 +60,8 @@ def trigger():
     raise AssertionError("scheduler")
 
 
-def cert(*args):
-    subprocess.run(
-        ["openssl", *args],
-        cwd=path,
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-
-
-salt = key()[:6]
-secret = "fixture@pve!blockwart=" + key()
-auth = "PVEAPIToken=" + secret
-rows = [
-    {
-        "type": "node",
-        "node": "cluster-a",
-        "status": "online",
-        "maxcpu": 16,
-        "maxmem": 62 * 2**30,
-        "maxdisk": 60 * 2**30,
-    },
-    {
-        "type": "lxc",
-        "node": "cluster-a",
-        "vmid": 101,
-        "name": "Fixture-LXC-" + salt,
-        "status": "running",
-        "maxcpu": 2,
-        "maxmem": 1024**3,
-        "maxdisk": 8 * 1024**3,
-    },
-    {
-        "type": "qemu",
-        "node": "cluster-a",
-        "vmid": 105,
-        "name": "Fixture-VM-" + salt,
-        "status": "stopped",
-        "maxcpu": 2,
-        "maxmem": 4 * 2**30,
-    },
-    {"type": "storage", "node": "cluster-a"},
-    {"type": "qemu", "node": "cluster-a", "vmid": 444, "template": 1},
-]
-hits = []
-
-
-class Fixture(http.server.BaseHTTPRequestHandler):
-    error = False
-
-    def log_message(self, *a):
-        pass
-
-    def do_GET(self):
-        hits.append((self.path, self.headers.get("Authorization") == auth))
-        if not hits[-1][1] or Fixture.error:
-            self.send_response(403)
-            self.end_headers()
-            return
-        payload = {
-            "/api2/json/version": {"version": "9.1.1"},
-            "/api2/json/cluster/resources": rows,
-        }[self.path]
-        data = json.dumps({"data": payload}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-
 with tempfile.TemporaryDirectory() as path:
-    cert(
-        "req",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-x509",
-        "-keyout",
-        "ca.key",
-        "-out",
-        "ca.pem",
-        "-days",
-        "1",
-        "-subj",
-        "/CN=Local Fixture Authority",
-        "-addext",
-        "basicConstraints=critical,CA:TRUE",
-    )
-    cert(
-        "req",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-keyout",
-        "server.key",
-        "-out",
-        "server.csr",
-        "-subj",
-        "/CN=localhost",
-    )
-    (Path(path) / "ext").write_text(
-        "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n"
-    )
-    cert(
-        "x509",
-        "-req",
-        "-in",
-        "server.csr",
-        "-CA",
-        "ca.pem",
-        "-CAkey",
-        "ca.key",
-        "-CAcreateserial",
-        "-out",
-        "server.pem",
-        "-days",
-        "1",
-        "-extfile",
-        "ext",
-    )
-    ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ssl_ctx.load_cert_chain(Path(path) / "server.pem", Path(path) / "server.key")
-    fixture = http.server.HTTPServer(("127.0.0.1", 0), Fixture)
-    fixture.socket = ssl_ctx.wrap_socket(fixture.socket, server_side=True)
-    threading.Thread(target=fixture.serve_forever, daemon=True).start()
+    fixture = start(path)
     try:
         myself = next(u for u in api("accounts") if u["name"] == "Admin")
         if myself["personal"] != "write":
@@ -232,11 +119,13 @@ with tempfile.TemporaryDirectory() as path:
         batch = apply(preview())
         assert batch["count"] == 3 and batch["success"]
         lxc = api("find", {"q": "Fixture-LXC-" + salt, "compact": True})["rows"][0]
-        assert lxc["facts"]["pve_status"] == "stopped"
-        assert lxc["facts"]["pve_ram"] == "1.00 GiB"
-        assert lxc["sync"]["api_version"] == "9.1.1"
+        assert lxc["compute"]["state"] == "stopped"
+        assert not any(k.startswith("pve_") for k in lxc.get("facts", {}))
+        assert lxc["sync"] == dict(managed=True, external_id="lxc/101")
+        assert "9.1.1" not in str(lxc) and row()["version"] == "9.1.1"
+        assert api("inspect", {"id": host})["sync"] is None
         assert [x[1] for x in lxc["placement"]] == [
-            "Proxmox · cluster-a",
+            "cluster-a",
             "Fixture-Host-" + salt,
         ]
         assert all(r["action"] == "same" for r in preview()["rows"])
@@ -246,6 +135,10 @@ with tempfile.TemporaryDirectory() as path:
             return api("inspect", {"id": i})
 
         obj = guest()
+        assert any(
+            r["metric"] == "memory" and r["value"] == 1024**3
+            for r in obj["compute"]["resources"]
+        )
         api(
             "save_object",
             {"key": key(), "id": i, "fields": {"pve_cpu": "9"}, "rev": obj["rev"]},
@@ -256,7 +149,13 @@ with tempfile.TemporaryDirectory() as path:
             {
                 "key": key(),
                 "id": i,
-                "fields": {"summary": "Manual note"},
+                "data": dict(
+                    obj["data"],
+                    fields={"summary": "Manual note", "version": "2.3.4"},
+                    compute=dict(
+                        obj["data"]["compute"], technology="Linux", product="My worker"
+                    ),
+                ),
                 "rev": obj["rev"],
             },
         )
@@ -269,18 +168,26 @@ with tempfile.TemporaryDirectory() as path:
         )
         edited = guest()
         assert edited["data"]["fields"]["summary"] == "Manual note"
+        assert edited["data"]["fields"]["version"] == "2.3.4"
         assert (
-            edited["data"]["fields"]["pve_ram"] == "3.00 GiB"
-            and edited["data"]["fields"]["pve_cpu"] == "3"
+            edited["compute"]["technology"] == "Linux"
+            and edited["compute"]["product"] == "My worker"
         )
-        assert edited["data"]["fields"]["pve_status"] == "running"
-        assert (
-            api("history", {"id": i, "field": "pve_cpu"})[0]["access"]["kind"]
-            == "source"
-        )
+        assert edited["rev"] == obj["rev"] + 1
+        assert {
+            r["metric"]: r["value"] for r in edited["compute"]["resources"]
+        } == dict(cpu=3, memory=3 * 1024**3, storage=8 * 1024**3)
+        assert edited["compute"]["state"] == "running"
+        update = api("history", {"id": i, "field": "resources.cpu"})[0]
+        assert update["access"]["kind"] == "source" and update["changes"][
+            "resources.cpu"
+        ] == dict(before=2, after=3)
         assert api("find", {"q": "NewVM-" + salt})["count"] == 0
         missing = api("find", {"q": "Fixture-VM-" + salt, "compact": True})["rows"][0]
-        assert missing["facts"]["pve_missing"]
+        assert (
+            missing["compute"]["freshness"] == "missing"
+            and missing["sync"]["missing_since"]
+        )
         rows.append(lost)
         assert {x["action"] for x in preview()["rows"]} == {"new", "returned", "same"}
         apply(preview())
@@ -461,7 +368,11 @@ with tempfile.TemporaryDirectory() as path:
         c = admin_agent()
         other = c["token"]["value"]
         cluster = dict(
-            changed, target=site, node_hosts={"cluster-a": host}, rebind=True
+            changed,
+            target=site,
+            node_hosts={"cluster-a": host},
+            rebind=True,
+            options=dict(show_name=True),
         )
         binding = own_entry(other)
         call(
@@ -490,7 +401,8 @@ with tempfile.TemporaryDirectory() as path:
         rows[1]["node"] = "cluster-a"
         mcp("apply", plan=mcp("preview")["plan"])
         assert (
-            guest()["data"]["fields"]["pve_name"] == "Renamed guest"
+            guest()["sync"]["reported_name"] == "Renamed guest"
+            and guest()["data"]["name"] == "Fixture-LXC-" + salt
             and guest()["compute"]["up"]["rows"][-1]["id"] == host
         )
         assert {p for p, ok in hits if ok} == {
@@ -498,7 +410,259 @@ with tempfile.TemporaryDirectory() as path:
             "/api2/json/cluster/resources",
         }
         assert secret not in str(api("history", {"audit": True})) + str(draft)
+        settings = dict(changed, target=site, node_hosts={"cluster-a": host})
+        action(
+            "configure", 400, **settings, options={"network": True, "raw_config": True}
+        )
+        selected = mcp(
+            "configure",
+            **settings,
+            options=dict(
+                label="Lab", network=True, features=True, devices=True, storage=False
+            )
+        )
+        assert selected["options"]["show_name"] and selected["options"]["cpu"]
+        assert {r["metric"] for r in guest()["compute"]["resources"]} == {
+            "cpu",
+            "memory",
+        }
+
+        # A waiting provider must not block other readers or retain authority.
+        def while_fetching(task, change):
+            Fixture.block_path = lxc_path
+            Fixture.paused.clear()
+            Fixture.resume.clear()
+            try:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pending = pool.submit(task)
+                    try:
+                        assert Fixture.paused.wait(4)
+                        assert guest()["data"]["id"] == i
+                        change()
+                        assert not pending.done()
+                    finally:
+                        Fixture.resume.set()
+                    return pending.result(timeout=8)
+            finally:
+                Fixture.block_path = None
+
+        draft = preview()
+        while_fetching(
+            lambda: apply(draft, 409),
+            lambda: mcp("configure", **settings, options=dict(label="Lab")),
+        )
+        outsider = admin_agent()
+        payload = dict(
+            method="tools/call",
+            id=4,
+            params=dict(
+                name="blockwart.source",
+                arguments=dict(mode="preview", id=source, rev=row()["rev"]),
+            ),
+        )
+        while_fetching(
+            lambda: call("mcp", payload, outsider["token"]["value"], 401),
+            lambda: api(
+                "account",
+                dict(
+                    next(u for u in api("accounts") if u["id"] == outsider["id"]),
+                    active=False,
+                ),
+            ),
+        )
+        print(
+            "OK concurrent catalog read, source change during apply and disabled caller during MCP preview"
+        )
+        plan = mcp("preview")
+        assert canary not in str(plan)
+        assert {p for p, ok in hits if "/nodes/" in p} == {
+            lxc_path,
+            vm_path,
+            cfg_base + "qemu/222/config?current=1",
+        }
+        guest_config[lxc_path]["unprivileged"] = 0
+        apply(plan, 409)
+        guest_config[lxc_path]["unprivileged"] = 1
+        mcp("apply", plan=mcp("preview")["plan"])
+        assert row()["unavailable"] == 1
+        assert api("find", {"q": "192.0.2.31"})["rows"][0]["id"] == i
+        sync = guest()["sync"]
+        assert sync["label"] == "Lab" and "api_version" not in sync
+        flags = sync["config"]["features"]
+        assert flags == dict(
+            privileged=False,
+            nesting=True,
+            keyctl=True,
+            fuse=False,
+            on_boot=True,
+            os_type="debian",
+        )
+        nic0, nic1 = sync["config"]["interfaces"]
+        assert nic0 == dict(
+            slot="net0",
+            name="eth0",
+            type="veth",
+            bridge="vmbr0",
+            mac="02:00:00:00:00:11",
+            ip="192.0.2.31/24",
+            ip6="auto",
+            gw="192.0.2.1",
+            vlan=17,
+            firewall=True,
+            origin="lxc",
+        )
+        assert nic1["ip"] == "dhcp"
+        assert sync["config"]["devices"] == [
+            dict(slot="dev0", path="/dev/dri/renderD128")
+        ]
+        vm = api("inspect", {"id": missing["id"], "sections": ["sync"]})["sync"][
+            "config"
+        ]
+        assert vm["features"]["guest_agent"] and vm["interfaces"] == [
+            dict(
+                slot="net0",
+                model="virtio",
+                mac="02:00:00:00:00:12",
+                bridge="vmbr1",
+                trunks="12;16",
+                ip="dhcp",
+                ip6="2001:db8::4/64",
+                gw6="2001:db8::1",
+                origin="cloud-init",
+            )
+        ]
+        assert vm["devices"] == [
+            {"slot": "hostpci0", "pci": "0000:01:00.0", "pcie": True, "x-vga": True},
+            dict(slot="hostpci1", mapping="lab-device", pcie=False, **{"x-vga": False}),
+        ]
+        scoped = api(
+            "account",
+            dict(
+                name="Scoped-" + salt,
+                role="scoped",
+                kind="agent",
+                grants=[dict(target=i, tree=False, level="read")],
+                token=dict(label="Guest", mode="read", days=1),
+            ),
+        )["token"]["value"]
+        subset = call("inspect", {"id": i, "sections": ["sync"]}, scoped)
+        assert subset["sync"] == sync and all(
+            x not in str(subset)
+            for x in (host, site, secret, url, source, entry, changed["name"])
+        )
+        assert call("find", {"q": "2001:db8::4"}, scoped)["count"] == 0
+        assert call("find", {"q": "192.0.2.31"}, scoped)["count"] == 1
+        assert (
+            canary
+            not in str(api("history", {"audit": True}))
+            + str(api("snapshot"))
+            + str(api("export"))
+            + (folder / api("backup")["file"]).read_text()
+        )
+        assert i in [r["id"] for r in api("find", {"vlan": 17})["rows"]]
+        assert missing["id"] in [r["id"] for r in api("find", {"vlan": 16})["rows"]]
+        history = call("history", {"id": i}, scoped)
+        assert all(
+            x not in str(history)
+            for x in (source, changed["name"], entry, site, secret, url)
+        )
+        lxc_ips = cfg_base + "lxc/101/interfaces"
+        vm_ips = cfg_base + "qemu/105/agent/network-get-interfaces"
+        guest_config[lxc_ips] = [
+            dict(
+                name="eth1",
+                inet="192.0.2.201/24",
+                inet6="2001:db8::3/64",
+                hwaddr="02:00:00:00:00:13",
+            ),
+            dict(name="lo", inet="127.0.0.1/8"),
+        ]
+        guest_config[vm_ips] = {
+            "result": [
+                {
+                    "name": "ens18",
+                    "hardware-address": "02:00:00:00:00:12",
+                    "ip-addresses": [
+                        {"ip-address": "192.0.2.205", "prefix": 24},
+                        {"ip-address": canary},
+                    ],
+                    "statistics": canary,
+                }
+            ]
+        }
+        assert mcp("configure", **settings, options=dict(reported_ips=True))["options"][
+            "reported_ips"
+        ]
+        apply(preview())
+        assert not any(url == vm_ips for url, _ in hits)
+        assert api("inspect", {"id": missing["id"]})["sync"]["reported_network"] == {
+            "status": "not_running"
+        }
+        assert guest()["sync"]["reported_network"]["interfaces"] == [
+            dict(
+                name="eth1",
+                mac="02:00:00:00:00:13",
+                addresses=["192.0.2.201/24", "2001:db8::3/64"],
+            )
+        ]
+        assert call("find", {"q": "192.0.2.201", "compact": True}, scoped)["rows"][0][
+            "sync"
+        ]["configured_ips"] == ["192.0.2.31/24", "auto", "dhcp"]
+        lost["status"] = "running"
+        guest_config[lxc_path].update(unprivileged=0, features="nesting=0")
+        assert not trigger()["error"]
+        flags = guest()["sync"]["config"]["features"]
+        assert flags["privileged"] and not flags["nesting"]
+        vm_read = api("find", {"q": "192.0.2.205", "compact": True})["rows"][0]
+        assert (
+            vm_read["sync"]["reported_ips"] == ["192.0.2.205/24"]
+            and vm_read["id"] == missing["id"]
+        )
+        assert canary not in str(api("snapshot"))
+        mcp("configure", **settings, options=dict(network=False))
+        assert "interfaces" not in guest()["sync"]["config"]
+        assert guest()["sync"]["config"]["features"] == flags
+        assert (
+            api("find", {"q": "192.0.2.31"})["count"] == 0
+            and api("find", {"q": "192.0.2.201"})["count"] == 1
+        )
+        del guest_config[vm_ips]
+        action("schedule", seconds=0)
+        del guest_config[lxc_path]
+        apply(preview())
+        assert (
+            row()["ip_unavailable"] == 1
+            and api("find", {"q": "192.0.2.205"})["count"] == 0
+        )
+        assert (
+            guest()["sync"]["config"] == {"status": "unavailable"}
+            and guest()["compute"]["state"] == "running"
+        )
+        mcp(
+            "configure",
+            **settings,
+            options=dict(
+                show_id=False,
+                show_name=False,
+                network=False,
+                reported_ips=False,
+                features=False,
+                devices=False,
+                label="",
+                cpu=False,
+            )
+        )
+        assert (
+            guest()["sync"] == dict(managed=True)
+            and api("find", {"q": "192.0.2.201"})["count"] == 0
+        )
+        assert api("find", {"q": "192.0.2.31"})["count"] == 0
+        assert [r["metric"] for r in guest()["compute"]["resources"]] == ["memory"]
+        previous = len(hits)
+        apply(preview())
+        assert len(hits) == previous + 4 and guest()["sync"] == dict(managed=True)
         assert mcp("disconnect", confirmed=True)["ok"]
+        assert guest()["sync"] == dict(managed=False)
         assert guest()["compute"]["freshness"] == "disconnected"
         assert src("register", 400, **params)["error"] == "source_reuse"
         # Re-registering the same endpoint cannot silently adopt the old numeric IDs.
@@ -534,3 +698,4 @@ with tempfile.TemporaryDirectory() as path:
         )
     finally:
         fixture.shutdown()
+        fixture.server_close()

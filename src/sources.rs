@@ -1,6 +1,18 @@
 use super::*;
+use crate::proxmox::Options;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+
+const IMPORTED_FIELDS: &[&str] = &[
+    "pve_name",
+    "pve_id",
+    "pve_status",
+    "pve_cpu",
+    "pve_ram",
+    "pve_disk",
+    "pve_missing",
+    "pve_version",
+];
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -17,6 +29,7 @@ pub struct Source {
     owner: String,
     binding: String,
     node_hosts: Map<String, String>,
+    options: Options,
     samples: Map<String, compute::Sample>,
     review: bool,
     rev: u64,
@@ -34,14 +47,15 @@ struct Resource {
     kind: String,
     name: String,
     node: String,
-    fields: Map<String, String>,
 }
 #[derive(Serialize)]
 struct Batch {
     version: String,
     items: Map<String, Resource>,
 }
+#[derive(Clone)]
 struct Request {
+    options: Options,
     client: reqwest::Client,
     base: String,
     header: reqwest::header::HeaderValue,
@@ -59,6 +73,79 @@ impl Request {
         let mut v = jobs::limited(response).await?;
         need(!v["data"].is_null(), "source_format")?;
         Ok(v["data"].take())
+    }
+    async fn enrich(&self, items: &mut Map<String, Resource>) {
+        if !self.options.detailed() && !self.options.reported_ips {
+            return;
+        }
+        let mut pending = vec![];
+        for (key, item) in items.iter_mut().filter(|(_, r)| r.kind != "node") {
+            // Both path segments have been validated by fetch. No user-supplied URL.
+            let node = item.node.trim_start_matches("node/");
+            let lxc = item.kind == "lxc";
+            if self.options.detailed() {
+                pending.push((
+                    key.clone(),
+                    format!("nodes/{node}/{key}/config?current=1"),
+                    lxc,
+                    false,
+                ));
+                item.sample.config = json!({"status":"unavailable"});
+            }
+            if self.options.reported_ips {
+                if item.sample.state == "running" {
+                    let suffix = if lxc {
+                        "interfaces"
+                    } else {
+                        "agent/network-get-interfaces"
+                    };
+                    pending.push((
+                        key.clone(),
+                        format!("nodes/{node}/{key}/{suffix}"),
+                        lxc,
+                        true,
+                    ));
+                    item.sample.reported_network = json!({"status":"unavailable"});
+                } else {
+                    item.sample.reported_network = json!({"status":"not_running"});
+                }
+            }
+        }
+        let mut tasks = tokio::task::JoinSet::new();
+        // Limit both concurrent requests and total time, including manual preview.
+        let _ = tokio::time::timeout(Duration::from_secs(8), async {
+            let mut queue = pending.into_iter();
+            loop {
+                while tasks.len() < 4 {
+                    let Some((id, path, lxc, reported)) = queue.next() else {
+                        break;
+                    };
+                    let req = self.clone();
+                    tasks.spawn(async move {
+                        let value = req.read(&path).await.ok().map(|v| {
+                            if reported {
+                                proxmox::reported_network(&v, lxc)
+                            } else {
+                                req.options.project(&v, lxc)
+                            }
+                        });
+                        (id, value, reported)
+                    });
+                }
+                let Some(result) = tasks.join_next().await else {
+                    break;
+                };
+                if let Ok((id, Some(data), reported)) = result {
+                    let obs = &mut items.get_mut(&id).unwrap().sample;
+                    if reported {
+                        obs.reported_network = data;
+                    } else {
+                        obs.config = data;
+                    }
+                }
+            }
+        })
+        .await;
     }
     async fn fetch(&self) -> Result<Batch> {
         let ver = self.read("version").await?;
@@ -86,37 +173,19 @@ impl Request {
                 format!("{typ}/{vmid}")
             };
             let name = if typ == "node" {
-                format!("Proxmox · {node}")
+                node.to_owned()
             } else if !s(r, "name").is_empty() {
                 s(r, "name").to_owned()
             } else {
                 key.clone()
             };
-            let mut fields = Map::new();
-            for (field, val) in [
-                ("pve_name", name.as_str()),
-                ("pve_id", &key),
-                ("pve_status", s(r, "status")),
-            ] {
-                need(!val.is_empty() && val.len() <= 200, "source_format")?;
-                fields.insert(field.into(), val.into());
-            }
-            for (field, attr) in [
-                ("pve_cpu", "maxcpu"),
-                ("pve_ram", "maxmem"),
-                ("pve_disk", "maxdisk"),
-            ] {
-                if let Some(value) = r[attr].as_f64().filter(|n| *n > 0.0) {
-                    fields.insert(
-                        field.into(),
-                        if attr == "maxcpu" {
-                            value.to_string()
-                        } else {
-                            format!("{:.2} GiB", value / 1073741824.)
-                        },
-                    );
-                }
-            }
+            need(
+                !name.is_empty()
+                    && name.len() <= 200
+                    && !s(r, "status").is_empty()
+                    && s(r, "status").len() <= 200,
+                "source_format",
+            )?;
             let is_node = typ == "node";
             let (class, technology) = match typ {
                 "node" => ("platform", "KVM"),
@@ -126,12 +195,18 @@ impl Request {
             let profile = compute::Compute {
                 class: class.into(),
                 technology: technology.into(),
-                product: if is_node { "Proxmox VE" } else { "" }.into(),
+
                 function: if is_node { "virtualization" } else { "" }.into(),
                 ..Default::default()
             };
             let state = s(r, "status");
             let mut sample = compute::Sample {
+                external_id: key.clone(),
+                reported_name: if self.options.show_name {
+                    name.clone()
+                } else {
+                    String::new()
+                },
                 state: if compute::STATES.contains(&state) {
                     state
                 } else {
@@ -156,7 +231,9 @@ impl Request {
                     "bytes",
                 ),
             ] {
-                if let Some(n) = r[attr].as_f64().filter(|n| *n >= 0.0) {
+                if self.options.resource(metric)
+                    && let Some(n) = r[attr].as_f64().filter(|n| *n >= 0.0)
+                {
                     sample
                         .resources
                         .push(compute::Resource::new(metric, scope, unit, n));
@@ -168,7 +245,6 @@ impl Request {
                 kind: typ.into(),
                 name,
                 node: format!("node/{node}"),
-                fields,
             };
             need(items.insert(key, item).is_none(), "duplicate")?;
         }
@@ -177,6 +253,7 @@ impl Request {
                 && items.values().all(|r| items.contains_key(&r.node)),
             "source_nodes",
         )?;
+        self.enrich(&mut items).await;
         Ok(Batch {
             version: version.into(),
             items,
@@ -236,6 +313,19 @@ impl Source {
     }
     fn summary(&self, a: &Actor) -> V {
         let mut out = json!({"id":self.id,"provider":self.provider,"name":self.name,"target":self.target,"rev":self.rev,"seconds":self.seconds,"success":self.success,"attempt":self.attempt,"error":self.error,"version":self.version,"pending":self.pending,"count":self.managed.len(),"own":a.uid==self.owner});
+        out["options"] = json!(self.options);
+        out["unavailable"] = json!(
+            self.samples
+                .values()
+                .filter(|s| !s.missing && s.config["status"] == "unavailable")
+                .count()
+        );
+        out["ip_unavailable"] = json!(
+            self.samples
+                .values()
+                .filter(|s| !s.missing && s.reported_network["status"] == "unavailable")
+                .count()
+        );
         out["base"] = json!(self.base);
         out["creator"] = json!(self.owner);
         out["ca"] = json!(self.ca);
@@ -287,6 +377,7 @@ impl Source {
             );
         }
         Ok(Request {
+            options: self.options.clone(),
             base: url.origin().ascii_serialization(),
             header: srv.source_header(self.principal(), &self.entry, &self.target)?,
             client: builder.build().map_err(|_| "network")?,
@@ -334,28 +425,32 @@ impl Source {
                         .any(|(child, parent)| child == i && Some(parent) != to.as_deref());
                 action = if conflict {
                     "conflict"
-                } else if old.contains_key("pve_missing") {
+                } else if old.contains_key("pve_missing")
+                    || self.samples.get(i).is_some_and(|s| s.missing)
+                {
                     "returned"
                 } else if o.data.class() == "unknown" {
                     "classify"
                 } else if moved
-                    || ["pve_cpu", "pve_disk", "pve_ram"]
-                        .iter()
-                        .any(|k| old.get(*k) != r.fields.get(*k))
-                    || r.fields.iter().any(|(k, v)| old.get(k) != Some(v))
+                    || IMPORTED_FIELDS.iter().any(|key| old.contains_key(*key))
+                    || self.samples.get(i).is_none_or(|old| {
+                        let mut incoming = r.sample.clone();
+                        incoming.observed_at = old.observed_at.clone();
+                        *old != incoming
+                    })
                 {
                     "update"
                 } else {
                     "same"
                 };
             }
-            rows.push(json!({"key":k,"action":action,"name":r.name,"node":r.node,"type":r.profile.class,"previous":previous,"to":to,"review_identity":action=="returned"||self.review,"conflict":conflict,"fields":r.fields,"id":self.managed.get(k)}));
+            rows.push(json!({"key":k,"action":action,"name":r.name,"node":r.node,"type":r.profile.class,"previous":previous,"to":to,"review_identity":action=="returned"||self.review,"conflict":conflict,"sample":r.sample,"id":self.managed.get(k)}));
         }
         for (k, i) in &self.managed {
             if !b.items.contains_key(k) {
                 let o = c.items.get(i).ok_or("missing")?;
                 bases.push(json!([i, o.rev]));
-                rows.push(json!({"key":k,"name":o.data.name,"id":i,"action":if o.data.fields.contains_key("pve_missing"){"same"}else{"missing"}}))
+                rows.push(json!({"key":k,"name":o.data.name,"id":i,"action":if o.data.fields.contains_key("pve_missing") || self.samples.get(i).is_some_and(|s|s.missing){"same"}else{"missing"}}))
             }
         }
         Ok(
@@ -389,12 +484,16 @@ impl Source {
                     continue;
                 }
                 let i = self.managed.entry(key.into()).or_insert_with(id).clone();
+                let previous = self.samples.get(&i).cloned().unwrap_or_default();
                 if let Some(r) = b.items.get(key) {
                     let mut sample = r.sample.clone();
                     sample.observed_at = at.clone();
                     self.samples.insert(i.clone(), sample);
-                } else if let Some(obs) = self.samples.get_mut(&i) {
+                } else if action == "missing" {
+                    let obs = self.samples.entry(i.clone()).or_default();
+                    obs.external_id = key.into();
                     obs.missing = true;
+                    obs.missing_since = at.clone();
                 }
                 if action == "same" {
                     continue;
@@ -415,15 +514,16 @@ impl Source {
                     if d.class() == "unknown" {
                         let t = d.compute.get_or_insert_with(Default::default);
                         t.class = r.profile.class.clone();
-                        t.technology = r.profile.technology.clone();
-                        t.function = r.profile.function.clone();
-                        t.product = r.profile.product.clone();
+                        if t.technology.is_empty() {
+                            t.technology = r.profile.technology.clone();
+                        }
+                        if t.function.is_empty() {
+                            t.function = r.profile.function.clone();
+                        }
                     }
-                    for key in ["pve_cpu", "pve_disk", "pve_ram"] {
-                        d.fields.remove(key);
+                    for key in IMPORTED_FIELDS {
+                        d.fields.remove(*key);
                     }
-                    d.fields.remove("pve_missing");
-                    d.fields.extend(r.fields.clone());
                     let to = self.placement(c, r);
                     if to.is_none()
                         && let Some(prev) = c.edges.remove(&format!("pve-{i}"))
@@ -450,11 +550,51 @@ impl Source {
                             c.edges.insert(eid, next);
                         }
                     }
-                } else {
-                    d.fields.insert("pve_missing".into(), now());
                 }
                 if c.items.get(&i).is_none_or(|r| r.data != d) {
                     c.save(&actor, d, rev)?;
+                }
+                let current = &self.samples[&i];
+                let mut changes = Map::new();
+                for metric in ["cpu", "memory", "storage"] {
+                    let value = |obs: &compute::Sample| {
+                        obs.resources
+                            .iter()
+                            .find(|r| r.metric == metric)
+                            .map(|r| r.value)
+                    };
+                    if value(&previous) != value(current) {
+                        changes.insert(
+                            format!("resources.{metric}"),
+                            json!({"before":value(&previous),"after":value(current)}),
+                        );
+                    }
+                }
+                for (field, old, new) in [
+                    ("state", json!(previous.state), json!(current.state)),
+                    ("missing", json!(previous.missing), json!(current.missing)),
+                    (
+                        "reported_name",
+                        json!(previous.reported_name),
+                        json!(current.reported_name),
+                    ),
+                ] {
+                    if old != new {
+                        changes.insert(format!("sync.{field}"), json!({"before":old,"after":new}));
+                    }
+                }
+                // Do not duplicate network identifiers or device paths in immutable history.
+                let config_changed = previous.config != current.config;
+                let addresses_changed = previous.reported_network != current.reported_network;
+                if !changes.is_empty() || config_changed || addresses_changed {
+                    c.event(
+                        &actor,
+                        "observation",
+                        &i,
+                        0,
+                        json!({"config_changed":config_changed,"addresses_changed":addresses_changed}),
+                    );
+                    c.events.last_mut().unwrap().changes = changes;
                 }
             }
         }
@@ -478,20 +618,105 @@ impl Source {
 }
 impl Catalog {
     pub fn provider_facts(&self, a: &Actor, i: &str) -> V {
-        if !self.admin(a) {
+        if self.level(a, i) == 0 {
             return V::Null;
         }
-        self.sources.values().find(|r|r.target==i||r.managed.values().any(|key|key==i)).map(|r|json!({"provider":"Proxmox","api_version":r.version,"as_of":r.success,"last_error":r.error,"scheduled":r.seconds>0})).unwrap_or(V::Null)
+        let mut out = json!({});
+        let mut observation = None;
+        for src in self.sources.values() {
+            let sample = src.samples.get(i);
+            let key = sample
+                .map(|s| s.external_id.as_str())
+                .filter(|k| !k.is_empty())
+                .or_else(|| {
+                    src.managed
+                        .iter()
+                        .find(|(_, id)| id.as_str() == i)
+                        .map(|(key, _)| key.as_str())
+                });
+            let Some(key) = key else { continue };
+            out["managed"] = json!(true);
+            if src.options.show_id {
+                out["external_id"] = json!(key)
+            }
+            if !src.options.label.is_empty() {
+                out["label"] = json!(src.options.label)
+            }
+            observation = sample;
+            break;
+        }
+        if out.get("managed").is_none() {
+            if let Some((_, sample)) = self.last_samples.get(i) {
+                out["managed"] = json!(false);
+                if !sample.external_id.is_empty() {
+                    out["external_id"] = json!(sample.external_id)
+                }
+                observation = Some(sample);
+            } else {
+                return V::Null;
+            }
+        }
+        if let Some(obs) = observation {
+            if !obs.reported_name.is_empty() {
+                out["reported_name"] = json!(obs.reported_name)
+            }
+            if !obs.missing_since.is_empty() {
+                out["missing_since"] = json!(obs.missing_since)
+            }
+            if !obs.reported_network.is_null() {
+                out["reported_network"] = obs.reported_network.clone()
+            }
+            if !obs.config.is_null() {
+                out["config"] = obs.config.clone()
+            }
+        }
+        out
     }
 }
+/// Manual callers fetch without the catalog mutex. The normal command path authenticates
+/// again before applying the batch and rechecks the credential, source revision and plan.
+pub(super) struct Fetched {
+    credential_rev: u64,
+    result: Result<Batch>,
+}
+pub(super) async fn fetch(state: &App, token: &str, v: &V, via_mcp: bool) -> Result<Fetched> {
+    static MANUAL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let (request, credential_rev) = {
+        let srv = state.lock().await;
+        let a = srv.auth(token)?;
+        need(!via_mcp || !a.session, "forbidden")?;
+        srv.authorize_source(&a, v)?;
+        let src = srv.catalog.sources.get(s(v, "id")).ok_or("missing")?;
+        need(src.rev == num(v, "rev"), "conflict")?;
+        let req = src.request(&srv)?;
+        (req, srv.catalog.safe.records[&src.entry].rev)
+    };
+    let _slot = MANUAL.try_acquire().map_err(|_| "limit")?;
+    Ok(Fetched {
+        credential_rev,
+        result: request.fetch().await,
+    })
+}
+pub(super) fn remote(v: &V) -> bool {
+    matches!(s(v, "mode"), "preview" | "apply")
+}
+
 impl Server {
-    pub(super) async fn source_action(&mut self, a: &Actor, v: &V) -> Result<V> {
+    fn authorize_source(&self, a: &Actor, v: &V) -> Result<()> {
         need(
             self.catalog.admin(a)
                 && (a.session || a.access["safe"] == true)
                 && v["preview"] != true,
             "forbidden",
-        )?;
+        )
+    }
+    pub(super) async fn source_action(
+        &mut self,
+        a: &Actor,
+        v: &V,
+        fetched: Option<Result<Fetched>>,
+    ) -> Result<V> {
+        self.authorize_source(a, v)?;
         let mode = s(v, "mode");
         if mode == "list" {
             return Ok(
@@ -579,6 +804,22 @@ impl Server {
                 src.review = true;
                 src.seconds = 0;
             }
+            if let Some(input) = v.get("options") {
+                let mut merged = json!(src.options);
+                for (k, value) in input.as_object().ok_or("config")? {
+                    merged[k] = value.clone()
+                }
+                let mut options: Options = parse(merged)?;
+                options.label = options.label.trim().into();
+                need(
+                    options.label.len() <= 90 && !options.label.chars().any(char::is_control),
+                    "config",
+                )?;
+                for sample in src.samples.values_mut() {
+                    options.restrict(sample)
+                }
+                src.options = options;
+            }
             src.node_hosts = mappings;
             src.base = base;
             src.ca = ca.into();
@@ -597,7 +838,7 @@ impl Server {
                 },
                 target,
                 0,
-                json!({"id":src.id,"rebound":rebind,"review":src.review}),
+                json!({"id":src.id,"rebound":rebind,"review":src.review,"options":src.options}),
             );
             c.sources.insert(src.id.clone(), src.clone());
             self.commit(c).await?;
@@ -610,8 +851,12 @@ impl Server {
             c.sources.remove(&src.id);
             c.disconnected.insert(hash(&src.base), src.id.clone());
             for (id, sample) in &src.samples {
+                let mut retained = sample.clone();
+                if !src.options.show_id {
+                    retained.external_id.clear()
+                }
                 c.last_samples
-                    .insert(id.clone(), (src.provider.clone(), sample.clone()));
+                    .insert(id.clone(), (src.provider.clone(), retained));
             }
             c.event(a, "source.disconnect", &src.target, 0, json!({"id":src.id}));
             self.commit(c).await?;
@@ -642,9 +887,16 @@ impl Server {
             self.commit(c).await?;
             return Ok(src.summary(a));
         }
-        need(matches!(mode, "preview" | "apply"), "config")?;
-        let request = src.request(self)?;
-        let b = match request.fetch().await {
+        let fetched = fetched.ok_or("config")??;
+        src.request(self)?;
+        need(
+            c.safe
+                .records
+                .get(&src.entry)
+                .is_some_and(|r| r.rev == fetched.credential_rev),
+            "conflict",
+        )?;
+        let b = match fetched.result {
             Ok(b) => b,
             Err(error) => {
                 src.error = error.into();

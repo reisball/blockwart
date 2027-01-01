@@ -103,7 +103,7 @@
     return value.toLowerCase().replace(/[^\p{Alphabetic}\p{Number}]/gu, "");
   }
   $: words = q.split(/\s+/).map(normalized).filter(Boolean);
-  $: filtered = rows.filter(({ data: d, compute }) => {
+  $: filtered = rows.filter(({ data: d, compute, sync }) => {
     if (
       page === "inventory" &&
       ((computeType && compute?.type !== computeType) ||
@@ -115,7 +115,7 @@
     if (!status && d.status === "archived") return false;
     if ((status && d.status !== status) || (kind && kind !== d.kind)) return false;
     if (words.length) {
-      const text = normalized(JSON.stringify(d));
+      const text = normalized(JSON.stringify(sync ? [d, sync] : d));
       if (!words.every((word) => text.includes(word))) return false;
     }
     if (page === "inventory")

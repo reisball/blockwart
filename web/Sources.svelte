@@ -3,6 +3,9 @@
   import { onMount } from "svelte";
   import { api, problem } from "./api.js";
   import Icon from "./Icon.svelte";
+  import GuestConfig from "./GuestConfig.svelte";
+  import { displayUnit } from "./compute.js";
+  let options = {};
   export let snap, rows, t, refresh, go, open;
   let name = "",
     base = "",
@@ -49,6 +52,19 @@
     editing = src;
     draft = true;
     ({ name = "", base = "", ca = "", target = "" } = src || {});
+    options = {
+      label: "",
+      show_id: true,
+      show_name: false,
+      cpu: true,
+      memory: true,
+      storage: true,
+      network: false,
+      reported_ips: false,
+      features: false,
+      devices: false,
+      ...src?.options,
+    };
     rebind = !src;
     entry = "";
     mapping = Object.entries(src?.node_hosts || {})
@@ -78,6 +94,7 @@
       name,
       ca,
       node_hosts,
+      options,
       confirm_new_source: separate,
     });
   }
@@ -158,7 +175,7 @@
         <div class="line">
           <h3>{src.name}</h3>
           <span class="badge" class:good={!!src.success && !src.error && !wallet?.locked}
-            >Proxmox VE {src.version}</span
+            >{t("API version")} · {src.version || "—"}</span
           >
         </div>
         {#if src.base}<code>{src.base}</code>{/if}
@@ -169,6 +186,14 @@
         >
         {#if src.error}<p class="error">
             {$formatTime(src.attempt)} · {messages[src.error] || src.error}
+          </p>{/if}
+        {#if src.unavailable}<p class="notice">
+            {src.unavailable} · {t("Guest configuration unavailable. Check VM.Audit and connectivity.")}
+          </p>{/if}
+        {#if src.ip_unavailable}<p class="notice">
+            {src.ip_unavailable} · {t(
+              "Guest address lookup unavailable. Check guest agent, permissions and connectivity.",
+            )}
           </p>{/if}
         {#if src.pending}<p class="notice">
             {src.pending} · {t("Review incoming items")}
@@ -183,7 +208,7 @@
         </div>
         {#if plan}
           <div class="subpanel">
-            <h3>{t("Preview")} · {plan.version}</h3>
+            <h3>{t("Preview")} · {t("API version")} {plan.version}</h3>
             <small
               >{t(
                 "Local notes are preserved. Missing guests retain last known facts. Verify returning IDs before applying.",
@@ -207,14 +232,18 @@
                     r.type,
                     r.previous !== r.to ? (r.previous || "—") + " → " + (r.to || "—") : "",
                     r.node,
-                    r.fields?.pve_status,
-                    r.fields?.pve_cpu && r.fields.pve_cpu + " CPU",
-                    r.fields?.pve_ram,
-                    r.fields?.pve_disk,
+                    r.sample?.state,
+                    ...(r.sample?.resources || []).map(
+                      (fact) =>
+                        ({ cpu: "CPU", memory: t("Memory"), storage: t("Storage") })[fact.metric] +
+                        " " +
+                        displayUnit(fact),
+                    ),
                   ]
                     .filter(Boolean)
                     .join(" · ")}</small
                 >
+                <GuestConfig config={r.sample?.config} reported={r.sample?.reported_network} {t} />
               </div>
             {:else}<p>{t("No changes.")}</p>{/each}
             <div class="chips">
@@ -263,7 +292,7 @@
   <aside class="stack">
     {#if draft}
       <form class="panel content" bind:this={form} on:submit|preventDefault={submit}>
-        <h3>Proxmox VE</h3>
+        <h3>{editing ? t("Edit source") : t("Add source")} · Proxmox</h3>
         <label>{t("Source name")}<input required maxlength="90" bind:value={name} /></label>
         <label
           >{t("Base URL")}<input
@@ -315,6 +344,55 @@
             >CA · PEM<textarea rows="5" spellcheck="false" bind:value={ca}></textarea></label
           >
         </details>
+        <div class="subpanel stack">
+          <strong>{t("Imported data")}</strong>
+          <label>{t("Object label (optional)")}<input maxlength="90" bind:value={options.label} /></label>
+          <label class="inline"
+            ><input type="checkbox" bind:checked={options.show_id} />{t("Show external ID")}</label
+          >
+          <label class="inline"
+            ><input type="checkbox" bind:checked={options.show_name} />{t("Track source name changes")}</label
+          >
+          <label class="inline"
+            ><input type="checkbox" bind:checked={options.cpu} />{t("CPU allocation or capacity")}</label
+          >
+          <label class="inline"><input type="checkbox" bind:checked={options.memory} />{t("Memory")}</label>
+          <label class="inline"><input type="checkbox" bind:checked={options.storage} />{t("Storage")}</label>
+          <strong>{t("Guest configuration")}</strong>
+          <label class="inline"
+            ><input type="checkbox" bind:checked={options.network} />{t(
+              "Interfaces and configured IPs",
+            )}</label
+          >
+          <label class="inline"
+            ><input type="checkbox" bind:checked={options.features} />{t(
+              "Privilege, nesting and boot settings",
+            )}</label
+          >
+          <label class="inline"
+            ><input type="checkbox" bind:checked={options.devices} />{t("PCI and device passthrough")}</label
+          >
+          <small
+            >{t(
+              "Object readers can see selected details. Guest settings require VM.Audit and one extra request per guest.",
+            )}</small
+          >
+          <label class="inline"
+            ><input type="checkbox" bind:checked={options.reported_ips} />{t(
+              "Read addresses from running guests",
+            )}</label
+          >
+          <small
+            >{t(
+              "One more read per running guest. LXC requires VM.Audit. VMs require the QEMU Guest Agent and VM.GuestAgent.Audit.",
+            )}</small
+          >
+          {#if editing}<small
+              >{t(
+                "Clearing a selection removes its current values on save. New selections take effect at the next sync.",
+              )}</small
+            >{/if}
+        </div>
         {#if !editing && (separate || error === messages.source_reuse)}<label class="inline"
             ><input type="checkbox" bind:checked={separate} />{messages.source_reuse}</label
           >{/if}
