@@ -5,11 +5,7 @@ from pathlib import Path
 import os, platform, shutil, subprocess
 from access import ROOT, available, choose, options, save
 
-FILES = """LICENSE README.md README.de.md SECURITY.md CONTRIBUTING.md Pilot.md MCP-Pruefung.md
-Agenten.md Agent-Start.md Agent-Start.de.md Pruefung.md run-local.sh stop-local.sh mcp.py
-openclaw_setup.py blockwart_memory.py skills/blockwart/SKILL.md agentcheck.py tools.json
-access.py blockwart.service bin/blockwart-mcp dist/plattenblick.svg dist/app.css dist/app.js
-dist/example.json dist/index.html dist/SKILL.md web/plattenblick.svg docs/inventory.png""".split()
+from updates import EXECUTABLE, RUNTIME as FILES
 
 
 def main():
@@ -49,9 +45,7 @@ def main():
             to = dest / name
             to.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(ROOT / name, to)
-            to.chmod(
-                0o700 if name.startswith("bin/") or name.endswith(".sh") else 0o600
-            )
+            to.chmod(0o700 if name in EXECUTABLE else 0o600)
         (dest / "Port.txt").write_text(str(args.port) + "\n", encoding="ascii")
         (dest / "runtime").mkdir(mode=0o700)
         save(dest / "Access.json", config)

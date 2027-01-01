@@ -1,4 +1,7 @@
 runtime/
+.updates/
+.update.lock
+.update-pending
 test-runtime/
 bin/
 target/

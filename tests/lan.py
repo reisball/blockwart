@@ -1,6 +1,6 @@
 """Run with unshare -Urn python3 tests/lan.py. No host routing, real interfaces or firewall."""
 
-import os, http.client, tempfile, json, ssl, time, socket, subprocess as sp, sys
+import hashlib, os, http.client, tempfile, json, ssl, time, socket, subprocess as sp, sys
 from pathlib import Path
 from native import run, wait, install, post
 
@@ -160,6 +160,22 @@ def exercise(root, peer):
                 )["token"]["value"]
             else:
                 assert not pending
+            if mode == "restart":
+                # Simulate the legacy layout in a private LAN namespace.
+                (target / "VERSION").unlink()
+                package = Path("Blockwart-lokal.zip").resolve()
+                cfg = (target / "Access.json").read_bytes()
+                run(
+                    "./blockwart",
+                    "update",
+                    "--package",
+                    str(package),
+                    "--sha256",
+                    hashlib.sha256(package.read_bytes()).hexdigest(),
+                    cwd=target,
+                )
+                assert (target / "Access.json").read_bytes() == cfg
+                proc.wait(timeout=10)
             sp.run(
                 [*ns, "python3", __file__, "client", cert],
                 input=json.dumps(
@@ -171,8 +187,12 @@ def exercise(root, peer):
                 check=True,
             )
         finally:
-            proc.terminate()
-            proc.wait(timeout=10)
+            if mode == "restart" and proc.poll() is not None:
+                run("./stop-local.sh", cwd=target)
+                time.sleep(0.5)
+            else:
+                proc.terminate()
+                proc.wait(timeout=10)
     print(
         "OK isolated private HTTPS, two network namespaces, private CA, per-client web/MCP, host, origin, tokens, restart, revert"
     )
