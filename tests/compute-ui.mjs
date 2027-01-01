@@ -43,7 +43,7 @@ try {
   assert.equal(await page.locator("button.itemrow").count(), 1);
   await controls.getByLabel("Include nested workloads").check();
   assert.equal(await page.locator("button.itemrow").count(), 6);
-  await controls.getByLabel("Runtime state").selectOption("stopped");
+  await page.getByLabel("Runtime state").selectOption("stopped");
   assert.equal(await page.locator("button.itemrow").count(), 2);
   await type.selectOption("system_container");
   await page.setViewportSize({ width: 320, height: 780 });
@@ -53,6 +53,9 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
   await page.locator('[data-item="guest-lxc"]').click();
   await page.getByText(/Laufzeitstatus/).waitFor();
+  assert.equal(await page.locator(".runtime b").innerText(), "Aus");
+  assert.equal(await page.getByText("Aktiv", { exact: true }).count(), 0);
+  await page.screenshot({ path: "test-runtime/stopped-de.png", animations: "disabled" });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
   await btn("Bearbeiten").first().click();
   await btn("Ausführung").click();

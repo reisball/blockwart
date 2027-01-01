@@ -32,6 +32,10 @@ try {
   await page.getByText(/Letzter Versionswechsel/).waitFor();
   await page.getByRole("link", { name: /github.com/ }).waitFor();
   assert((await button("Aktivieren").count()) === 2);
+  await page.getByText("Aus dem Repository vorgeschlagen").waitFor();
+  await click("English");
+  await page.getByText("Suggested from repository").waitFor();
+  await click("Deutsch");
   await page.screenshot({ path: "test-runtime/operations.png" });
   await click("Verlauf");
   await page.getByPlaceholder(/Feld, Wert/).fill("Client Writer");
