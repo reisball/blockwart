@@ -53,11 +53,14 @@ impl Catalog {
             "export" => {
                 need(self.admin(a), "forbidden")?;
                 Ok(
-                    json!({"format":"blockwart/1","definitions":self.definitions.values().collect::<Vec<_>>(),"items":self.items.values().filter(|r|!r.deleted).map(|r|&r.data).collect::<Vec<_>>(),"edges":self.links(a),
+                    json!({"format":"blockwart/1","reports":self.reports.values().collect::<Vec<_>>(),"definitions":self.definitions.values().collect::<Vec<_>>(),"items":self.items.values().filter(|r|!r.deleted).map(|r|&r.data).collect::<Vec<_>>(),"edges":self.links(a),
                     "versions":self.events.iter().filter(|e|matches!(e.action.as_str(),"create"|"update")&&self.items.get(&e.target).is_some_and(|r|!r.deleted&&e.rev<r.rev)).map(|e|&e.detail).collect::<Vec<_>>()}),
                 )
             }
             "inspect" => {
+                if let Some(rid) = v.get("report_id") {
+                    return self.report_download(a, i, rid.as_str().ok_or("format")?);
+                }
                 if s(v, "view") == "report" {
                     return Ok(crate::cards::stamped(v, self.report(a)));
                 }
@@ -104,7 +107,7 @@ impl Catalog {
                 }
                 if v["schema"] == true {
                     return Ok(
-                        json!({"definitions":self.definitions,"interface_types":crate::interfaces::TYPES,"compute_types":crate::compute::TYPES,"runtime_states":crate::compute::STATES,"kinds":KINDS,"work":WORK,"can_define":self.can_define(a)}),
+                        json!({"definitions":self.definitions,"project_states":crate::projects::STATES,"interface_types":crate::interfaces::TYPES,"compute_types":crate::compute::TYPES,"runtime_states":crate::compute::STATES,"kinds":KINDS,"work":WORK,"can_define":self.can_define(a)}),
                     );
                 }
                 if self.level(a, i) == 0 {
@@ -161,6 +164,12 @@ impl Catalog {
                     } else {
                         json!({"source":i,"ids":members})
                     };
+                }
+                if wants("project") && self.items[i].data.kind == "project" {
+                    row["project"] = self.project_view(a, i);
+                }
+                if wants("reports") {
+                    row["reports"] = json!(self.report_list(a, i));
                 }
                 if wants("topology") {
                     row["topology"] = self.topology(a, i);
@@ -222,6 +231,15 @@ impl Catalog {
                     .filter_map(|k| self.visible_one(a, k).map(|r| (k.clone(), r)))
                 {
                     let d = &r["data"];
+                    if !s(v, "tag").is_empty()
+                        && !self.items[&k]
+                            .data
+                            .tags
+                            .iter()
+                            .any(|tag| tag.eq_ignore_ascii_case(s(v, "tag")))
+                    {
+                        continue;
+                    }
                     if reachable.as_ref().is_some_and(|set| !set.contains(&k)) {
                         continue;
                     }

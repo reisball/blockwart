@@ -9,6 +9,7 @@ mod jobs;
 mod mcp_http;
 mod model;
 mod network;
+mod projects;
 mod read;
 mod references;
 mod safe;
@@ -224,6 +225,9 @@ impl Server {
                             || self.catalog.level(a, s(answer, "id")) > 0),
                     "forbidden",
                 )?;
+                if answer.get("report").is_some() {
+                    need(self.catalog.can_report(a, s(answer, "id"), 3), "forbidden")?;
+                }
                 return Ok(answer.clone());
             }
         }
@@ -447,6 +451,9 @@ async fn main() -> anyhow::Result<()> {
     };
     catalog.safe_locked = true;
     catalog.check().map_err(anyhow::Error::msg)?;
+    catalog
+        .validate_stored_reports()
+        .map_err(anyhow::Error::msg)?;
     let private = network::Private::load()?;
     let mut server = Server {
         connection: json!({"local":format!("http://127.0.0.1:{port}/"),"private":private.as_ref().map(network::Private::urls)}),
@@ -466,6 +473,7 @@ async fn main() -> anyhow::Result<()> {
         );
         let mut copy: Catalog = serde_json::from_slice(&std::fs::read(path)?)?;
         copy.check().map_err(anyhow::Error::msg)?;
+        copy.validate_stored_reports().map_err(anyhow::Error::msg)?;
         copy.tokens.clear();
         copy.receipts.clear();
         copy.schedules.clear();

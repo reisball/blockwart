@@ -371,7 +371,7 @@ impl Catalog {
                 && file.as_object().unwrap().keys().all(|k| {
                     matches!(
                         k.as_str(),
-                        "format" | "items" | "edges" | "versions" | "definitions"
+                        "format" | "items" | "edges" | "versions" | "definitions" | "reports"
                     )
                 })
                 && file["format"] == "blockwart/1",
@@ -472,6 +472,21 @@ impl Catalog {
             rows = pending;
         }
         need(versions.is_empty(), "revision")?;
+        let mut reports = vec![];
+        if !file["reports"].is_null() {
+            let files: Vec<crate::projects::Report> = parse(file["reports"].clone())?;
+            let mut ids = BTreeSet::new();
+            for r in files {
+                need(ids.insert(r.id.clone()), "duplicate")?;
+                if let Some(old) = self.reports.get(&r.id) {
+                    need(*old == r, "collision")?;
+                    skipped += 1;
+                    continue;
+                }
+                reports.push(json!({"name":r.name,"target":r.target}));
+                self.add_report(a, r)?;
+            }
+        }
         let mut seen = BTreeSet::new();
         let mut added = vec![];
         for l in links {
@@ -490,7 +505,7 @@ impl Catalog {
             need(s(v, "plan") == digest, "conflict")?
         }
         Ok(
-            json!({"new":new,"changed":changed,"skipped":skipped,"edges":added,"definitions":new_fields,"versions":version_count,"plan":digest}),
+            json!({"new":new,"reports":reports,"changed":changed,"skipped":skipped,"edges":added,"definitions":new_fields,"versions":version_count,"plan":digest}),
         )
     }
     pub fn mutate(&mut self, a: &Actor, op: &str, v: &V) -> Result<V> {
@@ -528,20 +543,38 @@ impl Catalog {
         }
         let i = s(v, "id");
         let answer = match op {
+            "save_object" if v.get("report").is_some() || v.get("remove_report").is_some() => {
+                self.change_report(a, i, v)?
+            }
             "save_object" => {
-                let d: Data = if let Some(patch) = v.get("fields") {
+                let mut d: Data = if v.get("fields").is_some() || v.get("patch").is_some() {
                     need(
                         v.get("data").is_none() && self.level(a, i) >= 3,
                         "forbidden",
                     )?;
                     let mut data = self.items[i].data.clone();
-                    let patch = patch.as_object().filter(|p| !p.is_empty()).ok_or("field")?;
-                    for (k, value) in patch {
-                        if value.is_null() {
-                            data.fields.remove(k);
-                        } else {
-                            data.fields
-                                .insert(k.clone(), value.as_str().ok_or("field")?.into());
+                    if let Some(patch) = v.get("patch") {
+                        let obj = patch.as_object().filter(|p| !p.is_empty()).ok_or("field")?;
+                        for (k, value) in obj {
+                            match k.as_str() {
+                                "name" => data.name = parse(value.clone())?,
+                                "tags" => data.tags = parse(value.clone())?,
+                                "status" => data.status = parse(value.clone())?,
+                                "text" => data.text = parse(value.clone())?,
+                                "urls" => data.urls = parse(value.clone())?,
+                                _ => return Err("field"),
+                            }
+                        }
+                    }
+                    if let Some(patch) = v.get("fields") {
+                        let patch = patch.as_object().filter(|p| !p.is_empty()).ok_or("field")?;
+                        for (k, value) in patch {
+                            if value.is_null() {
+                                data.fields.remove(k);
+                            } else {
+                                data.fields
+                                    .insert(k.clone(), value.as_str().ok_or("field")?.into());
+                            }
                         }
                     }
                     need(
@@ -552,6 +585,7 @@ impl Catalog {
                 } else {
                     parse(v["data"].clone())?
                 };
+                self.validate_brief(a, &mut d)?;
                 let result = self.save(a, d, num(v, "rev"))?;
                 if let Some(w) = v.get("wiring") {
                     self.wire(a, s(&result, "id"), w, num(v, "rev"))?;
@@ -585,6 +619,7 @@ impl Catalog {
                         || !self.edges.values().any(|e| e.from == i || e.to == i),
                     "interface_in_use",
                 )?;
+                self.reports.retain(|_, r| r.target != i);
                 r.deleted = true;
                 self.schedules.remove(i);
                 self.references.retain(|_, r| r.target != i);

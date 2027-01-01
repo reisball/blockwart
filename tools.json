@@ -97,6 +97,9 @@
         },
         "recursive": {
           "type": "boolean"
+        },
+        "tag": {
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -164,13 +167,19 @@
               "name",
               "kind",
               "compute",
-              "topology"
+              "topology",
+              "project",
+              "reports"
             ]
           },
           "minItems": 1
         },
         "if_none_match": {
           "type": "string"
+        },
+        "report_id": {
+          "type": "string",
+          "description": "Download one report with its project or finding id."
         }
       },
       "additionalProperties": false
@@ -267,7 +276,7 @@
   },
   {
     "name": "blockwart.save_object",
-    "description": "Create with data and rev=0. Use the project ID as parent for project work. data replaces the record. Patch via id, rev and fields (null deletes a field). Unique key per operation.",
+    "description": "Create data at rev=0, or replace it. A project needs name and fields.summary, defaults to idea. Use fields.motivation and fields.goal. Work items take its ID as parent. For partial edits supply id, rev and patch or fields (null deletes a field). Use a new key per write.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -329,6 +338,20 @@
               "type": "object",
               "additionalProperties": {
                 "type": "string"
+              },
+              "properties": {
+                "summary": {
+                  "type": "string"
+                },
+                "motivation": {
+                  "type": "string"
+                },
+                "goal": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
               }
             },
             "tags": {
@@ -517,8 +540,84 @@
                   "maximum": 4094
                 }
               }
+            },
+            "urls": {
+              "type": "array",
+              "maxItems": 100,
+              "description": "Project URLs. Link existing inventory via related_to. Read project sections for service placement.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "url"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "github",
+                      "gitea",
+                      "repository",
+                      "article",
+                      "issue",
+                      "documentation"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              }
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "project"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "fields"
+                ],
+                "properties": {
+                  "fields": {
+                    "required": [
+                      "summary"
+                    ],
+                    "properties": {
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    }
+                  },
+                  "status": {
+                    "enum": [
+                      "idea",
+                      "planned",
+                      "active",
+                      "paused",
+                      "completed",
+                      "discarded"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
         },
         "rev": {
           "type": "integer"
@@ -563,6 +662,84 @@
               "type": "string"
             }
           }
+        },
+        "patch": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "urls": {
+              "type": "array",
+              "maxItems": 100,
+              "description": "Project URLs. Link existing inventory via related_to. Read project sections for service placement.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "url"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "github",
+                      "gitea",
+                      "repository",
+                      "article",
+                      "issue",
+                      "documentation"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "report": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "base64": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "base64"
+          ],
+          "description": "Attach to a project or finding by id, up to 1 MiB. PDF, TXT, MD, JSON or CSV."
+        },
+        "remove_report": {
+          "type": "string"
         }
       },
       "required": [
@@ -578,8 +755,29 @@
         },
         {
           "required": [
-            "id",
-            "fields"
+            "id"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "fields"
+              ]
+            },
+            {
+              "required": [
+                "patch"
+              ]
+            },
+            {
+              "required": [
+                "report"
+              ]
+            },
+            {
+              "required": [
+                "remove_report"
+              ]
+            }
           ]
         }
       ]
