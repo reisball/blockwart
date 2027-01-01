@@ -224,10 +224,10 @@
           {#if edit.kind === "human"}<label
               >{edit.id ? t("Reset password (optional)") : t("Password")}<input
                 type="password"
-                minlength="12"
+                minlength="8"
                 required={!edit.id}
                 autocomplete="new-password"
-                placeholder={t("At least 12 characters")}
+                placeholder={t("At least 8 characters")}
                 bind:value={edit.password}
               /></label
             >{/if}

@@ -293,7 +293,7 @@
                   type="password"
                   required
                   autocomplete="new-password"
-                  minlength="12"
+                  minlength="8"
                   bind:value={password}
                 /></label
               >
@@ -302,12 +302,12 @@
                   type="password"
                   required
                   autocomplete="new-password"
-                  minlength="12"
+                  minlength="8"
                   bind:value={again}
                 /></label
               >
             </div>
-            <small>{t("Use at least 12 characters. You can set up the local safe separately later.")}</small>
+            <small>{t("Use at least 8 characters. You can set up the local safe separately later.")}</small>
             <button class="primary" disabled={busy}
               >{t("Create administrator")}<Icon name="ArrowRight" /></button
             >

@@ -21,7 +21,7 @@ Keep the tunnel open and use the numeric URL above on the client. The setup key 
 
 1. Choose a private folder on a Windows machine with WSL Ubuntu x86-64. Verify the SHA-256 digest of the local ZIP against the supplied checksum. Extract to a new folder. Use a fresh directory for each test.
 2. Open **Start.cmd** from the extracted Blockwart folder. Keep the editor window with the one-time setup key private. If needed, read `runtime/setup.key` locally. A restart before setup replaces the key.
-3. At [the default local address](http://127.0.0.1:39741/) enter the key, a username and a password of at least 12 characters. The first user is a human administrator. Setup removes the key.
+3. At [the default local address](http://127.0.0.1:39741/) enter the key, a username and a password of at least 8 characters. Prefer a longer, unique password. The first user is a human administrator. Setup removes the key.
 4. Optionally add an agent. For a first lookup choose read access or grant selected objects later. Copy the token once into the client's protected store. Use **Test token** to check MCP availability. For the actual client test use [Agent access](agents.md).
 5. In **Import**, preview the synthetic example. Inspect additions and changes before confirming. Open a service and follow a link to its host. Open **Topology** to explore the visible graph.
 

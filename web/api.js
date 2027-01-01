@@ -36,7 +36,7 @@ export function problem(e, t) {
       vlans: t("Use VLANs from 1 to 4094 without overlaps, e.g. 10, 20-23."),
       choices: t("Enter distinct options."),
       login: t("Login failed or session expired."),
-      password: t("Choose a password with at least 12 characters."),
+      password: t("Choose a password with at least 8 characters."),
       setup: t("Check setup key."),
       limit: t("Too many attempts. Try later."),
       last_admin: t("Keep an active administrator."),

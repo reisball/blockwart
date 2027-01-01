@@ -4,7 +4,8 @@ use serde_json::{Value as V, json};
 use std::collections::BTreeSet;
 
 pub fn encode(pass: &str) -> Result<String> {
-    need((12..=256).contains(&pass.len()), "password")?;
+    // Count Unicode characters for the minimum; retain the existing UTF-8 byte limit.
+    need(pass.len() <= 256 && pass.chars().count() >= 8, "password")?;
     let salt = SaltString::generate(&mut rand::rngs::OsRng);
     Argon2::default()
         .hash_password(pass.as_bytes(), &salt)
