@@ -26,7 +26,7 @@ pub fn score(row: &V, query: &str) -> u8 {
     {
         return 3;
     }
-    let all = normalize(&d.to_string());
+    let all = normalize(&json!([d, row.get("sync")]).to_string());
     if query
         .split_whitespace()
         .map(normalize)
@@ -52,14 +52,6 @@ impl Catalog {
             "os",
             "hardware",
             "cpu",
-            "pve_status",
-            "pve_cpu",
-            "pve_ram",
-            "pve_disk",
-            "pve_id",
-            "pve_name",
-            "pve_version",
-            "pve_missing",
             "gpu",
             "disk",
             "repository",

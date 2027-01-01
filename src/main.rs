@@ -10,6 +10,7 @@ mod mcp_http;
 mod model;
 mod network;
 mod projects;
+mod proxmox;
 mod read;
 mod references;
 mod safe;
@@ -172,9 +173,6 @@ impl Server {
         self.perform(&a, op, v).await
     }
     async fn perform(&mut self, a: &Actor, op: &str, v: &V) -> Result<V> {
-        if op == "source" {
-            return self.source_action(a, v).await;
-        }
         if op == "safe" {
             return self.safe_action(a, v).await;
         }
@@ -256,7 +254,12 @@ impl Server {
         }
         Ok(result)
     }
-    async fn mcp(&mut self, a: &Actor, v: &V) -> Result<V> {
+    async fn mcp(
+        &mut self,
+        a: &Actor,
+        v: &V,
+        fetched: Option<Result<sources::Fetched>>,
+    ) -> Result<V> {
         let id = &v["id"];
         let body = &v["params"];
         let mut ops = vec!["find", "inspect", "trace", "history"];
@@ -336,7 +339,12 @@ impl Server {
                 if op == "accounts" && s(&params, "id").is_empty() && params["compact"] != false {
                     params["compact"] = json!(true);
                 }
-                match self.perform(a, op, &params).await {
+                let response = if op == "source" {
+                    self.source_action(a, &params, fetched).await
+                } else {
+                    self.perform(a, op, &params).await
+                };
+                match response {
                     Ok(r) => {
                         let obj = if op == "accounts" {
                             json!({"accounts":r})
@@ -384,6 +392,18 @@ async fn api(
                 updates::latest().await
             } else {
                 Err("forbidden")
+            }
+        }
+        "source" => {
+            let fetched = if sources::remote(&v) {
+                Some(sources::fetch(&state, token, &v, false).await)
+            } else {
+                None
+            };
+            let mut srv = state.lock().await;
+            match srv.auth(token) {
+                Ok(actor) => srv.source_action(&actor, &v, fetched).await,
+                Err(e) => Err(e),
             }
         }
         _ => state.lock().await.call(token, &op, &v).await,

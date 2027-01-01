@@ -1541,6 +1541,54 @@
         "confirmed": {
           "type": "boolean"
         },
+        "options": {
+          "type": "object",
+          "description": "Partial source settings. Selected guest details are visible to object readers. Network, features and devices require VM.Audit.",
+          "properties": {
+            "label": {
+              "type": "string",
+              "maxLength": 90
+            },
+            "show_id": {
+              "type": "boolean",
+              "default": true
+            },
+            "show_name": {
+              "type": "boolean",
+              "default": false
+            },
+            "cpu": {
+              "type": "boolean",
+              "default": true
+            },
+            "memory": {
+              "type": "boolean",
+              "default": true
+            },
+            "storage": {
+              "type": "boolean",
+              "default": true
+            },
+            "network": {
+              "type": "boolean",
+              "default": false
+            },
+            "reported_ips": {
+              "type": "boolean",
+              "default": false,
+              "description": "Running guests only. QEMU requires Guest Agent and VM.GuestAgent.Audit."
+            },
+            "features": {
+              "type": "boolean",
+              "default": false
+            },
+            "devices": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
         "node_hosts": {
           "type": "object",
           "additionalProperties": {

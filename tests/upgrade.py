@@ -11,11 +11,19 @@ def check(api, source, guest, secret):
     prior = json.loads((folder / api("backup")["file"]).read_text())
     src = prior["sources"][source]
     ids = src["managed"]
-    for field in ("samples", "node_hosts", "binding", "review"):
+    for field in ("samples", "node_hosts", "binding", "review", "options"):
         src.pop(field, None)
     for k, i in ids.items():
         d = prior["items"][i]["data"]
         d.pop("compute", None)
+        d["fields"].update(
+            pve_id=k,
+            pve_name="Legacy",
+            pve_status="stopped",
+            pve_cpu="4",
+            pve_ram="4 GiB",
+            pve_disk="8 GiB",
+        )
         d["fields"]["role"] = "Custom worker" if i == guest else k.split("/")[0]
     for event in prior["events"]:
         if event["target"] in ids.values() and event["action"] in ("update", "create"):
@@ -107,6 +115,10 @@ def check(api, source, guest, secret):
                         sync("apply", plan=plan["plan"])
                 assert revs == {i: view(i)["rev"] for i in ids.values()}
                 assert view(guest)["data"]["fields"]["manual"] == "kept"
+                assert not any(
+                    k.startswith("pve_") for k in view(guest)["data"]["fields"]
+                )
+                assert view(guest)["sync"]["external_id"] == "lxc/101"
                 assert view(guest)["compute"]["type"] == "system_container"
                 assert view(ids["node/cluster-a"])["compute"]["type"] == "platform"
                 assert view(ids["qemu/105"])["compute"]["type"] == "vm"

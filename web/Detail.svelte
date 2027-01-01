@@ -159,31 +159,12 @@
 <div class="duo">
   <div class="stack">
     {#if mode === "info"}
-      {#if row.sync}<section class="panel content">
-          <div class="line">
-            <strong>Proxmox VE · {row.sync.api_version || "—"}</strong>
-            {#if d.fields.pve_status}<span
-                class="badge"
-                class:good={!d.fields.pve_missing && ["running", "online"].includes(d.fields.pve_status)}
-                >{d.fields.pve_missing ? t("No longer reported") : label(d.fields.pve_status)}</span
-              >{/if}
-          </div>
-          {#if d.fields.pve_id}<div>
-              {[d.fields.pve_id].filter(Boolean).join(" · ")}
-            </div>{/if}
-          <small
-            >{row.sync.as_of
-              ? t("Last sync") + " · " + $formatTime(row.sync.as_of)
-              : t("No import yet")}</small
-          >
-          {#if row.sync.last_error || d.fields.pve_missing}<p class="notice">
-              {t("Last known state. Current operation unconfirmed.")}
-            </p>{/if}
-        </section>{/if}
       {#if info?.topology}<NetworkView view={info.topology} {row} {open} {create} {t} {label} />{/if}
       {#if info}<Operations {snap} {info} {row} {open} {act} {refresh} {load} {label} {t} />{/if}
       {@const keys = applicableFields(d, snap.definitions).keys.filter(
-        (k) => d.kind !== "project" || !["summary", "motivation", "goal"].includes(k),
+        (k) =>
+          !(row.sync && k.startsWith("pve_")) &&
+          (d.kind !== "project" || !["summary", "motivation", "goal"].includes(k)),
       )}
       {#if (!d.nic && d.kind !== "project") || d.text || d.endpoints.length || keys.some((k) => d.kind !== "project" || d.fields[k]) || (d.kind !== "project" && d.tags.length)}
         <section class="panel content">

@@ -40,7 +40,6 @@
   {#if type === "platform"}
     <label
       >{t("Platform function")}<select
-        disabled={managed}
         value={d.compute?.function || ""}
         on:change={(e) => change("function", e.target.value)}
       >
@@ -53,7 +52,6 @@
   <div class="pair">
     <label
       >{t("Technology")}<input
-        disabled={managed}
         maxlength="96"
         value={d.compute?.technology || ""}
         on:input={(e) => change("technology", e.target.value)}
@@ -61,7 +59,6 @@
     >
     <label
       >{t("Product")}<input
-        disabled={managed}
         maxlength="120"
         value={d.compute?.product || ""}
         on:input={(e) => change("product", e.target.value)}

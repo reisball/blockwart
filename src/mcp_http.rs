@@ -15,15 +15,16 @@ pub(super) async fn handle(
         .and_then(|s| s.strip_prefix("Bearer "))
         .unwrap_or("");
     let mut server = state.lock().await;
-    let actor = match server.auth(token) {
+    let unauthorized = || {
+        (
+            StatusCode::UNAUTHORIZED,
+            [("www-authenticate", "Bearer realm=\"Blockwart\"")],
+        )
+            .into_response()
+    };
+    let mut actor = match server.auth(token) {
         Ok(a) if !a.session => a,
-        _ => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                [("www-authenticate", "Bearer realm=\"Blockwart\"")],
-            )
-                .into_response();
-        }
+        _ => return unauthorized(),
     };
     if headers
         .get("mcp-protocol-version")
@@ -76,7 +77,24 @@ pub(super) async fn handle(
     if !valid_id || method.starts_with("notifications/") {
         return invalid();
     }
-    let mut reply = match server.mcp(&actor, &msg).await {
+    let args = &msg["params"]["arguments"];
+    let fetched = if method == "tools/call"
+        && msg["params"]["name"] == "blockwart.source"
+        && args.get("actor").is_none()
+        && sources::remote(args)
+    {
+        drop(server);
+        let batch = sources::fetch(&state, token, args, true).await;
+        server = state.lock().await;
+        actor = match server.auth(token) {
+            Ok(a) if !a.session => a,
+            _ => return unauthorized(),
+        };
+        Some(batch)
+    } else {
+        None
+    };
+    let mut reply = match server.mcp(&actor, &msg, fetched).await {
         Ok(v) => v,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };

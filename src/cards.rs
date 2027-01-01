@@ -25,6 +25,49 @@ impl Catalog {
         let r = &self.items[i];
         let d = &r.data;
         let mut card = json!({"id":i,"rev":r.rev,"name":d.name,"kind":d.kind,"status":d.status,"facts":self.brief(i)["facts"],"access":self.access(a,i,false)["documented"],"sync":self.provider_facts(a,i)});
+        // Keep the search card small. Full interfaces and mappings are in inspect.sync.
+        if let Some(sync) = card["sync"].as_object_mut() {
+            let mut ips = BTreeSet::new();
+            if let Some(config) = sync.remove("config") {
+                sync.insert("configuration".into(), config["status"].clone());
+                if !config["features"].is_null() {
+                    sync.insert("features".into(), config["features"].clone());
+                }
+                for nic in config["interfaces"].as_array().into_iter().flatten() {
+                    for key in ["ip", "ip6"] {
+                        if let Some(ip) = nic[key].as_str() {
+                            ips.insert(ip.to_string());
+                        }
+                    }
+                }
+            }
+            if !ips.is_empty() {
+                sync.insert(
+                    "configured_ips".into(),
+                    json!(ips.into_iter().take(6).collect::<Vec<_>>()),
+                );
+            }
+            if let Some(net) = sync.remove("reported_network") {
+                let mut ips = BTreeSet::new();
+                for nic in net["interfaces"].as_array().into_iter().flatten() {
+                    for addr in nic["addresses"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(V::as_str)
+                    {
+                        ips.insert(addr);
+                    }
+                }
+                sync.insert("network_status".into(), net["status"].clone());
+                if !ips.is_empty() {
+                    sync.insert(
+                        "reported_ips".into(),
+                        json!(ips.into_iter().take(6).collect::<Vec<_>>()),
+                    );
+                }
+            }
+        }
         let mut parent = d.parent.as_str();
         while self.level(a, parent) > 0 {
             let p = &self.items[parent].data;
@@ -134,7 +177,9 @@ impl Catalog {
             if e.imported {
                 event["imported"] = json!(true);
             }
-            if let Some(label) = e.access.get("label") {
+            if let Some(label) = e.access.get("label")
+                && (e.access["kind"] != "source" || self.admin(a))
+            {
                 event["via"] = label.clone();
             }
             if e.action == "comment" {

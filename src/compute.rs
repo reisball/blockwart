@@ -61,6 +61,11 @@ pub struct Sample {
     pub resources: Vec<Resource>,
     pub observed_at: String,
     pub missing: bool,
+    pub missing_since: String,
+    pub external_id: String,
+    pub reported_name: String,
+    pub config: V,
+    pub reported_network: V,
 }
 fn date(value: &str) -> bool {
     value.is_empty() || chrono::DateTime::parse_from_rfc3339(value).is_ok()

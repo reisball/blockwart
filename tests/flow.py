@@ -31,6 +31,9 @@ def call(path, d=None, token="", status=200):
         resp = req.urlopen(r, timeout=20)
     except urllib.error.HTTPError as ex:
         resp = ex
+    if path == "mcp" and status == 401:
+        assert resp.status == 401 and not resp.read()
+        return {}
     data = json.load(resp)
     assert resp.status == status, (path, resp.status, data.get("error", ""))
     return data

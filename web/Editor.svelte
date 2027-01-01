@@ -98,7 +98,7 @@
           bind:d
           {t}
           {label}
-          managed={edit.compute?.source === "proxmox"}
+          managed={!!edit.sync?.managed}
         />{/if}
       <label
         >{t("Parent")}<select
@@ -139,7 +139,7 @@
           bind:value={d.text}
         ></textarea></label
       >
-      {#if Object.keys(d.fields).some((k) => k.startsWith("pve_"))}
+      {#if !edit.sync?.managed && Object.keys(d.fields).some((k) => k.startsWith("pve_"))}
         <details>
           <summary>{t("Source values · read only")}</summary>
           {#each Object.entries(d.fields).filter(([k]) => k.startsWith("pve_")) as [k, value]}

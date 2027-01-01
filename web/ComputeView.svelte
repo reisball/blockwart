@@ -1,7 +1,8 @@
 <script>
   import { formatTime } from "./preferences.js";
   import { displayUnit } from "./compute.js";
-  export let c, t, label, open, snap;
+  import GuestConfig from "./GuestConfig.svelte";
+  export let c, t, label, open, snap, sync;
 </script>
 
 <section class="panel content">
@@ -10,14 +11,34 @@
       >{[c.product, c.technology, label(c.function)].filter(Boolean).join(" · ")}</small
     >
   </div>
+  {#if sync?.label || sync?.external_id || sync?.reported_name}
+    <div>
+      {[
+        sync.label,
+        sync.external_id && t("External ID") + " · " + sync.external_id,
+        sync.reported_name && t("Reported name") + " · " + sync.reported_name,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+    </div>
+  {/if}
   <div>
     {t("Runtime state")} · {label(c.state)}
     <small
-      >{[label(c.source), label(c.freshness), c.observed_at ? $formatTime(c.observed_at) : label("unknown")]
+      >{[
+        sync ? "" : label(c.source),
+        label(c.freshness),
+        c.observed_at ? $formatTime(c.observed_at) : label("unknown"),
+      ]
         .filter(Boolean)
         .join(" · ")}</small
     >
   </div>
+  {#if sync?.missing_since}<p class="notice">{t("Missing since")} · {$formatTime(sync.missing_since)}</p>
+  {:else if sync && ["stale", "missing", "paused", "disconnected"].includes(c.freshness)}<p class="notice">
+      {t("Last known state. Current operation unconfirmed.")}
+    </p>{/if}
+  <GuestConfig config={sync?.config} reported={sync?.reported_network} {t} />
   {#each ["up", "down"] as dir}
     {@const list = c[dir]}
     {#if list.rows.length || (dir === "up" && c.type !== "physical_host")}
@@ -50,7 +71,9 @@
       <div>
         {label(r.scope)} · {label(r.metric)} · <b>{displayUnit(r)}</b>
         <small class="compute-source"
-          >{snap.items[r.subject].data.name} · {r.subject} · {label(r.source)}
+          >{snap.items[r.subject].data.name} · {r.subject} · {r.source === "manual"
+            ? label(r.source)
+            : snap.items[r.subject].sync?.label || t("Source observation")}
           {label(r.freshness)} · {r.observed_at ? $formatTime(r.observed_at) : label("unknown")}</small
         >
       </div>
