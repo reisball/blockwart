@@ -36,6 +36,8 @@ python3 tests/catalog.py
 python3 tests/browser_suite.py
 python3 package-local.py
 python3 tests/package_smoke.py
+python3 tests/native.py
+python3 tests/update.py
 ```
 
 The browser runner starts and stops the fixture described below. Use **either** this runner **or** the manual browser steps, not both. The package check exercises the Linux server and web assets, not the Windows launcher.

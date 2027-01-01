@@ -2,7 +2,7 @@
 
 # Blockwart
 
-**0.3.0 · development build.** This is a fresh start with an embedded database. Use an empty directory and synthetic data. This branch is not an in-place upgrade or a published release.
+**0.3.1 · development build.** For a new installation use an empty folder and synthetic data. Already running the embedded 0.3.0 package? Follow the [first update guide](docs/updates.md#first-update-from-030-or-offline-update). Later packages include `./blockwart update` and `.\Update.ps1`. A build on main does not publish a release.
 
 **A local infrastructure catalog for people and agents.** Follow a service from its public URL through a proxy to a container and its host. Check the installed version, see who changed it and open the relevant runbook. The web app, JSON API and MCP tools use the same Rust process and catalog permissions.
 
@@ -36,6 +36,7 @@ On the server, privately retrieve `setup.key` from the data directory. The Windo
 | Assign a human or agent access to a subtree or a shared secret | [Access and credentials](docs/security.md) |
 | Import JSON, CSV or Markdown, sync Proxmox, check HTTP, Gatus and releases | [Sources and checks](docs/integrations.md) |
 | Ask an agent for a short profile, record an update or review the audit trail | [MCP and API](docs/agents.md) · [Skill](skills/blockwart/SKILL.md) |
+| Update an installed package or recover an interrupted update | [Updates](docs/updates.md) |
 | Back up the catalog and rehearse recovery | [Operations](docs/operations.md) |
 
 ## Scope and trust

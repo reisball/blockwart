@@ -2,6 +2,8 @@
 
 [Getting started](getting-started.md) · [Recovery](operations.md) · [Agent setup](../Agent-Start.md)
 
+Already installed? Follow [Updates and rollback](updates.md) for standalone or systemd installations.
+
 ## Choose access first
 
 Keep **Only on this computer** unless specific devices need access. For **Private LAN**, agree on separate lists of private IPv4 clients for the browser (including JSON API) and for MCP. Either list may be empty. Confirm the exact address, port and clients before enabling the second listener. Cancelling leaves the server stopped. Non-interactive installation defaults to local only.

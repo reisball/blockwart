@@ -1,6 +1,6 @@
 # Blockwart lokal
 
-**0.3.0 · Entwicklungsstand.** Diese Version startet mit einer eigenen eingebetteten Datenbank. Verwende ein leeres Verzeichnis und Testdaten. Der Branch ist kein veröffentlichtes Release und kein Update für eine vorhandene Installation.
+**0.3.1 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
 
 [Aus dem Quellcode bauen](docs/development.md#build-from-source) · [CI und Tests](docs/development.md#continuous-integration)
 
@@ -9,6 +9,14 @@
 Beim ersten Besuch ist Englisch voreingestellt. Deutsch sowie Hell- und Dunkelmodus lassen sich vor der Anmeldung und in der Anwendung umschalten. Unter **Einstellungen** kann das Gerätedesign übernommen werden. Die Auswahl wird in diesem Browser pro Adresse gespeichert.
 
 Blockwart läuft auf Linux x86-64 oder unter Windows mit WSL Ubuntu. Im Paket sind Server und Webclient enthalten. Die Einrichtung verwendet Python 3.10 oder neuer.
+
+## Updates
+
+Unter **Einstellungen → Softwareupdates** können Administratoren die installierte Version sehen und auf Wunsch GitHub nach einem passenden Paket und den Änderungen fragen. Ab 0.3.1 im Installationsordner unter Linux `./blockwart update`, unter Windows mit WSL `.\Update.ps1` ausführen. Für den mitgelieferten Systemdienst gilt `sudo /opt/blockwart/blockwart update`. Zum Prüfen ohne Installation `--check` oder `-Check` anhängen. Ohne veröffentlichtes Rust-Paket ein vertrauenswürdig geprüftes lokales ZIP verwenden.
+
+**Erstes Update von 0.3.0** · Das neue ZIP separat entpacken. Im neuen Ordner Blockwart mit dem bisherigen Installationsordner als Ziel arbeiten. Die bisherige Instanz muss eingerichtet sein und laufen. Pfade und SHA-256-Wert anpassen. Unter Linux beispielsweise `python3 -I updates.py update --target "$HOME/blockwart" --package "$ZIP" --sha256 "$SHA"`. Unter Windows `.\Update.ps1 -Destination 'C:\Apps\Blockwart' -Package $zip -Sha256 $sha`. [Ausführliche Anleitung und Wiederanlauf](docs/updates.md)
+
+Das Update sichert Programm und Katalog unter `.updates/` und prüft den Neustart. Bei einem Fehler stellt es die vorherige Kombination wieder her. Gültige Agent-Tokens, Rechte, Zeitpläne, Quellen und Tresordaten bleiben erhalten. Nach dem Neustart erneut anmelden und den Tresor entsperren. Sichere den Installationsordner gegen fremden Zugriff. Bei einer unterbrochenen Aktualisierung mit vorhandener Markierung `.update-pending` die Option `--recover` oder `-Recover` verwenden. Der Updateweg gilt für die eingebettete Rust-Version ab 0.3.0.
 
 ## Start des privaten Pilotbetriebs
 
