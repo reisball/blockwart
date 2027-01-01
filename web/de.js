@@ -1,5 +1,9 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Show sidebar": "Seitenleiste anzeigen",
+  "Hide sidebar": "Seitenleiste ausblenden",
+  "Expand sidebar": "Seitenleiste erweitern",
+  "Icons only": "Nur Symbole",
   "Source values · read only": "Quellwerte · schreibgeschützt",
   "Fields unavailable. Reload the object.": "Felder nicht verfügbar. Objekt erneut laden.",
   "Not set": "Nicht eingetragen",

@@ -33,6 +33,7 @@
     kind = "",
     status = "",
     menu = false,
+    sidebar = "expanded",
     setup = false,
     name = "",
     password = "",
@@ -411,16 +412,26 @@
   </main>
 {:else}
   {#if menu}<button class="scrim" aria-label={t("Close")} on:click={() => (menu = false)}></button>{/if}
-  <nav class:shown={menu}>
-    <div class="brand"><img src="/plattenblick.svg" alt="" width="40" height="40" />Blockwart</div>
+  <nav
+    id="navigation"
+    class:shown={menu}
+    class:rail={sidebar === "icons"}
+    class:concealed={sidebar === "hidden"}
+  >
+    <div class="brand">
+      <img src="/plattenblick.svg" alt="" width="40" height="40" /><span>Blockwart</span>
+    </div>
     <div class="navlinks">
       {#each nav as item, j}
         {#if j === 0 || j === 4 || j === 9}<div class="group">
             {j === 0 ? t("Infrastructure") : j === 4 ? t("Workspace") : t("Administration")}
           </div>{/if}
         {#if !["accounts", "sources", "schema", "import"].includes(item[0]) || me.admin}
-          <button class:active={page === item[0]} on:click={() => go(item[0])}
-            ><Icon name={item[1]} />{t(item[2], "item")}</button
+          <button
+            aria-current={page === item[0] ? "page" : undefined}
+            aria-label={t(item[2], "item")}
+            class:active={page === item[0]}
+            on:click={() => go(item[0])}><Icon name={item[1]} /><span>{t(item[2], "item")}</span></button
           >
         {/if}
       {/each}
@@ -431,10 +442,36 @@
       <button aria-label={t("Logout")} class="plain" on:click={logout}><Icon name="LogOut" /></button>
     </div>
   </nav>
-  <main class="app">
+  <main class="app" class:rail={sidebar === "icons"} class:concealed={sidebar === "hidden"}>
     <div class="top">
-      <button class="mobile" aria-label={t("Menu")} on:click={() => (menu = true)}
-        ><Icon name="Menu" /></button
+      <div class="navigation-tools">
+        <button
+          class="plain"
+          aria-controls="navigation"
+          title={sidebar === "expanded" ? t("Icons only") : t("Expand sidebar")}
+          aria-label={sidebar === "expanded" ? t("Icons only") : t("Expand sidebar")}
+          on:click={() => (sidebar = sidebar === "expanded" ? "icons" : "expanded")}
+        >
+          <Icon name={sidebar === "expanded" ? "PanelLeftClose" : "PanelLeftOpen"} />
+        </button>
+        <button
+          class="plain"
+          aria-controls="navigation"
+          aria-expanded={sidebar !== "hidden"}
+          title={sidebar === "hidden" ? t("Show sidebar") : t("Hide sidebar")}
+          aria-label={sidebar === "hidden" ? t("Show sidebar") : t("Hide sidebar")}
+          on:click={() => (sidebar = sidebar === "hidden" ? "expanded" : "hidden")}
+        >
+          <Icon name={sidebar === "hidden" ? "PanelLeftOpen" : "PanelLeft"} />
+          {#if sidebar === "hidden"}{t("Show sidebar")}{/if}
+        </button>
+      </div>
+      <button
+        class="mobile"
+        aria-controls="navigation"
+        aria-expanded={menu}
+        aria-label={t("Menu")}
+        on:click={() => (menu = true)}><Icon name="Menu" /></button
       >
       <button class="plain crumb" on:click={() => go("inventory")}
         ><Icon name="Database" size={16} /> {t("Local catalog")}</button

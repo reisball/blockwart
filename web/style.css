@@ -323,6 +323,20 @@ nav .brand {
 .spacer {
   flex: 1;
 }
+.navigation-tools {display:flex;align-items:center;gap:2px}
+.navigation-tools .plain {padding:8px;min-height:36px}
+@media(min-width:901px){
+  nav.rail {width:72px}
+  .app.rail {margin-left:72px}
+  nav.concealed, nav.rail .brand span, nav.rail .group, nav.rail .profile :is(div,.avatar),.app.concealed .navigation-tools button:first-child {display:none}
+  .app.concealed {margin-left:0}
+  nav.rail .navlinks {padding:4px 10px 24px;scrollbar-width:thin}
+  nav.rail .brand,nav.rail .profile,nav.rail .navlinks button {justify-content:center;padding-inline:0}
+  nav.rail button.active {box-shadow:inset 3px 0 var(--teal)}
+  nav.rail .navlinks button span {display:none}
+  nav.rail .navlinks button:is(:hover,:focus-visible) span {position:fixed;left:67px;display:block;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--paper);box-shadow:var(--shadow);pointer-events:none}
+}
+@media(max-width:900px){.navigation-tools {display:none}}
 .mobile {
   display: none;
 }
