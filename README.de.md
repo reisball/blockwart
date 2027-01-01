@@ -38,6 +38,10 @@ Es findet keine Übernahme aus einer bestehenden Blockwart-Installation statt. D
 
 ## Inventar, Wege und Wissen
 
+**Schnellfilter** legt für dein Konto in diesem Browser fest, welche Karten im Inventar erscheinen. Auch ohne Karten bleibt die Auswahl erreichbar. Über Karten oder **Alle Typen** kannst du beispielsweise Hosts und Dienste zusammen anzeigen. Die Suche und weitere Filter grenzen die Treffer ein. **Alle Typen** hebt nur die Typauswahl auf.
+
+Mit **Nur Symbole** oder **Seitenleiste ausblenden** schaffst du mehr Platz. Tab oder Mauszeiger zeigt die Beschriftung der Symbole. **Seitenleiste anzeigen** bringt die Navigation zurück. Auf kleinen Bildschirmen bleibt das Menü erreichbar. Die Übersicht und der Editor verwenden dieselben Feldnamen und Werte der jeweiligen Revision. Leere optionale Felder sind als **Nicht eingetragen** erkennbar.
+
 Für einen Server einen **Host** mit Hardwareangaben anlegen. Bei Systemen den Ausführungstyp Plattform, VM, Systemcontainer oder Anwendungscontainer wählen. Technologie, Produkt, Rolle und Laufzeitstatus sind getrennt. Im [Beispiel](examples/compute.json) führt der Weg vom Webdienst über OCI-Container, VM und Plattform zum physischen Host. Mit den Inventarfiltern lassen sich auch verschachtelte Systeme einbeziehen. Für den eigentlichen Dienst gibt es Kurzbeschreibung, Aliase, installierte Version, Repository und beliebig viele Endpunkte mit Bereich und URL. Der Port kommt aus der Adresse. Eine Host-Zuordnung ordnet Einträge und steuert Teilbaumfreigaben. Die Beziehung „Läuft auf“ dokumentiert den tatsächlichen Betrieb. Auch mehrere Beziehungen sind möglich.
 
 - **Topologie** zeigt den sichtbaren Graphen und eine Standortansicht. Einen Startpunkt und optional ein Ziel wählen. Die Pfeile geben die dokumentierte Richtung an. Der kürzeste sichtbare Verbindungsweg beweist keine tatsächliche Erreichbarkeit. IPv4- und IPv6-Routen werden je Ausgangspunkt nach dem längsten passenden Präfix ausgewählt.

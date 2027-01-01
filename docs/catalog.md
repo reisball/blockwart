@@ -2,6 +2,13 @@
 
 [Documentation](README.md) · [Examples](../examples/kontext.json) · [Access rules](security.md)
 
+## Work in Inventory
+
+- Open **Quick filters** above the cards to choose any of the eight standard inventory types. The initial four are hosts, devices, networks and services. Hiding all cards keeps the settings control. Your selection is saved per account in this browser. Counts include the visible, non-archived inventory for that type regardless of the current search.
+- Use the type picker or cards to toggle one or more types. A host or service matches when both are selected. Search, status and compute filters further narrow that set. **All types** clears only the type selection. Use the reset button to clear all filters.
+- On a wide screen use **Icons only**, **Expand sidebar** or **Hide sidebar** in the top bar. Focus or hover an icon to reveal its label. **Show sidebar** restores hidden navigation. Small screens use **Menu**. Changing the layout leaves the page and form state intact.
+- **Overview** and **Edit** use the same applicable fields, including role-specific definitions. A missing optional value shows **Not set**. Compare the revision number when checking a change. Source fields are read-only and manual specifications stay independent of observed capacity. Object permissions determine whether **Edit** is available.
+
 ## Compute and placement
 
 Import [the mixed example](../examples/compute.json) into a disposable catalog. Use **Inventory → Compute filters**. Choose physical host to see three machines. Choose Metal A and enable nested workloads to find the web application and database. Open either one to trace each layer. Metal B and Metal C host services directly.

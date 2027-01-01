@@ -45,3 +45,71 @@ export const fields = {
   pr: "Pull request",
   commit: "Commit",
 };
+
+const defaults = {
+  host: [
+    "aliases",
+    "os",
+    "cpu",
+    "gpu",
+    "disk",
+    "memory",
+    "address",
+    "room",
+    "role",
+    "hardware",
+    "software",
+    "version",
+  ],
+  device: ["aliases", "address", "room", "role", "hardware", "software"],
+  service: [
+    "summary",
+    "aliases",
+    "version",
+    "repository",
+    "source",
+    "provider",
+    "monitor",
+    "release_url",
+    "health",
+  ],
+  network: ["role", "address", "prefix", "interface", "port"],
+  system: ["aliases", "role", "os", "cpu", "memory", "disk", "address", "version", "software"],
+  component: ["version", "source"],
+  document: ["source", "verified"],
+  runbook: ["prerequisites", "steps", "check", "rollback", "verified"],
+  project: ["source", "goal"],
+  repository: ["repository", "issue", "pr", "commit", "version"],
+  requirement: ["criteria", "source"],
+  experiment: ["conditions", "result", "version", "source"],
+  evidence: ["criteria", "result", "version", "source"],
+  research: ["question", "answer", "source"],
+  issue: ["repository", "issue", "pr", "commit", "version"],
+};
+export function applicableFields(d, definitions) {
+  const fieldKeys = [
+    ...new Set([
+      ...(defaults[d.kind] || []),
+      ...(["host", "device", "network", "system"].includes(d.kind)
+        ? ["address_mode", "installed_at"]
+        : d.kind === "service"
+          ? ["installed_at"]
+          : []),
+      ...Object.keys(d.fields).filter((k) => !definitions[k] && !k.startsWith("pve_")),
+      ...(Object.values(definitions).some((f) => f.role && f.kind === d.kind) ? ["role"] : []),
+    ]),
+  ];
+  const customFields = Object.values(definitions).filter(
+    (f) =>
+      (d.kind === f.kind || (f.kind === "hardware" && ["network", "device"].includes(d.kind))) &&
+      (!f.role.trim() || f.role.trim().toLowerCase() === (d.fields.role || "").trim().toLowerCase()),
+  );
+
+  const remaining = Object.keys(d.fields).filter(
+    (k) => !fieldKeys.includes(k) && !customFields.some((f) => f.key === k),
+  );
+  return { fieldKeys, customFields, keys: [...fieldKeys, ...customFields.map((f) => f.key), ...remaining] };
+}
+export function fieldLabel(k, definitions, t) {
+  return definitions[k]?.label || t(fields[k] || k, "field");
+}

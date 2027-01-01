@@ -1,6 +1,6 @@
 <script>
   import ComputeEditor from "./ComputeEditor.svelte";
-  import { fields as fieldNames } from "./fields.js";
+  import { applicableFields, fieldLabel } from "./fields.js";
   import Icon from "./Icon.svelte";
   import { api, problem, kinds, work, uuid } from "./api.js";
   export let definitions, edit, rows, t, label, close, saved, admin;
@@ -11,63 +11,7 @@
     tags = d.tags.join(", "),
     key = uuid(),
     custom = "";
-  const fields = {
-    host: [
-      "aliases",
-      "os",
-      "cpu",
-      "gpu",
-      "disk",
-      "memory",
-      "address",
-      "room",
-      "role",
-      "hardware",
-      "software",
-      "version",
-    ],
-    device: ["aliases", "address", "room", "role", "hardware", "software"],
-    service: [
-      "summary",
-      "aliases",
-      "version",
-      "repository",
-      "source",
-      "provider",
-      "monitor",
-      "release_url",
-      "health",
-    ],
-    network: ["role", "address", "prefix", "interface", "port"],
-    system: ["aliases", "role", "os", "cpu", "memory", "disk", "address", "version", "software"],
-    component: ["version", "source"],
-    document: ["source", "verified"],
-    runbook: ["prerequisites", "steps", "check", "rollback", "verified"],
-    project: ["source", "goal"],
-    repository: ["repository", "issue", "pr", "commit", "version"],
-    requirement: ["criteria", "source"],
-    experiment: ["conditions", "result", "version", "source"],
-    evidence: ["criteria", "result", "version", "source"],
-    research: ["question", "answer", "source"],
-    issue: ["repository", "issue", "pr", "commit", "version"],
-  };
-  $: fieldKeys = [
-    ...new Set([
-      ...(fields[d.kind] || []),
-      ...(["host", "device", "network", "system"].includes(d.kind)
-        ? ["address_mode", "installed_at"]
-        : d.kind === "service"
-          ? ["installed_at"]
-          : []),
-      ...Object.keys(d.fields).filter((k) => !definitions[k] && !k.startsWith("pve_")),
-      ...(Object.values(definitions).some((f) => f.role && f.kind === d.kind) ? ["role"] : []),
-    ]),
-  ];
-  $: customFields = Object.values(definitions).filter(
-    (f) =>
-      (d.kind === f.kind || (f.kind === "hardware" && ["network", "device"].includes(d.kind))) &&
-      (!f.role.trim() || f.role.trim().toLowerCase() === (d.fields.role || "").trim().toLowerCase()),
-  );
+  $: ({ fieldKeys, customFields } = applicableFields(d, definitions));
   function setField(k, value) {
     d.fields = { ...d.fields, [k]: value };
   }
@@ -81,6 +25,9 @@
         .map((x) => x.trim())
         .filter(Boolean);
       data.fields = Object.fromEntries(Object.entries(data.fields).filter(([k, v]) => v));
+      for (const [k, value] of Object.entries(edit.data.fields)) {
+        if (value === "" && d.fields[k] === "") data.fields[k] = "";
+      }
       const answer = await api("save_object", {
         key,
         data,
@@ -105,7 +52,9 @@
 <div class="veil">
   <section class="drawer" role="dialog" aria-modal="true" aria-label="Editor">
     <header>
-      <h2>{edit.rev ? t("Edit") : t("New item")}</h2>
+      <h2>
+        {edit.rev ? t("Edit") : t("New item")}{#if edit.rev}<small> Rev. {edit.rev}</small>{/if}
+      </h2>
       <button aria-label={t("Close")} on:click={close}><Icon name="X" /></button>
     </header>
     <form on:submit|preventDefault={save} class="content">
@@ -153,16 +102,24 @@
           bind:value={d.text}
         ></textarea></label
       >
-      {#each fieldKeys as k}
-        <label
-          >{t(fieldNames[k] || k, "field")}
+      {#if Object.keys(d.fields).some((k) => k.startsWith("pve_"))}
+        <details>
+          <summary>{t("Source values · read only")}</summary>
+          {#each Object.entries(d.fields).filter(([k]) => k.startsWith("pve_")) as [k, value]}
+            <div class="minor"><strong>{fieldLabel(k, definitions, t)}</strong> {value}</div>
+          {/each}
+        </details>
+      {/if}
+      {#each fieldKeys as k (k)}
+        <label data-field={k}
+          >{fieldLabel(k, definitions, t)}
           {#if k === "installed_at"}<input
               type="date"
-              value={d.fields[k] || ""}
+              value={d.fields[k] ?? ""}
               on:input={(e) => setField(k, e.currentTarget.value)}
             />
           {:else if k === "address_mode"}<select
-              value={d.fields[k] || ""}
+              value={d.fields[k] ?? ""}
               on:change={(e) => setField(k, e.currentTarget.value)}
             >
               <option value="">{t("Unknown")}</option><option value="dynamic">DHCP</option><option
@@ -170,18 +127,20 @@
               ><option value="static">{t("Static on device")}</option></select
             >
           {:else if k === "provider"}<select
-              value={d.fields[k] || ""}
-              on:input={(e) => (d.fields[k] = e.currentTarget.value)}
-              ><option value="http">HTTP</option><option value="gatus">Gatus</option></select
+              value={d.fields[k] ?? ""}
+              on:input={(e) => setField(k, e.currentTarget.value)}
+              ><option value="">{t("Not set")}</option><option value="http">HTTP</option><option value="gatus"
+                >Gatus</option
+              ></select
             >
           {:else if ["steps", "check", "rollback", "criteria", "result", "answer", "goal", "conditions", "prerequisites"].includes(k)}<textarea
               rows="3"
-              value={d.fields[k] || ""}
-              on:input={(e) => (d.fields[k] = e.currentTarget.value)}
+              value={d.fields[k] ?? ""}
+              on:input={(e) => setField(k, e.currentTarget.value)}
             ></textarea>
           {:else if k === "role"}<input
               list="roles"
-              value={d.fields[k] || ""}
+              value={d.fields[k] ?? ""}
               on:input={(e) => setField("role", e.currentTarget.value)}
             /><datalist id="roles"
               >{#each new Set( ["Switch", "Router", "Proxmox", "VM", "LXC", "Docker", "Gateway", ...Object.values(definitions)
@@ -189,17 +148,17 @@
                     .filter(Boolean)], ) as role}<option value={role}></option>{/each}</datalist
             >
           {:else}<input
-              value={d.fields[k] || ""}
+              value={d.fields[k] ?? ""}
               on:input={(e) => setField(k, e.currentTarget.value)}
             />{/if}</label
         >
       {/each}
       {#each customFields as f (f.key)}
-        <label
+        <label data-field={f.key}
           >{f.label}{f.required ? " *" : ""}
           {#if ["select", "boolean"].includes(f.widget)}
             <select
-              value={d.fields[f.key] || ""}
+              value={d.fields[f.key] ?? ""}
               required={f.required}
               on:change={(e) => setField(f.key, e.currentTarget.value)}
               ><option value="">—</option>
@@ -211,7 +170,7 @@
             <input
               type={f.widget === "integer" ? "number" : f.widget === "url" ? "url" : "text"}
               required={f.required}
-              value={d.fields[f.key] || ""}
+              value={d.fields[f.key] ?? ""}
               placeholder={f.widget === "vlans" ? "10, 20, 30-34" : f.label}
               on:input={(e) => setField(f.key, e.currentTarget.value)}
             />

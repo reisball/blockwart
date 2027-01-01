@@ -1,5 +1,5 @@
 <script>
-  import { fields as fieldNames } from "./fields.js";
+  import { applicableFields, fieldLabel } from "./fields.js";
   import { formatTime } from "./preferences.js";
   import Operations from "./Operations.svelte";
   import References from "./References.svelte";
@@ -120,7 +120,7 @@
       <small>{label(row.compute?.type || d.kind)} · {label(d.status)} · Rev. {row.rev}</small>
     </div>
   </div>
-  {#if row.level >= 3 && d.kind !== "chronicle"}<button on:click={() => edit(row)}
+  {#if row.level >= 3 && d.fields && d.kind !== "chronicle"}<button on:click={() => edit(row)}
       ><Icon name="Pencil" />{t("Edit")}</button
     >{/if}
 </div>
@@ -167,15 +167,25 @@
             {#each d.tags as tag}<span class="badge">{tag}</span>{/each}
           </div>{/if}
         {#if d.text}<p class="prose">{d.text}</p>{/if}
-        {#each Object.entries(d.fields).filter(([k]) => !(k in row.checks) && !(row.compute?.source === "proxmox" && k.startsWith("pve_")) && k !== "installed_at" && !(d.kind === "service" && (k === "version" || (k === "repository" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(d.fields.repository))))) as [k, value]}
-          <div class="minor">
-            <strong>{snap.definitions[k]?.label || t(fieldNames[k] || k, "field")}</strong>
-            {#if k === "steps"}<ol>
-                {#each value.split("\n").filter(Boolean) as step}<li>{step}</li>{/each}
-              </ol>
-            {:else if k === "address_mode"}{label(value)}{:else}<p class="prose">{value}</p>{/if}
-          </div>
-        {/each}
+        {#if d.fields}
+          <dl class="field-grid">
+            {#each applicableFields(d, snap.definitions).keys as k (k)}
+              {@const value = d.fields[k]}
+              <div data-field={k} class:wide={k === "steps" || value?.length > 54}>
+                <dt>{fieldLabel(k, snap.definitions, t)}</dt>
+                <dd>
+                  {#if !value}<span class="muted">{t("Not set")}</span>
+                  {:else if k === "steps"}<ol>
+                      {#each value.split("\n").filter(Boolean) as step}<li>{step}</li>{/each}
+                    </ol>
+                  {:else if k === "address_mode"}{label(value)}
+                  {:else if snap.definitions[k]?.widget === "boolean"}{value === "true" ? t("Yes") : t("No")}
+                  {:else}{value}{/if}
+                </dd>
+              </div>
+            {/each}
+          </dl>
+        {:else}<p role="alert" class="error">{t("Fields unavailable. Reload the object.")}</p>{/if}
         {#if d.endpoints.length}<h3>{t("All endpoints")}</h3>
           {#each d.endpoints as ep}
             <div class="minor">

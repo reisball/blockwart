@@ -7,6 +7,8 @@
     execution = "",
     recursive = false;
   $: below = descendants(snap, execution, recursive);
+  import InventoryCards from "./InventoryCards.svelte";
+  import InventoryTypes from "./InventoryTypes.svelte";
   import Preferences from "./Preferences.svelte";
   import { translator } from "./preferences.js";
   import Setup from "./Setup.svelte";
@@ -31,8 +33,10 @@
     sid = "",
     q = "",
     kind = "",
+    inventoryTypes = [],
     status = "",
     menu = false,
+    sidebar = "expanded",
     setup = false,
     name = "",
     password = "",
@@ -99,7 +103,10 @@
       const text = normalized(JSON.stringify(d));
       if (!words.every((word) => text.includes(word))) return false;
     }
-    if (page === "inventory") return kinds.slice(0, 8).includes(d.kind);
+    if (page === "inventory")
+      return (
+        kinds.slice(0, 8).includes(d.kind) && (!inventoryTypes.length || inventoryTypes.includes(d.kind))
+      );
     if (page === "projects") return d.kind === "project";
     if (page === "runbooks") return d.kind === "runbook";
     if (page === "docs") return ["document", "page", "research"].includes(d.kind);
@@ -227,6 +234,7 @@
       setSession("");
       q = "";
       kind = "";
+      inventoryTypes = [];
       status = "";
       name = "";
       current = "";
@@ -252,6 +260,7 @@
         sid,
         q,
         kind,
+        inventoryTypes,
         status,
         scheme,
         port,
@@ -290,6 +299,7 @@
     sid = state.sid || "";
     q = state.q || "";
     kind = state.kind || "";
+    inventoryTypes = state.inventoryTypes || [];
     status = state.status || "";
     scheme = state.scheme || "";
     port = state.port || "";
@@ -310,7 +320,20 @@
       page: p,
       sid: id,
       ...(id
-        ? { q, kind, status, port, scheme, filterOpen, computeType, runtime, tech, execution, recursive }
+        ? {
+            q,
+            kind,
+            inventoryTypes,
+            status,
+            port,
+            scheme,
+            filterOpen,
+            computeType,
+            runtime,
+            tech,
+            execution,
+            recursive,
+          }
         : {}),
     };
     history.pushState(state, "", "/");
@@ -411,16 +434,26 @@
   </main>
 {:else}
   {#if menu}<button class="scrim" aria-label={t("Close")} on:click={() => (menu = false)}></button>{/if}
-  <nav class:shown={menu}>
-    <div class="brand"><img src="/plattenblick.svg" alt="" width="40" height="40" />Blockwart</div>
+  <nav
+    id="navigation"
+    class:shown={menu}
+    class:rail={sidebar === "icons"}
+    class:concealed={sidebar === "hidden"}
+  >
+    <div class="brand">
+      <img src="/plattenblick.svg" alt="" width="40" height="40" /><span>Blockwart</span>
+    </div>
     <div class="navlinks">
       {#each nav as item, j}
         {#if j === 0 || j === 4 || j === 9}<div class="group">
             {j === 0 ? t("Infrastructure") : j === 4 ? t("Workspace") : t("Administration")}
           </div>{/if}
         {#if !["accounts", "sources", "schema", "import"].includes(item[0]) || me.admin}
-          <button class:active={page === item[0]} on:click={() => go(item[0])}
-            ><Icon name={item[1]} />{t(item[2], "item")}</button
+          <button
+            aria-current={page === item[0] ? "page" : undefined}
+            aria-label={t(item[2], "item")}
+            class:active={page === item[0]}
+            on:click={() => go(item[0])}><Icon name={item[1]} /><span>{t(item[2], "item")}</span></button
           >
         {/if}
       {/each}
@@ -431,10 +464,36 @@
       <button aria-label={t("Logout")} class="plain" on:click={logout}><Icon name="LogOut" /></button>
     </div>
   </nav>
-  <main class="app">
+  <main class="app" class:rail={sidebar === "icons"} class:concealed={sidebar === "hidden"}>
     <div class="top">
-      <button class="mobile" aria-label={t("Menu")} on:click={() => (menu = true)}
-        ><Icon name="Menu" /></button
+      <div class="navigation-tools">
+        <button
+          class="plain"
+          aria-controls="navigation"
+          title={sidebar === "expanded" ? t("Icons only") : t("Expand sidebar")}
+          aria-label={sidebar === "expanded" ? t("Icons only") : t("Expand sidebar")}
+          on:click={() => (sidebar = sidebar === "expanded" ? "icons" : "expanded")}
+        >
+          <Icon name={sidebar === "expanded" ? "PanelLeftClose" : "PanelLeftOpen"} />
+        </button>
+        <button
+          class="plain"
+          aria-controls="navigation"
+          aria-expanded={sidebar !== "hidden"}
+          title={sidebar === "hidden" ? t("Show sidebar") : t("Hide sidebar")}
+          aria-label={sidebar === "hidden" ? t("Show sidebar") : t("Hide sidebar")}
+          on:click={() => (sidebar = sidebar === "hidden" ? "expanded" : "hidden")}
+        >
+          <Icon name={sidebar === "hidden" ? "PanelLeftOpen" : "PanelLeft"} />
+          {#if sidebar === "hidden"}{t("Show sidebar")}{/if}
+        </button>
+      </div>
+      <button
+        class="mobile"
+        aria-controls="navigation"
+        aria-expanded={menu}
+        aria-label={t("Menu")}
+        on:click={() => (menu = true)}><Icon name="Menu" /></button
       >
       <button class="plain crumb" on:click={() => go("inventory")}
         ><Icon name="Database" size={16} /> {t("Local catalog")}</button
@@ -633,21 +692,14 @@
             />
           {:else}
             {#if page === "inventory"}
-              <div class="summary">
-                {#each [["host", "Server", "Hosts"], ["device", "Monitor", "Devices"], ["network", "Network", "Networks"], ["service", "Layers", "Services"]] as group}
-                  <button
-                    class:selected={kind === group[0]}
-                    on:click={() => (kind = kind === group[0] ? "" : group[0])}
-                    ><b class="tile"><Icon name={group[1]} size={21} /></b>
-                    <span
-                      ><small>{t(group[2], "group")}</small><strong
-                        >{rows.filter((r) => r.data.kind === group[0] && r.data.status !== "archived")
-                          .length}</strong
-                      ></span
-                    ></button
-                  >
-                {/each}
-              </div>{/if}
+              {#key me.id}<InventoryCards
+                  uid={me.id}
+                  {rows}
+                  {t}
+                  {label}
+                  bind:selected={inventoryTypes}
+                />{/key}
+            {/if}
             <div class="tools">
               <div class="search">
                 <Icon name="Search" /><input placeholder={t("Search …")} bind:value={q} />
@@ -666,12 +718,12 @@
                   max="65535"
                   bind:value={port}
                 />
+              {:else if page === "inventory"}
+                <InventoryTypes {t} {label} bind:selected={inventoryTypes} />
               {:else if !["projects", "runbooks"].includes(page)}
                 <select aria-label={t("Type")} bind:value={kind}
                   ><option value="">{t("All types")}</option>
-                  {#each page === "inventory" ? kinds.slice(0, 8) : [...kinds, ...work] as k}<option value={k}
-                      >{label(k)}</option
-                    >{/each}</select
+                  {#each [...kinds, ...work] as k}<option value={k}>{label(k)}</option>{/each}</select
                 >
               {/if}
               <select aria-label="Status" bind:value={status}
@@ -680,11 +732,12 @@
                     >{label(k)}</option
                   >{/each}</select
               >
-              {#if q || kind || status || scheme || port || computeType || runtime || tech || execution}<button
+              {#if q || kind || inventoryTypes.length || status || scheme || port || computeType || runtime || tech || execution}<button
                   aria-label={t("Reset")}
                   on:click={() => {
                     q = "";
                     kind = "";
+                    inventoryTypes = [];
                     status = "";
                     port = "";
                     scheme = computeType = runtime = tech = execution = "";
@@ -775,7 +828,9 @@
                       ><b class="tile" class:purple={d.kind === "service"}
                         ><Icon name={icon[d.kind]} size={19} /></b
                       ><span
-                        ><strong>{d.name}</strong><small
+                        ><strong>{d.name}</strong>{#if page === "inventory"}<small class="compact-type"
+                            >{label(row.compute?.type || d.kind)}</small
+                          >{/if}<small
                           >{row.ep
                             ? d.fields.summary || ""
                             : (row.compute ? d.id : snap.items[d.parent]?.data.name) ||
