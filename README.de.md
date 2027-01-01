@@ -36,6 +36,14 @@ Für eine zusätzliche, leere Kopie prüft `Install.ps1 -Destination 'C:\Apps\Bl
 
 Es findet keine Übernahme aus einer bestehenden Blockwart-Installation statt. Die Anwendung greift weder auf Bestandsdatenbanken noch auf andere Blockwart-Instanzen zu. Es gibt keinen Netzwerk-Scan. Die LAN-Freigabe ist optional. Direkte Internetfreigaben sind nicht vorgesehen.
 
+## Ideen und Projekte
+
+Unter **Projekte → Neuer Eintrag** reichen Titel und Kurzbeschreibung. Beim Wechsel von **Idee** zu **Geplant** oder **Aktiv** bleiben ID, Notizen und Verknüpfungen erhalten. Die Liste lässt sich nach Status und Schlagwort filtern. Auf der Projektseite stehen Ziele, Aufgaben, offene Fragen, nächste Schritte und erledigte Arbeit zusammen. Erkenntnisse haben eigene Quellen, Schlagwörter und Revisionen.
+
+Unter **Weblink hinzufügen** kannst du GitHub, Gitea, Artikel, Issues und Dokumentation verlinken. **Vorhandener Eintrag** verknüpft bestehende Dienste und Infrastruktur. Der tatsächliche Ausführungsort stammt aus der dokumentierten Hosting-Beziehung. Beim Lösen einer Projektverknüpfung bleibt der Dienst auf seiner VM.
+
+**Bericht anhängen** akzeptiert PDF, TXT, MD, CSV und JSON bis 1 MiB pro Datei. Für den Download an einer Erkenntnis braucht der Leser Zugriff auf Projekt und Erkenntnis. Administrative Exporte und Sicherungen enthalten die Berichte. [Beispiel und MCP-Aufrufe](docs/projects.md)
+
 ## Inventar, Wege und Wissen
 
 **Schnellfilter** legt für dein Konto in diesem Browser fest, welche Karten im Inventar erscheinen. Auch ohne Karten bleibt die Auswahl erreichbar. Über Karten oder **Alle Typen** kannst du beispielsweise Hosts und Dienste zusammen anzeigen. Die Suche und weitere Filter grenzen die Treffer ein. **Alle Typen** hebt nur die Typauswahl auf.
@@ -105,7 +113,7 @@ Der Vergleich meldet übereinstimmende oder abweichende Versionszeichenfolgen un
 
 ## Dateien, Sicherung und Wiederanlauf
 
-Über **Datenimport** JSON nach [Beispiel](examples/beispiel.json), UTF-8-CSV oder Markdown laden. CSV braucht die Kopfzeile `id,kind,name`. Optional sind `parent,status,text,tags` und `field.<name>` möglich. Komma oder Semikolon als Trennzeichen, Tags durch | trennen. Markdown legt einen Dokumententwurf an. Der Server prüft die Vorschau und verwirft veraltete Pläne. Aktualisierungen ersetzen den kompletten Datensatz der jeweiligen ID. Bei vielen Änderungen während der Vorschau erneut prüfen. Ein JSON-Export enthält Katalogobjekte, Felddefinitionen, Beziehungen und frühere Fassungen. Er überträgt keine Konten, Tresorwerte, Zugangsreferenzen, Kommentare oder aktiven Zeitpläne.
+Über **Datenimport** JSON nach [Beispiel](examples/beispiel.json), UTF-8-CSV oder Markdown laden. CSV braucht die Kopfzeile `id,kind,name`. Optional sind `parent,status,text,tags` und `field.<name>` möglich. Komma oder Semikolon als Trennzeichen, Tags durch | trennen. Markdown legt einen Dokumententwurf an. Der Server prüft die Vorschau und verwirft veraltete Pläne. Aktualisierungen ersetzen den kompletten Datensatz der jeweiligen ID. Bei vielen Änderungen während der Vorschau erneut prüfen. Ein JSON-Export enthält Katalogobjekte, Felddefinitionen, Beziehungen, Berichte und frühere Fassungen. Er überträgt keine Konten, Tresorwerte, Zugangsreferenzen, Kommentare oder aktiven Zeitpläne.
 
 **Einstellungen → Sicherung erstellen** schreibt eine lokale JSON-Datei nach `runtime/`. Diese Sicherung enthält unter anderem Passwort-Hashes, Verweispfade, Historie, Quellkonfiguration und verschlüsselte lokale Werte. Geschützt und getrennt vom Entsperrsatz aufbewahren. Anwendungstokens, Sitzungen und aktive Zeitpläne müssen nach der Wiederherstellung neu eingerichtet werden.
 

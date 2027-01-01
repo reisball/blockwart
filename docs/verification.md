@@ -25,6 +25,17 @@
 | #793, #794, #797 | The same suite runs tests/compute.py and the export round trip. The browser suite includes tests/compute-ui.mjs for the [mixed inventory](../examples/compute.json). |
 | #798, #799, #800, #801 | `python3 tests/browser_suite.py` ends with tests/inventory-ui.mjs covering stored fields, keyboard and touch, sidebar state, card counts, per-account preferences and combined type filters. |
 | [#804](https://github.com/reisball/blockwart/issues/804) | [Interface fixture](../examples/interfaces.json), [API and MCP tests](../tests/interfaces.py) in `tests/verify.py`, [desktop and mobile journeys](../tests/interfaces-ui.mjs) in `tests/browser_suite.py`. Check two sites, independent and shared uplinks, rename and move, tagged trunks, untagged traffic and ingress PVID, independent switch metadata, ambiguous paths, explicit routing, access boundaries, legacy labels, editing, import preview, graph and Back. |
+| [#806](https://github.com/reisball/blockwart/issues/806) | The same suites run [MCP and authorization cases](../tests/projects.py), [browser journeys](../tests/projects-ui.mjs) and [export and import](../tests/roundtrip.py). Exercise the [project example](projects.md), finding edits, report access and independent service placement. |
+
+### Delivery history
+
+| Pull request | Issues and scope |
+| --- | --- |
+| [#789](https://github.com/reisball/blockwart/pull/789) | #788 visible setup key |
+| [#791](https://github.com/reisball/blockwart/pull/791) | #790 account password boundaries |
+| [#802](https://github.com/reisball/blockwart/pull/802) | #783–787 installation, #792 shared sources, #793–797 compute model and placement |
+| [#803](https://github.com/reisball/blockwart/pull/803) | #798–801 field consistency, navigation, inventory cards and filters |
+| [#805](https://github.com/reisball/blockwart/pull/805) | #804 sites, interfaces, VLANs and uplinks |
 
 These checks use disposable data. They do not validate a physical LAN, production system service, live source, user data or external identity provider.
 

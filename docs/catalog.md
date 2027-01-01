@@ -76,6 +76,8 @@ In **Field schema** preview the switch VLAN template and save it. On a device or
 
 ## Knowledge and projects
 
+Start with the [compact project page](projects.md) to record an idea, source links, findings, tasks and reports.
+
 Attach documents and runbooks to the objects they describe. Record prerequisites, steps, success checks and rollback. Review the date after editing. A copied date alone does not establish verification of the new text.
 
 Create a project and attach questions, research, requirements, decisions, tasks, experiments and evidence under that project. Keep GitHub issue, commit and version references alongside the work. Chronology entries are append-only. A link from evidence to a requirement identifies both revisions. Changing the requirement leaves its historical evidence intact and reopens the current evidence gap.
