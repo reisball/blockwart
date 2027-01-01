@@ -9,6 +9,7 @@
   $: below = descendants(snap, execution, recursive);
   import InventoryCards from "./InventoryCards.svelte";
   import InventoryTypes from "./InventoryTypes.svelte";
+  import Updates from "./Updates.svelte";
   import Preferences from "./Preferences.svelte";
   import { translator } from "./preferences.js";
   import Setup from "./Setup.svelte";
@@ -620,6 +621,7 @@
                     )}</small
                 >{/if}
             </section>
+            {#if me.admin}<Updates {t} />{/if}
           </div>
         {:else if page === "history"}
           {#if me.admin}<label class="inline"

@@ -76,6 +76,41 @@ try {
     await check("en", "dark");
     await head(english[i].trim());
   }
+  const updates = page.locator("[data-updates]");
+  await updates.getByText("Installed version · " + readFileSync("VERSION", "utf8").trim()).waitFor();
+  let requests = 0;
+  await page.route("**/api/updates", async (route) => {
+    requests++;
+    if (requests === 1) return route.fulfill({ json: { installed: "0.3.1", state: "unavailable" } });
+    if (requests === 2) return route.fulfill({ status: 503, json: { error: "network" } });
+    return route.fulfill({
+      json: {
+        installed: "0.3.1",
+        state: "available",
+        available: "0.99.2",
+        link: "https://github.com/reisball/blockwart/releases/tag/v0.99.2",
+        notes: "Test release <script>literal</script>",
+      },
+    });
+  });
+  await btn("Check for updates").click();
+  await updates.getByText("No compatible stable package has been published.").waitFor();
+  await btn("Deutsch").click();
+  await btn("Nach Updates suchen").click();
+  await updates.getByText(/Update-Prüfung fehlgeschlagen/).waitFor();
+  await btn("Nach Updates suchen").click();
+  await updates.getByText("Update verfügbar · 0.99.2").waitFor();
+  await updates.getByText("Änderungen · 0.99.2").click();
+  await updates.getByText("Test release <script>literal</script>").waitFor();
+  await updates.getByText("Update durchführen").click();
+  await page.setViewportSize({ width: 320, height: 820 });
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    "narrow update settings",
+  );
+  assert.equal(requests, 3);
+  await page.setViewportSize({ width: 1360, height: 890 });
+  await btn("English").click();
   const theme = page.getByRole("combobox", { name: "Appearance", exact: true });
   await theme.selectOption("system");
   await page.emulateMedia({ colorScheme: "light" });

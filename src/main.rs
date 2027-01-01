@@ -15,6 +15,7 @@ mod references;
 mod safe;
 mod schema;
 mod sources;
+mod updates;
 use axum::{
     Json, Router,
     body::Body,
@@ -370,7 +371,23 @@ async fn api(
         .and_then(|h| h.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
         .unwrap_or("");
-    let mut res = state.lock().await.call(token, &op, &v).await;
+    let mut res = match op.as_str() {
+        "build" => Ok(
+            json!({"version":updates::VERSION,"schema":1,"pending":std::path::Path::new(updates::PENDING).exists()}),
+        ),
+        "updates" => {
+            let allowed = {
+                let server = state.lock().await;
+                server.auth(token).is_ok_and(|a| server.catalog.admin(&a))
+            };
+            if allowed {
+                updates::latest().await
+            } else {
+                Err("forbidden")
+            }
+        }
+        _ => state.lock().await.call(token, &op, &v).await,
+    };
     if op == "connection"
         && let Ok(row) = &mut res
     {
@@ -416,6 +433,11 @@ async fn asset(Path(name): Path<String>) -> Response {
 }
 #[tokio::main(worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--latest-release") {
+        println!("{}", updates::latest().await.map_err(anyhow::Error::msg)?);
+        return Ok(());
+    }
+    let pending = std::path::Path::new(updates::PENDING).try_exists()?;
     let port = std::env::var("BW_PORT")
         .or_else(|_| std::fs::read_to_string("Port.txt").map(|v| v.trim().to_owned()))
         .unwrap_or("39741".into())
@@ -466,6 +488,21 @@ async fn main() -> anyhow::Result<()> {
         setup: String::new(),
         root,
     };
+    if pending {
+        anyhow::ensure!(
+            !server.catalog.users.is_empty() && std::env::args().len() == 1,
+            "An update requires an initialized catalog"
+        );
+        // Validating and reserializing the typed catalog fills compatible missing fields.
+        // Never use restore here. It intentionally discards tokens and schedules.
+        let previous: V = serde_json::from_str(&rows[0])?;
+        if previous != serde_json::to_value(&server.catalog)? {
+            server
+                .commit(server.catalog.clone())
+                .await
+                .map_err(anyhow::Error::msg)?;
+        }
+    }
     if let Some(path) = std::env::args().nth(1) {
         anyhow::ensure!(
             server.catalog.users.is_empty(),
@@ -508,15 +545,47 @@ async fn main() -> anyhow::Result<()> {
         None
     };
     println!("Blockwart http://{host}/");
-    let router = Router::new()
+    let mut router = Router::new()
         .route("/", get(|| asset(Path("index.html".into()))))
         .route("/{name}", get(asset))
         .route("/api/{op}", post(api))
         .route("/mcp", post(mcp_http::handle))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(app.clone());
-    sources::scheduler(app.clone());
-    jobs::scheduler(app);
+    if pending {
+        // Keep writes, authentication and background work suspended until the
+        // host updater verifies both listeners and the packaged UI.
+        let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ready.clone();
+        router = router.layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let flag = flag.clone();
+                async move {
+                    if !flag.load(std::sync::atomic::Ordering::Acquire)
+                        && req.method() != "GET"
+                        && !matches!(req.uri().path(), "/api/status" | "/api/build")
+                    {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    next.run(req).await
+                }
+            },
+        ));
+        tokio::spawn(async move {
+            while std::path::Path::new(updates::PENDING)
+                .try_exists()
+                .unwrap_or(true)
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            sources::scheduler(app.clone());
+            jobs::scheduler(app);
+            ready.store(true, std::sync::atomic::Ordering::Release);
+        });
+    } else {
+        sources::scheduler(app.clone());
+        jobs::scheduler(app);
+    }
     let local = network::guard(
         router.clone(),
         vec![host, format!("localhost:{port}")],
