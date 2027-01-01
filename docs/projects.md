@@ -51,3 +51,51 @@ Generate a new key for each write. Use the returned ID wherever this example ref
 Reports are small catalog attachments. The limit is 1 MiB per file and 8 MiB of base64 data in total per catalog. Use PDF, UTF-8 TXT, MD, CSV or valid JSON. Downloads are saved as files. The app does not render uploads or scan their contents for malware. Treat them as untrusted. Administrator backups and JSON exports include report data. Protect both accordingly. Removal does not erase older backups.
 
 See the [MCP example test](../tests/projects.py) and [browser test](../tests/projects-ui.mjs) for full requests, denied cases and reopening the same project.
+
+## Bounded project reads
+
+Send the JSON below to POST `/api/inspect` or MCP `blockwart.inspect`. Replace the IDs with visible records. Omitting project_sections retains the full project view. Compact project rows contain stable IDs, revisions and statuses, with responsibility where present. Read a particular work ID for its text. Report rows contain metadata only.
+
+| Need | Request |
+| --- | --- |
+| Brief and open work | `{"id":"p","sections":["project","checkpoint"],"project_sections":["brief","tasks","questions","next_steps","blockers"],"project_limit":10}` |
+| Outstanding blockers | `{"id":"p","sections":["project"],"project_sections":["blockers"]}` |
+| Decisions | `{"id":"p","sections":["project"],"project_sections":["decisions"]}` |
+| Infrastructure | `{"id":"p","sections":["project"],"project_sections":["infrastructure"]}` |
+| Multiple projects | `{"ids":["p","q"],"sections":["project"],"project_sections":["tasks","completed"]}` |
+
+Up to 12 IDs share the section selection. Other available sections are goals, findings, services, references, source_code, reports and other. Each section returns its own visible count, rows and continuation in stable catalog order. Brief is one row. The limit applies per section, defaults to 10 and tops out at 50. To continue tasks on p, repeat the query with `"project_cursors":{"p":{"tasks":"<continuation>"}}`. A changed visible section invalidates its continuation. Restart that section. Validators cover the requested projection. In [the synthetic batch](../tests/handoff.py) of 12 projects, each with eight 500-character completed tasks and one open task, the full response measured 61,934 UTF-8 bytes versus 3,894 for brief and tasks. Both measurements use compact JSON serialization without HTTP or MCP framing.
+
+### Handoff between agents
+
+Each agent keeps its own checkpoint from inspect. With the same account, POST `/api/history` or use `blockwart.history` with `{"id":"p","project_feed":true,"checkpoint":"<saved>","limit":20}`. Omitting checkpoint starts at the beginning. Read events in stored order, including equal timestamps. While more is true, send the last checkpoint and the same through value to keep the upper boundary fixed. Finish that batch before polling again without through. Limit is 1–100 with a default of 10.
+
+The feed includes visible project and direct work-item changes, comments (first 180 characters), report metadata and link/unlink events in either direction when both endpoints are visible. A blocked_by link identifies that specific dependency. It does not update other tasks or their explicit status. Retrieve a work ID's history for full details. Work moving in joins with the move. Removal, movement out or permission changes can invalidate older checkpoints. On `refresh_required` discard cached membership, read a fresh index and checkpoint, then resume. A missing project requires checking access. Hidden-only events and unrelated projects do not advance the marker. Without project_feed, history remains object-scoped.
+
+### Linked machines and maintenance
+
+Use POST `/api/inspect` or MCP `blockwart.inspect`. These queries follow stored direct edges, excluding text mentions, implicit parentage and inferred hosting.
+
+| Question | Request |
+| --- | --- |
+| What machines are linked? | `{"id":"p","sections":["neighbors"],"neighbors":{"compute_types":["physical_host","vm","system_container"]}}` |
+| Which projects refer to the VM? | `{"id":"vm","sections":["neighbors"],"neighbors":{"kinds":["project"],"statuses":["active","planned","paused"]}}` |
+| What runbooks apply? | `{"id":"vm","sections":["neighbors"],"neighbors":{"direction":"in","kinds":["runbook"],"relations":["operations_runbook_for","applies_to"]}}` |
+
+Direction defaults to both. Use out on a runbook for its assignments. Status filters refer to the neighbor's catalog value. Each matching link counts once, including multiple edges to one object. Rows identify link, direction, relation and target. Repeat the neighbors object with its continuation. Limit defaults to 10 and tops out at 50. The original `trace` query with direction in, depth 1 and kind operations_runbook_for remains available.
+
+POST `/api/find` or use MCP `blockwart.find` with `{"execution_host":"platform","select":["id","name"],"relationships":true}`. Each row includes distinct visible direct projects by state and assigned runbooks, plus up to three examples per group. Open includes idea, planned, active and paused, even without tasks. Completed and discarded are excluded. Explicit zero means none visible. An omitted summary means it was not requested. For the remaining matches use neighbors.
+
+### Responsibility and workflow
+
+Inspect with schema true for work_schema. Tasks, questions, next steps, blockers and decisions accept open, planned, active, in_progress, blocked, waiting, done, completed, cancelled and archived. New tracked work defaults to open. Done, completed, cancelled and archived are closed. Change the status to open to reopen. Decisions stay under decisions. The blocked filter tests explicit status. Notes and research do not require a workflow. Unchanged legacy values remain readable and editable. Correct unknown states deliberately before relying on open counts. A new unsupported state fails validation even in preview.
+
+Use the work editor or `save_object` with the work ID, revision and fresh key. For example send `{"id":"task","rev":2,"key":"review-7","fields":{"assignee_ref":"account:agent-id","waiting_on_ref":"ref:reviewer","work_priority":"high"}}`. Null clears a field. Legacy free-text assignment and priority keys are left untouched. Priority is low, normal, high or urgent. Account references use the stable ID. Administrators may select active accounts. Other writers can reference themselves or use a documented external key such as ref:reviewer. Existing account references survive renaming and deactivation. Readers see the stored reference, so keep private details elsewhere. No assignment grants access or exposes an account directory.
+
+| Question | POST `/api/find` or MCP `blockwart.find` |
+| --- | --- |
+| My open tasks | `{"kind":"task","work":{"assignee":"me","progress":"open"}}` |
+| Decisions waiting on a person | `{"kind":"decision","work":{"waiting_on":"ref:reviewer","project_states":["active"],"progress":"open"}}` |
+| High-priority unassigned work in a project | `{"parent":"p","work":{"assignee":"none","priority":"high","progress":"open"}}` |
+
+Both party filters also accept any for a nonempty reference. Work search requires visibility of both parent and child. Combine with status for an exact work state. Use limit and next as offset. Each row gives the work ID, revision, project ID, statuses and responsibility. Use the same ID and current revision for follow-up edits.

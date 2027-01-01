@@ -157,6 +157,18 @@
                       on:click={() => edit(record)}><Icon name="Pencil" size={14} /></button
                     >{/if}
                 </div>
+                {#if item.fields?.assignee_ref || item.fields?.waiting_on_ref || item.fields?.work_priority || ["blocked", "waiting", "in_progress"].includes(item.status)}
+                  <small
+                    >{[
+                      label(item.status),
+                      item.fields?.assignee_ref,
+                      item.fields?.waiting_on_ref && t("Waiting for") + " " + item.fields.waiting_on_ref,
+                      label(item.fields?.work_priority),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}</small
+                  >
+                {/if}
               {/each}
             </div>
           {/if}
@@ -325,8 +337,12 @@
     justify-content: flex-start;
     gap: 6px;
   }
-  .task input[type="checkbox"]{flex:0 0 16px}
-  .brief .line select{flex:0 1 11rem}
+  .task input[type="checkbox"] {
+    flex: 0 0 16px;
+  }
+  .brief .line select {
+    flex: 0 1 11rem;
+  }
   .task-name {
     flex: 1;
     text-align: left;

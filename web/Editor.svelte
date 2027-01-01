@@ -18,6 +18,15 @@
     "network",
     "interface",
   ].includes(d.kind);
+  let people = null;
+  $: states = snap.work_schema?.states[d.kind];
+  $: if (states && !people) {
+    people = [snap.me];
+    if (snap.me.admin)
+      api("accounts", { compact: true })
+        .then((list) => (people = list.filter((account) => account.active)))
+        .catch(() => {});
+  }
   $: locks = edit.sync?.locked || [];
   let latest = null,
     wiring = {},
@@ -115,7 +124,7 @@
           >
           <label
             >{inventory ? t("Mark as") : "Status"}<select bind:value={d.status}
-              >{#each d.kind === "project" ? [...new Set([...projectStates, ...(edit.rev ? [edit.data.status] : [])].filter(Boolean))] : inventory ? [...new Set(["active", "maintenance", "archived", d.status].filter(Boolean))] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
+              >{#each d.kind === "project" ? [...new Set([...projectStates, ...(edit.rev ? [edit.data.status] : [])].filter(Boolean))] : states ? [...new Set( [...states, ...(edit.rev ? [edit.data.status] : [])], )] : inventory ? [...new Set(["active", "maintenance", "archived", d.status].filter(Boolean))] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
                   value={k}>{k === "active" && inventory ? t("No special status") : label(k)}</option
                 >{/each}</select
             ></label
@@ -230,7 +239,43 @@
             {/each}
           </details>
         {/if}
-        {#each fieldKeys.filter((k) => d.kind !== "project" || !["summary", "motivation", "goal"].includes(k)) as k (k)}
+        {#if states}
+          <datalist id="work-accounts"
+            >{#each people || [] as person}<option value={"account:" + person.id}>{person.name}</option
+              >{/each}</datalist
+          >
+          <div class="pair">
+            {#each ["assignee_ref", "waiting_on_ref"] as k}
+              <label data-field={k}
+                >{fieldLabel(k, definitions, t)}
+                <input
+                  list="work-accounts"
+                  placeholder="ref:team"
+                  value={d.fields[k] || ""}
+                  on:input={(e) => setField(k, e.currentTarget.value)}
+                />
+              </label>
+            {/each}
+          </div>
+          <small
+            >{t(
+              "Choose an account or enter a stable ref: key. Readers see the reference. Permissions stay unchanged.",
+            )}</small
+          >
+          <label data-field="work_priority"
+            >{fieldLabel("work_priority", definitions, t)}
+            <select
+              value={d.fields.work_priority || ""}
+              on:change={(e) => setField("work_priority", e.currentTarget.value)}
+            >
+              <option value="">—</option>
+              {#each snap.work_schema.priorities as priority}<option value={priority}
+                  >{label(priority)}</option
+                >{/each}
+            </select>
+          </label>
+        {/if}
+        {#each fieldKeys.filter((k) => (!states || !["assignee_ref", "waiting_on_ref", "work_priority"].includes(k)) && (d.kind !== "project" || !["summary", "motivation", "goal"].includes(k))) as k (k)}
           {@const locked = locks.includes("fields." + k)}
           <label data-field={k}
             >{fieldLabel(k, definitions, t)}

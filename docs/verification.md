@@ -29,6 +29,7 @@
 | [#808](https://github.com/reisball/blockwart/issues/808) | [Update test](../tests/update.py) checks installation, token continuity, restricted access, cold copy, interrupted switch, recovery and failed health checks. See [reproduction](updates.md#reproduce) for a previous ZIP, systemd and private LAN variants. The preferences test uses synthetic release responses. |
 | [#816](https://github.com/reisball/blockwart/issues/816), [#823](https://github.com/reisball/blockwart/issues/823) | [API and MCP](../tests/skills.py) and [browser](../tests/skills-ui.mjs) cover mixed endpoints, assigned skills, nested references and attachments. |
 | #817, #819, #820, #824, #825 | [Query tests](../tests/queries.py) compare visible BFS with a reference graph, connected and explicit routes, before/after previews and exact matches. [Provider tests](../tests/proxmox.py) compare response sizes and field visibility. |
+| #830–834 | [Project handoffs](../tests/handoff.py) cover pagination, projection sizes, visible checkpoints, direct links, assignments, deactivated accounts and scoped readers. [Project browser test](../tests/projects-ui.mjs) verifies editing responsibilities. |
 | [#826](https://github.com/reisball/blockwart/issues/826) | [Reconciliation](../tests/adoption.py) and [browser](../tests/source-ui.mjs) cover initial binding, duplicate archival, two scheduled refreshes, ACLs, notes, audit, placement, wallets and overlapping source IDs. |
 | #818, #821 | [Counting HTTP fixture](../tests/probes.py) and [scheduled checks](../tests/integrations.py) cover approval, blocked requests, release availability and schedule invalidation. |
 | [#827](https://github.com/reisball/blockwart/issues/827) | [Source UI](../tests/source-ui.mjs), [compute UI](../tests/compute-ui.mjs) and [TLS](../tests/proxmox.py) cover runtime status, field history and placement. |
@@ -49,6 +50,7 @@
 | [#807](https://github.com/reisball/blockwart/pull/807) | #806 project briefs, work, findings, links and reports |
 | [#810](https://github.com/reisball/blockwart/pull/810) | #808 package update, cold backup, rollback and release check |
 | [#812](https://github.com/reisball/blockwart/pull/812) | #809 layout controls inside the sidebar |
+| [#835](https://github.com/reisball/blockwart/pull/835) | #826 source identity review, #827 runtime filter and regression checks |
 | [#829](https://github.com/reisball/blockwart/pull/829) | #817–821, #824, #825 bounded queries, previews, routes and independent health and release checks |
 | [#828](https://github.com/reisball/blockwart/pull/828) | #814 navigation and search, #816 editing and endpoints, #823 runbooks, #827 runtime status and field history |
 | [#822](https://github.com/reisball/blockwart/pull/822) | #815 shared inventory, offline upgrade, field ownership, release and review |
@@ -60,7 +62,7 @@ These checks use disposable data. They do not validate a physical LAN, productio
 
 - An open client can retain information previously delivered. The visible inventory is revalidated on navigation, focus and at ten-second intervals in the foreground. Background tabs, client memory, active dialogs and downloaded values need separate treatment. There is no instant remote purge.
 - Browser search normalizes punctuation. The server ranks results and pages them. Complete ordering and pagination equivalence across edits remains unverified.
-- A manually supplied verification date can persist on changed documentation. Runbook steps are text. The server accepts free-form task status values. Review these fields before relying on them for automated decisions.
+- A manually supplied verification date can persist on changed documentation. Runbook steps are text. Existing task records can retain legacy status values until deliberately changed. Review these fields before relying on them for automated decisions.
 - The grant editor does not provide a complete effective-rights simulation. Source coverage reports are partial. GitHub references and release polling do not synchronize project issues and pull requests.
 - The basic status response is insufficient for a full readiness check. Crash recovery at commit boundaries, full disks, large catalogs, a real gateway, long-running schedules and external service compatibility need further testing.
 - Keep critical secrets out of the pilot. Independent review, hardened network deployment, external tamper-resistant logs and high availability are outside the verified scope.
