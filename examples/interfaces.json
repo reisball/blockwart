@@ -1,0 +1,470 @@
+{
+  "format": "blockwart/1",
+  "items": [
+    {
+      "id": "nw-a",
+      "kind": "site",
+      "name": "Site A",
+      "parent": "",
+      "status": "active"
+    },
+    {
+      "id": "nw-b",
+      "kind": "site",
+      "name": "Site B",
+      "parent": "",
+      "status": "active"
+    },
+    {
+      "id": "nw-local",
+      "kind": "network",
+      "name": "Local LAN",
+      "parent": "nw-a",
+      "status": "active",
+      "fields": {
+        "prefix": "192.0.2.0/24"
+      }
+    },
+    {
+      "id": "nw-home",
+      "kind": "host",
+      "name": "VPN origin",
+      "parent": "nw-a",
+      "status": "active"
+    },
+    {
+      "id": "nw-home0",
+      "kind": "interface",
+      "name": "eth0",
+      "parent": "nw-home",
+      "status": "active",
+      "nic": {
+        "type": "physical",
+        "addresses": [
+          "192.0.2.10/24"
+        ],
+        "untagged": 10,
+        "tagged": ""
+      }
+    },
+    {
+      "id": "nw-peer",
+      "kind": "device",
+      "name": "VPN peer",
+      "parent": "nw-b",
+      "status": "active"
+    },
+    {
+      "id": "nw-peer0",
+      "kind": "interface",
+      "name": "eth0",
+      "parent": "nw-peer",
+      "status": "active",
+      "nic": {
+        "type": "physical",
+        "addresses": [
+          "10.10.0.9/24"
+        ]
+      }
+    },
+    {
+      "id": "nw-nas",
+      "kind": "host",
+      "name": "Four-port NAS",
+      "parent": "nw-b",
+      "status": "active"
+    },
+    {
+      "id": "nw-vm",
+      "kind": "system",
+      "name": "Dual NIC guest",
+      "parent": "nw-b",
+      "status": "active",
+      "compute": {
+        "type": "vm"
+      }
+    },
+    {
+      "id": "nw-app",
+      "kind": "service",
+      "name": "Internal archive",
+      "parent": "nw-b",
+      "status": "active"
+    },
+    {
+      "id": "nw-lan-a",
+      "kind": "network",
+      "name": "LAN A",
+      "parent": "nw-b",
+      "status": "active",
+      "fields": {
+        "prefix": "10.10.0.0/24"
+      }
+    },
+    {
+      "id": "nw-isp-a",
+      "kind": "uplink",
+      "name": "Internet A",
+      "parent": "nw-b",
+      "status": "active",
+      "fields": {
+        "isp": "ISP A"
+      }
+    },
+    {
+      "id": "nw-router-a",
+      "kind": "device",
+      "name": "Router A",
+      "parent": "nw-b",
+      "status": "active"
+    },
+    {
+      "id": "nw-router-a-lan",
+      "kind": "interface",
+      "name": "lan0",
+      "parent": "nw-router-a",
+      "status": "active",
+      "nic": {
+        "type": "physical",
+        "addresses": [
+          "10.10.0.1/24"
+        ],
+        "assignment": "static"
+      }
+    },
+    {
+      "id": "nw-p1",
+      "kind": "interface",
+      "name": "Port 1",
+      "parent": "nw-nas",
+      "status": "active",
+      "nic": {
+        "type": "physical",
+        "addresses": [],
+        "assignment": "none",
+        "untagged": "plain",
+        "tagged": ""
+      }
+    },
+    {
+      "id": "nw-br-a",
+      "kind": "interface",
+      "name": "Bridge A",
+      "parent": "nw-nas",
+      "status": "active",
+      "nic": {
+        "type": "bridge",
+        "addresses": []
+      }
+    },
+    {
+      "id": "nw-v0",
+      "kind": "interface",
+      "name": "net0",
+      "parent": "nw-vm",
+      "status": "active",
+      "nic": {
+        "type": "virtual",
+        "addresses": [
+          "10.10.0.7/24",
+          "2001:db8:1::7/64"
+        ],
+        "mac": "02:00:00:00:00:00",
+        "assignment": "static",
+        "tagged": "10"
+      }
+    },
+    {
+      "id": "nw-lan-b",
+      "kind": "network",
+      "name": "LAN B",
+      "parent": "nw-b",
+      "status": "active",
+      "fields": {
+        "prefix": "10.20.0.0/24"
+      }
+    },
+    {
+      "id": "nw-isp-b",
+      "kind": "uplink",
+      "name": "Internet B",
+      "parent": "nw-b",
+      "status": "active",
+      "fields": {
+        "isp": "ISP B"
+      }
+    },
+    {
+      "id": "nw-router-b",
+      "kind": "device",
+      "name": "Router B",
+      "parent": "nw-b",
+      "status": "active"
+    },
+    {
+      "id": "nw-router-b-lan",
+      "kind": "interface",
+      "name": "lan1",
+      "parent": "nw-router-b",
+      "status": "active",
+      "nic": {
+        "type": "physical",
+        "addresses": [
+          "10.20.0.1/24"
+        ],
+        "assignment": "static"
+      }
+    },
+    {
+      "id": "nw-p2",
+      "kind": "interface",
+      "name": "Port 2",
+      "parent": "nw-nas",
+      "status": "active",
+      "nic": {
+        "type": "physical",
+        "addresses": [],
+        "assignment": "none"
+      }
+    },
+    {
+      "id": "nw-br-b",
+      "kind": "interface",
+      "name": "Bridge B",
+      "parent": "nw-nas",
+      "status": "active",
+      "nic": {
+        "type": "bridge",
+        "addresses": []
+      }
+    },
+    {
+      "id": "nw-v1",
+      "kind": "interface",
+      "name": "net1",
+      "parent": "nw-vm",
+      "status": "active",
+      "nic": {
+        "type": "virtual",
+        "addresses": [
+          "10.20.0.7/24",
+          "2001:db8:2::7/64"
+        ],
+        "mac": "02:00:00:00:00:01",
+        "assignment": "static",
+        "tagged": "20"
+      }
+    },
+    {
+      "id": "nw-p3",
+      "kind": "interface",
+      "name": "Port 3",
+      "parent": "nw-nas",
+      "status": "active",
+      "nic": {
+        "type": "physical",
+        "connection": "unused",
+        "addresses": [],
+        "tagged": ""
+      }
+    },
+    {
+      "id": "nw-p4",
+      "kind": "interface",
+      "name": "Port 4",
+      "parent": "nw-nas",
+      "status": "active",
+      "nic": {
+        "type": "physical"
+      }
+    },
+    {
+      "id": "nw-switch",
+      "kind": "device",
+      "parent": "nw-b",
+      "status": "active",
+      "name": "Core switch",
+      "fields": {
+        "role": "Switch"
+      }
+    },
+    {
+      "id": "nw-sw1",
+      "parent": "nw-switch",
+      "kind": "interface",
+      "name": "SW1",
+      "status": "active",
+      "nic": {
+        "type": "switch_port",
+        "untagged": 10,
+        "pvid": 10,
+        "tagged": ""
+      }
+    },
+    {
+      "id": "nw-sw2",
+      "parent": "nw-switch",
+      "kind": "interface",
+      "name": "SW2",
+      "status": "active",
+      "nic": {
+        "type": "switch_port",
+        "untagged": "none",
+        "tagged": "20,30-32"
+      }
+    },
+    {
+      "id": "nw-sw3",
+      "parent": "nw-switch",
+      "kind": "interface",
+      "name": "SW3",
+      "status": "active",
+      "nic": {
+        "type": "switch_port"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "nw-home0-member_of-nw-local",
+      "from": "nw-home0",
+      "kind": "member_of",
+      "to": "nw-local"
+    },
+    {
+      "id": "nw-peer0-member_of-nw-lan-a",
+      "from": "nw-peer0",
+      "kind": "member_of",
+      "to": "nw-lan-a"
+    },
+    {
+      "id": "nw-home-tunnel_to-nw-peer",
+      "from": "nw-home",
+      "kind": "tunnel_to",
+      "to": "nw-peer",
+      "protocol": "WireGuard",
+      "interface": "legacy-label",
+      "remote_interface": "eth0"
+    },
+    {
+      "id": "nw-vm-runs_on-nw-nas",
+      "from": "nw-vm",
+      "kind": "runs_on",
+      "to": "nw-nas"
+    },
+    {
+      "id": "nw-app-runs_on-nw-vm",
+      "from": "nw-app",
+      "kind": "runs_on",
+      "to": "nw-vm"
+    },
+    {
+      "id": "nw-router-a-lan-member_of-nw-lan-a",
+      "from": "nw-router-a-lan",
+      "kind": "member_of",
+      "to": "nw-lan-a"
+    },
+    {
+      "id": "nw-lan-a-gateway-nw-router-a",
+      "from": "nw-lan-a",
+      "kind": "gateway",
+      "to": "nw-router-a"
+    },
+    {
+      "id": "nw-lan-a-uplinks_to-nw-isp-a",
+      "from": "nw-lan-a",
+      "kind": "uplinks_to",
+      "to": "nw-isp-a"
+    },
+    {
+      "id": "nw-p1-member_of-nw-lan-a",
+      "from": "nw-p1",
+      "kind": "member_of",
+      "to": "nw-lan-a"
+    },
+    {
+      "id": "nw-br-a-member_of-nw-lan-a",
+      "from": "nw-br-a",
+      "kind": "member_of",
+      "to": "nw-lan-a"
+    },
+    {
+      "id": "nw-br-a-attached_to-nw-p1",
+      "from": "nw-br-a",
+      "kind": "attached_to",
+      "to": "nw-p1"
+    },
+    {
+      "id": "nw-v0-member_of-nw-lan-a",
+      "from": "nw-v0",
+      "kind": "member_of",
+      "to": "nw-lan-a"
+    },
+    {
+      "id": "nw-v0-attached_to-nw-br-a",
+      "from": "nw-v0",
+      "kind": "attached_to",
+      "to": "nw-br-a"
+    },
+    {
+      "id": "nw-router-b-lan-member_of-nw-lan-b",
+      "from": "nw-router-b-lan",
+      "kind": "member_of",
+      "to": "nw-lan-b"
+    },
+    {
+      "id": "nw-lan-b-gateway-nw-router-b",
+      "from": "nw-lan-b",
+      "kind": "gateway",
+      "to": "nw-router-b"
+    },
+    {
+      "id": "nw-lan-b-uplinks_to-nw-isp-b",
+      "from": "nw-lan-b",
+      "kind": "uplinks_to",
+      "to": "nw-isp-b"
+    },
+    {
+      "id": "nw-p2-member_of-nw-lan-b",
+      "from": "nw-p2",
+      "kind": "member_of",
+      "to": "nw-lan-b"
+    },
+    {
+      "id": "nw-br-b-member_of-nw-lan-b",
+      "from": "nw-br-b",
+      "kind": "member_of",
+      "to": "nw-lan-b"
+    },
+    {
+      "id": "nw-br-b-attached_to-nw-p2",
+      "from": "nw-br-b",
+      "kind": "attached_to",
+      "to": "nw-p2"
+    },
+    {
+      "id": "nw-v1-member_of-nw-lan-b",
+      "from": "nw-v1",
+      "kind": "member_of",
+      "to": "nw-lan-b"
+    },
+    {
+      "id": "nw-v1-attached_to-nw-br-b",
+      "from": "nw-v1",
+      "kind": "attached_to",
+      "to": "nw-br-b"
+    },
+    {
+      "id": "nw-sw1-cable",
+      "kind": "attached_to",
+      "from": "nw-p1",
+      "to": "nw-sw1"
+    },
+    {
+      "id": "nw-sw2-cable",
+      "kind": "attached_to",
+      "from": "nw-p2",
+      "to": "nw-sw2"
+    }
+  ]
+}
