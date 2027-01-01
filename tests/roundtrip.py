@@ -43,7 +43,7 @@ try:
     assert len(preview["new"]) == len(old["items"])
     call("import", {"file": old, "plan": preview["plan"], "apply": True}, token)
     new = call("export", token=token)
-    for k in ["items", "edges", "definitions"]:
+    for k in ["items", "edges", "definitions", "reports"]:
         assert new[k] == old[k], k
     assert (
         call("inspect", {"id": item["id"], "rev": 1}, token)["data"]["name"]

@@ -12,10 +12,28 @@ await build({
     {
       name: "svelte",
       setup(b) {
-        b.onLoad({ filter: /\.svelte$/ }, async ({ path }) => ({
-          contents: compile(await readFile(path, "utf8"), { filename: path, generate: "client" }).js.code,
-          loader: "js",
+        // Send scoped styles through esbuild so they ship in the same CSS
+        // asset as the application stylesheet, without runtime style injection.
+        const styles = new Map();
+        b.onResolve({ filter: /^component-css:/ }, ({ path }) => ({
+          path: path.slice("component-css:".length),
+          namespace: "component-css",
         }));
+        b.onLoad({ filter: /.*/, namespace: "component-css" }, ({ path }) => ({
+          contents: styles.get(path),
+          loader: "css",
+        }));
+        b.onLoad({ filter: /\.svelte$/ }, async ({ path }) => {
+          const { js, css } = compile(await readFile(path, "utf8"), {
+            filename: path, generate: "client", css: "external",
+          });
+          let contents = js.code;
+          if (css?.code) {
+            styles.set(path, css.code);
+            contents += "\nimport " + JSON.stringify("component-css:" + path);
+          }
+          return { contents, loader: "js" };
+        });
       },
     },
   ],

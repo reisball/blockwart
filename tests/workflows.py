@@ -158,7 +158,7 @@ counts = [
 assert counts == [2, 1, 0, 0]
 record("endpoint_hits_public_internal_public8080_publicHTTP", counts)
 project = "pr-" + prefix
-put(project, "project", "QA-Projekt")
+put(project, "project", "QA-Projekt", fields={"summary": "Test brief"})
 chron = "chron-" + prefix
 put(chron, "chronicle", "Eintrag", parent=project)
 res = request(

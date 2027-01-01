@@ -31,6 +31,7 @@
     work,
     kinds,
     inventoryKinds,
+    projectStates,
     labels,
   } from "./api.js";
   import { onMount, tick } from "svelte";
@@ -46,6 +47,7 @@
     q = "",
     kind = "",
     inventoryTypes = [],
+    projectTag = "",
     status = "",
     menu = false,
     sidebar = "expanded",
@@ -117,7 +119,7 @@
     }
     if (page === "inventory")
       return inventoryKinds.includes(d.kind) && (!inventoryTypes.length || inventoryTypes.includes(d.kind));
-    if (page === "projects") return d.kind === "project";
+    if (page === "projects") return d.kind === "project" && (!projectTag || d.tags.includes(projectTag));
     if (page === "runbooks") return d.kind === "runbook";
     if (page === "docs") return ["document", "page", "research"].includes(d.kind);
     if (page === "monitor")
@@ -273,6 +275,7 @@
         q,
         kind,
         inventoryTypes,
+        projectTag,
         status,
         scheme,
         port,
@@ -312,6 +315,7 @@
     q = state.q || "";
     kind = state.kind || "";
     inventoryTypes = state.inventoryTypes || [];
+    projectTag = state.projectTag || "";
     status = state.status || "";
     scheme = state.scheme || "";
     port = state.port || "";
@@ -336,6 +340,7 @@
             q,
             kind,
             inventoryTypes,
+            projectTag,
             status,
             port,
             scheme,
@@ -371,7 +376,7 @@
         name: "",
         kind: k,
         parent,
-        status: work.includes(k) ? "open" : "active",
+        status: k === "project" ? "idea" : work.includes(k) ? "open" : "active",
         fields: {},
         text: "",
         endpoints: [],
@@ -385,6 +390,7 @@
   async function saved(id) {
     await refresh();
     edit = null;
+    if (snap.items[sid]?.data.kind === "project" && snap.items[id]?.data.parent === sid) return;
     if (sid !== id) open(id);
   }
   async function activity() {
@@ -734,7 +740,14 @@
                 />
               {:else if page === "inventory"}
                 <InventoryTypes {t} {label} bind:selected={inventoryTypes} />
-              {:else if !["projects", "runbooks"].includes(page)}
+              {:else if page === "projects"}
+                <select aria-label={t("Filter by tag")} bind:value={projectTag}>
+                  <option value="">{t("All tags")}</option>
+                  {#each [...new Set(rows
+                        .filter((r) => r.data.kind === "project")
+                        .flatMap((r) => r.data.tags))].sort() as tag}<option value={tag}>{tag}</option>{/each}
+                </select>
+              {:else if page !== "runbooks"}
                 <select aria-label={t("Type")} bind:value={kind}
                   ><option value="">{t("All types")}</option>
                   {#each [...kinds, ...work] as k}<option value={k}>{label(k)}</option>{/each}</select
@@ -742,16 +755,20 @@
               {/if}
               <select aria-label="Status" bind:value={status}
                 ><option value="">{t("Status")}</option
-                >{#each ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option value={k}
-                    >{label(k)}</option
+                >{#each page === "projects" ? [...new Set([...projectStates, ...rows
+                          .filter((r) => r.data.kind === "project")
+                          .map((r) => r.data.status)
+                          .filter(Boolean)])] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
+                    value={k}>{label(k)}</option
                   >{/each}</select
               >
-              {#if q || kind || inventoryTypes.length || status || scheme || port || computeType || runtime || tech || execution}<button
+              {#if q || kind || projectTag || inventoryTypes.length || status || scheme || port || computeType || runtime || tech || execution}<button
                   aria-label={t("Reset")}
                   on:click={() => {
                     q = "";
                     kind = "";
                     inventoryTypes = [];
+                    projectTag = "";
                     status = "";
                     port = "";
                     scheme = computeType = runtime = tech = execution = "";
@@ -845,8 +862,8 @@
                         ><strong>{d.name}</strong>{#if page === "inventory"}<small class="compact-type"
                             >{label(row.compute?.type || d.kind)}</small
                           >{/if}<small
-                          >{row.ep
-                            ? d.fields.summary || ""
+                          >{row.ep || d.kind === "project"
+                            ? [d.fields.summary, ...d.tags].filter(Boolean).join(" · ")
                             : (row.compute ? d.id : snap.items[d.parent]?.data.name) ||
                               d.fields.address ||
                               d.tags.join(" · ") ||

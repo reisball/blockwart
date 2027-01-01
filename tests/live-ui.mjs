@@ -51,8 +51,9 @@ try {
     admin,
   );
   await item.click();
-  await page.locator("h1").waitFor();
-  await page.waitForLoadState("networkidle");
+  // The search page already has an h1. Wait for the detail view after the
+  // asynchronous snapshot refresh, then check its title independently.
+  await btn("Bearbeiten").waitFor();
   result.web_name_after_external_edit = await page.locator("main h1").innerText();
   await btn("Bearbeiten").click();
   await page.getByLabel("Name oder Titel").fill("Mein Entwurf");

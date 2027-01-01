@@ -1,6 +1,7 @@
 <script>
   import { applicableFields, fieldLabel } from "./fields.js";
   import { formatTime } from "./preferences.js";
+  import ProjectView from "./ProjectView.svelte";
   import NetworkView from "./NetworkView.svelte";
   import Operations from "./Operations.svelte";
   import References from "./References.svelte";
@@ -152,6 +153,9 @@
     >{/each}
 </div>
 {#if error}<p class="error">{error}</p>{/if}{#if notice}<p class="success">{notice}</p>{/if}
+{#if d.kind === "project" && mode === "info"}
+  <ProjectView p={info?.project} {row} {snap} {rows} {t} {label} {edit} {create} {open} {refresh} />
+{/if}
 <div class="duo">
   <div class="stack">
     {#if mode === "info"}
@@ -178,16 +182,19 @@
         </section>{/if}
       {#if info?.topology}<NetworkView view={info.topology} {row} {open} {create} {t} {label} />{/if}
       {#if info}<Operations {snap} {info} {row} {open} {act} {refresh} {load} {label} {t} />{/if}
-      {#if !d.nic || d.tags.length || d.text || applicableFields(d, snap.definitions).keys.length}
+      {@const keys = applicableFields(d, snap.definitions).keys.filter(
+        (k) => d.kind !== "project" || !["summary", "motivation", "goal"].includes(k),
+      )}
+      {#if (!d.nic && d.kind !== "project") || d.text || d.endpoints.length || keys.some((k) => d.kind !== "project" || d.fields[k]) || (d.kind !== "project" && d.tags.length)}
         <section class="panel content">
           <div class="line"><strong>{t("Details")}</strong><small>{$formatTime(row.modified)}</small></div>
-          {#if d.tags.length}<div class="chips">
+          {#if d.kind !== "project" && d.tags.length}<div class="chips">
               {#each d.tags as tag}<span class="badge">{tag}</span>{/each}
             </div>{/if}
           {#if d.text}<p class="prose">{d.text}</p>{/if}
           {#if d.fields}
             <dl class="field-grid">
-              {#each applicableFields(d, snap.definitions).keys as k (k)}
+              {#each keys as k (k)}
                 {@const value = d.fields[k]}
                 <div data-field={k} class:wide={k === "steps" || value?.length > 54}>
                   <dt>{fieldLabel(k, snap.definitions, t)}</dt>
@@ -266,7 +273,7 @@
           </div>
         </section>
       {/if}
-      {#if ["site", "host", "system", "project"].includes(d.kind) || children.length}
+      {#if ["site", "host", "system"].includes(d.kind) || (children.length && d.kind !== "project")}
         <section class="panel content">
           <div class="line">
             <h3>{d.kind === "project" ? t("Project work") : t("Children")}</h3>
@@ -415,48 +422,50 @@
   <aside class="stack">
     <button on:click={() => mapObject(d.id)}><Icon name="Network" />{t("Show on graph")}</button>
     {#if info?.access}<References {row} {snap} {t} access={info.access} {load} {showSafe} />{/if}
-    <section class="panel content">
-      <h3>{t("Linked")}</h3>
-      {#if parent}<button class="plain minor" on:click={() => open(d.parent)}
-          ><Icon name="Boxes" />{t("Catalog parent")} · {parent.data.name}</button
-        >{/if}
-      {#each related as x}
-        <div class="minor">
-          <div class="line">
-            <button class="plain" on:click={() => open(x.other.data.id)}
-              ><Icon name={icon[x.other.data.kind]} />{x.other.data.name}</button
+    {#if d.kind !== "project" || mode !== "info" || parent}
+      <section class="panel content">
+        <h3>{t("Linked")}</h3>
+        {#if parent}<button class="plain minor" on:click={() => open(d.parent)}
+            ><Icon name="Boxes" />{t("Catalog parent")} · {parent.data.name}</button
+          >{/if}
+        {#each related as x}
+          <div class="minor">
+            <div class="line">
+              <button class="plain" on:click={() => open(x.other.data.id)}
+                ><Icon name={icon[x.other.data.kind]} />{x.other.data.name}</button
+              >
+              {#if mode === "links" && snap.items[x.l.from].level >= 3}<button
+                  aria-label={t("Remove")}
+                  on:click={() => remove(x.l)}><Icon name="Trash2" /></button
+                >{/if}
+            </div>
+            <small
+              >{x.l.from === d.id ? "→" : "←"}
+              {caption({ kind: x.l.kind }, $lang)} · {label(x.other.data.status)}
+              {[x.l.prefix, x.l.protocol, x.l.interface, x.l.remote_interface, x.l.note, x.l.source]
+                .filter(Boolean)
+                .join(" · ")}</small
             >
-            {#if mode === "links" && snap.items[x.l.from].level >= 3}<button
-                aria-label={t("Remove")}
-                on:click={() => remove(x.l)}><Icon name="Trash2" /></button
+            {#if x.l.target_rev}
+              <small
+                >v{x.l.source_rev} → v{x.l.target_rev}
+                {x.l.target_rev !== snap.items[x.l.to].rev || x.l.source_rev !== snap.items[x.l.from].rev
+                  ? t("· earlier version")
+                  : ""}</small
+              >
+              <button
+                class="plain"
+                on:click={async () =>
+                  (past = await api("inspect", {
+                    id: x.other.data.id,
+                    rev: x.l.from === d.id ? x.l.target_rev : x.l.source_rev,
+                  }))}>{t("Read revision")}</button
               >{/if}
           </div>
-          <small
-            >{x.l.from === d.id ? "→" : "←"}
-            {caption({ kind: x.l.kind }, $lang)} · {label(x.other.data.status)}
-            {[x.l.prefix, x.l.protocol, x.l.interface, x.l.remote_interface, x.l.note, x.l.source]
-              .filter(Boolean)
-              .join(" · ")}</small
-          >
-          {#if x.l.target_rev}
-            <small
-              >v{x.l.source_rev} → v{x.l.target_rev}
-              {x.l.target_rev !== snap.items[x.l.to].rev || x.l.source_rev !== snap.items[x.l.from].rev
-                ? t("· earlier version")
-                : ""}</small
-            >
-            <button
-              class="plain"
-              on:click={async () =>
-                (past = await api("inspect", {
-                  id: x.other.data.id,
-                  rev: x.l.from === d.id ? x.l.target_rev : x.l.source_rev,
-                }))}>{t("Read revision")}</button
-            >{/if}
-        </div>
-      {:else}<small>{t("No visible links")}</small>{/each}
-      {#if past}<pre>{JSON.stringify(past.data, null, 2)}</pre>{/if}
-    </section>
+        {:else}<small>{t("No visible links")}</small>{/each}
+        {#if past}<pre>{JSON.stringify(past.data, null, 2)}</pre>{/if}
+      </section>
+    {/if}
     <section class="panel content">
       <h3>{t("Comments")}</h3>
       {#if row.level >= 2}<form

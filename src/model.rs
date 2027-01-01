@@ -49,6 +49,8 @@ pub struct Endpoint {
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Data {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<crate::projects::WebLink>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nic: Option<crate::interfaces::Nic>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,6 +67,9 @@ pub struct Data {
 }
 pub const WORK: &[&str] = &[
     "task",
+    "next_step",
+    "finding",
+    "article",
     "research",
     "requirement",
     "question",
@@ -96,6 +101,7 @@ impl Data {
     pub fn validate(&self) -> Result<()> {
         self.check_compute()?;
         self.check_interface()?;
+        self.check_urls()?;
         need(
             good_id(&self.id)
                 && !self.name.trim().is_empty()
@@ -248,6 +254,8 @@ pub struct Catalog {
     pub users: Map<String, Account>,
     pub tokens: Map<String, Token>,
     pub items: Map<String, Entry>,
+    #[serde(default)]
+    pub reports: Map<String, crate::projects::Report>,
     pub edges: Map<String, Edge>,
     pub events: Vec<Event>,
     pub observations: Map<String, V>,
@@ -382,6 +390,12 @@ impl Catalog {
         for (k, f) in &self.definitions {
             need(k == &f.key && f.rev > 0, "field")?;
             f.validate()?
+        }
+        for (key, r) in &self.reports {
+            need(
+                key == &r.id && self.items.get(&r.target).is_some_and(|e| !e.deleted),
+                "report",
+            )?;
         }
         for (key, e) in &self.items {
             if e.deleted {
@@ -595,6 +609,9 @@ impl Catalog {
                 }
                 let mut v = json!(e);
                 if !audit {
+                    if e.action.starts_with("report.") && !self.can_report(a, &e.target, 1) {
+                        return None;
+                    }
                     if e.action == "link" || e.action == "unlink" {
                         let other = s(&e.detail, "to");
                         if self.level(a, other) == 0 {

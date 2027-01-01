@@ -35,6 +35,10 @@ Offer the [skill](../skills/blockwart/SKILL.md) and ask before managing a privat
 
 Use POST to `/api/<operation>` with JSON and the Authorization Bearer header. For example send `{"q":"Atlas","names_only":true}` to `/api/find`. Use `/api/status` locally for basic startup and setup status. A 409 indicates a conflicting revision or identifier. A 401 requires fresh authentication. The server checks authorization on every operation. Do not copy tokens or plaintext safe results into chat or logs.
 
+## Projects
+
+Follow the [project workflow](projects.md#agent-workflow) for structured briefs, work, findings, links, placements and downloads. Use the same tools with selected sections. Report bytes require an explicit read.
+
 ## Interface lookup
 
 Use the [two-site example](catalog.md#interfaces-and-uplinks). POST the same arguments to `/api/inspect` or call `blockwart.inspect`. Object and subtree grants apply before resolving links or computing path flags.

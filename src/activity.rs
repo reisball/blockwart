@@ -14,6 +14,7 @@ pub fn changes(old: Option<&Data>, new: &Data) -> Map<String, V> {
         "tags",
         "compute",
         "nic",
+        "urls",
     ] {
         if a[field] != b[field] {
             out.insert(field.into(), json!({"before":a[field],"after":b[field]}));

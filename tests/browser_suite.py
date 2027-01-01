@@ -31,6 +31,7 @@ with subprocess.Popen([sys.executable, "tests/ui_fixture.py"], env=env) as fixtu
             "live-ui",
             "compute-ui",
             "interfaces-ui",
+            "projects-ui",
             "inventory-ui",
         ):
             if fixture.poll() is not None:
