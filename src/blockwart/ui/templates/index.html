@@ -9,9 +9,9 @@
 {% set knowledge = kind in ("project", "runbook") %}
 {% macro kind_filter(object_kind, quick=false) -%}
   <a class="{{ 'query-pill' if quick else 'type-option' }}{% if kind == object_kind %} active{% endif %}"
-     href="/?view=catalog&q={{ q|urlencode }}&kind={{ object_kind }}"{% if kind == object_kind %} aria-current="true"{% endif %}>
+     href="{% if inventory_query %}{{ kind_links[object_kind] }}{% else %}/?view=catalog&q={{ q|urlencode }}&kind={{ object_kind }}{% endif %}"{% if kind == object_kind %} aria-current="true"{% endif %}>
     <span class="node-icon {{ object_kind }}" aria-hidden="true">{{ object_icon(object_kind) }}</span>
-    {{ t({"host": "catalog.hardware", "system": "catalog.runtime_hosts", "service": "catalog.services", "network": "catalog.networks", "device": "catalog.devices", "credential_reference": "reference_metadata.title"}.get(object_kind, "kind." ~ object_kind)) }}<b>{{ object_counts[object_kind] or 0 }}</b>
+    {{ t({"host": "catalog.hardware", "system": "catalog.runtime_hosts", "service": "catalog.services", "network": "catalog.networks", "device": "catalog.devices", "credential_reference": "reference_metadata.title"}.get(object_kind, "kind." ~ object_kind)) }}{% if not inventory_query %}<b>{{ object_counts[object_kind] or 0 }}</b>{% endif %}
   </a>
 {%- endmacro %}
 
@@ -445,28 +445,35 @@
     {% endif %}
 {% endblock %}
 
+{% macro filter_menu(title, extra="") -%}
+  <details class="filter-menu{{ ' ' ~ extra if extra }}" name="inventory-filters">
+    <summary>{{ title }}</summary>
+    <div class="filter-options">{{ caller() }}</div>
+  </details>
+{%- endmacro %}
+
 {% block filters %}
+  {% set kinds = inventory_kinds if inventory_query else object_kinds %}
   <div class="catalog-filters">
     <nav class="rail-nav" aria-label="{{ t('lens.list') }}">
-      <a class="query-pill {% if not kind %}active{% endif %}" href="/?view=catalog&q={{ q|urlencode }}">
-        {{ t("catalog.all") }}<b>{{ total_objects }}</b>
+      <a class="query-pill {% if not kind %}active{% endif %}" href="{% if inventory_query %}{{ kind_links[''] }}{% else %}/?view=catalog&q={{ q|urlencode }}{% endif %}">
+        {{ t("catalog.all") }}{% if not inventory_query %}<b>{{ total_objects }}</b>{% endif %}
       </a>
-      {% for object_kind in object_kinds if object_kind in ("host", kind) %}
+      {% for object_kind in kinds if object_kind in ("host", kind) %}
         {{ kind_filter(object_kind, true) }}
       {% endfor %}
     </nav>
-    {% include "_inventory_shortcuts.html" %}
-    <details class="filter-menu" name="inventory-filters">
-      <summary>{{ t("nav.kinds") }}</summary>
-      <nav class="filter-options" aria-label="{{ t('nav.kinds') }}">
-        {% for object_kind in object_kinds if object_kind not in ("host", kind) %}
-          {{ kind_filter(object_kind) }}
-        {% endfor %}
-      </nav>
-    </details>
-    <details class="filter-menu" name="inventory-filters">
-      <summary>{{ t("lens.summary") }}</summary>
-      <div class="filter-options">
+    {% if kinds|reject("in", ("host", kind))|list %}
+      {% call filter_menu(t("nav.kinds")) %}
+        <nav aria-label="{{ t('nav.kinds') }}">
+          {% for object_kind in kinds if object_kind not in ("host", kind) %}
+            {{ kind_filter(object_kind) }}
+          {% endfor %}
+        </nav>
+      {% endcall %}
+    {% endif %}
+    {% if not inventory_query or inventory_rows %}
+      {% call filter_menu(t("lens.summary")) %}
         {% if not detail_mode and not knowledge %}
           <div class="health-list">
             {% for health in ("healthy", "degraded", "down", "maintenance", "unknown") if health_counts[health] %}
@@ -476,12 +483,15 @@
             {% endfor %}
           </div>
         {% endif %}
-        <span class="connection-count">{{ t("lens.connections") }} <b>{{ relationship_count }}</b></span>
-      </div>
-    </details>
+        {% if not inventory_query %}
+          <span class="connection-count">{{ t("lens.connections") }} <b>{{ relationship_count }}</b></span>
+        {% endif %}
+      {% endcall %}
+    {% endif %}
+    {% block refinements %}{% endblock %}
   </div>
   {% from "_inventory_views.html" import inventory_views with context %}
-  {{ inventory_views() }}
+  {{ inventory_views(tables=true) }}
 {% endblock %}
 
 {% block notices %}
@@ -502,7 +512,9 @@
     {% endfor %}
   </select>
   {% endif %}
-  {% if sites and sites.roots %}
+  {% if inventory_query %}
+    {% block inventory_actions %}{% endblock %}
+  {% elif sites and sites.roots %}
     <div class="tree-controls" role="group" aria-label="{{ t('tree.controls') }}">
       <button type="button" data-tree-level="0">{{ t("tree.collapse_all") }}</button>
       <button type="button" data-tree-level="1">{{ t("sites.networks") }}</button>

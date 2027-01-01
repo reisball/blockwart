@@ -127,6 +127,10 @@ jobs:
           python scripts/ci/check_docs.py
           python -m unittest discover -s tests/ci -p 'test_*.py' -v
 
+      - name: Check shared browser controls
+        if: needs.classify.outputs.profile == 'presentation' || needs.classify.outputs.profile == 'graph'
+        run: bash scripts/ci/browser-controls.sh
+
       - name: Run the selected test inventory
         env:
           PROFILE: ${{ needs.classify.outputs.profile }}
@@ -272,6 +276,9 @@ jobs:
 
       - name: Check browser field ordering
         run: node tests/test_create_field_order.js
+
+      - name: Check shared browser controls
+        run: bash scripts/ci/browser-controls.sh
 
       - name: Smoke installed wheel outside repository
         run: ./scripts/ci/package-smoke.sh

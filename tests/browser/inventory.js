@@ -1,6 +1,66 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
 
+// Compare with the real catalog control under the same browser, font and theme.
+async function checkMenu(page, menu) {
+  const trigger = menu.locator("summary");
+  const heading = page.locator(".query-bar");
+  const top = (await heading.boundingBox()).y;
+  const before = await trigger.screenshot({ animations: "disabled" });
+  await trigger.press("Enter");
+  assert.equal((await heading.boundingBox()).y, top, "opening a filter must not displace results");
+  const panel = menu.locator(".filter-options");
+  const box = await panel.boundingBox();
+  assert.ok(box && box.width && box.height && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  const frame = await panel.evaluate(el => {
+    const {position, borderRadius, padding, backgroundColor, boxShadow} = getComputedStyle(el);
+    return {position, borderRadius, padding, backgroundColor, boxShadow};
+  });
+  assert.equal(frame.position, "absolute");
+  assert.equal(frame.borderRadius, "8px");
+  assert.equal(frame.padding, "5px");
+  const style = await trigger.evaluate(el => {
+    const {backgroundColor, color, border, padding, font} = getComputedStyle(el);
+    return {backgroundColor, color, border, padding, font};
+  });
+  await page.keyboard.press("Tab");
+  assert.ok(await panel.evaluate(el => el.contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  assert.ok(await trigger.evaluate(el => el === document.activeElement && !el.parentNode.open));
+  await trigger.evaluate(el => el.blur());
+  assert.ok(before.equals(await trigger.screenshot({ animations: "disabled" })), "filter did not reset");
+  return {style, frame};
+}
+
+async function checkCollection(page, path, term, ref) {
+  await page.goto(path);
+  const surface = page.locator("main.catalog-shell");
+  for (const part of [".filter-rail", ".query-bar", ".asset-table", "[data-inspector]"]) {
+    assert.equal(await surface.locator(part).count(), 1, path + " " + part);
+  }
+  const search = page.getByRole("searchbox");
+  await search.fill(term);
+  await search.press("Enter");
+  await page.waitForURL(url => url.searchParams.get("q") === term);
+  await page.waitForLoadState("load");
+  assert.equal(await surface.locator(".asset-row.selected").count(), 0);
+  const current = page.url();
+  const row = surface.locator('tr[data-asset-ref="' + ref + '"]');
+  await row.press("Space");
+  await surface.locator('[data-inspected="' + ref + '"]').waitFor();
+  assert.equal(page.url(), current);
+  await surface.locator("[data-inspector-details]").click();
+  await page.locator("[data-detail-back], [data-page-back]").click();
+  await surface.locator("tr.asset-row.selected").waitFor();
+  const original = new URL(current);
+  const returned = new URL(page.url());
+  assert.equal(returned.pathname, original.pathname);
+  assert.deepEqual([...returned.searchParams].sort(), [...original.searchParams].sort());
+  assert.ok(await row.evaluate(el => el.classList.contains("selected")));
+  assert.equal(await search.inputValue(), term);
+}
+
 async function main() {
   const browser = await chromium.launch({executablePath: process.env.BLOCKWART_CHROMIUM});
   try {
@@ -17,7 +77,10 @@ async function main() {
       await page.locator("[name=password]").fill("synthetic-browser-password");
       await page.keyboard.press("Enter");
       await page.waitForURL("/");
-      await page.locator('a[href="/?inventory=endpoints&exposure=public"]').first().click();
+      const types = page.locator(".filter-menu").first();
+      const reference = await checkMenu(page, types);
+      const refine = page.locator(".inventory-refine");
+      await page.locator('.inventory-views a[href="/?inventory=endpoints&exposure=public"]').click();
       await page.waitForURL(url => url.searchParams.get("exposure") === "public");
       await page.waitForLoadState("load");
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -30,7 +93,14 @@ async function main() {
         await page.close();
         continue;
       }
+      assert.deepEqual(await checkMenu(page, refine), reference);
       assert.equal(await rows.count(), 1);
+      await types.locator("summary").click();
+      await types.locator('a[href*="kind=service"]').click();
+      await page.waitForURL(url => url.searchParams.get("kind") === "service");
+      assert.equal(new URL(page.url()).searchParams.get("exposure"), "public");
+      assert.equal(await rows.count(), 1);
+      assert.match(await page.locator("[data-status-select] option[value=unknown]").innerText(), /\(1\)/);
       if (width <= 390) {
         assert.ok(await rows.evaluate(row => [...row.cells].every(cell => {
           const box = cell.getBoundingClientRect();
@@ -60,9 +130,17 @@ async function main() {
       await page.locator("#collection-query button").click();
       await page.waitForURL(url => url.searchParams.get("protocol") === "http");
       assert.equal(await rows.count(), 0);
-      await page.locator('a[href="/?inventory=endpoints"]').first().click();
+      assert.equal(new URL(page.url()).searchParams.get("kind"), "service");
+      assert.equal(new URL(page.url()).searchParams.get("exposure"), "public");
+      assert.equal(await page.locator(".inventory-views [aria-current]").getAttribute("href"),
+        "/?inventory=endpoints&exposure=public");
+      await refine.locator("summary").click();
+      assert.equal(await refine.getByRole("link").getAttribute("href"), "/?inventory=endpoints");
+      await page.keyboard.press("Escape");
+      await page.locator('.inventory-views a[href="/?inventory=endpoints"]').click();
       await page.waitForURL("/?inventory=endpoints");
       await page.waitForLoadState("load");
+      assert.deepEqual(await checkMenu(page, refine), reference);
       assert.equal(await rows.count(), 2);
       assert.match(await page.locator("[data-results]").textContent(), /2/);
       assert.ok(await page.locator("th:last-child").evaluate(el => getComputedStyle(el).right === "auto"));
@@ -75,7 +153,8 @@ async function main() {
       await page.waitForURL(url => url.pathname === "/" && url.searchParams.get("inventory") === "endpoints");
       await page.locator('[data-endpoint-id="public"].selected').waitFor();
       await page.locator("[data-inspect-close]").click();
-      await page.locator('a[href="/?inventory=assets"]').first().click();
+      await page.locator('.inventory-views a[href="/?inventory=assets"]').click();
+      assert.deepEqual(await checkMenu(page, refine), reference);
       await page.locator(".inventory-refine summary").click();
       await page.locator('#collection-query select[name=role]').selectOption("tv");
       await page.locator('.top-search input').fill("Studio");
@@ -105,6 +184,9 @@ async function main() {
         await page.waitForLoadState("load");
         assert.ok(await branch.evaluate(el => el.open), "unrelated branch stayed open");
       }
+      await checkCollection(page, "/", "Screen", "host:screen");
+      await checkCollection(page, "/projects", "Rollout", "project:plan");
+      await checkCollection(page, "/runbooks", "storage", "runbook:check");
       assert.deepEqual(errors, []);
       console.log(width, lang, "one endpoint selected, filter return and room saved");
       await page.close();

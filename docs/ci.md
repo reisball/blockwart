@@ -136,6 +136,23 @@ cluster. Preinstall the tools on runners without that access.
 Remove only your example server after
 testing with `docker stop blockwart-dev-postgres`.
 
+## Shared controls in CI
+
+Full CI and the presentation and graph PR profiles require a small Chrome
+check using the disposable test database. It exercises search, inspection,
+opening and return across Inventory, Projects and Runbooks. It compares
+the open inventory menu with the catalog control, checks placement and
+focus, and compares trigger images before and after dismissal in the same
+browser. This avoids machine-specific reference images; it does not detect
+a redesign of all controls together. Also use the
+[visual comparison checklist](browser-ui.md#comparing-a-change).
+
+To reproduce with Node, npm and Chrome, use the test database and Python
+environment above and run `bash scripts/ci/browser-controls.sh`. This installs
+only the locked test dependency in a temporary directory. With an existing
+installation as below, run
+`python -m pytest -q -s tests/test_ui_shared_layout.py tests/browser/inventory.py`.
+
 ## Local browser check: catalog and impact
 
 Use the disposable PostgreSQL server and locked development install above.

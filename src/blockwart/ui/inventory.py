@@ -1,5 +1,6 @@
 """Translate the shared inventory query for the existing catalog shell."""
 
+from collections import Counter
 from typing import Any
 from urllib.parse import urlencode
 
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from blockwart.schemas.inventory import InventoryQuery
 from blockwart.services.home_inventory import home_inventory
+from blockwart.services.queries import ExplorerReadModel
 from blockwart.services.read_access import ReadAccess
 
 
@@ -35,7 +37,8 @@ def inventory_params(request: Request) -> list[tuple[str, str]]:
 
 
 def inventory_context(
-    session: Session, access: ReadAccess, query: InventoryQuery
+    session: Session, access: ReadAccess, query: InventoryQuery,
+    explorer: ExplorerReadModel,
 ) -> dict[str, Any]:
     choices: dict[str, set[str]] = {}
     result = home_inventory(session, access, **query.criteria(), choices=choices)
@@ -53,7 +56,18 @@ def inventory_context(
     filters = [(k, v) for k, v in query.model_dump().items() if v and k != "active_only"]
     if not query.active_only:
         filters.append(("active_only", "false"))
+    # Type links narrow this view, not the unfiltered catalog. One endpoint
+    # row counts once even when several rows share the same service.
+    kinds = options.pop("kind", [])
+    other_filters = [(k, v) for k, v in filters if k != "kind"]
+    assets = explorer["assets"]
     return {
+        "inventory_kinds": kinds,
+        "kind_links": {
+            kind: "/?" + urlencode(other_filters + ([("kind", kind)] if kind else []))
+            for kind in ["", *kinds]
+        },
+        "health_counts": Counter(assets[row["ref"]].get("health") for row in rows),
         "inventory_query": query,
         "inventory_options": options,
         "inventory_rows": rows,

@@ -688,7 +688,7 @@ def index(
         include_inherited_services=include_inherited_services,
     )
     if inventory:
-        context.update(inventory_context(session, access, inventory))
+        context.update(inventory_context(session, access, inventory, read_model.explorer))
     return templates.TemplateResponse(
         request, "inventory.html" if inventory else "index.html", context=context
     )

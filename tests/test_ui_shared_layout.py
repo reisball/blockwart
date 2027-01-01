@@ -51,3 +51,23 @@ def test_workspace_destinations_are_typed_and_encoded_once():
     assert workspace_url("project", "a/b") == "/projects/a%2Fb"
     assert workspace_url("runbook", "a#b") == "/runbooks/a%23b"
     assert workspace_url("host", "a") is None
+
+
+def test_collection_controls_have_one_owner():
+    """Pages supply controls and rows, never a parallel strip, table or inspector."""
+    from jinja2 import nodes
+
+    env = templates.env
+    for name in env.list_templates(extensions=("html",)):
+        source = Path(env.get_template(name).filename).read_text(encoding="utf-8")
+        blocks = {block.name for block in env.parse(source).find_all(nodes.Block)}
+        if name not in {"_collection.html", "index.html"}:
+            assert "filters" not in blocks, name
+        if name != "_collection.html":
+            for marker in ('class="filter-rail"', 'class="asset-table"', 'class="query-bar"'):
+                assert marker not in source, (name, marker)
+        if name not in {"_collection.html", "_topology.html", "graph_explorer.html"}:
+            assert 'include "_inspector.html"' not in source, name
+        if name != "index.html":
+            assert 'class="catalog-filters"' not in source, name
+            assert 'class="filter-menu' not in source, name

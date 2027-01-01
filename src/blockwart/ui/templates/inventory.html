@@ -21,32 +21,33 @@
     <a href="/objects/{{ ref.split(':', 1)[1]|urlencode }}?{{ detail_query_string }}" title="{{ ref }}" data-detail-trigger>{{ label("network", ref) }}</a>{% if not loop.last %}, {% endif %}
   {% else %}—{% endfor %}
 {%- endmacro %}
-{% block filters %}
-  {% include "_inventory_shortcuts.html" %}
-  {% from "_inventory_views.html" import inventory_views with context %}
-  {{ inventory_views() }}
-  <details class="inventory-refine">
-    <summary>{{ t("inventory.filters") }}{% for field in inventory_options if inventory_query[field] %}<span>{{ t("inventory." ~ field) }}: {{ label(field, inventory_query[field]) }}</span>{% endfor %}{% if not inventory_query.active_only %}<span>{{ t("inventory.historical") }}</span>{% endif %}</summary>
-  <form method="get" action="/" id="collection-query" class="collection-tools inventory-filters">
-    <input type="hidden" name="inventory" value="{{ inventory_query.inventory }}" />
-    {% for field, values in inventory_options.items() %}
-      <label>{{ t("inventory." ~ field) }}
-        <select name="{{ field }}">
-          <option value="">{{ t("inventory.all") }}</option>
-          {% for value in values %}
-            <option value="{{ value }}"{% if inventory_query[field]|string == value %} selected{% endif %}>{{ label(field, value) }}</option>
-          {% endfor %}
-        </select>
-      </label>
-    {% endfor %}
-    <label class="inventory-history"><input type="checkbox" name="active_only" value="false"{% if not inventory_query.active_only %} checked{% endif %}> {{ t("inventory.historical") }}</label>
-    <button type="submit">{{ t("inventory.filter") }}</button>
-    <a class="button button-muted" href="/?inventory={{ inventory_query.inventory }}">{{ t("inventory.reset") }}</a>
-  </form>
-  </details>
+{% block refinements %}
+  {% call filter_menu(t("inventory.filters"), "inventory-refine") %}
+    <form method="get" action="/" id="collection-query" class="collection-tools">
+      <input type="hidden" name="inventory" value="{{ inventory_query.inventory }}" />
+      {% if kind %}<input type="hidden" name="kind" value="{{ kind }}" />{% endif %}
+      {% for field, values in inventory_options.items() %}
+        <label>{{ t("inventory." ~ field) }}
+          <select name="{{ field }}">
+            <option value="">{{ t("inventory.all") }}</option>
+            {% for value in values %}
+              <option value="{{ value }}"{% if inventory_query[field]|string == value %} selected{% endif %}>{{ label(field, value) }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      {% endfor %}
+      <label class="inventory-history"><input type="checkbox" name="active_only" value="false"{% if not inventory_query.active_only %} checked{% endif %}> {{ t("inventory.historical") }}</label>
+      <button type="submit">{{ t("inventory.filter") }}</button>
+      <a class="button button-muted" href="/?inventory={{ inventory_query.inventory }}">{{ t("inventory.reset") }}</a>
+    </form>
+  {% endcall %}
 {% endblock %}
 
-{% block actions %}
+{% block inventory_actions %}
+  {% for field in inventory_options if inventory_query[field] %}
+    <span class="meta">{{ t("inventory." ~ field) }}: {{ label(field, inventory_query[field]) }}</span>
+  {% endfor %}
+  {% if not inventory_query.active_only %}<span class="meta">{{ t("inventory.historical") }}</span>{% endif %}
   <span class="meta">{{ t("inventory.documented") }}</span>
   <a class="button button-muted" href="/?view=topology&amp;topology_mode=network&amp;network_view=sites">{{ t("inventory.sites") }}</a>
 {% endblock %}

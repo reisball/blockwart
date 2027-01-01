@@ -82,6 +82,15 @@ every permutation has been automated.
 | Isolated previews · `placement_preview`, `principal_grant_preview`, `research_link_preview` | Explicit confirmation or cancellation only; keep proof and revision binding, do not replay POSTs. |
 | Isolated results · `token_rotation`, `credential_safe_result` | One-time token and Safe flows (read/history/change/restore/delete), confirmations, no-store, concealment, no values in shared chrome or history. |
 
+## Shared controls
+
+Inventory variants inherit the whole filter strip from `index.html`. Use
+`refinements` and the existing `filter_menu` for additional fields. Put a
+change of row model in the view switcher, not among the filters. An open
+menu overlays the results without moving them. Use collection tools for
+inline forms, not a second filter strip. Maps reuse the inspector without a
+table. See the [required browser check](ci.md#shared-controls-in-ci).
+
 ## Comparing a change
 
 Use synthetic data and the [browser setup](ci.md). Put Inventory, Projects

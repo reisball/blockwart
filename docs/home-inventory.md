@@ -1,10 +1,13 @@
 # Household equipment and published services
 
-Start with the existing Inventory. The shortcuts above its table use the
+Start with the existing Inventory. The views alongside **Table** use the
 same objects, inspector, detail editors and return path; they are not copies
 of the catalog. At phone widths the new rows wrap under the object name.
 To return to the hierarchy choose Table. The primary search above these
-views submits their filters. Expand Filters to change them.
+views submits their filters. The type and health controls work on the
+current list. Open **Filters** for additional criteria; Escape closes the
+menu and returns focus. Switching views starts the chosen list; use Back
+to return to the previous selection.
 
 For an existing development graph, complete the [offline registry upgrade](graph-migration.md#upgrading-an-existing-03-graph)
 before starting the new package. No rooms, uplinks or publications are inferred

@@ -1,8 +1,10 @@
-<nav class="rail-nav" aria-label="{{ t('inventory.tools') }}">
-  <a class="query-pill{% if inventory_query and inventory_query.inventory == 'assets' %} active{% endif %}"
-     href="/?inventory=assets">{{ t("inventory.assets") }}</a>
-  <a class="query-pill{% if inventory_query and inventory_query.inventory == 'endpoints' and inventory_query.exposure != 'public' %} active{% endif %}"
-     href="/?inventory=endpoints">{{ t("inventory.endpoints") }}</a>
-  <a class="query-pill{% if inventory_query and inventory_query.inventory == 'endpoints' and inventory_query.exposure == 'public' %} active{% endif %}"
-     href="/?inventory=endpoints&amp;exposure=public">{{ t("inventory.public") }}</a>
-</nav>
+{% set outside = inventory_query and inventory_query.exposure == 'public' %}
+{% for name, target, active in (
+  ('assets', 'assets', inventory_query and inventory_query.inventory == 'assets'),
+  ('endpoints', 'endpoints', inventory_query and inventory_query.inventory == 'endpoints' and not outside),
+  ('public', 'endpoints&exposure=public', inventory_query and inventory_query.inventory == 'endpoints' and outside)
+) %}
+  <a href="/?inventory={{ target }}" {% if active %}class="active" aria-current="true"{% endif %}>
+    <span>{{ t('inventory.' ~ name) }}</span>
+  </a>
+{% endfor %}

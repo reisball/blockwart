@@ -291,3 +291,20 @@ def test_real_prose_only_push_runs_the_actual_lightweight_commands(tmp_path: Pat
     assert "Audited prose:" in proof.stdout
     assert "test_pr_uses_merge_base_not_push_before_or_last_commit" in proof.stderr
     assert "\nOK\n" in proof.stderr
+
+
+def test_shared_controls_are_mandatory_for_ui_changes() -> None:
+    jobs = workflow()["jobs"]
+    script = "scripts/ci/browser-controls.sh"
+    for job in ("focused", "full"):
+        checks = [s for s in jobs[job]["steps"] if s.get("run") == f"bash {script}"]
+        assert len(checks) == 1
+        check = checks[0]
+        assert not check.get("continue-on-error")
+        suites = "tests/test_ui_shared_layout.py tests/browser/inventory.py"
+        assert suites in (ROOT / script).read_text()
+        assert check.get("if") == (
+            "needs.classify.outputs.profile == 'presentation' || "
+            "needs.classify.outputs.profile == 'graph'"
+            if job == "focused" else None
+        )

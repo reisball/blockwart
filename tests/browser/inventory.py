@@ -1,4 +1,4 @@
-"""Opt-in Playwright flows; run explicitly with pytest tests/browser/inventory.py."""
+"""Shared controls in CI; run explicitly with pytest tests/browser/inventory.py."""
 
 import socket
 import subprocess
@@ -29,6 +29,12 @@ def test_inventory_browser(alembic_database):
         upsert_object(session, CatalogObjectIn(
             id="screen", kind="host", label="Screen",
             data={"schema_version": 1, "labels": ["role:tv", "room:Studio"]},
+        ))
+        upsert_object(session, CatalogObjectIn(
+            id="check", kind="runbook", label="Check storage",
+            data={"schema_version": 1, "runbook_status": "draft", "approval_required": False,
+                  "steps": [{"id": "disk", "title": "Check space",
+                             "expected_effect": "Free space"}]},
         ))
     app = create_app(
         Settings(
