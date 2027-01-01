@@ -337,6 +337,17 @@ nav .brand {
   nav.rail .navlinks button:is(:hover,:focus) span {position:fixed;left:67px;display:block;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--paper);box-shadow:var(--shadow);pointer-events:none}
 }
 @media(max-width:900px){.navigation-tools {display:none}}
+.compact-type {display:none}
+@media (max-width: 650px) {
+  .itemrow .compact-type {display:block;white-space:normal;overflow-wrap:anywhere}
+}
+@media (max-width: 460px) {
+  .summary button[data-card] {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;min-width:0}
+  .summary button[data-card] > span {display:contents}
+  .summary button[data-card] small {grid-area:1 / 1 / 2 / -1;font-size:12px;line-height:18px}
+  .summary button[data-card] strong {grid-area:2 / 1;font-size:22px}
+  .summary button[data-card] .tile {grid-area:2 / 2;width:28px;height:28px}
+}
 .mobile {
   display: none;
 }

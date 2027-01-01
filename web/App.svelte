@@ -828,7 +828,9 @@
                       ><b class="tile" class:purple={d.kind === "service"}
                         ><Icon name={icon[d.kind]} size={19} /></b
                       ><span
-                        ><strong>{d.name}</strong><small
+                        ><strong>{d.name}</strong>{#if page === "inventory"}<small class="compact-type"
+                            >{label(row.compute?.type || d.kind)}</small
+                          >{/if}<small
                           >{row.ep
                             ? d.fields.summary || ""
                             : (row.compute ? d.id : snap.items[d.parent]?.data.name) ||

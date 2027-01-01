@@ -76,6 +76,15 @@ try {
   const record = () => api("inspect", { id: host });
   await page.goto(url);
   await login("Admin");
+  await btn("Settings").click();
+  const draft = page.getByLabel("Current password", { exact: true });
+  await draft.fill("unsaved-fixture");
+  for (const name of ["Icons only", "Expand sidebar", "Hide sidebar", "Show sidebar"]) {
+    await btn(name).click();
+    assert.equal(await draft.inputValue(), "unsaved-fixture");
+  }
+  await btn("Inventory").click();
+  await quick.waitFor();
   assert.equal(await cards.count(), 4);
   await quick.locator("summary").click();
   for (const kind of ["Device", "Network"]) await quick.getByLabel(kind, { exact: true }).uncheck();
@@ -148,6 +157,20 @@ try {
   await btn("Menü").tap();
   await btn("Inventar").tap();
   await nav.waitFor({ state: "hidden" });
+  await quick.locator("summary").tap();
+  const extra = await quick
+    .locator("input:not(:checked)")
+    .evaluateAll((inputs) => inputs.map((input) => input.parentElement.innerText.trim()));
+  for (const name of extra) await quick.getByLabel(name, { exact: true }).check();
+  assert.equal(await cards.count(), 8);
+  await width();
+  assert(
+    await page
+      .locator(".summary small")
+      .evaluateAll((nodes) => nodes.every((node) => node.clientHeight <= 18)),
+  );
+  for (const name of extra) await quick.getByLabel(name, { exact: true }).uncheck();
+  await quick.locator("summary").tap();
   await q.fill(prefix);
   assert.equal(await items.count(), 4);
   await picker.locator("summary").tap();
