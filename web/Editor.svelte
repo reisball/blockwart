@@ -3,7 +3,7 @@
   import ComputeEditor from "./ComputeEditor.svelte";
   import { applicableFields, fieldLabel } from "./fields.js";
   import Icon from "./Icon.svelte";
-  import { api, problem, kinds, work, uuid } from "./api.js";
+  import { api, problem, kinds, work, uuid, projectStates } from "./api.js";
   export let snap, definitions, edit, rows, t, label, close, saved, admin;
   let latest = null,
     wiring = {},
@@ -15,6 +15,8 @@
     return !work.includes(kind) || owner === "project";
   }
   function changeKind(e) {
+    if (e.currentTarget.value === "project") d.status = "idea";
+    else if (d.kind === "project") d.status = "active";
     delete d.compute;
     delete d.nic;
     wiring = {};
@@ -86,8 +88,8 @@
         >
         <label
           >Status<select bind:value={d.status}
-            >{#each ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option value={k}
-                >{label(k)}</option
+            >{#each d.kind === "project" ? [...new Set([...projectStates, ...(edit.rev ? [edit.data.status] : [])].filter(Boolean))] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
+                value={k}>{label(k)}</option
               >{/each}</select
           ></label
         >
@@ -113,6 +115,20 @@
       {#if ["interface", "network"].includes(d.kind)}
         {#key key + d.kind}<InterfaceEditor {edges} {snap} {rows} bind:d bind:wiring {t} {label} />{/key}
       {/if}
+      {#if d.kind === "project"}
+        {#each ["summary", "motivation", "goal"] as k}
+          <label data-field={k}
+            >{fieldLabel(k, definitions, t)}
+            <textarea
+              required={k === "summary"}
+              maxlength={k === "summary" ? 500 : 60000}
+              rows="2"
+              value={d.fields[k] || ""}
+              on:input={(e) => setField(k, e.currentTarget.value)}
+            ></textarea>
+          </label>
+        {/each}
+      {/if}
       <label>{t("Tags")}<input placeholder="LAN, Linux" bind:value={tags} /></label>
       {#if d.kind === "credential"}<div class="notice">
           {t("Metadata only. Store secrets in the local safe or OpenBao.")}
@@ -131,7 +147,7 @@
           {/each}
         </details>
       {/if}
-      {#each fieldKeys as k (k)}
+      {#each fieldKeys.filter((k) => d.kind !== "project" || !["summary", "motivation", "goal"].includes(k)) as k (k)}
         <label data-field={k}
           >{fieldLabel(k, definitions, t)}
           {#if k === "installed_at"}<input
@@ -212,7 +228,7 @@
           on:click={addField}><Icon name="Plus" />{t("Field")}</button
         >
       </div>
-      {#if !["site", "interface", "uplink"].includes(d.kind)}
+      {#if !["site", "interface", "uplink", "project", ...work].includes(d.kind)}
         <div class="line">
           <h3>{t("Endpoints")}</h3>
           <button

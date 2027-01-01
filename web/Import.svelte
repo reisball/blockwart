@@ -59,7 +59,7 @@
       done =
         t("Imported") +
         " · " +
-        (result.new.length + result.changed.length) +
+        (result.new.length + result.changed.length + result.reports.length) +
         " / " +
         t("Links") +
         " · " +
@@ -152,14 +152,20 @@
             <summary>{r.after.name} · {r.id}</summary>
             <pre>{JSON.stringify(r, null, 2)}</pre>
           </details>{/each}
+        {#each plan.reports as r}<div class="minor">{r.name} → {r.target}</div>{/each}
         {#each plan.edges as r}<div class="minor">{r.from} → {r.to} <small>{r.kind}</small></div>{/each}
       </div>
       <button
         class="primary"
         on:click={apply}
         disabled={busy ||
-          !(plan.new.length + plan.changed.length + plan.edges.length + plan.definitions.length)}
-        ><Icon name="Check" />{t("Confirm import")}</button
+          !(
+            plan.new.length +
+            plan.changed.length +
+            plan.reports.length +
+            plan.edges.length +
+            plan.definitions.length
+          )}><Icon name="Check" />{t("Confirm import")}</button
       >
     {:else}<p>
         {t("IDs, relationships, endpoints and the hierarchy are validated before saving.")}
