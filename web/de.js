@@ -1,5 +1,8 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Source values · read only": "Quellwerte · schreibgeschützt",
+  "Fields unavailable. Reload the object.": "Felder nicht verfügbar. Objekt erneut laden.",
+  "Not set": "Nicht eingetragen",
   "This URL was disconnected. Confirm a separate inventory with new identities.":
     "Diese URL war bereits verbunden. Separates Inventar mit neuen Identitäten bestätigen.",
   "A restart replaces an unused key. Creating the administrator removes it. Receive it privately and enter your own password.":
