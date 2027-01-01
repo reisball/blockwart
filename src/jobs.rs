@@ -11,7 +11,11 @@ pub(super) fn client() -> Result<reqwest::Client> {
 }
 pub(super) async fn limited(mut response: reqwest::Response) -> Result<V> {
     let mut bytes = Vec::new();
-    while let Some(c) = response.chunk().await.map_err(|_| "network")? {
+    while let Some(c) = response
+        .chunk()
+        .await
+        .map_err(|e| if e.is_timeout() { "timeout" } else { "network" })?
+    {
         need(bytes.len() + c.len() < 2_000_000, "size")?;
         bytes.extend_from_slice(&c)
     }
@@ -39,14 +43,14 @@ fn target(d: &Data, key: &str) -> Result<reqwest::Url> {
     } else {
         return Err("config");
     };
-    let url = reqwest::Url::parse(&raw).map_err(|_| "config")?;
+    let url = reqwest::Url::parse(&raw).map_err(|_| "invalid_url")?;
     need(
         url.has_host()
             && url.password().is_none()
             && url.username().is_empty()
             && matches!(url.scheme(), "http" | "https")
             && url.fragment().is_none(),
-        "host",
+        "invalid_url",
     )?;
     Ok(url)
 }
@@ -54,21 +58,43 @@ impl Catalog {
     pub fn checks(&self, i: &str) -> Map<String, V> {
         let mut out = Map::new();
         for key in ["monitor", "release_url"] {
-            if let Ok(url) = target(&self.items[i].data, key) {
+            let d = &self.items[i].data;
+            if let Ok(url) = target(d, key) {
                 let plan = self
                     .schedules
                     .get(i)
                     .and_then(|r| r.get(key))
                     .filter(|p| s(p, "url") == url.as_str());
-                out.insert(key.into(),json!({"url":url.as_str(),"seconds":plan.map(|p|num(p,"seconds")).unwrap_or(0),"next":plan.map(|p|num(p,"next"))}));
+                let mut config = json!({"url":url.as_str(),"seconds":plan.map(|p|num(p,"seconds")).unwrap_or(0),"next":plan.map(|p|num(p,"next"))});
+                if key == "release_url" {
+                    config["source"] = json!(if d.fields.get(key).is_some_and(|s| !s.is_empty()) {
+                        "explicit"
+                    } else {
+                        "inferred"
+                    });
+                    config["verified"] = json!(
+                        self.observations
+                            .get(i)
+                            .is_some_and(|o| o[key]["state"] == "observed")
+                    );
+                }
+                out.insert(key.into(), config);
+            } else if d.fields.get(key).is_some_and(|s| !s.is_empty()) {
+                out.insert(key.into(), json!({"code":"invalid_url","seconds":0}));
             }
         }
         out
     }
     fn observe(&mut self, i: &str, key: &str, result: Result<V>) -> V {
-        let mut obs = result.unwrap_or_else(|e| json!({"state":"error","code":e}));
+        let mut obs = result.unwrap_or_else(|e| json!({"state":if matches!(e,"approval_required"|"invalid_url"){"not_probed"}else if key=="release_url"{"unavailable"}else{"error"},"code":e}));
         obs["at"] = json!(now());
         let snapshot = self.observations.entry(i.into()).or_insert(json!({}));
+        let attempt = format!("{key}_attempt");
+        if obs["state"] == "not_probed" {
+            snapshot[attempt] = obs.clone();
+            return obs;
+        }
+        snapshot.as_object_mut().unwrap().remove(&attempt);
         if key == "release_url" && obs["state"] != "observed" {
             obs["last"] = snapshot[key]
                 .get("version")
@@ -87,18 +113,53 @@ async fn probe(d: &Data, key: &str, approved: bool) -> Result<V> {
             || url
                 .host_str()
                 .is_some_and(|h| hosts.split(',').any(|allowed| allowed.trim() == h)),
-        "host",
+        "approval_required",
     )?;
-    let response = client()?.get(url).send().await.map_err(|_| "network")?;
+    let response = client()?
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| if e.is_timeout() { "timeout" } else { "network" })?;
     let status = response.status();
     if !status.is_success() {
-        return Ok(json!({"state":"failed","http":status.as_u16()}));
+        let code = match status.as_u16() {
+            403 if response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v == "0") =>
+            {
+                "rate_limited"
+            }
+            429 => "rate_limited",
+            401 | 403 => "access_denied",
+            404 if key == "release_url" => "release_unavailable",
+            _ => "http_error",
+        };
+        return Ok(
+            json!({"state":if key=="release_url"{"unavailable"}else{"failed"},"http":status.as_u16(),"code":code}),
+        );
     }
     if key == "release_url" {
         let result = limited(response).await?;
-        let latest = s(&result, "tag_name");
-        need(!latest.is_empty() && latest.len() < 200, "format")?;
-        return Ok(json!({"state":"observed","version":latest}));
+        let rows = result
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(&result));
+        for row in rows {
+            let tag = s(row, "tag_name").trim();
+            need(
+                (row["draft"] == true || !tag.is_empty())
+                    && tag.len() < 200
+                    && ["draft", "prerelease"]
+                        .iter()
+                        .all(|k| row.get(k).is_none_or(V::is_boolean)),
+                "format",
+            )?;
+            if row["draft"] != true && row["prerelease"] != true {
+                return Ok(json!({"state":"observed","version":tag}));
+            }
+        }
+        return Err("no_stable_release");
     }
     if d.fields.get("provider").is_some_and(|p| p == "gatus") {
         let result = limited(response).await?;
@@ -122,7 +183,21 @@ impl Server {
         if op == "schedule" || op == "probe" {
             need(self.catalog.admin(a), "forbidden")?;
             let key = s(v, "field");
-            let url = target(&r.data, key)?;
+            let url = match target(&r.data, key) {
+                Err("invalid_url") if op == "probe" => {
+                    let obs = c.observe(i, key, Err("invalid_url"));
+                    c.event(
+                        a,
+                        "probe",
+                        i,
+                        0,
+                        json!({"field":key,"status":obs["state"],"reason":obs["code"]}),
+                    );
+                    self.commit(c).await?;
+                    return Ok(obs);
+                }
+                other => other?,
+            };
             let plan = c.schedules.get(i).and_then(|r| r.get(key));
             let approved = plan.is_some_and(|p| s(p, "url") == url.as_str());
             let exact =
@@ -160,11 +235,17 @@ impl Server {
                 self.commit(c).await?;
                 return Ok(json!({"field":key,"seconds":seconds}));
             }
-            if v.get("url").is_some() {
+            if v.get("url").is_some() || v["confirmed"] == true {
                 need(exact, "conflict")?;
             }
             let obs = c.observe(i, key, probe(&r.data, key, approved || exact).await);
-            c.event(a, "probe", i, 0, json!({"field":key,"status":obs["state"]}));
+            c.event(
+                a,
+                "probe",
+                i,
+                0,
+                json!({"field":key,"status":obs["state"],"reason":obs["code"],"http":obs["http"]}),
+            );
             self.commit(c).await?;
             return Ok(obs);
         }

@@ -310,7 +310,7 @@ impl Catalog {
         } else {
             need(rev == 0, "conflict")?;
             if d.parent.is_empty() {
-                need(self.can_create(a),"forbidden")?;
+                need(self.can_create(a), "forbidden")?;
             } else {
                 need(self.level(a, &d.parent) >= 3, "parent_unavailable")?
             }
@@ -332,6 +332,7 @@ impl Catalog {
                     .and_then(|o| o.as_object_mut())
                 {
                     obs.remove(key);
+                    obs.remove(&format!("{key}_attempt"));
                 }
                 if let Some(plans) = self.schedules.get_mut(&i) {
                     plans.remove(key);

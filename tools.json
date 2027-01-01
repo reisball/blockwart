@@ -1277,7 +1277,7 @@
   },
   {
     "name": "blockwart.probe",
-    "description": "One check. Unapproved targets need exact URL, rev and user confirmation via confirmed.",
+    "description": "One check. For approval_required, verify checks[field].url, then pass url, current rev and confirmed=true. not_probed is not an outage. Release unavailable leaves installed version intact.",
     "inputSchema": {
       "type": "object",
       "properties": {

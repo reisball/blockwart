@@ -158,6 +158,9 @@ impl Catalog {
                             .unwrap()
                             .retain(|k, _| k == field || k == &format!("fields.{field}"));
                     }
+                    if e["action"] == "probe" {
+                        e["probe"] = e["detail"].clone();
+                    }
                     // Bound large text diffs in compact history. Full values stay
                     // available with compact=false or by inspecting the revision.
                     let mut shortened = false;

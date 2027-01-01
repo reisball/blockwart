@@ -85,6 +85,8 @@ assert before["checks"]["release_url"] == {
     "url": "https://api.github.com/repos/example/example-search/releases/latest",
     "seconds": 0,
     "next": None,
+    "source": "inferred",
+    "verified": False,
 }
 assert before["checks"]["monitor"]["seconds"] == 0 and not before["observations"]
 infra = api("inspect", {"id": item.replace("search", "edge")})["infrastructure"]

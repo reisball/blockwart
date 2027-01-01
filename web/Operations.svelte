@@ -16,6 +16,22 @@
       if (row.data.kind === "network" && ["gateway", "uplinks_to"].includes(l.relation)) return false;
       return !(l.relation === "member_of" && l.other.kind === "interface");
     }) || [];
+  function reason(code) {
+    return (
+      {
+        approval_required: t("Not checked. Destination approval required."),
+        invalid_url: t("Invalid check URL"),
+        network: t("Connection failed"),
+        timeout: t("Request timed out"),
+        no_stable_release: t("No stable release in this response"),
+        release_unavailable: t("Release information unavailable. Check the URL and permissions."),
+        rate_limited: t("Rate limit reached"),
+        access_denied: t("Access denied by destination"),
+        http_error: t("HTTP request failed"),
+        format: t("Unexpected response format"),
+      }[code] || code
+    );
+  }
   let pending = false;
   onMount(() => {
     let timer = setInterval(async () => {
@@ -117,6 +133,7 @@
     <h3>{t("Checks")}</h3>
     {#each Object.entries(row.checks) as [k, config]}
       {@const result = row.observations?.[k]}
+      {@const attempt = row.observations?.[k + "_attempt"]}
       <div class="minor">
         <div class="line">
           <strong>{k === "monitor" ? "Health · " + (row.data.fields.provider || "HTTP") : "Release"}</strong
@@ -124,13 +141,28 @@
             >{config.seconds ? config.seconds + " s" : t("Off")}</span
           >
         </div>
-        <code>{config.url}</code>
+        {#if config.source}<small
+            >{config.source === "explicit"
+              ? t("Explicit release feed")
+              : t("Suggested from repository")}{config.verified ? " · " + t("Release verified") : ""}</small
+          >{/if}
+        {#if config.url}<code>{config.url}</code>{/if}
+        {#if config.code || attempt}<small>{reason(config.code || attempt.code)}</small>
+          {#if snap.me.admin && attempt?.code === "approval_required"}<small
+              >{t("Verify the exact URL and choose Check now to approve a single request.")}</small
+            >{/if}
+        {/if}
         {#if result}<small
-            >{[label(result.state), result.http, result.version, result.code, $formatTime(result.at)]
+            >{[
+              result.code ? reason(result.code) : label(result.state),
+              result.http,
+              result.version,
+              $formatTime(result.at),
+            ]
               .filter(Boolean)
               .join(" · ")}</small
           >{/if}
-        {#if snap.me.admin}
+        {#if snap.me.admin && config.url}
           <form class="stack" on:submit|preventDefault={() => check(k, config, intervals[k])}>
             <label
               >{t("Interval in seconds")}<input

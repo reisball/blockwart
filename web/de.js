@@ -1,5 +1,21 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Not checked. Destination approval required.": "Nicht geprüft. Das Ziel muss freigegeben werden.",
+  "Verify the exact URL and choose Check now to approve a single request.":
+    "Genaue URL prüfen und mit „Jetzt prüfen“ eine einzelne Anfrage freigeben.",
+  "Invalid check URL": "Ungültige Prüf-URL",
+  "Connection failed": "Verbindung fehlgeschlagen",
+  "Request timed out": "Zeitüberschreitung",
+  "No stable release in this response": "Keine stabile Version in dieser Antwort",
+  "Release information unavailable. Check the URL and permissions.":
+    "Versionsinformationen nicht verfügbar. URL und Rechte prüfen.",
+  "Rate limit reached": "Anfragelimit erreicht",
+  "Access denied by destination": "Ziel verweigert den Zugriff",
+  "HTTP request failed": "HTTP-Anfrage fehlgeschlagen",
+  "Unexpected response format": "Unerwartetes Antwortformat",
+  "Suggested from repository": "Aus dem Repository vorgeschlagen",
+  "Explicit release feed": "Angegebene Release-Quelle",
+  "Release verified": "Release bestätigt",
   "Save the parent first or verify access.":
     "Zuerst das übergeordnete Objekt speichern oder den Zugriff prüfen.",
   "The graph or query changed. Restart the trace.": "Graph oder Abfrage geändert. Bitte neu starten.",
