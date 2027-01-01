@@ -264,9 +264,12 @@
           <form class="stack" on:submit|preventDefault={createAdmin}>
             <label
               >{t("Setup key")}<input
-                type="password"
+                type="text"
                 bind:value={key}
                 autocomplete="off"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
                 required
                 aria-describedby="hint"
               /></label
