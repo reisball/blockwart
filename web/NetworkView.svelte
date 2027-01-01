@@ -3,7 +3,10 @@
   import { lang } from "./api.js";
   import { formatTime } from "./preferences.js";
   import GuestConfig from "./GuestConfig.svelte";
-  $: observed = row.sync?.config?.interfaces || row.sync?.reported_network;
+  $: observed =
+    row.sync?.config?.interfaces ||
+    row.sync?.reported_network?.interfaces ||
+    row.sync?.reported_network?.status === "unavailable";
   export let view, row, open, create, t, label;
   $: d = row.data;
   $: site = d.kind === "site";
@@ -101,7 +104,9 @@
         </div>
         {#if owner}
           <div class="chips">
-            <code>{value(nic.addresses)}</code>
+            {#if nic.addresses?.length}<code>{value(nic.addresses)}</code>{/if}
+            {#if nic.assignment && nic.assignment !== "unknown"}<small>{label(nic.assignment)}</small>{/if}
+            {#if nic.mac}<small>{nic.mac}</small>{/if}
             {#if vlanSummary(nic, $lang)}<small>{vlanSummary(nic, $lang)}</small>{/if}
             {#each port.networks as item}<button class="plain" on:click={() => open(item.id)}
                 >{item.name}</button

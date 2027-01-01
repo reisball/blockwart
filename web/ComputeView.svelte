@@ -2,7 +2,13 @@
   import { formatTime } from "./preferences.js";
   import { displayUnit } from "./compute.js";
   import GuestConfig from "./GuestConfig.svelte";
-  export let c, t, label, open, snap, sync, name;
+  export let subject, c, t, label, open, snap, sync, name;
+  $: extras = c.resources.filter(
+    (r) =>
+      r.source === "manual" ||
+      r.subject !== subject ||
+      !sync?.locked?.includes("fields." + (r.metric === "storage" ? "disk" : r.metric)),
+  );
   $: reportedName = sync?.reported_name !== name && sync?.reported_name;
 </script>
 
@@ -59,29 +65,20 @@
                 ? " · " + label(r.placement)
                 : ""}</small
             >
-            <small class="compute-source">{r.id}</small>
           </div>
         {/each}
       </div>
       {#if list.limited}<small>{t("Showing the first 64. Use the inventory filters for more.")}</small>{/if}
     {/if}
   {/each}
-  {#if c.resources.length}
+  {#if extras.length}
     <strong>{t("Resources")}</strong>
-    {#each c.resources as r}
-      <div>
-        {label(r.scope)} · {label(r.metric)} · <b>{displayUnit(r)}</b>
-        <small class="compute-source"
-          >{snap.items[r.subject].data.name} · {r.subject} · {r.source === "manual"
-            ? label(r.source)
-            : snap.items[r.subject].sync?.label || t("Source observation")}
-          {label(r.freshness)} · {r.observed_at ? $formatTime(r.observed_at) : label("unknown")}</small
-        >
+    {#each extras as r}
+      <div class="line">
+        <span>{label(r.scope)} · {label(r.metric)}</span><b>{displayUnit(r)}</b>
+        {#if r.source !== "manual"}<small>{snap.items[r.subject].data.name}</small>{/if}
+        {#if r.observed_at}<small>{$formatTime(r.observed_at)}</small>{/if}
       </div>
     {/each}
-    {#if !c.resources.some((r) => r.scope === "usage")}<small>{t("Usage unknown")}</small>{/if}
-    {#if c.resources.some((r) => r.scope === "root_filesystem") && !c.resources.some((r) => r.scope === "datastore")}<small
-        >{t("Datastore size unknown")}</small
-      >{/if}
   {/if}
 </section>

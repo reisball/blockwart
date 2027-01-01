@@ -1,3 +1,4 @@
+mod inventory;
 use super::*;
 use crate::proxmox::Options;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,11 @@ pub struct Source {
     node_hosts: Map<String, String>,
     options: Options,
     samples: Map<String, compute::Sample>,
+    // object -> owned path -> selection group
+    locks: Map<String, Map<String, String>>,
+    ports: Map<String, Map<String, String>>,
+    fingerprints: Map<String, String>,
+    paused: bool,
     review: bool,
     rev: u64,
     next: u64,
@@ -272,7 +278,9 @@ impl Source {
         let sample = self.samples.get(i)?;
         let age = chrono::DateTime::parse_from_rfc3339(&sample.observed_at)
             .map_or(i64::MAX, |at| time() - at.timestamp());
-        let freshness = if sample.missing {
+        let freshness = if self.paused {
+            "paused"
+        } else if sample.missing {
             "missing"
         } else if self.review
             || !self.error.is_empty()
@@ -314,6 +322,7 @@ impl Source {
     fn summary(&self, a: &Actor) -> V {
         let mut out = json!({"id":self.id,"provider":self.provider,"name":self.name,"target":self.target,"rev":self.rev,"seconds":self.seconds,"success":self.success,"attempt":self.attempt,"error":self.error,"version":self.version,"pending":self.pending,"count":self.managed.len(),"own":a.uid==self.owner});
         out["options"] = json!(self.options);
+        out["paused"] = json!(self.paused);
         out["unavailable"] = json!(
             self.samples
                 .values()
@@ -409,10 +418,12 @@ impl Source {
             let to = self.placement(c, r);
             let mut previous = None;
             let mut conflict = false;
+            let mut replace = vec![];
             if let Some(i) = self.managed.get(k) {
                 let o = c.items.get(i).ok_or("missing")?;
                 bases.push(json!([i, o.rev, c.link_hash(&self.actor(), i)]));
                 let old = &o.data.fields;
+                replace = self.replacements(c, &o.data, &r.sample, &mut bases);
                 previous = c.edges.get(&format!("pve-{i}")).map(|e| e.to.clone());
                 let moved = previous != to || (r.kind != "node" && to.is_none());
                 conflict = o.deleted
@@ -433,18 +444,15 @@ impl Source {
                     "classify"
                 } else if moved
                     || IMPORTED_FIELDS.iter().any(|key| old.contains_key(*key))
-                    || self.samples.get(i).is_none_or(|old| {
-                        let mut incoming = r.sample.clone();
-                        incoming.observed_at = old.observed_at.clone();
-                        *old != incoming
-                    })
+                    || !replace.is_empty()
+                    || self.fingerprints.get(i) != Some(&hash(&json!(r.sample).to_string()))
                 {
                     "update"
                 } else {
                     "same"
                 };
             }
-            rows.push(json!({"key":k,"action":action,"name":r.name,"node":r.node,"type":r.profile.class,"previous":previous,"to":to,"review_identity":action=="returned"||self.review,"conflict":conflict,"sample":r.sample,"id":self.managed.get(k)}));
+            rows.push(json!({"key":k,"action":action,"name":r.name,"node":r.node,"type":r.profile.class,"previous":previous,"to":to,"review_identity":action=="returned"||self.review,"conflict":conflict,"replace":replace,"sample":r.sample,"id":self.managed.get(k)}));
         }
         for (k, i) in &self.managed {
             if !b.items.contains_key(k) {
@@ -476,6 +484,7 @@ impl Source {
                 need(action != "conflict", "ambiguous_placement")?;
                 if auto
                     && (matches!(action, "new" | "returned" | "classify")
+                        || row["replace"].as_array().is_some_and(|x| !x.is_empty())
                         || b.items
                             .get(key)
                             .is_some_and(|r| !self.managed.contains_key(&r.node)))
@@ -484,9 +493,12 @@ impl Source {
                     continue;
                 }
                 let i = self.managed.entry(key.into()).or_insert_with(id).clone();
-                let previous = self.samples.get(&i).cloned().unwrap_or_default();
+                let previous = self.project_previous(c, &i);
                 if let Some(r) = b.items.get(key) {
                     let mut sample = r.sample.clone();
+                    self.fingerprints
+                        .insert(i.clone(), hash(&json!(sample).to_string()));
+                    Self::metadata(&mut sample);
                     sample.observed_at = at.clone();
                     self.samples.insert(i.clone(), sample);
                 } else if action == "missing" {
@@ -551,10 +563,11 @@ impl Source {
                         }
                     }
                 }
-                if c.items.get(&i).is_none_or(|r| r.data != d) {
-                    c.save(&actor, d, rev)?;
+                if let Some(r) = b.items.get(key) {
+                    self.inventory(c, &actor, d, rev, &r.sample)?;
                 }
-                let current = &self.samples[&i];
+                let projected = self.project_previous(c, &i);
+                let current = &projected;
                 let mut changes = Map::new();
                 for metric in ["cpu", "memory", "storage"] {
                     let value = |obs: &compute::Sample| {
@@ -598,6 +611,7 @@ impl Source {
                 }
             }
         }
+        self.paused = false;
         self.review = false;
         self.success = at;
         self.attempt = self.success.clone();
@@ -617,6 +631,39 @@ impl Source {
     }
 }
 impl Catalog {
+    // Upgrade the old sanitized samples offline, once. No external API or safe access.
+    pub fn fill_inventory(&mut self) -> Result<bool> {
+        let mut changed = false;
+        for (key, mut src) in self.sources.clone() {
+            let mut actor = src.actor();
+            if !self.admin(&actor) {
+                continue;
+            }
+            actor.access["source"] = json!(src.id);
+            actor.access["upgrade"] = json!(true);
+            for (i, sample) in src.samples.clone() {
+                if sample.state.is_empty()
+                    && sample.resources.is_empty()
+                    && sample.config.get("interfaces").is_none()
+                    && sample.reported_network.get("interfaces").is_none()
+                {
+                    continue;
+                }
+                let Some(row) = self
+                    .items
+                    .get(&i)
+                    .filter(|r| !r.deleted && r.data.compute.is_some())
+                else {
+                    continue;
+                };
+                src.inventory(self, &actor, row.data.clone(), row.rev, &sample)?;
+                Source::metadata(src.samples.get_mut(&i).unwrap());
+                changed = true;
+            }
+            self.sources.insert(key, src);
+        }
+        Ok(changed)
+    }
     pub fn provider_facts(&self, a: &Actor, i: &str) -> V {
         if self.level(a, i) == 0 {
             return V::Null;
@@ -624,6 +671,10 @@ impl Catalog {
         let mut out = json!({});
         let mut observation = None;
         for src in self.sources.values() {
+            if let Some(locks) = src.locks.get(i) {
+                out["locked"] = json!(locks.keys().collect::<Vec<_>>());
+                out["managed"] = json!(true);
+            }
             let sample = src.samples.get(i);
             let key = sample
                 .map(|s| s.external_id.as_str())
@@ -635,7 +686,7 @@ impl Catalog {
                         .map(|(key, _)| key.as_str())
                 });
             let Some(key) = key else { continue };
-            out["managed"] = json!(true);
+            out["managed"] = json!(!src.paused);
             if src.options.show_id {
                 out["external_id"] = json!(key)
             }
@@ -818,6 +869,10 @@ impl Server {
                 for sample in src.samples.values_mut() {
                     options.restrict(sample)
                 }
+                if json!(src.options) != json!(options) {
+                    src.fingerprints.clear();
+                }
+                src.release_options(&options);
                 src.options = options;
             }
             src.node_hosts = mappings;
@@ -873,6 +928,13 @@ impl Server {
                         && (300..=604800).contains(&seconds)),
                 "config",
             )?;
+            if seconds == 0 {
+                src.paused = true;
+                src.locks.clear();
+                src.fingerprints.clear();
+            } else {
+                need(!src.paused, "source_review")?;
+            }
             src.seconds = seconds;
             src.next = 0;
             src.rev += 1;

@@ -74,24 +74,33 @@ try {
   await page.getByText("Abgleich abgeschlossen.", { exact: true }).waitFor();
   await click("Inventar");
   await page.locator(".search input").first().fill("192.0.2.201");
-  await page.locator("button.itemrow").filter({ hasText: pve.guest }).click();
-  await page.getByText(/Nesting · An/).waitFor();
+  await page
+    .locator("button.itemrow")
+    .filter({ hasText: new RegExp("^" + pve.guest) })
+    .click();
+  await page.locator('[data-field="nesting"] dd').filter({ hasText: "Ja" }).waitFor();
+  await page.locator("[data-port]").first().waitFor();
   const interfaces = await page.locator("[data-interfaces]").innerText();
-  assert(
-    interfaces.includes("IPv4 DHCP") &&
-      interfaces.includes("192.0.2.201/24") &&
-      !interfaces.includes("Nicht eingetragen"),
-  );
+  assert(interfaces.includes("DHCP") && interfaces.includes("192.0.2.31/24"), interfaces);
+  assert.equal(await page.locator("[data-port]").count(), 2);
+  assert.equal(await page.locator('[data-field="cpu"] dd').innerText(), "2 vCPU");
+  assert.equal(await page.locator('[data-field="memory"] dd').innerText(), "1 GiB");
+  assert.equal(await page.locator('[data-field="disk"]').count(), 0);
+  await page.getByRole("button", { name: /Leere Felder anzeigen/ }).click();
+  assert.equal(await page.locator('[data-field="disk"]').count(), 1);
+  await page.getByRole("button", { name: /Leere Felder ausblenden/ }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: "test-runtime/inventory-sync-de.png" });
   assert.equal(await page.getByText(/192\.0\.2\.201\/24/).count(), 1);
   const text = await page.locator("body").innerText();
   for (const word of [
     "Lab source",
     "lxc/101",
     "192.0.2.31/24",
-    "VLAN 17",
+    "Ungetaggt 17",
     "/dev/dri/renderD128",
     "192.0.2.201/24",
-    "Unprivilegiert",
+    "Nesting",
   ])
     assert(text.includes(word), word);
   for (const word of ["9.1.1", "Proxmox VE", "pve_cpu", "pve_ram"]) assert(!text.includes(word), word);
@@ -104,17 +113,33 @@ try {
   await button("Bearbeiten").first().click();
   const dialog = page.getByRole("dialog");
   assert(await dialog.getByLabel("Ausführungstyp").isDisabled());
+  const cpu = dialog.locator('[data-field="cpu"] input');
+  assert.equal(await cpu.inputValue(), "2 vCPU");
+  assert((await cpu.isDisabled()) && (await dialog.locator('[data-field="nesting"] select').isDisabled()));
+  assert(await dialog.locator('[data-field="disk"] input').isEnabled());
   await dialog.getByLabel("Technologie").fill("Custom Linux");
   await dialog.getByLabel("Produkt", { exact: true }).fill("Manual product");
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await dialog.waitFor({ state: "detached" });
   await page.getByText(/Manual product · Custom Linux/).waitFor();
   await click("Datenquellen");
+  const sourcePanel = page.locator("section").filter({ has: page.getByRole("heading", { name }) });
+  await sourcePanel.getByRole("button", { name: "Deaktivieren" }).click();
+  await page.getByText(/Inaktiv. Zum Fortsetzen/).waitFor();
+  await click("Inventar");
   await page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name }) })
-    .getByRole("button", { name: "Quelle trennen" })
+    .locator("button.itemrow")
+    .filter({ hasText: new RegExp("^" + pve.guest) })
     .click();
+  await button("Bearbeiten").first().click();
+  assert(await cpu.isEnabled());
+  assert.equal(await cpu.inputValue(), "2 vCPU");
+  await cpu.fill("6 vCPU");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.locator('[data-field="cpu"] dd').filter({ hasText: "6 vCPU" }).waitFor();
+  await click("Datenquellen");
+  await sourcePanel.getByRole("button", { name: "Quelle trennen" }).click();
   await page.getByRole("heading", { name }).waitFor({ state: "detached" });
   await click("Lokaler Tresor");
   const item = page.locator(".minor").filter({ hasText: name }).last();

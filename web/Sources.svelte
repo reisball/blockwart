@@ -116,6 +116,12 @@
       return;
     if (
       mode === "schedule" &&
+      !args.seconds &&
+      !confirm(t("Deactivate and unlock all synced fields? Their values will be kept."))
+    )
+      return;
+    if (
+      mode === "schedule" &&
       args.seconds &&
       !confirm(t("Enable regular refreshes of known guests and nodes?"))
     )
@@ -204,7 +210,13 @@
           <button disabled={busy || wallet?.locked} on:click={() => act("preview", src)}
             >{src.count ? t("Preview sync") : t("Preview import")}</button
           >
-          <small>{src.seconds ? src.seconds + " s" : t("Manual")}</small>
+          <small
+            >{src.paused
+              ? t("Inactive. Preview and apply to resume.")
+              : src.seconds
+                ? src.seconds + " s"
+                : t("Manual")}</small
+          >
         </div>
         {#if plan}
           <div class="subpanel">
@@ -243,6 +255,11 @@
                     .filter(Boolean)
                     .join(" · ")}</small
                 >
+                {#each r.replace || [] as change}<div class="notice">
+                    {t("Replace local values")} · {change.object} · {change.path} · {JSON.stringify(
+                      change.before,
+                    )} → {JSON.stringify(change.after)}
+                  </div>{/each}
                 <GuestConfig config={r.sample?.config} reported={r.sample?.reported_network} {t} />
               </div>
             {:else}<p>{t("No changes.")}</p>{/each}
@@ -250,12 +267,13 @@
               <button
                 class="primary"
                 disabled={busy || plan.rows.some((r) => r.conflict)}
-                on:click={() => act("apply", src, { plan: plan.plan })}>{t("Apply")}</button
+                on:click={() => act("apply", src, { plan: plan.plan })}
+                >{src.paused ? t("Resume and apply") : t("Apply")}</button
               ><button on:click={() => (plans = {})}>{t("Cancel")}</button>
             </div>
           </div>
         {/if}
-        {#if src.count}
+        {#if src.count && !src.paused}
           <form
             class="stack"
             on:submit|preventDefault={() => act("schedule", src, { seconds: interval[src.id] })}
@@ -273,11 +291,9 @@
               <button disabled={busy || src.review || src.seconds === interval[src.id]}
                 >{t("Schedule sync")}</button
               >
-              {#if src.seconds}<button
-                  type="button"
-                  disabled={busy}
-                  on:click={() => act("schedule", src, { seconds: 0 })}>{t("Pause")}</button
-                >{/if}
+              <button type="button" disabled={busy} on:click={() => act("schedule", src, { seconds: 0 })}
+                >{t("Deactivate")}</button
+              >
             </div>
           </form>
         {/if}
@@ -347,6 +363,11 @@
         <div class="subpanel stack">
           <strong>{t("Imported data")}</strong>
           <label>{t("Object label (optional)")}<input maxlength="90" bind:value={options.label} /></label>
+          <small
+            >{t(
+              "Selected values are locked after sync. Deselect to keep a value and edit it locally.",
+            )}</small
+          >
           <label class="inline"
             ><input type="checkbox" bind:checked={options.show_id} />{t("Show external ID")}</label
           >

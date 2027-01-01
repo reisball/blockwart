@@ -1,3 +1,5 @@
+.source-lock { margin-inline-start:.35rem; color:var(--teal); display:inline-flex; vertical-align:middle; }
+.source-lock svg {width: .85rem;height:.85rem;}
 :root {
   --bg: #f6f7f9;
   --paper: #fff;
@@ -786,7 +788,9 @@ footer {
   accent-color: var(--teal);
 }
 @media (max-width: 1100px) {
-  :root {
+  .source-lock { margin-inline-start:.35rem; color:var(--teal); display:inline-flex; vertical-align:middle; }
+.source-lock svg {width: .85rem;height:.85rem;}
+:root {
     --nav: 210px;
   }
   .wrap {

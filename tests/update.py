@@ -1,4 +1,4 @@
-"""Real package lifecycle. Supply --previous for a trusted prior 0.3.0 ZIP."""
+"""Real package lifecycle. Supply --previous for a trusted prior ZIP."""
 
 import argparse, fcntl, hashlib, json, os, socket, subprocess as sp, sys, tempfile, time, uuid, zipfile
 from pathlib import Path
@@ -36,7 +36,8 @@ def boot(root, previous, unit):
         # validation additionally runs with the prior package outside CI.
         for f in ["VERSION", "updates.py", "blockwart"]:
             (app / f).unlink()
-    assert not (app / "VERSION").exists()
+    if (app / "VERSION").exists():
+        assert previous and (app / "VERSION").read_text().strip() != version
     (app / "custom.txt").write_text("keep")
     if unit:
         unit_path = root / unit
@@ -222,7 +223,9 @@ def test(root, args):
         verify()
         print("OK interrupted transaction gated writes and recovered", flush=True)
         broken = root / "broken.zip"
-        with zipfile.ZipFile(zip_path) as good, zipfile.ZipFile(broken, "w") as bad:
+        with zipfile.ZipFile(zip_path) as good, zipfile.ZipFile(
+            broken, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
+        ) as bad:
             for info in good.infolist():
                 data = good.read(info)
                 if info.filename == "Blockwart/VERSION":
@@ -230,7 +233,8 @@ def test(root, args):
                 if info.filename == "Blockwart/dist/app.css":
                     data = b"/* wrong build */"
                 bad.writestr(info.filename, data)
-        assert "restored and verified" in update(package=broken, ok=False)
+        failed = update(package=broken, ok=False)
+        assert "restored and verified" in failed, failed
         verify()
         assert checksum(app / "bin/blockwart-mcp") == checksum(
             base / "bin/blockwart-mcp"

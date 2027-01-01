@@ -1,10 +1,11 @@
 <script>
   import InterfaceEditor from "./InterfaceEditor.svelte";
   import ComputeEditor from "./ComputeEditor.svelte";
-  import { applicableFields, fieldLabel } from "./fields.js";
+  import { applicableFields, fieldLabel, flags } from "./fields.js";
   import Icon from "./Icon.svelte";
   import { api, problem, kinds, work, uuid, projectStates } from "./api.js";
   export let snap, definitions, edit, rows, t, label, close, saved, admin;
+  $: locks = edit.sync?.locked || [];
   let latest = null,
     wiring = {},
     base = snap.bases[edit.data.id],
@@ -94,12 +95,7 @@
           ></label
         >
       </div>
-      {#if ["host", "system", "service"].includes(d.kind)}<ComputeEditor
-          bind:d
-          {t}
-          {label}
-          managed={!!edit.sync?.managed}
-        />{/if}
+      {#if ["host", "system", "service"].includes(d.kind)}<ComputeEditor bind:d {t} {label} {locks} />{/if}
       <label
         >{t("Parent")}<select
           required={work.includes(d.kind) || ["interface", "uplink"].includes(d.kind)}
@@ -113,7 +109,16 @@
         </select></label
       >
       {#if ["interface", "network"].includes(d.kind)}
-        {#key key + d.kind}<InterfaceEditor {edges} {snap} {rows} bind:d bind:wiring {t} {label} />{/key}
+        {#key key + d.kind}<InterfaceEditor
+            {locks}
+            {edges}
+            {snap}
+            {rows}
+            bind:d
+            bind:wiring
+            {t}
+            {label}
+          />{/key}
       {/if}
       {#if d.kind === "project"}
         {#each ["summary", "motivation", "goal"] as k}
@@ -148,14 +153,26 @@
         </details>
       {/if}
       {#each fieldKeys.filter((k) => d.kind !== "project" || !["summary", "motivation", "goal"].includes(k)) as k (k)}
+        {@const locked = locks.includes("fields." + k)}
         <label data-field={k}
           >{fieldLabel(k, definitions, t)}
-          {#if k === "installed_at"}<input
+          {#if locked}<small class="source-lock">{t("Locked by data source")} {edit.sync?.label || ""}</small
+            >{/if}
+          {#if flags.includes(k) && ["true", "false", ""].includes(d.fields[k] || "")}<select
+              disabled={locked}
+              value={d.fields[k] || ""}
+              on:change={(e) => setField(k, e.currentTarget.value)}
+              ><option value="">{t("Unknown")}</option><option value="true">{t("Yes")}</option><option
+                value="false">{t("No")}</option
+              ></select
+            >
+          {:else if k === "installed_at"}<input
               type="date"
               value={d.fields[k] ?? ""}
               on:input={(e) => setField(k, e.currentTarget.value)}
             />
           {:else if k === "address_mode"}<select
+              disabled={locked}
               value={d.fields[k] ?? ""}
               on:change={(e) => setField(k, e.currentTarget.value)}
             >
@@ -170,7 +187,8 @@
                 >Gatus</option
               ></select
             >
-          {:else if ["steps", "check", "rollback", "criteria", "result", "answer", "goal", "conditions", "prerequisites"].includes(k)}<textarea
+          {:else if ["steps", "check", "rollback", "criteria", "result", "answer", "goal", "conditions", "prerequisites", "reported_addresses", "passthrough"].includes(k)}<textarea
+              disabled={locked}
               rows="3"
               value={d.fields[k] ?? ""}
               on:input={(e) => setField(k, e.currentTarget.value)}
@@ -185,6 +203,7 @@
                     .filter(Boolean)], ) as role}<option value={role}></option>{/each}</datalist
             >
           {:else}<input
+              disabled={locked}
               value={d.fields[k] ?? ""}
               on:input={(e) => setField(k, e.currentTarget.value)}
             />{/if}</label

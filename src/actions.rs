@@ -276,19 +276,22 @@ impl Catalog {
         if let Some(old) = existing {
             need(self.level(a, &i) >= 3, "forbidden")?;
             need(old.rev == rev, "conflict")?;
-            if a.access["kind"] != "source"
-                && self
+            if a.access["kind"] != "source" {
+                for src in self.sources.values() {
+                    src.check_write(&old.data, &d)?;
+                }
+                if self
                     .sources
                     .values()
                     .any(|src| src.managed.values().any(|x| x == &i))
-            {
-                need(
-                    d.class() == old.data.class()
-                        && !d.fields.keys().chain(old.data.fields.keys()).any(|k| {
+                {
+                    need(
+                        !d.fields.keys().chain(old.data.fields.keys()).any(|k| {
                             k.starts_with("pve_") && d.fields.get(k) != old.data.fields.get(k)
                         }),
-                    "immutable",
-                )?;
+                        "immutable",
+                    )?;
+                }
             }
             need(
                 old.data.kind == d.kind && d.kind != "chronicle",
@@ -597,7 +600,7 @@ impl Catalog {
                     !self
                         .sources
                         .values()
-                        .any(|src| src.managed.values().any(|x| x == i) || src.target == i),
+                        .any(|src| src.owns(i) || src.target == i),
                     "source_in_use",
                 )?;
                 let r = self.items.get_mut(i).ok_or("missing")?;

@@ -121,7 +121,14 @@ with tempfile.TemporaryDirectory() as path:
         lxc = api("find", {"q": "Fixture-LXC-" + salt, "compact": True})["rows"][0]
         assert lxc["compute"]["state"] == "stopped"
         assert not any(k.startswith("pve_") for k in lxc.get("facts", {}))
-        assert lxc["sync"] == dict(managed=True, external_id="lxc/101")
+        assert lxc["sync"]["managed"] and lxc["sync"]["external_id"] == "lxc/101"
+        assert set(lxc["sync"]["locked"]) == {
+            "compute.type",
+            "compute.state",
+            "fields.cpu",
+            "fields.memory",
+            "fields.disk",
+        }
         assert "9.1.1" not in str(lxc) and row()["version"] == "9.1.1"
         assert api("inspect", {"id": host})["sync"] is None
         assert [x[1] for x in lxc["placement"]] == [
@@ -135,6 +142,23 @@ with tempfile.TemporaryDirectory() as path:
             return api("inspect", {"id": i})
 
         obj = guest()
+        assert obj["data"]["fields"] == dict(cpu="2 vCPU", memory="1 GiB", disk="8 GiB")
+        for patch in (
+            dict(fields={"cpu": None}),
+            dict(fields={"memory": "9"}),
+            dict(data=dict(obj["data"], fields={})),
+            dict(
+                data=dict(
+                    obj["data"], compute=dict(obj["data"]["compute"], state="running")
+                )
+            ),
+        ):
+            assert (
+                api("save_object", dict(key=key(), id=i, rev=obj["rev"], **patch), 400)[
+                    "error"
+                ]
+                == "source_locked"
+            )
         assert any(
             r["metric"] == "memory" and r["value"] == 1024**3
             for r in obj["compute"]["resources"]
@@ -151,7 +175,9 @@ with tempfile.TemporaryDirectory() as path:
                 "id": i,
                 "data": dict(
                     obj["data"],
-                    fields={"summary": "Manual note", "version": "2.3.4"},
+                    fields=dict(
+                        obj["data"]["fields"], summary="Manual note", version="2.3.4"
+                    ),
                     compute=dict(
                         obj["data"]["compute"], technology="Linux", product="My worker"
                     ),
@@ -173,7 +199,8 @@ with tempfile.TemporaryDirectory() as path:
             edited["compute"]["technology"] == "Linux"
             and edited["compute"]["product"] == "My worker"
         )
-        assert edited["rev"] == obj["rev"] + 1
+        assert edited["rev"] == obj["rev"] + 2
+        assert edited["data"]["fields"]["cpu"] == "3 vCPU"
         assert {
             r["metric"]: r["value"] for r in edited["compute"]["resources"]
         } == dict(cpu=3, memory=3 * 1024**3, storage=8 * 1024**3)
@@ -210,6 +237,25 @@ with tempfile.TemporaryDirectory() as path:
         )
         Fixture.error = False
         assert action("schedule", seconds=0)["seconds"] == 0
+        assert not guest()["sync"].get("locked") and row()["paused"]
+        assert guest()["data"]["fields"]["cpu"] == "3 vCPU"
+        api(
+            "save_object",
+            dict(key=key(), id=i, rev=guest()["rev"], fields=dict(cpu="4 vCPU")),
+        )
+        action("schedule", 400, seconds=300, confirmed=True)
+        changed_plan = preview()
+        assert (
+            next(x for x in changed_plan["rows"] if x.get("id") == i)["replace"][0][
+                "before"
+            ]
+            == "4 vCPU"
+        )
+        apply(changed_plan)
+        assert (
+            guest()["data"]["fields"]["cpu"] == "3 vCPU"
+            and "fields.cpu" in guest()["sync"]["locked"]
+        )
         assert all(ok for _, ok in hits)
         assert secret not in str(api("history", {"audit": True})) + str(
             api("export")
@@ -244,6 +290,21 @@ with tempfile.TemporaryDirectory() as path:
 
         b = admin_agent()
         operator = b["token"]["value"]
+        locked = call(
+            "mcp",
+            dict(
+                id=1,
+                method="tools/call",
+                params={
+                    "name": "blockwart.save_object",
+                    "arguments": dict(
+                        id=i, rev=guest()["rev"], key=key(), fields={"cpu": "7 vCPU"}
+                    ),
+                },
+            ),
+            operator,
+        )["result"]
+        assert locked["isError"] and "source_locked" in str(locked)
         limited = api(
             "token", dict(id=b["id"], label="Restricted", mode="read", days=1)
         )["value"]
@@ -485,56 +546,73 @@ with tempfile.TemporaryDirectory() as path:
         guest_config[lxc_path]["unprivileged"] = 1
         mcp("apply", plan=mcp("preview")["plan"])
         assert row()["unavailable"] == 1
-        assert api("find", {"q": "192.0.2.31"})["rows"][0]["id"] == i
+        assert i in [x["id"] for x in api("find", {"q": "192.0.2.31"})["rows"]]
         sync = guest()["sync"]
-        assert sync["label"] == "Lab" and "api_version" not in sync
-        flags = sync["config"]["features"]
-        assert flags == dict(
-            privileged=False,
-            nesting=True,
-            keyctl=True,
-            fuse=False,
-            on_boot=True,
-            os_type="debian",
+        assert sync["label"] == "Lab" and sync["config"] == {"status": "configured"}
+        f = guest()["data"]["fields"]
+        for key_name, value in dict(
+            privileged="false",
+            nesting="true",
+            keyctl="true",
+            fuse="false",
+            on_boot="true",
+            os="debian",
+            address="192.0.2.31",
+            address_mode="static",
+            passthrough="dev0 · /dev/dri/renderD128",
+        ).items():
+            assert f[key_name] == value and "fields." + key_name in sync["locked"]
+        assert f["disk"] == "8 GiB" and "fields.disk" not in sync["locked"]
+        snap = api("snapshot")["items"]
+
+        def interfaces(owner):
+            return {
+                r["data"]["fields"]["slot"]: r
+                for r in snap.values()
+                if r["data"]["kind"] == "interface" and r["data"]["parent"] == owner
+            }
+
+        ports = interfaces(i)
+        assert set(ports) == {"net0", "net1"}
+        port = ports["net0"]["data"]
+        assert (
+            port["nic"]["untagged"] == 17
+            and port["nic"]["addresses"] == ["192.0.2.31/24"]
+            and port["nic"]["mac"] == "02:00:00:00:00:11"
         )
-        nic0, nic1 = sync["config"]["interfaces"]
-        assert nic0 == dict(
-            slot="net0",
-            name="eth0",
-            type="veth",
-            bridge="vmbr0",
-            mac="02:00:00:00:00:11",
-            ip="192.0.2.31/24",
-            ip6="auto",
-            gw="192.0.2.1",
-            vlan=17,
-            firewall=True,
-            origin="lxc",
+        assert (
+            port["fields"]["bridge"] == "vmbr0"
+            and port["fields"]["gw"] == "192.0.2.1"
+            and port["fields"]["firewall"] == "true"
         )
-        assert nic1["ip"] == "dhcp"
-        assert sync["config"]["devices"] == [
-            dict(slot="dev0", path="/dev/dri/renderD128")
+        assert ports["net1"]["data"]["nic"]["assignment"] == "dhcp"
+        assert (
+            api(
+                "save_object",
+                dict(
+                    key=key(),
+                    id=port["id"],
+                    rev=ports["net0"]["rev"],
+                    data=dict(port, nic=dict(port["nic"], untagged=18)),
+                ),
+                400,
+            )["error"]
+            == "source_locked"
+        )
+        vm = snap[missing["id"]]["data"]["fields"]
+        assert (
+            vm["guest_agent"] == "true"
+            and "0000:01:00.0 · PCIe · VGA" in vm["passthrough"]
+            and "lab-device" in vm["passthrough"]
+        )
+        vm_port = interfaces(missing["id"])["net0"]["data"]
+        assert vm_port["nic"]["tagged"] == "12,16" and vm_port["nic"]["addresses"] == [
+            "2001:db8::4/64"
         ]
-        vm = api("inspect", {"id": missing["id"], "sections": ["sync"]})["sync"][
-            "config"
-        ]
-        assert vm["features"]["guest_agent"] and vm["interfaces"] == [
-            dict(
-                slot="net0",
-                model="virtio",
-                mac="02:00:00:00:00:12",
-                bridge="vmbr1",
-                trunks="12;16",
-                ip="dhcp",
-                ip6="2001:db8::4/64",
-                gw6="2001:db8::1",
-                origin="cloud-init",
-            )
-        ]
-        assert vm["devices"] == [
-            {"slot": "hostpci0", "pci": "0000:01:00.0", "pcie": True, "x-vga": True},
-            dict(slot="hostpci1", mapping="lab-device", pcie=False, **{"x-vga": False}),
-        ]
+        assert (
+            vm_port["fields"]["model"] == "virtio"
+            and vm_port["fields"]["address_origin"] == "cloud-init"
+        )
         scoped = api(
             "account",
             dict(
@@ -559,8 +637,8 @@ with tempfile.TemporaryDirectory() as path:
             + str(api("export"))
             + (folder / api("backup")["file"]).read_text()
         )
-        assert i in [r["id"] for r in api("find", {"vlan": 17})["rows"]]
-        assert missing["id"] in [r["id"] for r in api("find", {"vlan": 16})["rows"]]
+        assert port["id"] in [r["id"] for r in api("find", {"vlan": 17})["rows"]]
+        assert vm_port["id"] in [r["id"] for r in api("find", {"vlan": 16})["rows"]]
         history = call("history", {"id": i}, scoped)
         assert all(
             x not in str(history)
@@ -598,41 +676,41 @@ with tempfile.TemporaryDirectory() as path:
         assert api("inspect", {"id": missing["id"]})["sync"]["reported_network"] == {
             "status": "not_running"
         }
-        assert guest()["sync"]["reported_network"]["interfaces"] == [
-            dict(
-                name="eth1",
-                mac="02:00:00:00:00:13",
-                addresses=["192.0.2.201/24", "2001:db8::3/64"],
-            )
-        ]
-        assert call("find", {"q": "192.0.2.201", "compact": True}, scoped)["rows"][0][
-            "sync"
-        ]["configured_ips"] == ["192.0.2.31/24", "auto", "dhcp"]
+        assert (
+            guest()["data"]["fields"]["reported_addresses"]
+            == "eth1 192.0.2.201/24\neth1 2001:db8::3/64"
+        )
+        assert (
+            call("find", {"q": "192.0.2.201", "compact": True}, scoped)["rows"][0][
+                "facts"
+            ]["address"]
+            == "192.0.2.31"
+        )
         lost["status"] = "running"
         guest_config[lxc_path].update(unprivileged=0, features="nesting=0")
         assert not trigger()["error"]
-        flags = guest()["sync"]["config"]["features"]
-        assert flags["privileged"] and not flags["nesting"]
+        flags = guest()["data"]["fields"]
+        assert flags["privileged"] == "true" and flags["nesting"] == "false"
         vm_read = api("find", {"q": "192.0.2.205", "compact": True})["rows"][0]
         assert (
-            vm_read["sync"]["reported_ips"] == ["192.0.2.205/24"]
+            "192.0.2.205/24" in vm_read["facts"]["reported_addresses"]
             and vm_read["id"] == missing["id"]
         )
         assert canary not in str(api("snapshot"))
         mcp("configure", **settings, options=dict(network=False))
-        assert "interfaces" not in guest()["sync"]["config"]
-        assert guest()["sync"]["config"]["features"] == flags
         assert (
-            api("find", {"q": "192.0.2.31"})["count"] == 0
-            and api("find", {"q": "192.0.2.201"})["count"] == 1
+            guest()["data"]["fields"] == flags
+            and "fields.address" not in guest()["sync"]["locked"]
         )
+        assert not api("inspect", {"id": port["id"]})["sync"]
+        assert api("find", {"q": "192.0.2.31"})["count"] >= 1
         del guest_config[vm_ips]
         action("schedule", seconds=0)
         del guest_config[lxc_path]
         apply(preview())
         assert (
             row()["ip_unavailable"] == 1
-            and api("find", {"q": "192.0.2.205"})["count"] == 0
+            and api("find", {"q": "192.0.2.205"})["count"] == 1
         )
         assert (
             guest()["sync"]["config"] == {"status": "unavailable"}
@@ -652,18 +730,27 @@ with tempfile.TemporaryDirectory() as path:
                 cpu=False,
             )
         )
-        assert (
-            guest()["sync"] == dict(managed=True)
-            and api("find", {"q": "192.0.2.201"})["count"] == 0
-        )
-        assert api("find", {"q": "192.0.2.31"})["count"] == 0
+        remaining = guest()["sync"]
+        assert set(remaining["locked"]) == {
+            "fields.memory",
+            "compute.type",
+            "compute.state",
+        }
+        assert guest()["data"]["fields"] == flags
+        assert api("find", {"q": "192.0.2.201"})["count"] == 1
         assert [r["metric"] for r in guest()["compute"]["resources"]] == ["memory"]
         previous = len(hits)
         apply(preview())
-        assert len(hits) == previous + 4 and guest()["sync"] == dict(managed=True)
+        assert len(hits) == previous + 4 and guest()["sync"] == remaining
         assert mcp("disconnect", confirmed=True)["ok"]
         assert guest()["sync"] == dict(managed=False)
         assert guest()["compute"]["freshness"] == "disconnected"
+        assert guest()["data"]["fields"] == flags
+        api(
+            "save_object",
+            dict(key=key(), id=i, rev=guest()["rev"], fields=dict(memory="8 GiB")),
+        )
+        assert guest()["data"]["fields"]["memory"] == "8 GiB"
         assert src("register", 400, **params)["error"] == "source_reuse"
         # Re-registering the same endpoint cannot silently adopt the old numeric IDs.
         fresh = call(

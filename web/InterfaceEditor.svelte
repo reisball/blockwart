@@ -1,5 +1,6 @@
 <script>
-  export let edges, snap, rows, d, wiring, t, label;
+  export let edges, snap, rows, d, wiring, t, label, locks;
+  $: locked = (k) => locks.includes("nic." + k);
   let untagged = typeof d.nic?.untagged === "number" ? "vlan" : d.nic?.untagged || "";
   function setUntagged(mode) {
     untagged = mode;
@@ -35,7 +36,7 @@
   {#if d.nic}
     <div class="pair">
       <label
-        >{t("Interface type")}<select bind:value={d.nic.type}>
+        >{t("Interface type")}<select disabled={locked("type")} bind:value={d.nic.type}>
           {#each types as k}<option value={k}>{label(k)}</option>{/each}
         </select></label
       >
@@ -52,6 +53,7 @@
     </div>
     <label
       >{t("IP assignment")}<select
+        disabled={locked("assignment")}
         value={d.nic.assignment || "unknown"}
         on:change={(e) => (d.nic.assignment = e.currentTarget.value)}
         >{#each assignment as k}<option value={k}>{label(k)}</option>{/each}</select
@@ -63,7 +65,7 @@
           >{title}<input
             data-nic={k}
             placeholder={hint}
-            disabled={empty(d.nic[k])}
+            disabled={locked(k) || empty(d.nic[k])}
             value={k === "addresses" ? d.nic[k]?.join(", ") || "" : d.nic[k] || ""}
             on:change={(e) => input(k, e.currentTarget.value)}
           /></label
@@ -71,6 +73,7 @@
         <label class="inline"
           ><input
             type="checkbox"
+            disabled={locked(k)}
             checked={empty(d.nic[k])}
             on:change={(e) => (d.nic[k] = e.currentTarget.checked ? (k === "addresses" ? [] : "") : null)}
           />{t("Explicitly absent")} · {title}</label
@@ -82,6 +85,7 @@
       <label
         >{t("Untagged traffic")}<select
           data-nic="untagged"
+          disabled={locked("untagged")}
           value={untagged}
           on:change={(e) => setUntagged(e.currentTarget.value)}
         >
@@ -95,6 +99,7 @@
         <label
           >{t("Untagged VLAN")}<input
             data-nic="native"
+            disabled={locked("untagged")}
             type="number"
             min="1"
             max="4094"

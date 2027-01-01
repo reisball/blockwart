@@ -1491,7 +1491,7 @@
   },
   {
     "name": "blockwart.source",
-    "description": "Admin Proxmox. Configure existing ID with rev, full settings and confirmed. Changed trust/target requires rebind and own safe entry. Review preview plan before apply.",
+    "description": "Admin Proxmox. Configure existing ID with rev, full settings and confirmed. Changed trust/target requires rebind and own safe entry. Preview before apply. Check replace for manual values. schedule seconds=0 deactivates and releases fields, apply resumes. disconnect keeps inventory.",
     "inputSchema": {
       "type": "object",
       "properties": {
