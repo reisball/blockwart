@@ -323,20 +323,49 @@ nav .brand {
 .spacer {
   flex: 1;
 }
-.navigation-tools {display:flex;align-items:center;gap:2px}
-.navigation-tools .plain {padding:8px;min-height:36px}
+.navigation-tools {
+  display:flex;
+  flex:none;
+  align-items:center;
+  justify-content:space-between;
+  gap:2px;
+  padding:8px 12px;
+  border-top:1px solid var(--line);
+}
+.navigation-tools .plain {
+  min-height:36px;
+  padding:6px;
+  gap:6px;
+  font-size:12px;
+  white-space:nowrap;
+}
 @media(min-width:901px){
   nav.rail {width:72px}
   .app.rail {margin-left:72px}
-  nav.concealed, nav.rail .brand span, nav.rail .group, nav.rail .profile :is(div,.avatar),.app.concealed .navigation-tools button:first-child {display:none}
+  nav.concealed, nav.rail .brand span, nav.rail .group, nav.rail .profile :is(div,.avatar) {display:none}
   .app.concealed {margin-left:0}
   nav.rail .navlinks {padding:4px 10px 24px;scrollbar-width:thin}
   nav.rail .brand,nav.rail .profile,nav.rail .navlinks button {justify-content:center;padding-inline:0}
   nav.rail button.active {box-shadow:inset 3px 0 var(--teal)}
-  nav.rail .navlinks button span {display:none}
-  nav.rail .navlinks button:is(:hover,:focus) span {position:fixed;left:67px;display:block;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--paper);box-shadow:var(--shadow);pointer-events:none}
+  nav.rail .navigation-tools {flex-direction:column}
+  nav.rail .navigation-tools .plain {width:100%;justify-content:center}
+  nav.rail :is(.navlinks,.navigation-tools) button span {display:none}
+  nav.rail .navlinks button:is(:hover,:focus) span,
+  nav.rail .navigation-tools button:is(:hover,:focus-visible) span {position:fixed;left:67px;display:block;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--paper);box-shadow:var(--shadow);pointer-events:none}
 }
-@media(max-width:900px){.navigation-tools {display:none}}
+@media (min-width:901px) and (max-height:1060px) {
+  nav .brand {height:66px;padding-block:12px}
+  nav .profile {padding-block:10px}
+  nav .group {margin-block:14px 5px}
+  nav .group:first-child {margin-top:7px}
+  nav .navlinks, nav.rail .navlinks {padding-bottom:10px}
+  nav .navlinks button {min-height:clamp(34px,4.1vh,42px);margin-bottom:2px;padding-block:5px}
+}
+@media (min-width:901px) and (max-width:1100px) {
+  nav:not(.rail) .navigation-tools {padding-inline:6px;flex-wrap:wrap}
+  nav:not(.rail) .navigation-tools .plain {gap:4px;padding-inline:4px}
+}
+@media(max-width:900px){.navigation-tools,.restore-sidebar {display:none}}
 .compact-type {display:none}
 @media (max-width: 650px) {
   .itemrow .compact-type {display:block;white-space:normal;overflow-wrap:anywhere}

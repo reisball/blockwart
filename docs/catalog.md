@@ -6,7 +6,7 @@
 
 - Open **Quick filters** above the cards to choose any of the ten standard inventory types. The initial four are hosts, devices, networks and services. Hiding all cards keeps the settings control. Your selection is saved per account in this browser. Counts include the visible, non-archived inventory for that type regardless of the current search.
 - Use the type picker or cards to toggle one or more types. A host or service matches when both are selected. Search, status and compute filters further narrow that set. **All types** clears only the type selection. Use the reset button to clear all filters.
-- On a wide screen use **Icons only**, **Expand sidebar** or **Hide sidebar** in the top bar. Focus or hover an icon to reveal its label. **Show sidebar** restores hidden navigation. Small screens use **Menu**. Changing the layout leaves the page and form state intact.
+- On a wide screen use **Icons only** or **Hide** above your profile in the left sidebar. Focus or hover an icon to reveal its label. Choose **Expand sidebar** in the icon rail. When hidden, **Show sidebar** appears in the header. Small screens use **Menu**. Changing the layout leaves the page and form state intact.
 - **Overview** and **Edit** use the same applicable fields, including role-specific definitions. A missing optional value shows **Not set**. Compare the revision number when checking a change. Source fields are read-only and manual specifications stay independent of observed capacity. Object permissions determine whether **Edit** is available.
 
 ## Compute and placement

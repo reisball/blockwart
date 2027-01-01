@@ -27,6 +27,7 @@
 | [#804](https://github.com/reisball/blockwart/issues/804) | [Interface fixture](../examples/interfaces.json), [API and MCP tests](../tests/interfaces.py) in `tests/verify.py`, [desktop and mobile journeys](../tests/interfaces-ui.mjs) in `tests/browser_suite.py`. Check two sites, independent and shared uplinks, rename and move, tagged trunks, untagged traffic and ingress PVID, independent switch metadata, ambiguous paths, explicit routing, access boundaries, legacy labels, editing, import preview, graph and Back. |
 | [#806](https://github.com/reisball/blockwart/issues/806) | The same suites run [MCP and authorization cases](../tests/projects.py), [browser journeys](../tests/projects-ui.mjs) and [export and import](../tests/roundtrip.py). Exercise the [project example](projects.md), finding edits, report access and independent service placement. |
 | [#808](https://github.com/reisball/blockwart/issues/808) | [Update test](../tests/update.py) checks installation, token continuity, restricted access, cold copy, interrupted switch, recovery and failed health checks. See [reproduction](updates.md#reproduce) for a previous ZIP, systemd and private LAN variants. The preferences test uses synthetic release responses. |
+| [#809](https://github.com/reisball/blockwart/issues/809) | [Inventory browser checks](../tests/inventory-ui.mjs) verify control placement inside navigation, focus transfer to the header and back, compact labels, retained draft, filters and mobile menu. |
 
 ### Delivery history
 
@@ -38,6 +39,7 @@
 | [#803](https://github.com/reisball/blockwart/pull/803) | #798–801 field consistency, navigation, inventory cards and filters |
 | [#805](https://github.com/reisball/blockwart/pull/805) | #804 sites, interfaces, VLANs and uplinks |
 | [#807](https://github.com/reisball/blockwart/pull/807) | #806 project briefs, work, findings, links and reports |
+| [#810](https://github.com/reisball/blockwart/pull/810) | #808 package update, cold backup, rollback and release check |
 
 These checks use disposable data. They do not validate a physical LAN, production system service, live source, user data or external identity provider.
 

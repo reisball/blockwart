@@ -261,6 +261,12 @@
       history.replaceState({ page: "inventory" }, "", "/");
     }
   }
+  let hideSidebar, showSidebar;
+  async function setSidebarHidden(hidden) {
+    sidebar = hidden ? "hidden" : "expanded";
+    await tick();
+    (hidden ? showSidebar : hideSidebar)?.focus({ preventScroll: true });
+  }
   function siteOf(row, snap) {
     let x = row;
     while (x) {
@@ -478,6 +484,28 @@
         {/if}
       {/each}
     </div>
+    <div class="navigation-tools">
+      <button
+        class="plain"
+        aria-controls="navigation"
+        aria-label={sidebar === "icons" ? t("Expand sidebar") : t("Icons only")}
+        on:click={() => (sidebar = sidebar === "icons" ? "expanded" : "icons")}
+      >
+        <Icon name={sidebar === "icons" ? "PanelLeftOpen" : "PanelLeftClose"} size={17} />
+        <span>{sidebar === "icons" ? t("Expand sidebar") : t("Icons only")}</span>
+      </button>
+      <button
+        bind:this={hideSidebar}
+        class="plain"
+        aria-controls="navigation"
+        aria-expanded="true"
+        aria-label={t("Hide sidebar")}
+        on:click={() => setSidebarHidden(true)}
+      >
+        <Icon name="PanelLeft" size={17} />
+        <span>{sidebar === "icons" ? t("Hide sidebar") : t("Hide")}</span>
+      </button>
+    </div>
     <div class="profile">
       <span class="avatar">{me.name?.slice(0, 2).toUpperCase()}</span>
       <div><strong>{me.name}</strong><small>{label(me.role)}</small></div>
@@ -486,28 +514,17 @@
   </nav>
   <main class="app" class:rail={sidebar === "icons"} class:concealed={sidebar === "hidden"}>
     <div class="top">
-      <div class="navigation-tools">
+      {#if sidebar === "hidden"}
         <button
-          class="plain"
+          bind:this={showSidebar}
+          class="plain restore-sidebar"
           aria-controls="navigation"
-          title={sidebar === "expanded" ? t("Icons only") : t("Expand sidebar")}
-          aria-label={sidebar === "expanded" ? t("Icons only") : t("Expand sidebar")}
-          on:click={() => (sidebar = sidebar === "expanded" ? "icons" : "expanded")}
+          aria-expanded="false"
+          on:click={() => setSidebarHidden(false)}
         >
-          <Icon name={sidebar === "expanded" ? "PanelLeftClose" : "PanelLeftOpen"} />
+          <Icon name="PanelLeftOpen" />{t("Show sidebar")}
         </button>
-        <button
-          class="plain"
-          aria-controls="navigation"
-          aria-expanded={sidebar !== "hidden"}
-          title={sidebar === "hidden" ? t("Show sidebar") : t("Hide sidebar")}
-          aria-label={sidebar === "hidden" ? t("Show sidebar") : t("Hide sidebar")}
-          on:click={() => (sidebar = sidebar === "hidden" ? "expanded" : "hidden")}
-        >
-          <Icon name={sidebar === "hidden" ? "PanelLeftOpen" : "PanelLeft"} />
-          {#if sidebar === "hidden"}{t("Show sidebar")}{/if}
-        </button>
-      </div>
+      {/if}
       <button
         class="mobile"
         aria-controls="navigation"
