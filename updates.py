@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import stat
@@ -313,6 +314,13 @@ class Instance:
             try:
                 require(self.pid() == pid, "Process changed before stop")
                 signal.pidfd_send_signal(handle, signal.SIGTERM)
+                # /proc/<pid>/environ becomes unreadable during process exit.
+                # Wait on the verified handle instead of reopening it mid-exit.
+                if not select.select([handle], [], [], 15)[0]:
+                    raise ValueError("Stop timed out")
+                if self.child:
+                    self.child.wait(timeout=1)
+                return
             finally:
                 os.close(handle)
         for _ in range(150):

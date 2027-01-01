@@ -53,6 +53,9 @@ def boot(root, previous, unit):
 
 def test(root, args):
     unit = "blockwart-test-" + uuid.uuid4().hex + ".service" if args.systemd else None
+    # The standalone fixture may itself be run by a systemd CI runner.
+    # Only a unit that starts the test server should set its invocation ID.
+    os.environ.pop("INVOCATION_ID", None)
     app, port, proc = boot(root, args.previous, unit)
     runtime = app / "runtime"
     host = "127.0.0.1:" + str(port)
@@ -64,13 +67,13 @@ def test(root, args):
     def api(op, body={}, status=200):
         return post(host, port, "/api/" + op, body, admin, status=status)
 
-    def update(*opts, package=zip_path, ok=True, raw=False):
+    def update(*opts, package=zip_path, ok=True, raw=False, standalone=False):
         cmd = (
             ["python3", "-I", base / "updates.py", "update", "--target", app]
             if raw
             else ["./blockwart", "update"]
         )
-        if unit:
+        if unit and not standalone:
             cmd.extend(["--user-unit", unit])
         if package:
             cmd.extend(["--package", package, "--sha256", checksum(package)])
@@ -143,6 +146,11 @@ def test(root, args):
             assert "already in use" in update(raw=True, ok=False)
         assert "Verified package" in update("--check", raw=True)
         assert before == (runtime / "server.pid").read_text()
+        if unit:
+            assert "corresponding systemd unit" in update(
+                raw=True, standalone=True, ok=False
+            )
+            assert before == (runtime / "server.pid").read_text()
         assert "Updated and verified" in update(raw=True)
         if proc:
             proc.wait(10)
