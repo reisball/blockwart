@@ -319,6 +319,10 @@ impl Catalog {
             && (u.create || ["admin", "editor"].contains(&u.role.as_str()))
     }
     pub fn level(&self, a: &Actor, i: &str) -> u8 {
+        self.access_level(a, i, false)
+    }
+    // With inherited_only, resolve the rights a child would inherit at this parent.
+    pub(crate) fn access_level(&self, a: &Actor, i: &str, inherited_only: bool) -> u8 {
         let Some(e) = self.items.get(i) else { return 0 };
         if e.deleted {
             return 0;
@@ -330,14 +334,14 @@ impl Catalog {
             "reader" => 1,
             _ => 0,
         };
-        if e.owner == a.uid {
+        if !inherited_only && e.owner == a.uid {
             n = 4
         }
         if n < 4 {
             let mut p = i;
             for _ in 0..=self.items.len() {
                 for g in &u.grants {
-                    if g.target == p && (p == i || g.tree) {
+                    if g.target == p && ((p == i && !inherited_only) || g.tree) {
                         n = n.max(match g.level.as_str() {
                             "edit" => 3,
                             "manage" => 4,

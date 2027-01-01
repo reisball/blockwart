@@ -1,3 +1,4 @@
+mod adoption;
 mod inventory;
 use super::*;
 use crate::proxmox::Options;
@@ -982,8 +983,21 @@ impl Server {
                 return Err(error);
             }
         };
-        let plan = src.plan(&c, &b)?;
+        let plan = if let Some(value) = v.get("adopt") {
+            let bindings: Map<String, String> = parse(value.clone())?;
+            need(mode == "preview" || v["confirmed"] == true, "config")?;
+            self.adoption_plan(a, &mut c, &mut src, &b, &bindings, mode == "apply")?
+        } else {
+            src.plan(&c, &b)?
+        };
         if mode == "preview" {
+            // Reviewed adoption operates entirely on a draft. Only record the preview here.
+            if plan.get("adoptions").is_some() {
+                let mut simulated = c.clone();
+                src.merge(&mut simulated, b, &plan, Some(a))?;
+                simulated.validate_new_placements(&self.catalog)?;
+                c = self.catalog.clone();
+            }
             c.event(a, "source.preview", &src.target, 0, json!({"id":src.id}));
             self.commit(c).await?;
             return Ok(plan);

@@ -1,6 +1,6 @@
 # Blockwart lokal
 
-**0.3.1 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
+**0.3.2 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
 
 [Aus dem Quellcode bauen](docs/development.md#build-from-source) · [CI und Tests](docs/development.md#continuous-integration)
 

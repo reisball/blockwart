@@ -127,6 +127,31 @@ fn decrypt(key: &Key, aad: &str, sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>> 
         .map_err(|_| "safe")
 }
 impl Server {
+    // The target ID participates in authenticated encryption. Require normal wallet write
+    // rights and re-seal changed records only on the transactional apply path.
+    pub(super) fn move_wallet_entries(
+        &self,
+        a: &Actor,
+        c: &mut Catalog,
+        from: &str,
+        to: &str,
+        apply: bool,
+    ) -> Result<usize> {
+        let mut count = 0;
+        for r in c.safe.records.values_mut().filter(|r| r.target == from) {
+            need(r.editable(a, &self.catalog), "adoption_wallet")?;
+            if apply {
+                let key = self.safe_key.as_ref().ok_or("locked")?;
+                let bytes = decrypt(key, &r.aad(), &r.body)?;
+                r.target = to.into();
+                r.rev += 1;
+                r.changed = now();
+                r.body = encrypt(key, &r.aad(), &bytes)?;
+            }
+            count += 1;
+        }
+        Ok(count)
+    }
     pub(super) fn source_header(
         &self,
         owner: &str,

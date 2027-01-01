@@ -1498,7 +1498,7 @@
   },
   {
     "name": "blockwart.source",
-    "description": "Admin Proxmox. Configure existing ID with rev, full settings and confirmed. Changed trust/target requires rebind and own safe entry. Preview before apply. Check replace for manual values. schedule seconds=0 deactivates and releases fields, apply resumes. disconnect keeps inventory.",
+    "description": "Admin Proxmox. Configure existing ID with rev, full settings and confirmed. Changed trust/target requires rebind and own safe entry. Preview before apply. To adopt a guest, preview adopt={providerKey:manualId}, review adoptions and replace, repeat with plan and confirmed=true. schedule seconds=0 deactivates and releases fields, apply resumes. disconnect keeps inventory.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1605,6 +1605,7 @@
         "rebind": {
           "type": "boolean"
         },
+        "adopt":{"type":"object","minProperties":1,"maxProperties":16,"additionalProperties":{"type":"string"},"description":"Explicit guest keys (qemu/105 or lxc/101) mapped to surviving manual catalog IDs."},
         "confirm_new_source": {
           "type": "boolean"
         }

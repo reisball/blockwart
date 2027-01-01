@@ -1,5 +1,28 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Special marking": "Markierung",
+  "Credential references": "Zugangsreferenzen",
+  "Wallet entries": "Tresoreinträge",
+  "Move child": "Unterobjekt verschieben",
+  "Keep schedule": "Zeitplan beibehalten",
+  "Discovered guest": "Gefundener Gast",
+  "Keep manual ID, parent and access. Confirm the guest identity before applying.":
+    "Manuelle ID, Zuordnung und Rechte bleiben erhalten. Vor der Übernahme die Identität des Gasts prüfen.",
+  "Archive duplicate": "Duplikat archivieren",
+  "Keep pinned revision": "Versionsbezug beibehalten",
+  "Refresh placement": "Ausführungsort aktualisieren",
+  "Redirect link": "Verbindung umleiten",
+  "Match an existing guest": "Vorhandenen Gast zuordnen",
+  "Keep manual record": "Manuellen Eintrag behalten",
+  "Review match": "Zuordnung prüfen",
+  "Access differs. Review ownership and grants on both records first.":
+    "Unterschiedliche Rechte. Eigentümer und Freigaben beider Einträge prüfen.",
+  "A wallet entry cannot be moved with your permissions.":
+    "Deine Rechte reichen zum Verschieben eines Tresoreintrags nicht aus.",
+  "Check the guest type, previous source and identity before matching.":
+    "Gasttyp, bisherige Datenquelle und Identität vor der Zuordnung prüfen.",
+  "Conflicting local values, links or checks. Resolve the differences before matching.":
+    "Unterschiedliche lokale Werte, Verbindungen oder Prüfungen. Die Unterschiede vor der Zuordnung auflösen.",
   "Not checked. Destination approval required.": "Nicht geprüft. Das Ziel muss freigegeben werden.",
   "Verify the exact URL and choose Check now to approve a single request.":
     "Genaue URL prüfen und mit „Jetzt prüfen“ eine einzelne Anfrage freigeben.",

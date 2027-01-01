@@ -304,7 +304,11 @@ impl Catalog {
                 if !d.parent.is_empty() {
                     need(self.level(a, &d.parent) > 0, "parent_unavailable")?;
                 }
-                need(d.kind != "interface", "immutable")?;
+                need(
+                    d.kind != "interface"
+                        || a.access["kind"] == "source" && a.access["adopting"] == true,
+                    "immutable",
+                )?;
                 need(self.admin(a), "forbidden")?
             }
         } else {
