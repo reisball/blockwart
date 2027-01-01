@@ -79,7 +79,15 @@ try {
   await btn("Settings").click();
   const draft = page.getByLabel("Current password", { exact: true });
   await draft.fill("unsaved-fixture");
+  assert.equal(await page.locator(".top .navigation-tools, .top .restore-sidebar").count(), 0);
+  assert.equal(await page.locator("nav .navigation-tools button").count(), 2);
   for (const name of ["Icons only", "Expand sidebar", "Hide sidebar", "Show sidebar"]) {
+    assert(
+      await btn(name).evaluate(
+        (b, selector) => !!b.closest(selector),
+        name === "Show sidebar" ? ".top" : "nav",
+      ),
+    );
     await btn(name).click();
     assert.equal(await draft.inputValue(), "unsaved-fixture");
   }
@@ -121,9 +129,10 @@ try {
   await active.locator("span").waitFor();
   await btn("Hide sidebar").click();
   assert(!(await nav.isVisible()));
-  await btn("Show sidebar").focus();
+  assert(await btn("Show sidebar").evaluate((b) => b === document.activeElement));
   await page.keyboard.press("Enter");
   assert(await nav.isVisible());
+  assert(await btn("Hide sidebar").evaluate((b) => b === document.activeElement));
   assert.equal(await q.inputValue(), prefix);
   assert.equal(await items.count(), 2);
   await picker.locator("summary").click();
@@ -195,6 +204,31 @@ try {
   await page.getByRole("dialog").getByRole("button", { name: "Schließen", exact: true }).tap();
   await page.setViewportSize({ width: 1280, height: 900 });
   await btn("Seitenleiste anzeigen").click();
+  const tools = nav.locator(".navigation-tools");
+  assert(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  const lastItem = nav.locator(".navlinks button").last();
+  const fits = async () =>
+    assert(
+      (await lastItem.boundingBox()).y + (await lastItem.boundingBox()).height <=
+        (await tools.boundingBox()).y,
+    );
+  await fits();
+  await page.screenshot({ path: "test-runtime/sidebar-expanded-de.png" });
+  await tools.getByRole("button", { name: "Nur Symbole" }).click();
+  await tools.getByRole("button", { name: "Seitenleiste erweitern" }).hover();
+  await tools.getByText("Seitenleiste erweitern").waitFor();
+  await fits();
+  await page.screenshot({ path: "test-runtime/sidebar-icons-de.png" });
+  await btn("Seitenleiste ausblenden").focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".top").getByRole("button", { name: "Seitenleiste anzeigen" }).waitFor();
+  await page.keyboard.press("Enter");
+  await tools.waitFor();
+  await page.setViewportSize({ width: 901, height: 768 });
+  assert(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await tools.getByRole("button", { name: "Seitenleiste ausblenden" }).click();
+  await page.locator(".top").getByRole("button", { name: "Seitenleiste anzeigen" }).click();
+  await page.setViewportSize({ width: 1280, height: 900 });
   await btn("English").click();
   await btn("Logout").click();
   await login(user);
