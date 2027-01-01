@@ -3,7 +3,15 @@ export const layers = {
   physical: ["attached_to", "uplinks_to", "passed_through_to", "peers_with"],
   placement: ["hosts", "runs_on"],
   grouping: ["contains"],
-  network: ["member_of", "reserved_by", "tunnel_to", "routes_via", "routes_to", "communicates_via"],
+  network: [
+    "member_of",
+    "gateway",
+    "reserved_by",
+    "tunnel_to",
+    "routes_via",
+    "routes_to",
+    "communicates_via",
+  ],
   apps: ["via", "uses", "registered_with", "integrated_with", "depends_on", "exposes", "feeds", "supports"],
 };
 export const colors = {
@@ -22,6 +30,7 @@ export const names = {
   uplinks_to: "Uplink",
   reserved_by: "IP reserviert durch",
   member_of: "Mitglied",
+  gateway: "Gateway",
   routes_via: "Route über",
   routes_to: "Route ins Netz",
   tunnel_to: "Tunnel",
@@ -51,6 +60,19 @@ export const names = {
   supersedes: "Ersetzt",
   cites: "Zitiert",
 };
+export function vlanSummary(nic, lang) {
+  if (!nic) return "";
+  const de = lang === "de";
+  const plain = de ? "Ungetaggt" : "Untagged";
+  const tagged = de ? "Getaggt" : "Tagged";
+  return [
+    nic.untagged === "plain" ? plain : typeof nic.untagged === "number" ? plain + " " + nic.untagged : "",
+    nic.tagged ? tagged + " " + nic.tagged : "",
+    nic.pvid ? "PVID " + nic.pvid : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 export function caption(l, lang) {
   const relation = lang === "de" ? names[l.kind] : null;
   return [relation || l.kind.replaceAll("_", " "), l.protocol, l.prefix, l.interface, l.remote_interface]
@@ -69,8 +91,16 @@ export function draw(snap, root, end, depth, selected, lang) {
   const edges = [...snap.edges];
   for (const d of items)
     if (d.parent) edges.push({ from: d.parent, to: d.id, id: "parent:" + d.id, kind: "contains" });
+  // A NIC's fixed owner is part of its identity. Show these parent edges
+  // with networking even when the general hierarchy layer is off.
+  const layerOf = (e) =>
+    e.kind === "contains" &&
+    (snap.items[e.to].data.nic ||
+      (snap.items[e.from].data.kind === "site" && ["network", "uplink"].includes(snap.items[e.to].data.kind)))
+      ? "network"
+      : layer(e.kind);
   const active = edges
-    .filter((l) => selected.includes(layer(l.kind)))
+    .filter((l) => selected.includes(layerOf(l)))
     .sort((a, b) => Number(a.kind === "contains") - Number(b.kind === "contains"));
   const adj = new Map(items.map((o) => [o.id, []]));
   for (const e of active) {
@@ -123,7 +153,15 @@ export function draw(snap, root, end, depth, selected, lang) {
   if (links.length > 180) limited = true;
   for (const e of links.slice(0, 180)) {
     if (!visible.has(e.from) || !visible.has(e.to)) continue;
-    const text = caption(e, lang);
+    const [from, to] = [e.from, e.to].map((id) => snap.items[id].data);
+    const text = caption(
+      {
+        ...e,
+        interface: e.interface || (from.nic && from.name),
+        remote_interface: e.remote_interface || (to.nic && to.name),
+      },
+      lang,
+    );
     g.setEdge(
       e.from,
       e.to,
@@ -139,7 +177,7 @@ export function draw(snap, root, end, depth, selected, lang) {
     return {
       ...e,
       ...e.edge,
-      color: colors[layer(e.edge.kind)],
+      color: colors[layerOf(e.edge)],
       points: e.points.map((p) => p.x + "," + p.y).join(" "),
     };
   });

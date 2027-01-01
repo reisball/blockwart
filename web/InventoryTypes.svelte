@@ -1,5 +1,5 @@
 <script>
-  import { kinds } from "./api.js";
+  import { inventoryKinds } from "./api.js";
   export let t, label, selected;
   let choices;
   function close(event) {
@@ -21,7 +21,7 @@
   <summary>{selected.length ? selected.map(label).join(" · ") : t("All types")}</summary>
   <div class="type-options">
     <button class="plain" type="button" on:click={() => (selected = [])}>{t("All types")}</button>
-    {#each kinds.slice(0, 8) as k}
+    {#each inventoryKinds as k}
       <label class="inline"><input type="checkbox" value={k} bind:group={selected} />{label(k)}</label>
     {/each}
   </div>

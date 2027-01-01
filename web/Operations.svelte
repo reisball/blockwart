@@ -10,6 +10,12 @@
   $: op = info.operations;
   $: change = op?.last_version_change;
   $: infra = info.infrastructure;
+  $: connections =
+    infra?.connections.filter((l) => {
+      if (row.data.nic && ["gateway", "member_of"].includes(l.relation)) return false;
+      if (row.data.kind === "network" && ["gateway", "uplinks_to"].includes(l.relation)) return false;
+      return !(l.relation === "member_of" && l.other.kind === "interface");
+    }) || [];
   let pending = false;
   onMount(() => {
     let timer = setInterval(async () => {
@@ -39,13 +45,13 @@
 </script>
 
 {#if info.compute}<ComputeView c={info.compute} {snap} {t} {label} {open} />{/if}
-{#if op || infra?.connections.length || row.data.fields.installed_at}
+{#if op || connections.length || row.data.fields.installed_at}
   <section class="panel content">
     <div class="line">
       <strong>{t("Environment")}</strong><small>{t("Recorded")} · {$formatTime(infra.created_at)}</small>
     </div>
     {#if infra.installed_at}<div>{t("Installed on")} · {infra.installed_at}</div>{/if}
-    {#each infra.connections as l}
+    {#each connections as l}
       <div class="minor">
         <strong
           >{l.relation === "reserved_by"

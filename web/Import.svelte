@@ -2,6 +2,9 @@
   import exampleOps from "../examples/betrieb.json";
   import context from "../examples/kontext.json";
   import network from "../examples/netz.json";
+  import compute from "../examples/compute.json";
+  import interfaces from "../examples/interfaces.json";
+  const samples = { betrieb: exampleOps, kontext: context, netz: network, compute, interfaces };
   import Icon from "./Icon.svelte";
   import { api, problem, download } from "./api.js";
   export let refresh, t, go;
@@ -45,15 +48,7 @@
   }
   async function sample() {
     update = false;
-    file =
-      demo === "betrieb"
-        ? exampleOps
-        : demo === "netz"
-          ? network
-          : demo === "kontext"
-            ? context
-            : await (await fetch("/example.json")).json();
-    file = { file };
+    file = { file: samples[demo] ?? (await (await fetch("/example.json")).json()) };
     name = demo + ".json";
     await check();
   }
@@ -123,6 +118,8 @@
           >{t("Two sites and routing")}</option
         ><option value="kontext">{t("Services and links")}</option><option value="betrieb"
           >{t("Deployment and IP assignments")}</option
+        ><option value="compute">{t("Hosts and workloads")}</option><option value="interfaces"
+          >{t("Interfaces and uplinks")}</option
         ></select
       ></label
     >

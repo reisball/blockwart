@@ -1,10 +1,12 @@
 <script>
-  import { kinds, icon } from "./api.js";
+  import { inventoryKinds, icon } from "./api.js";
   import Icon from "./Icon.svelte";
   export let uid, rows, t, label, selected;
   const defaults = ["host", "device", "network", "service"];
-  const options = [...defaults, ...kinds.slice(0, 8).filter((k) => !defaults.includes(k))];
+  const options = [...defaults, ...inventoryKinds.filter((k) => !defaults.includes(k))];
   const groups = {
+    interface: "Interfaces",
+    uplink: "Uplinks",
     host: "Hosts",
     device: "Devices",
     network: "Networks",

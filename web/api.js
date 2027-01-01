@@ -23,6 +23,11 @@ export async function api(op, args = {}) {
 export function problem(e, t) {
   return (
     {
+      interface_in_use: t("Remove interface links first."),
+      address: t("Use distinct IPv4 or IPv6 addresses with prefixes."),
+      unused: t("An unused port cannot be attached or assigned to a network."),
+      mac: t("Enter six hexadecimal byte pairs separated by colons."),
+      edge: t("Check the link type and both objects."),
       source_in_use: t("Disconnect the data source first."),
       locked: t("Local safe is locked."),
       passphrase: t("Check passphrase. Use at least 16 characters."),
@@ -72,7 +77,7 @@ export const work = [
   "page",
   "blocker",
 ];
-export const kinds = [
+export const inventoryKinds = [
   "host",
   "service",
   "system",
@@ -81,10 +86,10 @@ export const kinds = [
   "site",
   "component",
   "credential",
-  "document",
-  "runbook",
-  "project",
+  "interface",
+  "uplink",
 ];
+export const kinds = [...inventoryKinds, "document", "runbook", "project"];
 export const labels = {
   disconnected: "Getrennt",
   physical_host: "Physischer Host",
@@ -117,6 +122,20 @@ export const labels = {
   full: "Vollzugriff",
   schema: "Schema erweitern",
   hardware: "Geräte und Netzwerke",
+  interface: "Schnittstelle",
+  uplink: "Internetzugang",
+  physical: "Physisch",
+  virtual: "Virtuell",
+  bridge: "Brücke",
+  switch_port: "Switch-Port",
+  vlan: "VLAN",
+  tunnel: "Tunnel",
+  none: "Keine",
+  mixed: "Gemischt",
+  unused: "Ungenutzt",
+  dhcp: "DHCP",
+  slaac: "SLAAC",
+  gateway: "Gateway",
   host: "Host",
   network: "Netzwerk",
   site: "Standort",
@@ -172,6 +191,8 @@ export const labels = {
   failed: "Fehlgeschlagen",
 };
 export const icon = {
+  interface: "Link",
+  uplink: "Globe",
   host: "Server",
   device: "Monitor",
   network: "Network",
@@ -191,6 +212,7 @@ export const relations = [
   "attached_to",
   "uplinks_to",
   "member_of",
+  "gateway",
   "routes_via",
   "related_to",
   "uses",
