@@ -12,15 +12,16 @@
 
 ## First run
 
-**Only on this computer or also from other devices on your LAN?** [Plan access before installation](docs/getting-started.md#plan-access-before-installation). This build does not enable LAN access.
+**Only on this computer or also from other devices on your LAN?** [Plan access before installation](docs/getting-started.md#plan-access-before-installation). Local access is the default. A second private HTTPS listener requires a confirmed address, certificate and per-client permissions.
 
-**Local pilot** on Windows with WSL, Ubuntu and x86-64. The server listens on IPv4 loopback. The catalog starts empty. No network scan, remote provisioning or database migration runs at startup.
+**Local pilot** on Linux x86-64 or Windows with WSL Ubuntu. The catalog starts empty. No network scan, remote provisioning or database migration runs at startup.
 
-- **Using the packaged build** — extract `Blockwart-lokal.zip` into a new private folder, enter `Blockwart` and open [Start.cmd](Start.cmd). Use [http://127.0.0.1:39741/](http://127.0.0.1:39741/) by default. The name `localhost` is not accepted. Use [Stop.cmd](Stop.cmd) from the same folder to stop it.
+- **On Linux** — [verify the ZIP and install](docs/linux.md) with `python3 install.py ~/blockwart`. Choose standalone startup or the supplied systemd service.
+- **On Windows** — extract `Blockwart-lokal.zip` into a new private folder, enter `Blockwart` and open [Start.cmd](Start.cmd). Use [http://127.0.0.1:39741/](http://127.0.0.1:39741/) by default. You can also use `localhost` with IPv4 on the same port. Use [Stop.cmd](Stop.cmd) from the same folder to stop it.
 - **Using a source checkout** — follow [Build from source](docs/development.md) before starting. Generated assets, runtime files, credentials and binaries are excluded from Git.
 - **With an agent** — give it the [installation guide](Agent-Start.md). It can check prerequisites and prepare OpenClaw configuration. The first human administrator sets the password locally.
 
-Enter the one-time setup key shown by the launcher. Create your administrator, optionally add an agent, then choose **Import → Preview example**. English is the default even on a German system. Switch to Deutsch or change the theme before signing in. Settings also supports following the device theme.
+On the server, privately retrieve `setup.key` from the data directory. The Windows launcher opens the file. Create your administrator, optionally add an agent, then choose **Import → Preview example**. English is the default even on a German system. Switch to Deutsch or change the theme before signing in. Settings also supports following the device theme.
 
 ## What you can do
 
@@ -28,6 +29,7 @@ Enter the one-time setup key shown by the launcher. Create your administrator, o
 | --- | --- |
 | Find a machine by alias, follow a VPN route or inspect a public path | [Inventory and topology](docs/catalog.md) |
 | Track project decisions, revisions, evidence and runbooks | [Knowledge and projects](docs/catalog.md#knowledge-and-projects) |
+| Identify physical hosts, virtual machines, containers and direct or nested services | [Compute and placement](docs/catalog.md#compute-and-placement) |
 | Add a VLAN field to switches without changes to the database or forms | [Custom fields](docs/catalog.md#custom-fields) |
 | Assign a human or agent access to a subtree or a shared secret | [Access and credentials](docs/security.md) |
 | Import JSON, CSV or Markdown, sync Proxmox, check HTTP, Gatus and releases | [Sources and checks](docs/integrations.md) |
@@ -36,6 +38,6 @@ Enter the one-time setup key shown by the launcher. Create your administrator, o
 
 ## Scope and trust
 
-Use this build for a supervised single-host pilot. The UI refreshes visible inventory during navigation and periodically. Already delivered information can persist in an open client. Authorized safe reads return plaintext to that client. Use test secrets and keep the service on loopback. Read the [release checks and outstanding work](docs/verification.md) before enabling real integrations or delegating administration.
+Use this build for a supervised single-host pilot. The UI refreshes visible inventory during navigation and periodically. Already delivered information can persist in an open client. Authorized safe reads return plaintext to that client. Use test secrets and start on loopback. Read the [release checks and outstanding work](docs/verification.md) before enabling real integrations or delegating administration.
 
 Built with Rust, Axum, embedded SurrealDB with SurrealKV and Svelte. [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

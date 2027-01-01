@@ -5,6 +5,10 @@
   import { api, problem, setSession } from "./api.js";
   import { tick, onDestroy } from "svelte";
   export let t, first, setupKey, me, ready, finish;
+  let network;
+  api("connection")
+    .then((info) => (network = info))
+    .catch(() => {});
   const agentUrl = location.origin + "/?agent=setup";
   let urlCopied = false;
   async function copyUrl() {
@@ -259,6 +263,15 @@
             </div>
           {/if}
         </div>
+        {#if network}
+          <div class="minor">
+            <strong>{network.private ? t("Private LAN and local access") : t("Only on this computer")}</strong
+            >
+            <small>{t("On server")} · {network.local} · {network.local}mcp</small>
+            {#if network.private?.web}<small>Web · {network.private.web}</small>{/if}
+            {#if network.private?.mcp}<small>MCP · {network.private.mcp}</small>{/if}
+          </div>
+        {/if}
         {#if error}<p role="alert" class="error">{error}</p>{/if}
         {#if step === 1}
           <form class="stack" on:submit|preventDefault={createAdmin}>
@@ -274,11 +287,14 @@
                 aria-describedby="hint"
               /></label
             >
-            <small id="hint"
-              >{t("Copy the key from")} <code>runtime/setup.key</code>. {t(
-                "Start.cmd opens it on first run.",
-              )}</small
-            >
+            <small id="hint">
+              {t(
+                "On the server, use runtime/setup.key or setup.key in the configured data directory. Windows Start.cmd opens it. For the Linux service use /var/lib/blockwart/setup.key.",
+              )}
+              {t(
+                "A restart replaces an unused key. Creating the administrator removes it. Receive it privately and enter your own password.",
+              )}
+            </small>
             <label
               >{t("Username")}<input
                 maxlength="90"

@@ -45,7 +45,10 @@ try {
   browser = await chromium.launch({ channel: "chrome", args: ["--disable-background-networking"] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   page.setDefaultTimeout(6000);
-  await page.goto(base);
+  const web = "http://localhost:" + port + "/";
+  await page.goto(web);
+  await page.locator("#hint").filter({ hasText: "/var/lib/blockwart/setup.key" }).waitFor();
+  await page.getByText("Only on this computer", { exact: true }).waitFor();
   const key = page.getByLabel("Setup key", { exact: true });
   assert.equal(await key.getAttribute("type"), "text");
   assert.equal(await key.inputValue(), "");
@@ -63,11 +66,12 @@ try {
   await page.getByText("Use at least 8 characters.", { exact: false }).waitFor();
   const button = (name) => page.getByRole("button", { name, exact: true }).click();
   await button("Deutsch");
+  await page.locator("#hint").filter({ hasText: "Auf dem Server" }).waitFor();
   await page.setViewportSize({ width: 320, height: 760 });
   await button("Dunkler Modus");
   await page.getByText("Mindestens 8 Zeichen.", { exact: false }).waitFor();
   const submit = async () => {
-    const response = page.waitForResponse(base + "api/login");
+    const response = page.waitForResponse(web + "api/login");
     await button("Administrator anlegen");
     return response;
   };

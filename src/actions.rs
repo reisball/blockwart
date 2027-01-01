@@ -283,9 +283,18 @@ impl Catalog {
                     .any(|src| src.managed.values().any(|x| x == &i))
             {
                 need(
-                    !d.fields.keys().chain(old.data.fields.keys()).any(|k| {
-                        k.starts_with("pve_") && d.fields.get(k) != old.data.fields.get(k)
-                    }),
+                    d.class() == old.data.class()
+                        && d.compute
+                            .as_ref()
+                            .map(|t| (&t.technology, &t.product, &t.function))
+                            == old
+                                .data
+                                .compute
+                                .as_ref()
+                                .map(|t| (&t.technology, &t.product, &t.function))
+                        && !d.fields.keys().chain(old.data.fields.keys()).any(|k| {
+                            k.starts_with("pve_") && d.fields.get(k) != old.data.fields.get(k)
+                        }),
                     "immutable",
                 )?;
             }
@@ -586,7 +595,12 @@ impl Catalog {
                 for x in removals {
                     let l = self.edges.remove(&x).ok_or("missing")?;
                     need(
-                        self.level(a, &l.from) >= 3 && self.level(a, &l.to) > 0,
+                        self.level(a, &l.from) >= 3
+                            && self.level(a, &l.to) > 0
+                            && (l.kind != "hosts" || self.level(a, &l.to) >= 3)
+                            && !self.sources.values().any(|src| {
+                                src.managed.values().any(|i| l.id == format!("pve-{i}"))
+                            }),
                         "forbidden",
                     )?;
                     self.event(a, "unlink", &l.from, 0, json!(l));
@@ -594,7 +608,12 @@ impl Catalog {
                 }
                 for mut l in additions {
                     need(
-                        self.level(a, &l.from) >= 3 && self.level(a, &l.to) > 0,
+                        self.level(a, &l.from) >= 3
+                            && self.level(a, &l.to) > 0
+                            && (l.kind != "hosts" || self.level(a, &l.to) >= 3)
+                            && !self.sources.values().any(|src| {
+                                src.managed.values().any(|i| l.id == format!("pve-{i}"))
+                            }),
                         "forbidden",
                     )?;
                     if l.id.is_empty() {

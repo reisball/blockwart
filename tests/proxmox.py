@@ -67,8 +67,9 @@ rows = [
         "type": "node",
         "node": "cluster-a",
         "status": "online",
-        "maxcpu": 8,
-        "maxmem": 16 * 2**30,
+        "maxcpu": 16,
+        "maxmem": 62 * 2**30,
+        "maxdisk": 60 * 2**30,
     },
     {
         "type": "lxc",
@@ -86,7 +87,8 @@ rows = [
         "vmid": 105,
         "name": "Fixture-VM-" + salt,
         "status": "stopped",
-        "maxcpu": 4,
+        "maxcpu": 2,
+        "maxmem": 4 * 2**30,
     },
     {"type": "storage", "node": "cluster-a"},
     {"type": "qemu", "node": "cluster-a", "vmid": 444, "template": 1},
@@ -181,7 +183,21 @@ with tempfile.TemporaryDirectory() as path:
             api("safe", {"mode": "unlock", "passphrase": "only-for-isolated-fixtures"})
         host = api(
             "save_object",
-            {"data": {"kind": "host", "name": "Fixture-Host-" + salt}, "key": key()},
+            {
+                "data": {
+                    "kind": "host",
+                    "name": "Fixture-Host-" + salt,
+                    "compute": {
+                        "type": "physical_host",
+                        "resources": [
+                            dict(
+                                metric="memory", value=64, scope="installed", unit="GiB"
+                            )
+                        ],
+                    },
+                },
+                "key": key(),
+            },
         )["id"]
         entry = api(
             "safe",
@@ -268,8 +284,23 @@ with tempfile.TemporaryDirectory() as path:
         rows.append(lost)
         assert {x["action"] for x in preview()["rows"]} == {"new", "returned", "same"}
         apply(preview())
+        assert guest()["compute"]["type"] == "system_container"
+        facts = api("inspect", {"id": host})["compute"]["resources"]
+        assert {(f["scope"], f["value"]) for f in facts} == {
+            ("capacity", 62 * 2**30),
+            ("capacity", 16),
+            ("installed", 64),
+            ("root_filesystem", 60 * 2**30),
+        }
+        before = guest()["compute"]
         Fixture.error = True
         assert trigger()["error"] == "source_http" and guest()["rev"] == edited["rev"]
+        after = guest()["compute"]
+        assert (
+            before["observed_at"] == after["observed_at"]
+            and after["freshness"] == "stale"
+            and after["state"] == "running"
+        )
         Fixture.error = False
         assert action("schedule", seconds=0)["seconds"] == 0
         assert all(ok for _, ok in hits)
@@ -281,7 +312,218 @@ with tempfile.TemporaryDirectory() as path:
             {"mode": "delete", "id": host, "entry": entry, "rev": 1, "confirmed": True},
             400,
         )
-        action("disconnect", confirmed=True)
+        from upgrade import check
+
+        check(api, source, i, secret)
+
+        def admin_agent():
+            return api(
+                "account",
+                dict(
+                    name="Operator-" + key()[:6],
+                    role="admin",
+                    kind="agent",
+                    personal="write",
+                    active=True,
+                    token=dict(
+                        label="Maintainer",
+                        mode="full",
+                        safe=True,
+                        days=1,
+                        confirmed=True,
+                    ),
+                ),
+            )
+
+        b = admin_agent()
+        operator = b["token"]["value"]
+        limited = api(
+            "token", dict(id=b["id"], label="Restricted", mode="read", days=1)
+        )["value"]
+        reader = api(
+            "account",
+            dict(
+                name="Viewer-" + salt,
+                role="reader",
+                kind="agent",
+                active=True,
+                token=dict(label="Read", mode="read", days=1),
+            ),
+        )["token"]["value"]
+        for t in (limited, reader):
+            call("source", {"mode": "list"}, t, 403)
+            call(
+                "source",
+                {
+                    "mode": "disconnect",
+                    "id": source,
+                    "rev": row()["rev"],
+                    "confirmed": True,
+                },
+                t,
+                403,
+            )
+            assert "blockwart.source" not in str(
+                call("mcp", {"id": 1, "method": "tools/list"}, t)
+            )
+
+        def mcp(mode, **args):
+            payload = dict(mode=mode, id=source, rev=row()["rev"], **args)
+            r = call(
+                "mcp",
+                dict(
+                    id=1,
+                    method="tools/call",
+                    params={"name": "blockwart.source", "arguments": payload},
+                ),
+                operator,
+            )["result"]
+            assert not r.get("isError"), r["content"][0]["text"][:24]
+            return json.loads(r["content"][0]["text"])
+
+        shared = mcp("list")["sources"][0]
+        assert (
+            shared["base"] == url
+            and shared["ca"].strip() == params["ca"].strip()
+            and not shared["own"]
+        )
+        assert (
+            entry not in str(shared)
+            and secret not in str(shared)
+            and entry not in str(call("safe", {"mode": "list"}, operator))
+        )
+        draft = mcp("preview")
+        changed = dict(params, name="Renamed-" + salt)
+        del changed["entry"]
+        old = row()["rev"]
+        mcp("configure", **changed)
+        assert row()["name"] == changed["name"]
+        src("configure", 409, id=source, rev=old, **changed)
+        apply(draft, 409)
+        for modify in [
+            dict(
+                base=(
+                    url + "1"
+                    if fixture.server_port < 6500
+                    else "https://127.0.0.1:39749"
+                )
+            ),
+            dict(ca=""),
+        ]:
+            call(
+                "source",
+                dict(changed, mode="configure", id=source, rev=row()["rev"], **modify),
+                operator,
+                400,
+            )
+        call(
+            "source",
+            dict(
+                changed,
+                mode="configure",
+                id=source,
+                rev=row()["rev"],
+                rebind=True,
+                entry=entry,
+            ),
+            operator,
+            403,
+        )
+        unchanged = guest()["rev"]
+        for _ in range(2):
+            plan = mcp("preview")
+            assert all(r["action"] == "same" for r in plan["rows"])
+            assert mcp("apply", plan=plan["plan"])["id"] == source
+        assert guest()["rev"] == unchanged
+        assert mcp("schedule", seconds=300, confirmed=True)["seconds"] == 300
+        assert mcp("schedule", seconds=0)["seconds"] == 0
+        assert any(
+            e["action"] == "source.import" and e["actor_id"] == b["id"]
+            for e in api("history", {"audit": True})
+        )
+        site = api(
+            "save_object", dict(key=key(), data=dict(kind="site", name="Site-" + salt))
+        )["id"]
+
+        def own_entry(actor):
+            return call(
+                "safe",
+                dict(
+                    mode="write",
+                    id=site,
+                    rev=0,
+                    label="Replacement-" + key()[:5],
+                    value=secret,
+                ),
+                actor,
+            )["entry"]
+
+        c = admin_agent()
+        other = c["token"]["value"]
+        cluster = dict(
+            changed, target=site, node_hosts={"cluster-a": host}, rebind=True
+        )
+        binding = own_entry(other)
+        call(
+            "source",
+            dict(cluster, mode="configure", id=source, rev=row()["rev"], entry=binding),
+            other,
+        )
+        api(
+            "account",
+            dict(next(u for u in api("accounts") if u["id"] == c["id"]), active=False),
+        )
+        action("preview", 403)
+        assert mcp("configure", **cluster, entry=own_entry(operator))["review"]
+        rows.append(dict(rows[0], node="cluster-b"))
+        rows[1]["node"] = "cluster-b"
+        draft = mcp("preview")
+        mcp("apply", plan=draft["plan"])
+        assert (
+            guest()["data"]["parent"] == host
+            and guest()["data"]["fields"]["summary"] == "Manual note"
+        )
+        assert len(guest()["compute"]["up"]["rows"]) == 1
+        target_b = guest()["compute"]["direct"][0]
+        assert api("inspect", {"id": target_b})["compute"]["placement"] == "unknown"
+        rows[1]["name"] = "Renamed guest"
+        rows[1]["node"] = "cluster-a"
+        mcp("apply", plan=mcp("preview")["plan"])
+        assert (
+            guest()["data"]["fields"]["pve_name"] == "Renamed guest"
+            and guest()["compute"]["up"]["rows"][-1]["id"] == host
+        )
+        assert {p for p, ok in hits if ok} == {
+            "/api2/json/version",
+            "/api2/json/cluster/resources",
+        }
+        assert secret not in str(api("history", {"audit": True})) + str(draft)
+        assert mcp("disconnect", confirmed=True)["ok"]
+        assert guest()["compute"]["freshness"] == "disconnected"
+        assert src("register", 400, **params)["error"] == "source_reuse"
+        # Re-registering the same endpoint cannot silently adopt the old numeric IDs.
+        fresh = call(
+            "source",
+            dict(
+                cluster,
+                mode="register",
+                entry=own_entry(operator),
+                confirm_new_source=True,
+            ),
+            operator,
+        )
+        assert fresh["id"] != source and not fresh["count"]
+        new = src("preview", id=fresh["id"], rev=fresh["rev"])
+        assert all(r["action"] == "new" for r in new["rows"])
+        fresh = src("apply", id=fresh["id"], rev=fresh["rev"], plan=new["plan"])
+        assert all(
+            r["id"] != i
+            for r in src("preview", id=fresh["id"], rev=fresh["rev"])["rows"]
+        )
+        src("disconnect", id=fresh["id"], rev=fresh["rev"], confirmed=True)
+        print(
+            "OK shared admin MCP, disabled binding replacement, scoped tokens, stale config, stable IDs on node move and rename, redaction, real time and freshness"
+        )
         assert guest()["data"]["fields"]["summary"] == "Manual note"
         api(
             "safe",

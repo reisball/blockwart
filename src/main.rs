@@ -1,11 +1,13 @@
 mod actions;
 mod activity;
 mod cards;
+mod compute;
 mod context;
 mod formats;
 mod jobs;
 mod mcp_http;
 mod model;
+mod network;
 mod read;
 mod references;
 mod safe;
@@ -36,6 +38,7 @@ struct Server {
     mcp_activity: Map<String, V>,
     attempts: Map<String, (u32, i64)>,
     setup: String,
+    connection: V,
     root: PathBuf,
 }
 type App = Arc<Mutex<Server>>;
@@ -142,6 +145,9 @@ impl Server {
         Ok(json!({"session":secret}))
     }
     async fn call(&mut self, token: &str, op: &str, v: &V) -> Result<V> {
+        if op == "connection" {
+            return Ok(self.connection.clone());
+        }
         if op == "status" {
             return Ok(json!({"setup":self.catalog.users.is_empty(),"ready":true}));
         }
@@ -225,6 +231,9 @@ impl Server {
         }
         let mut c = self.catalog.clone();
         let result = c.mutate(a, op, v)?;
+        if matches!(op, "link" | "import" | "save_object") {
+            c.validate_new_placements(&self.catalog)?;
+        }
         if preview {
             need(!matches!(op, "account" | "token" | "password"), "forbidden")?;
             return Ok(result);
@@ -347,6 +356,7 @@ impl Server {
 async fn api(
     State(state): State<App>,
     Path(op): Path<String>,
+    axum::Extension(test_mcp): axum::Extension<bool>,
     headers: HeaderMap,
     Json(v): Json<V>,
 ) -> Response {
@@ -355,7 +365,12 @@ async fn api(
         .and_then(|h| h.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
         .unwrap_or("");
-    let res = state.lock().await.call(token, &op, &v).await;
+    let mut res = state.lock().await.call(token, &op, &v).await;
+    if op == "connection"
+        && let Ok(row) = &mut res
+    {
+        row["test_mcp"] = json!(test_mcp);
+    }
     match res {
         Ok(r) => Json(r).into_response(),
         Err(e) => {
@@ -397,8 +412,10 @@ async fn asset(Path(name): Path<String>) -> Response {
 #[tokio::main(worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
     let port = std::env::var("BW_PORT")
+        .or_else(|_| std::fs::read_to_string("Port.txt").map(|v| v.trim().to_owned()))
         .unwrap_or("39741".into())
         .parse::<u16>()?;
+    anyhow::ensure!(port >= 1024, "Expected port 1024–65535");
     let root = PathBuf::from(std::env::var("BW_DIR").unwrap_or("runtime".into()));
     std::fs::create_dir_all(&root)?;
     let lock = std::fs::OpenOptions::new()
@@ -419,7 +436,7 @@ async fn main() -> anyhow::Result<()> {
         .await?
         .check()?
         .take(0)?;
-    let catalog = if rows.is_empty() {
+    let mut catalog = if rows.is_empty() {
         Catalog {
             version: 1,
             ..Default::default()
@@ -427,8 +444,11 @@ async fn main() -> anyhow::Result<()> {
     } else {
         serde_json::from_str(&rows[0])?
     };
+    catalog.safe_locked = true;
     catalog.check().map_err(anyhow::Error::msg)?;
+    let private = network::Private::load()?;
     let mut server = Server {
+        connection: json!({"local":format!("http://127.0.0.1:{port}/"),"private":private.as_ref().map(network::Private::urls)}),
         safe_key: None,
         db,
         catalog,
@@ -473,40 +493,35 @@ async fn main() -> anyhow::Result<()> {
     let app = Arc::new(Mutex::new(server));
     let host = format!("127.0.0.1:{port}");
     let listener = tokio::net::TcpListener::bind(&host).await?;
+    let lan = if let Some(ref p) = private {
+        Some(p.bind().await?)
+    } else {
+        None
+    };
     println!("Blockwart http://{host}/");
-    let guard = axum::middleware::from_fn(
-        move |req: axum::extract::Request, next: axum::middleware::Next| {
-            let expected = host.clone();
-            async move {
-                if req.headers().get("host").and_then(|h| h.to_str().ok())
-                    != Some(expected.as_str())
-                    || req
-                        .headers()
-                        .get("origin")
-                        .is_some_and(|h| h.to_str().unwrap_or("") != format!("http://{expected}"))
-                {
-                    return StatusCode::FORBIDDEN.into_response();
-                }
-                let mut r = next.run(req).await;
-                r.headers_mut()
-                    .insert("cache-control", "no-store".parse().unwrap());
-                r.headers_mut()
-                    .insert("x-content-type-options", "nosniff".parse().unwrap());
-                r.headers_mut().insert("content-security-policy","default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".parse().unwrap());
-                r
-            }
-        },
-    );
     let router = Router::new()
         .route("/", get(|| asset(Path("index.html".into()))))
         .route("/{name}", get(asset))
         .route("/api/{op}", post(api))
         .route("/mcp", post(mcp_http::handle))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
-        .layer(guard)
         .with_state(app.clone());
     sources::scheduler(app.clone());
     jobs::scheduler(app);
-    axum::serve(listener, router).await?;
+    let local = network::guard(
+        router.clone(),
+        vec![host, format!("localhost:{port}")],
+        false,
+        true,
+        true,
+    );
+    if let (Some(config), Some((other, tls))) = (private, lan) {
+        tokio::select! {
+            r=config.serve(other,tls,router)=>r?,
+            r=async{axum::serve(listener,local).await}=>r?,
+        }
+    } else {
+        axum::serve(listener, local).await?;
+    }
     Ok(())
 }

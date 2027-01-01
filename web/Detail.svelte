@@ -117,7 +117,7 @@
     <b class="tile large"><Icon name={icon[d.kind]} size={26} /></b>
     <div>
       <h1>{d.name}</h1>
-      <small>{label(d.kind)} · {label(d.status)} · Rev. {row.rev}</small>
+      <small>{label(row.compute?.type || d.kind)} · {label(d.status)} · Rev. {row.rev}</small>
     </div>
   </div>
   {#if row.level >= 3 && d.kind !== "chronicle"}<button on:click={() => edit(row)}
@@ -149,14 +149,7 @@
               >{/if}
           </div>
           {#if d.fields.pve_id}<div>
-              {[
-                d.fields.pve_id,
-                d.fields.pve_cpu && d.fields.pve_cpu + " CPU",
-                d.fields.pve_ram && d.fields.pve_ram + " RAM",
-                d.fields.pve_disk && d.fields.pve_disk + " Disk",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {[d.fields.pve_id].filter(Boolean).join(" · ")}
             </div>{/if}
           <small
             >{row.sync.as_of
@@ -174,7 +167,7 @@
             {#each d.tags as tag}<span class="badge">{tag}</span>{/each}
           </div>{/if}
         {#if d.text}<p class="prose">{d.text}</p>{/if}
-        {#each Object.entries(d.fields).filter(([k]) => !(k in row.checks) && k !== "installed_at" && !(d.kind === "service" && (k === "version" || (k === "repository" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(d.fields.repository))))) as [k, value]}
+        {#each Object.entries(d.fields).filter(([k]) => !(k in row.checks) && !(row.compute?.source === "proxmox" && k.startsWith("pve_")) && k !== "installed_at" && !(d.kind === "service" && (k === "version" || (k === "repository" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(d.fields.repository))))) as [k, value]}
           <div class="minor">
             <strong>{snap.definitions[k]?.label || t(fieldNames[k] || k, "field")}</strong>
             {#if k === "steps"}<ol>
@@ -258,7 +251,9 @@
           </div>
           {#each children as child}<button class="minor line plain" on:click={() => open(child.data.id)}
               ><span
-                >{child.data.name}<small>{label(child.data.kind)} · {label(child.data.status)}</small></span
+                >{child.data.name}<small
+                  >{label(child.compute?.type || child.data.kind)} · {label(child.data.status)}</small
+                ></span
               ><Icon name="ChevronRight" /></button
             >{/each}
         </section>{/if}
@@ -275,7 +270,7 @@
             >{t("Target")}<select required bind:value={target}
               ><option value="">{t("Select target")}</option
               >{#each rows.filter((r) => r.data.id !== d.id) as r}<option value={r.data.id}
-                  >{r.data.name} · {label(r.data.kind)} · v{r.rev}</option
+                  >{r.data.name} · {label(r.compute?.type || r.data.kind)} · {r.data.id} · v{r.rev}</option
                 >{/each}</select
             ></label
           >
@@ -394,7 +389,7 @@
     <section class="panel content">
       <h3>{t("Linked")}</h3>
       {#if parent}<button class="plain minor" on:click={() => open(d.parent)}
-          ><Icon name="Boxes" />{parent.data.name}</button
+          ><Icon name="Boxes" />{t("Catalog parent")} · {parent.data.name}</button
         >{/if}
       {#each related as x}
         <div class="minor">

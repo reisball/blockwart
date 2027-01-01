@@ -4,7 +4,7 @@
 
 ## Operating model
 
-Use one writer per data directory. Keep the application on loopback. The Windows launcher starts a background WSL process and writes local output to `runtime/server.log`. There is no automatic operating system service. Keep the local data, setup key, logs and backups outside version control.
+Use one writer per data directory. Default to loopback. The Windows launcher starts a background WSL process and writes local output to `runtime/server.log`. On Linux you can opt into the [systemd template](linux.md#optional-systemd-service). Keep the local data, setup key, logs and backups outside version control.
 
 `python -X utf8 agentcheck.py` checks basic availability, whether setup is pending and optionally the token's advertised tools. A successful response does not test the full data model, external providers or recovery. Check the last successful observation for each enabled source.
 

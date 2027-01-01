@@ -20,7 +20,11 @@ impl Catalog {
             }
             "trace" => self.trace(a, v),
             "snapshot" => {
-                let items = self.visible(a);
+                let mut items = self.visible(a);
+                let idx = crate::compute::Placement::visible(self, self.links(a));
+                for (id, row) in &mut items {
+                    row["compute"] = self.summary_compute(&idx, id);
+                }
                 let edges = self.links(a);
                 let mut outgoing: std::collections::BTreeMap<&str, Vec<&Edge>> =
                     std::collections::BTreeMap::new();
@@ -111,7 +115,7 @@ impl Catalog {
                 }
                 if v["schema"] == true {
                     return Ok(
-                        json!({"definitions":self.definitions,"kinds":KINDS,"work":WORK,"can_define":self.can_define(a)}),
+                        json!({"definitions":self.definitions,"compute_types":crate::compute::TYPES,"runtime_states":crate::compute::STATES,"kinds":KINDS,"work":WORK,"can_define":self.can_define(a)}),
                     );
                 }
                 if self.level(a, i) == 0 {
@@ -182,6 +186,9 @@ impl Catalog {
                         node = &d.parent;
                     }
                 }
+                if wants("compute") {
+                    row["compute"] = self.compute_view(a, i);
+                }
                 if wants("base") {
                     row["base"] = json!(self.link_hash(a, i));
                 }
@@ -226,12 +233,37 @@ impl Catalog {
                 let mut rows = vec![];
                 let mut ranking = std::collections::BTreeMap::new();
                 let q = s(v, "q").to_lowercase();
+                let idx = crate::compute::Placement::visible(self, self.links(a));
+                let scope = s(v, "execution_host");
+                let reachable =
+                    (!scope.is_empty()).then(|| idx.below(self, scope, v["recursive"] == true));
                 for (k, r) in self
                     .items
                     .keys()
                     .filter_map(|k| self.visible_one(a, k).map(|r| (k.clone(), r)))
                 {
                     let d = &r["data"];
+                    if reachable.as_ref().is_some_and(|set| !set.contains(&k)) {
+                        continue;
+                    }
+                    if ["compute_type", "technology", "runtime_state"]
+                        .iter()
+                        .any(|key| !s(v, key).is_empty())
+                    {
+                        let info = self.summary_compute(&idx, &k);
+                        if [
+                            ("compute_type", "type"),
+                            ("technology", "technology"),
+                            ("runtime_state", "state"),
+                        ]
+                        .iter()
+                        .any(|(key, field)| {
+                            !s(v, key).is_empty()
+                                && !s(v, key).eq_ignore_ascii_case(s(&info, field))
+                        }) {
+                            continue;
+                        }
+                    }
                     if let Some(n) = v["vlan"].as_u64() {
                         if !self.definitions.values().any(|f| {
                             f.widget == "vlans"
@@ -332,12 +364,20 @@ impl Catalog {
                             }
                             row["context"] = self.walk(&graph, &key, 1, 6, "", "");
                             row["access"] = self.access(a, &key, false);
-                            row["sync"] = self.provider_facts(&key);
+                            row["sync"] = self.provider_facts(a, &key);
                             row["infrastructure"] = self.infrastructure(a, &key);
                             row["placement"] = json!(self.placement(&graph, &key));
                             if self.items[&key].data.kind == "service" {
                                 row["operations"] = self.operations(&key);
                             }
+                        }
+                    }
+                }
+                if v["names_only"] != true {
+                    for row in &mut page {
+                        let info = self.summary_compute(&idx, s(row, "id"));
+                        if !info.is_null() {
+                            row["compute"] = info;
                         }
                     }
                 }

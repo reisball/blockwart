@@ -4,13 +4,13 @@
 
 Frage zuerst: „Möchtest du Blockwart nur auf diesem Rechner nutzen oder auch von anderen Geräten im LAN aus?“
 
-Nur lokal: Verwende die beim Start angezeigte Adresse (Standard: http://127.0.0.1:39741/). Der Server akzeptiert 127.0.0.1, aber nicht den Namen localhost. In einem separaten Container verweist 127.0.0.1 auf diesen Container.
+Nur lokal: Verwende die beim Start angezeigte Adresse (Standard: http://127.0.0.1:39741/). Auch localhost mit demselben Port funktioniert über IPv4. In einem separaten Container verweist 127.0.0.1 auf diesen Container.
 
-LAN: Kläre, wo Blockwart laufen soll und welche Geräte die Weboberfläche, MCP oder beides brauchen. Diese Version kann den LAN-Zugriff noch nicht einschalten. Vereinbare vor der Installation einen privaten Zugangsweg. Fehlt er, frage: „Möchtest du vorerst lokal starten oder warten?“ Starte nicht ungefragt eine rein lokale Installation. Ein entfernter MCP-Zugang macht die Weboberfläche nicht erreichbar.
+Für das private LAN Server-IP, Port, vertrauenswürdiges TLS-Zertifikat mit IP-SAN und Client-IPs für Web und MCP getrennt abstimmen. [Einrichtungsanleitung](docs/linux.md) beachten. Bei fehlenden Voraussetzungen nachfragen, ob lokal gestartet oder gewartet werden soll. Keine Firewall-Regeln ändern.
 
 Kläre, ob eine laufende Installation geöffnet oder ein eigener neuer Katalog eingerichtet werden soll. Frage, ob der Benutzer OpenClaw nutzt und auf welchem Rechner oder in welchem Container das Gateway läuft. Keine bestehenden Kataloge oder Datenbanken übernehmen. Bestehende Instanzen weder anhalten noch überschreiben.
 
-Kläre bei einer Neuinstallation den Windows-Zielrechner, den gewünschten Ordner und den Ort des entpackten Pakets. Das Installationsskript setzt Windows mit WSL Ubuntu auf x86-64 voraus. Der Link zur Anleitung enthält keine Zugangsdaten. Ein Agent auf einem anderen Rechner braucht Zugriff auf das Paket am Zielort.
+Kläre bei einer Neuinstallation Zielrechner (Linux x86-64 oder Windows mit WSL Ubuntu), Zielordner und entpacktes Paket. Der Link zur Anleitung enthält keine Zugangsdaten. Ein Agent auf einem anderen Rechner braucht Zugriff auf das Paket am Zielort.
 
 Bei einem laufenden Blockwart auf demselben Rechner genügt ein POST mit leerem JSON-Objekt an /api/status auf dem angegebenen lokalen Port. Alternativ aus dem zugehörigen Ordner ausführen.
 
@@ -20,7 +20,9 @@ Das Prüfprogramm zeigt Betriebsbereitschaft und Einrichtungsbedarf. Bei vorhand
 
 ## 2. Neuinstallation nur bei Bedarf
 
-Wähle einen noch nicht vorhandenen Zielordner und einen freien Port. Standard ist 39741. Nenne Ziel und Port vor dem Kopieren. Im entpackten Paket in PowerShell zuerst die Prüfung aufrufen. Beispielpfad an die Entscheidung des Benutzers anpassen.
+Unter Linux die Prüfsumme kontrollieren. Im entpackten Paket `python3 install.py ~/blockwart --lang de --check` mit vereinbartem Ziel ausführen und anschließend ohne `--check` wiederholen. Im installierten Ordner mit `./run-local.sh` starten oder den systemd-Dienst einrichten. `python3 agentcheck.py` nennt die Adressen. Auf dem Server liegt der Schlüssel in `runtime/setup.key`, im gewählten Datenverzeichnis oder beim Dienst unter `/var/lib/blockwart/setup.key`. Ein Neustart ersetzt ihn bis zur Einrichtung. Danach wird er gelöscht.
+
+Unter Windows einen noch nicht vorhandenen Zielordner und einen freien Port. Standard ist 39741. Nenne Ziel und Port vor dem Kopieren. Im entpackten Paket in PowerShell zuerst die Prüfung aufrufen. Beispielpfad an die Entscheidung des Benutzers anpassen.
 
     .\Install.ps1 -Destination 'C:\Apps\Blockwart' -Port 39741 -Check
 

@@ -1,4 +1,5 @@
 <script>
+  import ComputeEditor from "./ComputeEditor.svelte";
   import { fields as fieldNames } from "./fields.js";
   import Icon from "./Icon.svelte";
   import { api, problem, kinds, work, uuid } from "./api.js";
@@ -111,7 +112,7 @@
       <label>{t("Name or title")}<input required maxlength="240" bind:value={d.name} /></label>
       <div class="pair">
         <label
-          >{t("Type")}<select disabled={!!edit.rev} bind:value={d.kind}
+          >{t("Type")}<select disabled={!!edit.rev} bind:value={d.kind} on:change={() => delete d.compute}
             >{#each work.includes(d.kind) ? work : kinds as k}<option value={k}>{label(k)}</option
               >{/each}</select
           ></label
@@ -124,6 +125,12 @@
           ></label
         >
       </div>
+      {#if ["host", "system", "service"].includes(d.kind)}<ComputeEditor
+          bind:d
+          {t}
+          {label}
+          managed={edit.compute?.source === "proxmox"}
+        />{/if}
       <label
         >{t("Parent")}<select
           required={work.includes(d.kind)}

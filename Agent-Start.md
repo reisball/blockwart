@@ -4,13 +4,13 @@
 
 Ask first: “Will you use Blockwart only on this computer, or should other devices on your private LAN be able to reach it too?”
 
-Local only: Use the exact address printed at startup (default: http://127.0.0.1:39741/). The server accepts 127.0.0.1, not the name localhost. In a separate container, 127.0.0.1 points to that container.
+Local only: Use the exact address printed at startup (default: http://127.0.0.1:39741/). The IPv4 listener also accepts localhost on that port. In a separate container, 127.0.0.1 points to that container.
 
-LAN: Ask where Blockwart will run and which devices need the web app, MCP or both. This build cannot enable LAN access. Agree on a private access path before installing. If none is available, ask whether to start locally for now or wait. Do not silently substitute a local installation. A remote MCP connection does not make the web app reachable.
+For private LAN access confirm the server's private IPv4 address, trusted certificate with IP SAN and approved client IPs separately for web and MCP. Follow [Linux and HTTPS setup](docs/linux.md). If a prerequisite is missing ask whether to wait or stay local. Keep the setup key on the server and firewall policy unchanged.
 
 Confirm whether to open an existing catalog or create a separate one. Ask whether the user runs OpenClaw and where the gateway runs. Leave existing catalogs, databases and running instances untouched.
 
-For a new installation, confirm the Windows host, destination and extracted package. The packaged installer requires Windows with WSL Ubuntu on x86-64. The guide URL contains no credentials. An agent on another machine needs access to its own copy of the package.
+For a new installation, confirm the Linux x86-64 or Windows/WSL Ubuntu host, destination and extracted package. The guide URL contains no credentials. An agent on another machine needs access to its own copy of the package.
 
 For an existing local installation, POST an empty JSON object to /api/status on the configured loopback port or run this command from the installation directory.
 
@@ -20,7 +20,9 @@ This checks startup and setup status. With BLOCKWART_TOKEN set it lists availabl
 
 ## 2. Install only if needed
 
-Agree on an unused destination and port. The default port is 39741. From the extracted folder check prerequisites in PowerShell, replacing the example destination with the approved path.
+On Linux verify the package, then use `python3 install.py ~/blockwart --check` and repeat without `--check` for the agreed destination. Choose the agreed access mode explicitly in unattended use. Start `./run-local.sh` from the new folder or configure the documented systemd unit. Run `python3 agentcheck.py` for addresses and status.
+
+On Windows agree on an unused destination and port. The default port is 39741. From the extracted folder check prerequisites in PowerShell, replacing the example destination with the approved path.
 
     .\Install.ps1 -Destination 'C:\Apps\Blockwart' -Port 39741 -Check
 
@@ -28,7 +30,7 @@ If the user requested installation and the check passes, replace -Check with -St
 
 ## 3. Create accounts
 
-Open the returned local URL. The user sets the first administrator password in the wizard. Start.cmd opens the one-time setup key from runtime/setup.key in a local editor. Keep keys, passwords and tokens out of chat. The wizard can be reopened in Settings after sign-in.
+Open the returned local URL. The user sets the first administrator password in the wizard. On Linux the operator reads setup.key privately in BW_DIR (default runtime or /var/lib/blockwart for the service). Restarting replaces an unused key. Successful setup removes it. On Windows Start.cmd opens the one-time setup key from runtime/setup.key in a local editor. Keep keys, passwords and tokens out of chat. The wizard can be reopened in Settings after sign-in.
 
 For OpenClaw, ask whether to configure access on the gateway and prepare individual accounts for other agents. If approved, inventory the selected gateway profile first. The helper requires Python 3.10+ and the local OpenClaw CLI. Use python3 on Linux where needed.
 

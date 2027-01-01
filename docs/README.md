@@ -4,6 +4,7 @@
 
 | I want to… | Read |
 | --- | --- |
+| Install on Linux, configure the private LAN listener and systemd | [Linux and HTTPS](linux.md) |
 | Start a local catalog, switch language or change appearance | [Getting started](getting-started.md) |
 | Model a service, endpoint, route, document or project | [Catalog guide](catalog.md) |
 | Configure people, agents, roles, references and shared wallets | [Access and credentials](security.md) |

@@ -34,3 +34,16 @@ Offer the [skill](../skills/blockwart/SKILL.md) and ask before managing a privat
 ## JSON API
 
 Use POST to `/api/<operation>` with JSON and the Authorization Bearer header. For example send `{"q":"Atlas","names_only":true}` to `/api/find`. Use `/api/status` locally for basic startup and setup status. A 409 indicates a conflicting revision or identifier. A 401 requires fresh authentication. The server checks authorization on every operation. Do not copy tokens or plaintext safe results into chat or logs.
+
+## Execution lookup
+
+Use the [mixed example](../examples/compute.json) to reproduce these JSON arguments through either HTTP POST /api/find or MCP blockwart.find. Use the same caller and apply normal pagination.
+
+- `{"compute_type":"physical_host","parent":"lab-group"}` finds three machines.
+- `{"execution_host":"metal-a","recursive":true,"compute_type":"service"}` finds the nested web and database services. Omit recursive for direct children only.
+- `{"compute_type":"system_container","technology":"LXC","status":"active","runtime_state":"stopped"}` selects stopped, active LXC records independently of the provider.
+- Use `blockwart.inspect` with `{"id":"lab-web","sections":["compute"]}`. Direct targets are in compute.direct. Up and down each include unique rows, depth, predecessor via, direct_count and limited. Each direction returns up to 64 rows. Use find for more. Unknown means no visible confirmed placement. Grouping and dependencies do not establish execution. Use inspect with schema=true for stable codes. Short search rows include classification and source. names_only omits this context.
+
+For a shared source use blockwart.source with mode list, then configure with the ID, rev, provider, name, HTTPS base, target, ca, node_hosts and confirmed=true. Supply rebind=true and your own entry ID for changed trust or a replacement credential. Preview again and apply with the current plan. A disconnected URL requires confirm_new_source=true for a distinct inventory. Never send a credential value in source settings. Keep the 21-tool catalog small by using filters and sections.
+
+For a remote client use only its approved [private MCP address](linux.md#private-lan). The host token test does not verify connectivity from another device.

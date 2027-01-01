@@ -28,7 +28,7 @@ try:
     assert proc.poll() is None and (folder / "setup.key").exists()
     for (
         name
-    ) in "flow permissions context operations agent restore roundtrip integrations proxmox".split():
+    ) in "flow permissions context operations agent restore compute roundtrip integrations proxmox".split():
         subprocess.run(
             [sys.executable, "tests/" + name + ".py"], check=True, env=env, timeout=140
         )

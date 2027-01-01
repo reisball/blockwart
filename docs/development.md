@@ -42,7 +42,7 @@ The browser runner starts and stops the fixture described below. Use **either** 
 
 ## Regression tests
 
-Use free loopback ports 39743–39745, 39764 and 39765. Run one command at a time in Ubuntu. The first two commands create new disposable directories and stop their own servers.
+Use free loopback ports 39743–39746, 39764 and 39765. Run one command at a time in Ubuntu. The first two commands create new disposable directories and stop their own servers.
 
 ```bash
 python3 tests/verify.py

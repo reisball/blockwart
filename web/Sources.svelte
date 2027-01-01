@@ -13,12 +13,19 @@
     wallet = null,
     error = "",
     busy = false,
+    separate = false,
+    editing = null,
+    rebind = false,
+    mapping = "",
+    form,
     draft = false,
     notice = "",
     interval = {},
     plans = {},
     same = false;
   $: messages = {
+    source_reuse: t("This URL was disconnected. Confirm a separate inventory with new identities."),
+    rebind_required: t("Select a personal credential and confirm the new binding."),
     source_ca: t("Invalid CA certificate. Supply the public PEM certificate only."),
     source_http: t("The API rejected the request. Check the target, token and read permissions."),
     source_network: t("No response. Check the address, connectivity, certificate chain and hostname."),
@@ -37,9 +44,53 @@
   onMount(() => {
     load().catch((e) => (error = problem(e, t)));
   });
+  async function configure(src = null) {
+    separate = false;
+    editing = src;
+    draft = true;
+    ({ name = "", base = "", ca = "", target = "" } = src || {});
+    rebind = !src;
+    entry = "";
+    mapping = Object.entries(src?.node_hosts || {})
+      .map(([k, v]) => k + "=" + v)
+      .join("\n");
+    await Promise.resolve();
+    form?.querySelector("input")?.focus();
+  }
+  function submit() {
+    let node_hosts = Object.create(null);
+    if (snap.items[target]?.data.kind === "site") {
+      for (const line of mapping.split("\n").filter((x) => x.trim())) {
+        const [node, id, ...other] = line.split("=").map((x) => x.trim());
+        if (!node || !id || node_hosts[node] || other.length) {
+          error = t("Use one node=host ID per line.");
+          return;
+        }
+        node_hosts[node] = id;
+      }
+    }
+    act(editing ? "configure" : "register", editing || {}, {
+      provider: "proxmox",
+      base,
+      target,
+      entry: rebind ? entry : "",
+      rebind,
+      name,
+      ca,
+      node_hosts,
+      confirm_new_source: separate,
+    });
+  }
   async function act(mode, src = {}, args = {}) {
     if (busy) return;
-    if (mode === "register" && !confirm(t("Bind the Proxmox credential to this endpoint?") + "\n" + base))
+    if (
+      ["register", "configure"].includes(mode) &&
+      !confirm(
+        rebind
+          ? t("Bind the Proxmox credential to this endpoint?") + "\n" + base
+          : t("Update this connection?") + "\n" + base,
+      )
+    )
       return;
     if (
       mode === "disconnect" &&
@@ -61,7 +112,7 @@
         return;
       }
       plans = {};
-      if (mode === "register") {
+      if (["register", "configure"].includes(mode)) {
         draft = false;
         name = base = entry = target = ca = "";
         notice = t("Registered. Preview the import now.");
@@ -71,7 +122,7 @@
       await refresh();
     } catch (e) {
       error = messages[e.message] || problem(e, t);
-      if (e.message === "conflict") {
+      if (e.message === "conflict" || mode === "preview" || mode === "apply") {
         plans = {};
         await load();
       }
@@ -87,7 +138,7 @@
   <div class="stack">
     <section class="panel content">
       <div class="line">
-        <strong>{t("Connected systems")}</strong><button class="primary" on:click={() => (draft = !draft)}
+        <strong>{t("Connected systems")}</strong><button class="primary" on:click={() => configure()}
           ><Icon name="Plus" />{t("Add source")}</button
         >
       </div>
@@ -122,78 +173,84 @@
         {#if src.pending}<p class="notice">
             {src.pending} · {t("Review incoming items")}
           </p>{/if}
-        {#if src.own}
-          <div class="line">
-            <button disabled={busy || wallet?.locked} on:click={() => act("preview", src)}
-              >{src.count ? t("Preview sync") : t("Preview import")}</button
+        <button on:click={() => configure(src)}>{t("Edit source")}</button>
+        {#if src.review}<p class="notice">{t("Review changes before restarting sync.")}</p>{/if}
+        <div class="line">
+          <button disabled={busy || wallet?.locked} on:click={() => act("preview", src)}
+            >{src.count ? t("Preview sync") : t("Preview import")}</button
+          >
+          <small>{src.seconds ? src.seconds + " s" : t("Manual")}</small>
+        </div>
+        {#if plan}
+          <div class="subpanel">
+            <h3>{t("Preview")} · {plan.version}</h3>
+            <small
+              >{t(
+                "Local notes are preserved. Missing guests retain last known facts. Verify returning IDs before applying.",
+              )}</small
             >
-            <small>{src.seconds ? src.seconds + " s" : t("Manual")}</small>
-          </div>
-          {#if plan}
-            <div class="subpanel">
-              <h3>{t("Preview")} · {plan.version}</h3>
-              <small
-                >{t(
-                  "Local notes are preserved. Missing guests retain last known facts. Verify returning IDs before applying.",
-                )}</small
-              >
-              <label class="inline"><input type="checkbox" bind:checked={same} />{t("Show unchanged")}</label>
-              {#each plan.rows.filter((r) => same || r.action !== "same") as r}
-                <div class="minor">
-                  <strong>{r.name}</strong> · {{
-                    new: t("New"),
-                    returned: t("Returned"),
-                    missing: t("Missing"),
-                    update: t("Changed"),
-                    same: t("Unchanged"),
-                  }[r.action] || r.action}
-                  <small
-                    >{[
-                      r.key,
-                      r.node,
-                      r.fields?.pve_status,
-                      r.fields?.pve_cpu && r.fields.pve_cpu + " CPU",
-                      r.fields?.pve_ram,
-                      r.fields?.pve_disk,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}</small
-                  >
-                </div>
-              {:else}<p>{t("No changes.")}</p>{/each}
-              <div class="chips">
-                <button
-                  class="primary"
-                  disabled={busy}
-                  on:click={() => act("apply", src, { plan: plan.plan })}>{t("Apply")}</button
-                ><button on:click={() => (plans = {})}>{t("Cancel")}</button>
+            <label class="inline"><input type="checkbox" bind:checked={same} />{t("Show unchanged")}</label>
+            {#each plan.rows.filter((r) => same || r.action !== "same") as r}
+              <div class="minor">
+                <strong>{r.name}</strong> · {{
+                  classify: t("Classify"),
+                  conflict: t("Placement conflict"),
+                  new: t("New"),
+                  returned: t("Returned"),
+                  missing: t("Missing"),
+                  update: t("Changed"),
+                  same: t("Unchanged"),
+                }[r.action] || r.action}
+                <small
+                  >{[
+                    r.key,
+                    r.type,
+                    r.previous !== r.to ? (r.previous || "—") + " → " + (r.to || "—") : "",
+                    r.node,
+                    r.fields?.pve_status,
+                    r.fields?.pve_cpu && r.fields.pve_cpu + " CPU",
+                    r.fields?.pve_ram,
+                    r.fields?.pve_disk,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}</small
+                >
               </div>
+            {:else}<p>{t("No changes.")}</p>{/each}
+            <div class="chips">
+              <button
+                class="primary"
+                disabled={busy || plan.rows.some((r) => r.conflict)}
+                on:click={() => act("apply", src, { plan: plan.plan })}>{t("Apply")}</button
+              ><button on:click={() => (plans = {})}>{t("Cancel")}</button>
             </div>
-          {/if}
-          {#if src.count}
-            <form
-              class="stack"
-              on:submit|preventDefault={() => act("schedule", src, { seconds: interval[src.id] })}
+          </div>
+        {/if}
+        {#if src.count}
+          <form
+            class="stack"
+            on:submit|preventDefault={() => act("schedule", src, { seconds: interval[src.id] })}
+          >
+            <label
+              >{t("Sync interval in seconds")}<input
+                type="number"
+                min="300"
+                max="604800"
+                required
+                bind:value={interval[src.id]}
+              /></label
             >
-              <label
-                >{t("Sync interval in seconds")}<input
-                  type="number"
-                  min="300"
-                  max="604800"
-                  required
-                  bind:value={interval[src.id]}
-                /></label
+            <div class="chips">
+              <button disabled={busy || src.review || src.seconds === interval[src.id]}
+                >{t("Schedule sync")}</button
               >
-              <div class="chips">
-                <button disabled={busy || src.seconds === interval[src.id]}>{t("Schedule sync")}</button>
-                {#if src.seconds}<button
-                    type="button"
-                    disabled={busy}
-                    on:click={() => act("schedule", src, { seconds: 0 })}>{t("Pause")}</button
-                  >{/if}
-              </div>
-            </form>
-          {/if}
+              {#if src.seconds}<button
+                  type="button"
+                  disabled={busy}
+                  on:click={() => act("schedule", src, { seconds: 0 })}>{t("Pause")}</button
+                >{/if}
+            </div>
+          </form>
         {/if}
         <button class="plain danger" disabled={busy} on:click={() => act("disconnect", src)}
           >{t("Disconnect")}</button
@@ -205,11 +262,7 @@
   </div>
   <aside class="stack">
     {#if draft}
-      <form
-        class="panel content"
-        on:submit|preventDefault={() =>
-          act("register", {}, { provider: "proxmox", base, target, entry, name, ca })}
-      >
+      <form class="panel content" bind:this={form} on:submit|preventDefault={submit}>
         <h3>Proxmox VE</h3>
         <label>{t("Source name")}<input required maxlength="90" bind:value={name} /></label>
         <label
@@ -228,20 +281,47 @@
               >{/each}</select
           ></label
         >
-        <label
-          >{t("Personal safe entry")}<select required bind:value={entry}
-            ><option value="">{t("Choose")}</option
-            >{#each (wallet?.entries || []).filter((e) => e.mine && !e.area && e.manager === snap.me.name && e.id === target) as e}<option
-                value={e.entry}>{e.label}</option
-              >{/each}</select
-          ></label
-        >
+        {#if snap.items[target]?.data.kind === "site"}
+          <label
+            >{t("Node mapping")}<textarea bind:value={mapping} placeholder="node=host-id" rows="3"
+            ></textarea></label
+          >
+          <small>{t("Use one node=host ID per line.")}</small>
+          {#each rows.filter((r) => r.data.kind === "host") as host}<small
+              >{host.data.name} · {host.data.id}</small
+            >{/each}
+        {/if}
+        {#if editing}
+          <label class="inline"
+            ><input type="checkbox" bind:checked={rebind} />{t("Bind my own credential")}</label
+          >
+          <small
+            >{t(
+              "Changing the URL, CA or target requires a new binding. Existing catalog parents stay unchanged.",
+            )}</small
+          >
+        {/if}
+        {#if rebind}<label
+            >{t("Personal safe entry")}<select required bind:value={entry}
+              ><option value="">{t("Choose")}</option
+              >{#each (wallet?.entries || []).filter((e) => e.mine && !e.area && e.manager === snap.me.name && e.id === target) as e}<option
+                  value={e.entry}>{e.label}</option
+                >{/each}</select
+            ></label
+          >
+        {/if}
         <details>
           <summary>{t("Custom certificate authority")}</summary><label
             >CA · PEM<textarea rows="5" spellcheck="false" bind:value={ca}></textarea></label
           >
         </details>
-        <button class="primary" disabled={busy || wallet?.locked}>{t("Register source")}</button>
+        {#if !editing && (separate || error === messages.source_reuse)}<label class="inline"
+            ><input type="checkbox" bind:checked={separate} />{messages.source_reuse}</label
+          >{/if}
+        <button class="primary" disabled={busy || (rebind && wallet?.locked)}
+          >{editing ? t("Save") : t("Register source")}</button
+        >
+        <button type="button" on:click={() => (draft = false)}>{t("Cancel")}</button>
       </form>
     {/if}
     <section class="panel content">
