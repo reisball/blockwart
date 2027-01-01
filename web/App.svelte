@@ -896,15 +896,22 @@
                   {#each [...kinds, ...work] as k}<option value={k}>{label(k)}</option>{/each}</select
                 >
               {/if}
-              <select aria-label="Status" bind:value={status}
-                ><option value="">{t("Status")}</option
-                >{#each page === "projects" ? [...new Set([...projectStates, ...rows
-                          .filter((r) => r.data.kind === "project")
-                          .map((r) => r.data.status)
-                          .filter(Boolean)])] : page === "inventory" ? ["maintenance", "archived"] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
-                    value={k}>{label(k)}</option
-                  >{/each}</select
-              >
+              {#if page === "inventory"}
+                <select aria-label={t("Runtime state")} bind:value={runtime}>
+                  <option value="">{t("Runtime state")}</option>
+                  {#each states as k}<option value={k}>{label(k)}</option>{/each}
+                </select>
+              {:else}
+                <select aria-label="Status" bind:value={status}
+                  ><option value="">{t("Status")}</option
+                  >{#each page === "projects" ? [...new Set([...projectStates, ...rows
+                            .filter((r) => r.data.kind === "project")
+                            .map((r) => r.data.status)
+                            .filter(Boolean)])] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
+                      value={k}>{label(k)}</option
+                    >{/each}</select
+                >
+              {/if}
               {#if q || kind || projectTag || inventoryTypes.length || status || scheme || port || computeType || runtime || tech || execution}<button
                   aria-label={t("Reset")}
                   on:click={() => {
@@ -938,8 +945,9 @@
                     ></label
                   >
                   <label
-                    >{t("Runtime state")}<select bind:value={runtime}
-                      ><option value="">—</option>{#each states as k}<option value={k}>{label(k)}</option
+                    >{t("Special marking")}<select bind:value={status}
+                      ><option value="">—</option>{#each ["maintenance", "archived"] as k}<option value={k}
+                          >{label(k)}</option
                         >{/each}</select
                     ></label
                   >

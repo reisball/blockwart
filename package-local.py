@@ -12,7 +12,7 @@ assert (
 )
 files = """blockwart updates.py VERSION Update.ps1 install.py access.py blockwart.service LICENSE README.md README.de.md SECURITY.md CONTRIBUTING.md docs/inventory.png Pilot.md MCP-Pruefung.md Agenten.md Agent-Start.md Agent-Start.de.md Pruefung.md Start.cmd Stop.cmd Start.ps1 Install.ps1 run-local.sh stop-local.sh mcp.py openclaw_setup.py blockwart_memory.py skills/blockwart/SKILL.md dist/SKILL.md agentcheck.py tools.json Cargo.toml Cargo.lock package.json package-lock.json build.mjs .gitattributes .gitignore bin/blockwart-mcp dist/plattenblick.svg dist/app.css dist/app.js dist/example.json dist/index.html package-local.py""".split()
 for mask in [
-    "src/*.rs",
+    "src/**/*.rs",
     "web/*.js",
     "web/*.svelte",
     "web/*.css",

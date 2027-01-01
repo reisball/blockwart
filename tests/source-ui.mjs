@@ -31,6 +31,29 @@ try {
   await page.getByLabel("Passwort").fill("Example-only-admin-123");
   await click("Anmelden");
 
+  await button("Verwaltung").waitFor();
+  const manualName = "Saved VM " + suffix;
+  const manual = await page.request.post(base + "/api/save_object", {
+    headers: { Authorization: "Bearer " + (await page.evaluate(() => sessionStorage.bwSession)) },
+    data: {
+      key: randomUUID(),
+      data: {
+        kind: "system",
+        name: manualName,
+        compute: { type: "vm" },
+        text: "Keep these notes",
+        fields: { monitor: "http://127.0.0.1:1/" },
+      },
+    },
+  });
+  assert.equal(manual.status(), 200);
+  const manualId = (await manual.json()).id;
+  const blocked = await page.request.post(base + "/api/probe", {
+    headers: { Authorization: "Bearer " + (await page.evaluate(() => sessionStorage.bwSession)) },
+    data: { id: manualId, field: "monitor" },
+  });
+  assert.equal((await blocked.json()).code, "approval_required");
+  await page.reload();
   await click("Verwaltung");
   const name = "Loopback-" + suffix;
   await click("Lokaler Tresor");
@@ -71,8 +94,28 @@ try {
   await click("Import prüfen");
   await page.getByText("Unprivilegiert", { exact: true }).waitFor();
   await page.getByText(/Primäre GPU/).waitFor();
+  await page.getByText("Vorhandenen Gast zuordnen").click();
+  await page.getByLabel("Gefundener Gast").selectOption("qemu/105");
+  assert(await button("Übernehmen").isDisabled());
+  await page.getByLabel("Manuellen Eintrag behalten").selectOption(manualId);
+  await click("Zuordnung prüfen");
+  await page.locator("[data-adoption]").filter({ hasText: manualName }).waitFor();
   await click("Übernehmen");
   await page.getByText("Abgleich abgeschlossen.", { exact: true }).waitFor();
+  await click("Inventar");
+  await page.locator('[data-item="' + manualId + '"]').click();
+  await page.getByText("Keep these notes", { exact: true }).waitFor();
+  assert.equal(await page.locator(".runtime b").innerText(), "Aus");
+  await click("Feldänderungen anzeigen");
+  await page.screenshot({ path: "test-runtime/stopped-vm-de.png", animations: "disabled", fullPage: true });
+  await page.getByText(/Nicht geprüft. Das Ziel muss freigegeben werden/).waitFor();
+  await click("English");
+  await page.getByText(/Not checked. Destination approval required/).waitFor();
+  await click("Deutsch");
+  await page
+    .getByText(/qemu\/105/)
+    .first()
+    .waitFor();
   await click("Inventar");
   await click("Suche");
   await page.locator(".search input").first().fill("192.0.2.201");

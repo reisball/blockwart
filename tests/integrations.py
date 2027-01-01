@@ -161,6 +161,21 @@ try:
         row["operations"]["comparison"] == "equal"
         and row["checks"]["monitor"]["seconds"] == 60
     )
+    preview = post(
+        "save_object",
+        dict(
+            key="review-url",
+            id="job",
+            rev=2,
+            preview=True,
+            fields={"monitor": url + "/unapproved"},
+        ),
+    )["preview"]
+    assert preview["effects"] == [
+        {"reset_schedule": "monitor"},
+        {"clear_observation": "monitor"},
+    ]
+    assert post("inspect", {"id": "job"}) == row
     post("schedule", dict(release, rev=2, seconds=0, previous=3600))
     post(
         "save_object",

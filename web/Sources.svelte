@@ -26,7 +26,22 @@
     interval = {},
     plans = {},
     same = false;
+  let review = {};
+  function candidates(items, plan, key) {
+    const type = plan.rows.find((r) => r.key === key)?.type;
+    return items.filter(
+      (r) =>
+        r.data.kind === "system" &&
+        !r.sync &&
+        r.data.status !== "archived" &&
+        ["unknown", type].includes(r.compute?.type || "unknown"),
+    );
+  }
   $: messages = {
+    adoption_access: t("Access differs. Review ownership and grants on both records first."),
+    adoption_wallet: t("A wallet entry cannot be moved with your permissions."),
+    adoption_identity: t("Check the guest type, previous source and identity before matching."),
+    adoption_fields: t("Conflicting local values, links or checks. Resolve the differences before matching."),
     source_reuse: t("This URL was disconnected. Confirm a separate inventory with new identities."),
     rebind_required: t("Select a personal credential and confirm the new binding."),
     source_ca: t("Invalid CA certificate. Supply the public PEM certificate only."),
@@ -132,6 +147,7 @@
       const r = await api("source", { mode, id: src.id, rev: src.rev, ...args, confirmed: true });
       if (mode === "preview") {
         plans[src.id] = r;
+        review = { ...review, [src.id]: { key: "", manual: "" } };
         return;
       }
       plans = {};
@@ -226,6 +242,65 @@
                 "Local notes are preserved. Missing guests retain last known facts. Verify returning IDs before applying.",
               )}</small
             >
+            {#if plan.adoptions}
+              {#each plan.adoptions as match}
+                <div class="notice" data-adoption>
+                  <strong>{match.key} → {snap.items[match.survivor]?.data.name} · {match.survivor}</strong>
+                  <p>{t("Keep manual ID, parent and access. Confirm the guest identity before applying.")}</p>
+                  {#if match.archived}<p>{t("Archive duplicate")} · {match.archived}</p>{/if}
+                  <small
+                    >{t("Credential references")} · {match.references} · {t("Wallet entries")} · {match.wallet_entries}</small
+                  >
+                  {#each match.links as link}<small
+                      >{snap.items[link.from]?.data.name} → {snap.items[link.to]?.data.name} · {link.kind} · {link.action ===
+                      "keep_revision"
+                        ? t("Keep pinned revision")
+                        : link.action === "refresh"
+                          ? t("Refresh placement")
+                          : t("Redirect link")}</small
+                    >{/each}
+                  {#each match.children as id}<small>{t("Move child")} · {snap.items[id]?.data.name}</small
+                    >{/each}
+                  {#each match.schedules as key}<small>{t("Keep schedule")} · {key}</small>{/each}
+                </div>
+              {/each}
+            {:else if plan.rows.some((r) => r.type && r.type !== "platform" && !r.review_identity)}
+              <details class="minor">
+                <summary>{t("Match an existing guest")}</summary>
+                <label
+                  >{t("Discovered guest")}<select
+                    disabled={busy}
+                    value={review[src.id].key}
+                    on:change={(e) => (review[src.id] = { key: e.currentTarget.value, manual: "" })}
+                  >
+                    <option value="">—</option>
+                    {#each plan.rows.filter((r) => r.type && r.type !== "platform" && !r.review_identity) as r}
+                      <option value={r.key}>{r.name} · {r.key} · {r.node}</option>
+                    {/each}
+                  </select></label
+                >
+                {#if review[src.id].key}
+                  <label
+                    >{t("Keep manual record")}<select
+                      disabled={busy}
+                      value={review[src.id].manual}
+                      on:change={(e) => (review[src.id].manual = e.currentTarget.value)}
+                    >
+                      <option value="">—</option>
+                      {#each candidates(rows, plan, review[src.id].key) as r}
+                        <option value={r.data.id}>{r.data.name} · {r.data.id}</option>
+                      {/each}
+                    </select></label
+                  >
+                  <button
+                    disabled={busy || !review[src.id].manual}
+                    on:click={() =>
+                      act("preview", src, { adopt: { [review[src.id].key]: review[src.id].manual } })}
+                    >{t("Review match")}</button
+                  >
+                {/if}
+              </details>
+            {/if}
             <label class="inline"><input type="checkbox" bind:checked={same} />{t("Show unchanged")}</label>
             {#each plan.rows.filter((r) => same || r.action !== "same") as r}
               <div class="minor">
@@ -266,9 +341,14 @@
             <div class="chips">
               <button
                 class="primary"
-                disabled={busy || plan.rows.some((r) => r.conflict)}
-                on:click={() => act("apply", src, { plan: plan.plan })}
-                >{src.paused ? t("Resume and apply") : t("Apply")}</button
+                disabled={busy || !!review[src.id]?.key || plan.rows.some((r) => r.conflict)}
+                on:click={() =>
+                  act("apply", src, {
+                    plan: plan.plan,
+                    adopt: plan.adoptions
+                      ? Object.fromEntries(plan.adoptions.map((x) => [x.key, x.survivor]))
+                      : undefined,
+                  })}>{src.paused ? t("Resume and apply") : t("Apply")}</button
               ><button on:click={() => (plans = {})}>{t("Cancel")}</button>
             </div>
           </div>

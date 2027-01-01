@@ -95,6 +95,15 @@ for j in [1, 2]:
     edge(nic, "query-lan", "member_of")
 item("query-lan", "network", fields={"prefix": "192.0.2.0/24"})
 item("query-alt", "network")
+item("q-mismatch", "host")
+item("q-wrong", "network", fields={"prefix": "203.0.113.0/24"})
+item(
+    "q-conflict",
+    "interface",
+    parent="q-mismatch",
+    nic={"type": "physical", "assignment": "static", "addresses": ["192.0.2.11/24"]},
+)
+edge("q-conflict", "q-wrong", "member_of")
 item("query-mention", name="Gateway", text="Search")
 item("query-similar", name="Search Proxy")
 item("query-unicode", name="ÄÖß  Test")
@@ -226,6 +235,7 @@ for origin in ["search-host-1", "query-nic-1", "search-1"]:
     )
     assert lookup["routes"][0]["to"] == "query-lan" and "gateway" not in str(lookup)
 assert lookup["origin"] == "search-host-1" and lookup["placement"]
+assert route("q-mismatch")["resolution"] == "conflicting_evidence"
 assert route("query-multi")["resolution"] == "multiple_targets"
 assert (
     route("query-parent")["resolution"]
@@ -257,6 +267,26 @@ child = dict(kind="service", name="Child", parent=draft["id"])
 error = save(child, code=403, preview=True)
 assert error["error"] == "parent_unavailable" and "Save" in error["hint"]
 p = save(parent)
+scoped = api(
+    "account",
+    dict(
+        kind="agent",
+        role="scoped",
+        name=key(),
+        create=True,
+        token=dict(label="scoped", mode="write", days=1),
+    ),
+)["token"]["value"]
+for target in [p["id"], key()]:
+    assert (
+        call(
+            "save_object",
+            dict(key=key(), data=dict(child, parent=target), preview=True),
+            scoped,
+            403,
+        )
+        == error
+    )
 assert (
     save(dict(child, parent=p["id"]), preview=True)["preview"]["operation"] == "create"
 )
