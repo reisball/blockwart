@@ -29,6 +29,7 @@ export function problem(e, t) {
       mac: t("Enter six hexadecimal byte pairs separated by colons."),
       edge: t("Check the link type and both objects."),
       work_status: t("Choose a supported work status."),
+      responsible: t("Choose an active account you can assign."),
       work_reference: t("Choose an active account or a stable ref: key."),
       work_priority: t("Choose a valid priority."),
       refresh_required: t("Refresh the project before resuming changes."),

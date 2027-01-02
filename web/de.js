@@ -1,5 +1,13 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Sync paused": "Abgleich pausiert",
+  Responsible: "Verantwortlich",
+  "Inactive account": "Inaktives Konto",
+  Inherited: "Geerbt",
+  "Conflicting assignments": "Mehrere Zuständigkeiten",
+  "Inherit if available": "Automatisch erben",
+  "Choose an active account you can assign.": "Wähle ein aktives Konto aus, das du zuweisen darfst.",
+  "Assignments grant no access.": "Die Zuweisung vergibt keine Zugriffsrechte.",
   "field|CPU model or description": "CPU-Modell oder Beschreibung",
   "Object information": "Objektinformationen",
   "System information": "Systeminformationen",

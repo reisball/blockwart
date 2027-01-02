@@ -65,7 +65,8 @@
         "if_none_match": {
           "type": "string"
         },
-        "select":{"type":"array","minItems":1,"maxItems":11,"uniqueItems":true,"items":{"enum":["id","name","kind","rev","status","compute_type","technology","runtime_state","external_id","address","version"]},"description":"Object columns only. Omit compact, context and names_only. Missing values are null."},
+        "responsible":{"type":"string","description":"Effective contact by account ID, exact name or me. Includes visible inherited assignments."},
+        "select":{"type":"array","minItems":1,"maxItems":12,"uniqueItems":true,"items":{"enum":["id","name","kind","rev","status","compute_type","technology","runtime_state","external_id","address","version","responsible"]},"description":"Object columns only. Omit compact, context and names_only. Missing values are null."},
         "relationships":{"type":"boolean","description":"Visible direct open project and assigned runbook counts with samples. Select id if using select."},
         "work":{"type":"object","description":"Compact tracked work across visible projects. Party filters accept me, any, none, account:<ID> or ref:<key>.","properties":{"assignee":{"type":"string"},"waiting_on":{"type":"string"},"priority":{"enum":["low","normal","high","urgent"]},"progress":{"enum":["open","completed","blocked"]},"project_states":{"type":"array","items":{"type":"string"}}},"additionalProperties":false},
         "exact_name":{"type":"string","description":"Trimmed Unicode lowercase match. Combined with q and all filters."},
@@ -169,6 +170,7 @@
               "publications",
               "networks",
               "infrastructure",
+              "responsible",
               "sync",
               "checks",
               "observations",
@@ -320,6 +322,7 @@
             "parent": {
               "type": "string"
             },
+            "responsible_id":{"type":"string","description":"Inventory contact account ID. Empty inherits. Grants no access."},
             "text": {
               "type": "string"
             },
@@ -692,6 +695,7 @@
           "additionalProperties": false,
           "minProperties": 1,
           "properties": {
+            "responsible_id":{"type":"string","description":"Active account ID for inventory. Admins may assign anyone, editors themselves. Empty restores inheritance."},
             "name": {
               "type": "string"
             },

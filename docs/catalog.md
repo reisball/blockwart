@@ -38,6 +38,14 @@ Use **Links** to create a `runs_on` edge from workload to host or system. The in
 
 To move a workload atomically send `link` with old IDs in `remove`, new edges in `add` and current outgoing link hashes in `bases`. Only the source can move its own edge. Conflicting manual edges block the change. Review the actor, time, unlink and link in history. New cycles, self-links and contradictory placements are rejected. An ambiguous legacy placement is labeled. Resolve conflicting edges before relying on its path.
 
+## Inventory contacts
+
+Use **Edit → Responsible** to choose an existing active user or agent. Administrators can select any active account. Editors can assign themselves or restore inheritance. The assignment is visible contact information. It leaves creator ownership, role, access grants and secret permissions unchanged. It is independent of task assignment.
+
+Blockwart uses the nearest visible assignment across administrative parent links and execution links (`runs_on` and inverse `hosts`). A direct assignment wins. Two equally near different accounts give an explicit conflict. Multiple paths to the same account agree. Readers cannot infer contacts through invisible objects. This can change the answer for a scoped reader. Changes to links or assignments take effect on the next read without rewriting children. Renames follow the account ID. A disabled contact remains marked inactive until replaced. Select **Inherit if available** to remove a direct assignment.
+
+Only direct account IDs are stored on objects. For a cross-catalog import, map these IDs to existing active accounts at the destination or omit the assignments. Never identify an account by matching its display name during import.
+
 ## Resource observations
 
 For systems, **Object information** contains the role and alternate search names. **System information** separates OS family, OS version and CPU description from numeric measurements. **Interfaces** carries the configured primary address, assignment and reported addresses. **Services** lists visible services directly connected by `runs_on` or `hosts`. **Link service** adds a placement from an editable service. It leaves administrative grouping and access unchanged. Existing software notes and legacy version text remain editable. Manage application versions and endpoints at the service.

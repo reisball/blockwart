@@ -21,7 +21,7 @@
   ].includes(d.kind);
   let people = null;
   $: states = snap.work_schema?.states[d.kind];
-  $: if (states && !people) {
+  $: if ((states || inventory) && !people) {
     people = [snap.me];
     if (snap.me.admin)
       api("accounts", { compact: true })
@@ -112,6 +112,7 @@
   function changeKind(e) {
     if (e.currentTarget.value === "project") d.status = "idea";
     else if (d.kind === "project") d.status = "active";
+    delete d.responsible_id;
     delete d.compute;
     delete d.nic;
     wiring = {};
@@ -242,6 +243,38 @@
             ></label
           >
         </div>
+        {#if inventory}
+          <label>
+            {t("Responsible")}
+            <select
+              data-assign
+              value={d.responsible_id || ""}
+              on:change={(e) => (d.responsible_id = e.currentTarget.value)}
+            >
+              <option value="">{t("Inherit if available")}</option>
+              {#if d.responsible_id && !people?.some((person) => person.id === d.responsible_id)}
+                <option value={d.responsible_id} disabled
+                  >{edit.responsible?.name || d.responsible_id}{edit.responsible?.active === false
+                    ? " · " + t("Inactive account")
+                    : ""}</option
+                >
+              {/if}
+              {#each people || [] as person}
+                <option value={person.id}
+                  >{person.name} · {person.kind === "agent" ? t("Agent") : t("Person")}</option
+                >
+              {/each}
+            </select>
+          </label>
+          {#if edit.responsible?.inherited && !d.responsible_id}
+            <small
+              >{edit.responsible.ambiguous
+                ? t("Conflicting assignments")
+                : t("Inherited") + " · " + edit.responsible.name}</small
+            >
+          {/if}
+          <small>{t("Assignments grant no access.")}</small>
+        {/if}
         <label
           >{t("Parent")}<select
             required={work.includes(d.kind) || ["interface", "uplink"].includes(d.kind)}
@@ -578,7 +611,12 @@
               edges = latest.links;
               d = structuredClone(latest.data);
               tags = d.tags.join(", ");
-              edit = { data: structuredClone(d), rev: latest.rev, sync: latest.sync };
+              edit = {
+                data: structuredClone(d),
+                rev: latest.rev,
+                sync: latest.sync,
+                responsible: latest.responsible,
+              };
               syncFields = {};
               reveal = "";
               assigned = [

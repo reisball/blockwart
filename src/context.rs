@@ -26,7 +26,7 @@ pub fn score(row: &V, query: &str) -> u8 {
     {
         return 3;
     }
-    let all = normalize(&json!([d, row.get("sync")]).to_string());
+    let all = normalize(&json!([d, row.get("sync"), row["responsible"]["name"]]).to_string());
     if query
         .split_whitespace()
         .map(normalize)

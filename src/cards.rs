@@ -7,6 +7,7 @@ pub fn stamped(v: &V, mut answer: V) -> V {
         &json!([
             v.get("select"),
             v.get("exact_name"),
+            v.get("responsible"),
             v.get("work"),
             v.get("relationships"),
             v.get("project_sections"),

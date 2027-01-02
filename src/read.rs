@@ -46,7 +46,11 @@ impl Catalog {
             "snapshot" => {
                 let mut items = self.visible(a);
                 let idx = crate::compute::Placement::visible(self, self.links(a));
+                let mut contacts = self.responsibilities(a, &idx);
                 for (id, row) in &mut items {
+                    if let Some(person) = contacts.remove(id) {
+                        row["responsible"] = person;
+                    }
                     row["compute"] = self.summary_compute(&idx, id);
                 }
                 let edges = self.links(a);
@@ -128,11 +132,21 @@ impl Catalog {
                         return Ok(crate::cards::stamped(v, json!({"rows":rows})));
                     }
                     let graph = self.graph(a);
+                    let contacts = self.responsibilities(
+                        a,
+                        &crate::compute::Placement::visible(self, self.links(a)),
+                    );
                     let rows = keys
                         .iter()
                         .filter_map(|k| k.as_str())
                         .filter(|k| self.level(a, k) > 0)
-                        .map(|k| self.card(a, k, &graph))
+                        .map(|k| {
+                            let mut card = self.card(a, k, &graph);
+                            if let Some(person) = contacts.get(k) {
+                                card["responsible"] = person.clone();
+                            }
+                            card
+                        })
                         .collect::<Vec<_>>();
                     return Ok(crate::cards::stamped(v, json!({"rows":rows})));
                 }
@@ -145,7 +159,17 @@ impl Catalog {
                     return Err("missing");
                 }
                 if s(v, "view") == "brief" {
-                    return Ok(crate::cards::stamped(v, self.card(a, i, &self.graph(a))));
+                    let mut card = self.card(a, i, &self.graph(a));
+                    if let Some(person) = self
+                        .responsibilities(
+                            a,
+                            &crate::compute::Placement::visible(self, self.links(a)),
+                        )
+                        .remove(i)
+                    {
+                        card["responsible"] = person;
+                    }
+                    return Ok(crate::cards::stamped(v, card));
                 }
                 if num(v, "rev") > 0 {
                     let rev = num(v, "rev");
@@ -168,6 +192,17 @@ impl Catalog {
                     }
                 }
                 let wants = |key: &str| selected.is_none_or(|keys| keys.iter().any(|k| k == key));
+                if wants("responsible") {
+                    let person = self
+                        .responsibilities(
+                            a,
+                            &crate::compute::Placement::visible(self, self.links(a)),
+                        )
+                        .remove(i);
+                    if selected.is_some() || person.is_some() {
+                        row["responsible"] = json!(person);
+                    }
+                }
                 if wants("links") || wants("related") {
                     let links: Vec<_> = self
                         .links(a)
@@ -305,6 +340,7 @@ impl Catalog {
                         "technology",
                         "runtime_state",
                         "external_id",
+                        "responsible",
                         "address",
                         "version",
                     ];
@@ -338,16 +374,40 @@ impl Catalog {
                     return Err("selection");
                 }
                 let idx = crate::compute::Placement::visible(self, self.links(a));
+                let contacts = self.responsibilities(a, &idx);
+                let responsible = match v.get("responsible") {
+                    Some(raw) => raw
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("responsible")?
+                        .to_lowercase(),
+                    None => String::new(),
+                };
                 let scope = s(v, "execution_host");
                 let reachable =
                     (!scope.is_empty()).then(|| idx.below(self, scope, v["recursive"] == true));
-                for (k, r) in self
+                for (k, mut r) in self
                     .items
                     .keys()
                     .filter_map(|k| self.visible_one(a, k).map(|r| (k.clone(), r)))
                 {
                     if work.as_ref().is_some_and(|f| !f.matches(self, a, &k)) {
                         continue;
+                    }
+                    if let Some(person) = contacts.get(&k) {
+                        r["responsible"] = person.clone();
+                    }
+                    if !responsible.is_empty() {
+                        let p = &r["responsible"];
+                        let matches = if responsible == "me" {
+                            s(p, "id") == uid
+                        } else {
+                            s(p, "id") == responsible || s(p, "name").to_lowercase() == responsible
+                        };
+                        if !matches {
+                            continue;
+                        }
                     }
                     let d = &r["data"];
                     if exact
@@ -506,6 +566,7 @@ impl Catalog {
                                 "compute_type" => info["type"].clone(),
                                 "technology" => info["technology"].clone(),
                                 "runtime_state" => info["state"].clone(),
+                                "responsible" => json!(contacts.get(i)),
                                 "external_id" => self.provider_facts(a, i)["external_id"].clone(),
                                 "address" | "version" => json!(d.fields.get(field)),
                                 _ => row[field].clone(),
@@ -551,6 +612,9 @@ impl Catalog {
                 }
                 if work.is_none() && selected.is_none() && v["names_only"] != true {
                     for row in &mut page {
+                        if let Some(person) = contacts.get(s(row, "id")) {
+                            row["responsible"] = person.clone();
+                        }
                         let info = self.summary_compute(&idx, s(row, "id"));
                         if !info.is_null() {
                             row["compute"] = info;

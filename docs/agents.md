@@ -81,6 +81,18 @@ For a shared source use blockwart.source with mode list, then configure with the
 
 For a remote client use only its approved [private MCP address](linux.md#private-lan). The host token test does not verify connectivity from another device.
 
+## Inventory contacts
+
+`blockwart.find` includes the effective `responsible` contact when known. Use the same parameters for REST at `POST /api/find`. To get only the contact and the object identity, send the following request.
+
+```json
+{"q":"example-service","select":["id","name","responsible"]}
+```
+
+Filter by exact account name, ID or `me` using `{"responsible":"example-agent","kind":"service"}`. For one known object use `blockwart.inspect` with `{"id":"service-id","sections":["responsible"]}`. The result includes account ID, current name, kind, active status and `inherited`. A missing contact is null in an explicit projection. If `ambiguous` is true, ask for a direct assignment. See [inheritance and access](catalog.md#inventory-contacts).
+
+With the required rights, set `patch.responsible_id` to an active account ID using `blockwart.save_object` and the current revision. An empty string restores inheritance. Administrators can resolve the ID via the existing compact account list. History on the directly edited record tracks `responsible_id`. Re-read the effective contact when a placement or parent changes.
+
 ## Field ownership
 
 Inspect the current revision and `sync.locked` before editing a managed object. CPU, memory and disk locks use `resources.cpu`, `resources.memory` and `resources.storage`, independent of array order. For an OS version alone, send `fields: {"os_version":"13"}` with the current ID, revision and a new key. Reserve `version` for the installed product.

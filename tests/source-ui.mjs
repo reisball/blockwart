@@ -57,6 +57,13 @@ try {
   await adminAnimation();
   await click("Seitenleiste erweitern");
   await page.setViewportSize({ width: 1440, height: 950 });
+  const sunday = "Sunday-" + suffix;
+  const person = await page.request.post(base + "/api/account", {
+    headers: { Authorization: "Bearer " + (await page.evaluate(() => sessionStorage.bwSession)) },
+    data: { name: sunday, kind: "agent", role: "scoped" },
+  });
+  assert.equal(person.status(), 200);
+  const contact = (await person.json()).id;
   const manualName = "Saved VM " + suffix;
   const manual = await page.request.post(base + "/api/save_object", {
     headers: { Authorization: "Bearer " + (await page.evaluate(() => sessionStorage.bwSession)) },
@@ -199,6 +206,7 @@ try {
   await click("Deutsch");
   await button("Bearbeiten").first().click();
   const dialog = page.getByRole("dialog");
+  await dialog.locator("[data-assign]").selectOption(contact);
   await click("Ausführung");
   await dialog.getByRole("button", { name: "Systeminformationen" }).click();
   assert(await dialog.getByLabel("Ausführungstyp").isDisabled());
@@ -230,6 +238,8 @@ try {
   await linked.waitFor();
   assert.match(await linked.innerText(), /4\.3/);
   assert.match(await linked.innerText(), /Local search/);
+  assert.match(await linked.locator("[data-responsible]").innerText(), /Sunday-.+Geerbt/);
+  assert.match(await page.locator(".title [data-responsible]").innerText(), /Sunday-.+Agent/);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page
     .locator("main.app")
@@ -270,6 +280,17 @@ try {
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await dialog.waitFor({ state: "detached" });
   await page.locator('[data-field="cpu"] dd').filter({ hasText: "6" }).waitFor();
+  await click("Inventar");
+  await click("Suche");
+  await page.locator(".search input").first().fill(sunday);
+  await page.locator('[data-item="' + deployment + '"] [data-responsible]').waitFor();
+  assert.match(await page.locator('[data-item="' + deployment + '"]').innerText(), /Geerbt/);
+  await page.getByText("Abgleich pausiert", { exact: true }).first().waitFor();
+  await page.screenshot({ path: "test-runtime/owner-search-de.png", animations: "disabled" });
+  await page
+    .locator("button.itemrow")
+    .filter({ hasText: new RegExp("^" + pve.guest) })
+    .click();
   assert.equal(await page.locator('[data-field="memory"] dd').innerText(), "1536 MiB");
   await click("Datenquellen");
   await sourcePanel.getByRole("button", { name: "Quelle trennen" }).click();

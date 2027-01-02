@@ -8,6 +8,7 @@ pub fn changes(old: Option<&Data>, new: &Data) -> Map<String, V> {
     // Parent IDs are access-dependent. Never include a hidden parent in a diff.
     for field in [
         "name",
+        "responsible_id",
         "status",
         "text",
         "endpoints",

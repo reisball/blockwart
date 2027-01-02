@@ -16,6 +16,7 @@
 
 ### 0.3.3 system inventory
 
+- [Contact and access tests](../tests/grants.py) exercise inherited responsibility, equal-distance conflicts, scoped queries, account changes and the independent access model.
 - [Proxmox fixture](../tests/proxmox.py) covers scoped MCP edits, rejected ordinary edits, preview, stale revisions, token attribution, selective scheduled sync, missing configuration and resumption.
 - [Browser test](../tests/source-ui.mjs) checks the bottom administration menu at two heights, OS and version independence, numeric CPU editing, service links and override controls.
 - [Package transition](../tests/update_source.py) accepts a checksum-pinned 0.3.1 or 0.3.2 archive. It starts the previous application, populates a synthetic guest over local TLS, runs its updater and rechecks IDs, field types, history, a safe binding and repeated sync. Run separately with a trusted prior archive.

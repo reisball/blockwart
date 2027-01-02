@@ -15,6 +15,12 @@ Im Einzelprofil den generierten Eintrag in `mcp.servers` ergänzen. Unter „Sel
 
 Die [OpenClaw-Anleitung zu MCP](https://docs.openclaw.ai/tools/mcp), die [Werkzeugregeln je Agent](https://docs.openclaw.ai/tools/multi-agent-sandbox-tools) und die [Befehle zur Konfiguration](https://docs.openclaw.ai/cli/config) beschreiben die verwendeten Einstellungen. Bei gestopptem Gateway erlaubt `openclaw mcp probe <server> --json` eine gezielte Prüfung. Ein laufendes Gateway in einer neuen Sitzung testen. Ohne Auftrag keine Dienste stoppen. [OpenClaw CLI](https://docs.openclaw.ai/cli/mcp/registry)
 
+### Zuständigkeit abfragen
+
+Ein normaler Suchtreffer enthält die bekannte Zuständigkeit. Für eine gezielte Abfrage reicht `blockwart.find` mit `{"q":"Beispieldienst","select":["id","name","responsible"]}`. Mit `{"responsible":"me"}` erhältst du deine sichtbaren Objekte. Auch ein exakter Kontoname oder eine Konto-ID ist möglich. Bei bekannter Objekt-ID liefert `blockwart.inspect` mit `sections: ["responsible"]` die direkte oder geerbte Person bzw. den Agenten. Bei `ambiguous` gibt es widersprüchliche Zuordnungen. Eine Zuständigkeit vergibt keine Rechte.
+
+Als Administrator kannst du über `blockwart.save_object` mit `patch.responsible_id` eine aktive Konto-ID zuweisen. Ein leerer String aktiviert wieder die Vererbung. Es gelten dieselben Rechte und Revisionsprüfungen wie im Webclient. Beim Betriebssystem wird die Version separat in `fields.os_version` gepflegt. Für ausdrücklich gewünschte Ausnahmen vom Abgleich gibt es [Feldregeln mit Beispielen](agents.md#field-ownership).
+
 ### Schnellreferenz pflegen
 
 Nur nach Zustimmung. Der [Skill](../skills/blockwart/SKILL.md) wird im jeweiligen [Workspace](https://docs.openclaw.ai/tools/skills) abgelegt. Die [MEMORY.md](https://docs.openclaw.ai/concepts/memory) bleibt kurz. `blockwart_memory.py` benötigt die CLI im richtigen Profil und die geschützte Variable der MCP-Verbindung. Gleiche Argumente wie bei der Konfigurationsvorschau verwenden. Zum Beispiel im Paketordner mit fiktiver öffentlicher Token-ID und frei gewähltem Agentennamen

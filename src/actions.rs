@@ -319,6 +319,7 @@ impl Catalog {
                 need(self.level(a, &d.parent) >= 3, "parent_unavailable")?
             }
         }
+        self.check_responsible(a, &d)?;
         self.validate_work(a, &mut d)?;
         let owner = existing.map(|e| e.owner.clone()).unwrap_or(a.uid.clone());
         let changes = crate::activity::changes(existing.map(|e| &e.data), &d);
@@ -563,6 +564,7 @@ impl Catalog {
                         for (k, value) in obj {
                             match k.as_str() {
                                 "name" => data.name = parse(value.clone())?,
+                                "responsible_id" => data.responsible_id = parse(value.clone())?,
                                 "tags" => data.tags = parse(value.clone())?,
                                 "status" => data.status = parse(value.clone())?,
                                 "text" => data.text = parse(value.clone())?,

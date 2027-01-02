@@ -1,4 +1,5 @@
 <script>
+  import Responsible from "./Responsible.svelte";
   import Icon from "./Icon.svelte";
   import { fieldLabel } from "./fields.js";
   export let row, rows, snap, services, open, act, t;
@@ -53,8 +54,10 @@
     {@const service = snap.items[id].data}
     <button class="plain minor line" data-service={id} on:click={() => open(id)}>
       <span
-        ><strong>{service.name}</strong>{#if service.fields.summary}<small>{service.fields.summary}</small
-          >{/if}</span
+        ><strong>{service.name}</strong><Responsible
+          person={snap.items[id].responsible}
+          {t}
+        />{#if service.fields.summary}<small>{service.fields.summary}</small>{/if}</span
       >
       {#if service.fields.version}<span class="badge">{service.fields.version}</span>{/if}
       <Icon name="ChevronRight" />

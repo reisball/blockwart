@@ -1,5 +1,6 @@
 <script>
   import { inventoryStatus } from "./compute.js";
+  import Responsible from "./Responsible.svelte";
   import Placement from "./Placement.svelte";
   import SystemServices from "./SystemServices.svelte";
   import GuestConfig from "./GuestConfig.svelte";
@@ -168,6 +169,7 @@
           .filter(Boolean)
           .join(" · ")}{d.status === "active" && d.kind !== "project" ? "" : " · " + label(d.status)} · Rev. {row.rev}</small
       >
+      <Responsible person={row.responsible} {t} detail={true}/>
       {#if row.compute && (row.sync || row.compute.state !== "unknown")}
         {@const current = !["missing", "disconnected", "paused", "stale"].includes(row.compute.freshness)}
         <div class="runtime">
@@ -492,7 +494,7 @@
             >
             {#each Object.entries(e.changes || {}) as [field, delta]}
               <div class="minor">
-                <strong>{delta.sync ? prettyField(field) : field.replace(/^fields\./, "")}</strong>
+                <strong>{field==="responsible_id"?t("Responsible"):delta.sync ? prettyField(field) : field.replace(/^fields\./, "")}</strong>
                 {#if delta.sync}<span class="badge">{delta.sync==="manual"?t("Manual override"):t("Resume sync")}</span>{/if}
                 <p class="prose">
                   {typeof delta.before === "object" ? JSON.stringify(delta.before) : delta.before} → {typeof delta.after ===
