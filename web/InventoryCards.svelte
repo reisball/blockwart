@@ -38,7 +38,7 @@
 </script>
 
 <details class="quick-settings">
-  <summary><Icon name="SlidersHorizontal" size={15} />{t("Quick filters")}</summary>
+  <summary><Icon name="SlidersHorizontal" size={15} />{t("Customize cards")}</summary>
   <div class="type-options">
     {#each options as k}
       <label class="inline"

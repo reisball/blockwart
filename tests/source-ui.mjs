@@ -162,7 +162,7 @@ try {
     .first()
     .waitFor();
   await click("Inventar");
-  await click("Suche");
+  await page.locator(".head-search input").waitFor();
   await page.locator(".search input").first().fill("192.0.2.201");
   await page
     .locator("button.itemrow")
@@ -281,7 +281,7 @@ try {
   await dialog.waitFor({ state: "detached" });
   await page.locator('[data-field="cpu"] dd').filter({ hasText: "6" }).waitFor();
   await click("Inventar");
-  await click("Suche");
+  await page.locator(".head-search input").waitFor();
   await page.locator(".search input").first().fill(sunday);
   await page.locator('[data-item="' + deployment + '"] [data-responsible]').waitFor();
   assert.match(await page.locator('[data-item="' + deployment + '"]').innerText(), /Geerbt/);

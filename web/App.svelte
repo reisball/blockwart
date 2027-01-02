@@ -1,6 +1,6 @@
 <script>
   import { endpointPort, endpointType, schemes, protocol } from "./endpoints.js";
-  import { types, states, descendants, inventoryStatus } from "./compute.js";
+  import { descendants, inventoryStatus } from "./compute.js";
   let filterOpen = false,
     computeType = "",
     runtime = "",
@@ -9,7 +9,7 @@
     recursive = false;
   $: below = descendants(snap, execution, recursive);
   import InventoryCards from "./InventoryCards.svelte";
-  import InventoryTypes from "./InventoryTypes.svelte";
+  import InventoryFilters from "./InventoryFilters.svelte";
   import Updates from "./Updates.svelte";
   import Preferences from "./Preferences.svelte";
   import { translator } from "./preferences.js";
@@ -75,14 +75,14 @@
     origin = null;
   const nav = [
     ["inventory", "Boxes", "Inventory"],
-    ["search", "Search", "Search catalog"],
-    ["external", "Globe", "Endpoints"],
     ["topology", "Network", "Topology"],
+    ["external", "Globe", "Endpoints"],
     ["monitor", "Activity", "Monitoring"],
+    ["search", "Search", "Search catalog"],
     ["projects", "FolderKanban", "Projects"],
     ["runbooks", "BookOpen", "Runbooks"],
-    ["reports", "ChartNoAxesColumn", "Reports"],
     ["history", "History", "Activity"],
+    ["reports", "ChartNoAxesColumn", "Reports"],
     ["sources", "Database", "Data sources"],
     ["safe", "LockKeyhole", "Local safe"],
     ["accounts", "Users", "Users & agents"],
@@ -151,7 +151,8 @@
     audit = false;
     msg = "";
     adminOpen = false;
-    searchOpen = false;
+    filterOpen = recursive = false;
+    computeType = runtime = tech = execution = "";
     term = "";
     graphSettings = {};
     graphStart = "";
@@ -261,14 +262,12 @@
     showSidebar,
     previousSidebar = "expanded",
     adminOpen = false,
-    searchOpen = false,
     searchInput,
-    searchButton,
     term = "";
   $: liveSearch = !sid && (page === "inventory" || page === "search");
   $: query = liveSearch ? q : term;
   $: suggestions =
-    searchOpen && query.trim() && (page !== "search" || sid)
+    query.trim() && (page !== "search" || sid)
       ? rows
           .filter(
             (r) =>
@@ -281,24 +280,16 @@
     const text = normalized(JSON.stringify([d,sync,responsible?.name]));
     return words.every((word) => text.includes(word));
   }
-  async function beginSearch() {
+  function beginSearch() {
     menu = false;
-    searchOpen = true;
-    await tick();
     searchInput?.focus();
     searchInput?.select();
-    try {
-      await refresh(true);
-    } catch (e) {
-      err = problem(e, t);
-    }
   }
-  async function endSearch() {
+  function endSearch() {
+    searchEdits++;
     if (liveSearch) q = "";
     term = "";
-    searchOpen = false;
-    await tick();
-    searchButton?.focus();
+    searchInput?.focus();
   }
   async function setSidebarHidden(hidden) {
     if (hidden) previousSidebar = sidebar;
@@ -339,10 +330,11 @@
       "/",
     );
   }
-  let navigationId = 0;
+  let navigationId = 0, searchEdits = 0;
   async function navigate(state) {
     // Back and Forward may complete in a different order than their refreshes.
     const request = ++navigationId;
+    const editsBeforeRefresh = searchEdits;
     const sessionId = $session;
     const currentNavigation = () => request === navigationId && sessionId === $session;
     if (!state) return;
@@ -361,13 +353,16 @@
       execution = "",
       recursive = false,
     } = state);
+    // The persistent search field can receive input while a view is loading.
+    const typed = editsBeforeRefresh !== searchEdits;
+    const latest = typed ? query : "";
     page = state.page || "inventory";
     if (!snap.me.admin && ["accounts", "sources", "schema", "import"].includes(page)) page = "inventory";
     sid = state.sid || "";
-    q = state.q || "";
+    const filtersList = !sid && (page === "inventory" || page === "search");
+    q = typed && filtersList ? latest : state.q || "";
     if (nav.slice(9).some(([p]) => p === page)) adminOpen = true;
-    term = "";
-    searchOpen = !sid && (page === "search" || (page === "inventory" && !!q));
+    term = filtersList ? "" : latest;
     kind = state.kind || "";
     inventoryTypes = state.inventoryTypes || [];
     projectTag = state.projectTag || "";
@@ -384,7 +379,7 @@
     if (!currentNavigation()) return;
     if (page === "search" && !sid && !state.focus) searchInput?.focus({ preventScroll: true });
     window.scrollTo(0, state.scroll || 0);
-    if (state.focus)
+    if (state.focus && !typed)
       document.querySelector('[data-item="' + CSS.escape(state.focus) + '"]')?.focus({ preventScroll: true });
   }
   function go(p, id = "", safeTarget = "", queryText = "") {
@@ -469,7 +464,7 @@
     if (e.key === "Escape") {
       if (edit) close();
       else if (menu) menu = false;
-      else if (searchOpen && e.target.closest?.(".head-search")) endSearch();
+      else if (e.target.closest?.(".head-search")) endSearch();
       else if (sid) back();
     }
   }
@@ -625,7 +620,7 @@
         <Icon name="PanelLeftOpen" size={16} />
       </button>
     {/if}
-    <div class="top" class:searching={searchOpen}>
+    <div class="top">
       <button
         class="mobile"
         aria-controls="navigation"
@@ -639,48 +634,39 @@
         >{page === "search" ? t("Search") : t(dest[2], "item")}</strong
       >
       <span class="spacer"></span>
-      {#if searchOpen}
-        <form
-          class="search head-search"
-          role="search"
-          on:submit|preventDefault={() => go("search", "", "", query)}
-        >
-          <Icon name="Search" />
-          <input
-            bind:this={searchInput}
-            value={query}
-            on:input={(e) => {
-              if (liveSearch) q = e.currentTarget.value;
-              else term = e.currentTarget.value;
-            }}
-            placeholder={t("Search …")}
-            aria-label={t("Search catalog")}
-            autocomplete="off"
-          />
-          <button class="plain clear-search" type="button" aria-label={t("Close search")} on:click={endSearch}
-            ><Icon name="X" size={16} /></button
-          >
-          {#if query.trim() && (page !== "search" || sid)}
-            <div class="panel suggestions">
-              {#each suggestions as hit}
-                <button class="plain" type="button" on:click={() => go("search", hit.data.id, "", query)}>
-                  <strong>{hit.data.name}</strong><small>{label(hit.data.kind)}</small>
-                    <Responsible person={hit.responsible} {t}/>
-                </button>
-              {/each}
-              <button type="submit">{t("Show all matches")} ↵</button>
-            </div>
-          {/if}
-        </form>
-      {:else}
-        <button
-          bind:this={searchButton}
-          class="plain"
-          aria-label={t("Search")}
-          title={t("Search") + " · Ctrl K"}
-          on:click={beginSearch}><Icon name="Search" /></button
-        >
-      {/if}
+      <form
+        class="search head-search"
+        role="search"
+        on:submit|preventDefault={() => go("search", "", "", query)}
+      >
+        <Icon name="Search" />
+        <input
+          bind:this={searchInput}
+          on:focus={checkForChanges}
+          title={t("Search catalog") + " · Ctrl K"}
+          value={query}
+          on:input={(e) => {
+            searchEdits++;
+            if (liveSearch) q = e.currentTarget.value;
+            else term = e.currentTarget.value;
+          }}
+          placeholder={t("Search …")}
+          aria-label={t("Search catalog")}
+          autocomplete="off"
+        />
+        {#if query}<button class="plain clear-search" type="button" aria-label={t("Clear search")} on:click={endSearch}><Icon name="X" size={16} /></button>{/if}
+        {#if query.trim() && (page !== "search" || sid)}
+          <div class="panel suggestions">
+            {#each suggestions as hit}
+              <button class="plain" type="button" on:click={() => go("search", hit.data.id, "", query)}>
+                <strong>{hit.data.name}</strong><small>{label(hit.data.kind)}</small>
+                  <Responsible person={hit.responsible} {t}/>
+              </button>
+            {/each}
+            <button type="submit">{t("Show all matches")} ↵</button>
+          </div>
+        {/if}
+      </form>
       <Preferences compact />
     </div>
     <div class="wrap">
@@ -873,117 +859,71 @@
                   {label}
                   bind:selected={inventoryTypes}
                 />{/key}
-            {/if}
-            <div class="tools">
-              {#if !["inventory", "search"].includes(page)}
-                <div class="search">
-                  <Icon name="Search" /><input placeholder={t("Search …")} bind:value={q} />
-                </div>
-              {/if}
-              {#if page === "external"}
-                <select aria-label={t("Protocol")} bind:value={scheme}
-                  ><option value="">{t("Protocol")}</option
-                  >{#each new Set( [...schemes, ...rows.flatMap( (r) => r.data.endpoints.map( (e) => protocol(e.uri), ), )], ) as p}<option
-                      value={p}>{p.toUpperCase()}</option
-                    >{/each}</select
-                >
-                <input
-                  aria-label="Port"
-                  type="number"
-                  placeholder="Port"
-                  min="1"
-                  max="65535"
-                  bind:value={port}
-                />
-              {:else if page === "inventory"}
-                <InventoryTypes {t} {label} bind:selected={inventoryTypes} />
-              {:else if page === "projects"}
-                <select aria-label={t("Filter by tag")} bind:value={projectTag}>
-                  <option value="">{t("All tags")}</option>
-                  {#each [...new Set(rows
-                        .filter((r) => r.data.kind === "project")
-                        .flatMap((r) => r.data.tags))].sort() as tag}<option value={tag}>{tag}</option>{/each}
-                </select>
-              {:else if page === "runbooks"}<select bind:value={kind} aria-label={t("Type")}
-                  ><option value="">{t("All types")}</option
-                  >{#each ["runbook", "document", "page", "research"] as k}<option value={k}
-                      >{label(k)}</option
-                    >{/each}</select
-                >
-              {:else}
-                <select aria-label={t("Type")} bind:value={kind}
-                  ><option value="">{t("All types")}</option>
-                  {#each [...kinds, ...work] as k}<option value={k}>{label(k)}</option>{/each}</select
-                >
-              {/if}
-              {#if page === "inventory"}
-                <select aria-label={t("Runtime state")} bind:value={runtime}>
-                  <option value="">{t("Runtime state")}</option>
-                  {#each states as k}<option value={k}>{label(k)}</option>{/each}
-                </select>
-              {:else}
-                <select aria-label="Status" bind:value={status}
-                  ><option value="">{t("Status")}</option
-                  >{#each page === "projects" ? [...new Set([...projectStates, ...rows
-                            .filter((r) => r.data.kind === "project")
-                            .map((r) => r.data.status)
-                            .filter(Boolean)])] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
-                      value={k}>{label(k)}</option
-                    >{/each}</select
-                >
-              {/if}
-              {#if q || kind || projectTag || inventoryTypes.length || status || scheme || port || computeType || runtime || tech || execution}<button
-                  aria-label={t("Reset")}
-                  on:click={() => {
-                    q = "";
-                    kind = "";
-                    inventoryTypes = [];
-                    projectTag = "";
-                    status = "";
-                    port = "";
-                    scheme = computeType = runtime = tech = execution = "";
-                    recursive = false;
-                  }}><Icon name="X" /></button
-                >{/if}
-            </div>
-            {#if page === "inventory"}
-              <details class="compute-filter" bind:open={filterOpen}>
-                <summary>{t("Compute filters")} · {listing.length}</summary>
-                <div class="compute-controls">
-                  <label
-                    >{t("Compute type")}<select bind:value={computeType}
-                      ><option value="">{t("All types")}</option>{#each types as k}<option value={k}
-                          >{label(k)}</option
-                        >{/each}</select
-                    ></label
+              <InventoryFilters {rows} {t} {label} count={listing.length} bind:expanded={filterOpen}
+                bind:selected={inventoryTypes} bind:runtime bind:computeType bind:tech bind:status
+                bind:execution bind:recursive bind:q />
+            {:else}
+              <div class="tools">
+                {#if page !== "search"}
+                  <div class="search">
+                    <Icon name="Search" /><input placeholder={t("Search …")} bind:value={q} />
+                  </div>
+                {/if}
+                {#if page === "external"}
+                  <select aria-label={t("Protocol")} bind:value={scheme}
+                    ><option value="">{t("Protocol")}</option
+                    >{#each new Set( [...schemes, ...rows.flatMap( (r) => r.data.endpoints.map( (e) => protocol(e.uri), ), )], ) as p}<option
+                        value={p}>{p.toUpperCase()}</option
+                      >{/each}</select
                   >
-                  <label
-                    >{t("Technology")}<select bind:value={tech}
-                      ><option value="">—</option>{#each [...new Set(rows
-                            .map((r) => r.compute?.technology)
-                            .filter(Boolean))].sort() as k}<option value={k}>{k}</option>{/each}</select
-                    ></label
+                  <input
+                    aria-label="Port"
+                    type="number"
+                    placeholder="Port"
+                    min="1"
+                    max="65535"
+                    bind:value={port}
+                  />
+                {:else if page === "projects"}
+                  <select aria-label={t("Filter by tag")} bind:value={projectTag}>
+                    <option value="">{t("All tags")}</option>
+                    {#each [...new Set(rows
+                          .filter((r) => r.data.kind === "project")
+                          .flatMap((r) => r.data.tags))].sort() as tag}<option value={tag}>{tag}</option>{/each}
+                  </select>
+                {:else if page === "runbooks"}<select bind:value={kind} aria-label={t("Type")}
+                    ><option value="">{t("All types")}</option
+                    >{#each ["runbook", "document", "page", "research"] as k}<option value={k}
+                        >{label(k)}</option
+                      >{/each}</select
                   >
-                  <label
-                    >{t("Special marking")}<select bind:value={status}
-                      ><option value="">—</option>{#each ["maintenance", "archived"] as k}<option value={k}
-                          >{label(k)}</option
-                        >{/each}</select
-                    ></label
+                {:else}
+                  <select aria-label={t("Type")} bind:value={kind}
+                    ><option value="">{t("All types")}</option>
+                    {#each [...kinds, ...work] as k}<option value={k}>{label(k)}</option>{/each}</select
                   >
-                  <label
-                    >{t("Execution host")}<select bind:value={execution}
-                      ><option value="">—</option
-                      >{#each rows.filter((r) => ["host", "system"].includes(r.data.kind)) as r}<option
-                          value={r.data.id}>{r.data.name} · {r.data.id}</option
-                        >{/each}</select
-                    ></label
+                {/if}
+                  <select aria-label="Status" bind:value={status}
+                    ><option value="">{t("Status")}</option
+                    >{#each page === "projects" ? [...new Set([...projectStates, ...rows
+                              .filter((r) => r.data.kind === "project")
+                              .map((r) => r.data.status)
+                              .filter(Boolean)])] : ["active", "open", "draft", "maintenance", "done", "archived"] as k}<option
+                        value={k}>{label(k)}</option
+                      >{/each}</select
                   >
-                  <label class="inline"
-                    ><input type="checkbox" bind:checked={recursive} />{t("Include nested workloads")}</label
-                  >
-                </div>
-              </details>
+                {#if q || kind || projectTag || status || scheme || port}<button
+                    aria-label={t("Reset")}
+                    on:click={() => {
+                      q = "";
+                      kind = "";
+                      projectTag = "";
+                      status = "";
+                      port = "";
+                      scheme = "";
+                    }}><Icon name="X" /></button
+                  >{/if}
+              </div>
             {/if}
             {#if page === "topology"}
               <div class="topology">
@@ -1014,7 +954,7 @@
             {:else}
               <section class="panel list" class:endpointlist={page === "external"}>
                 <div class="itemrow headings">
-                  <span>Name · {listing.length}</span><span
+                  <span>Name{#if page !== "inventory"} · {listing.length}{/if}</span><span
                     >{page === "external" ? t("Address") : t("Type")}</span
                   ><span
                     >{page === "monitor"

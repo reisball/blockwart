@@ -21,7 +21,7 @@ const btn = (name) => page.getByRole("button", { name, exact: true });
 const items = page.locator("button.itemrow");
 const cards = page.locator(".summary button");
 const quick = page.locator(".quick-settings");
-const picker = page.locator(".type-picker");
+const picker = page.locator(".inventory-filters");
 const q = page.locator(".search input").first();
 const suffix = randomUUID().slice(0, 7);
 const prefix = "UIcheck-" + suffix;
@@ -76,10 +76,16 @@ try {
   const record = () => api("inspect", { id: host });
   await page.goto(url);
   await login("Admin");
+  assert.deepEqual(
+    await page
+      .locator("nav .main-links [data-page]")
+      .evaluateAll((nodes) => nodes.map((n) => n.dataset.page)),
+    ["inventory", "topology", "external", "monitor", "search", "projects", "runbooks", "history", "reports"],
+  );
   assert.equal(await btn("Administration").getAttribute("aria-expanded"), "false");
   assert.equal(await btn("Import").count(), 0);
   assert.equal(await page.locator(".tools .search").count(), 0);
-  await btn("Search").click();
+  assert(await q.isVisible());
   await q.fill(prefix);
   assert(await page.locator(".top .search input").isVisible());
   await q.press("Enter");
@@ -89,7 +95,10 @@ try {
   await btn("Search catalog").click();
   await page.getByRole("heading", { name: "Search catalog" }).waitFor();
   await page.keyboard.press("Control+k");
+  assert(await q.evaluate((input) => document.activeElement === input));
   await page.keyboard.press("Escape");
+  assert(await q.isVisible());
+  assert.equal(await q.inputValue(), "");
   await btn("Administration").click();
   await btn("Settings").click();
   const draft = page.getByLabel("Current password", { exact: true });
@@ -119,20 +128,21 @@ try {
   await quick.getByLabel("Device", { exact: true }).check();
   assert.equal(await cards.count(), 3);
   await quick.locator("summary").click();
-  await btn("Search").click();
+  assert(await q.isVisible());
   await q.fill(prefix);
   assert.equal(await items.count(), 4);
   await page.locator('[data-card="host"]').click();
   assert.equal(await items.count(), 1);
-  assert.equal(await picker.locator("summary").textContent(), "Host");
-  await picker.locator("summary").focus();
+  assert(await picker.getByRole("button", { name: /Remove filter · Object type · Host/ }).isVisible());
+  await btn("Filters").focus();
   await page.keyboard.press("Enter");
   const services = picker.getByLabel("Service", { exact: true });
   await services.focus();
   await page.keyboard.press("Space");
   assert.equal(await items.count(), 2);
   await page.keyboard.press("Escape");
-  assert.match(await picker.locator("summary").textContent(), /Service/);
+  assert(await picker.getByRole("button", { name: /Remove filter · Object type · Service/ }).isVisible());
+  assert.equal(await btn("Filters").getAttribute("aria-expanded"), "false");
   await q.fill("no-results-" + suffix);
   assert.equal(await items.count(), 0);
   await q.fill(prefix);
@@ -151,12 +161,17 @@ try {
   assert(await btn("Hide sidebar").evaluate((b) => b === document.activeElement));
   assert.equal(await q.inputValue(), prefix);
   assert.equal(await items.count(), 2);
-  await picker.locator("summary").click();
+  await btn("Filters").click();
   await services.uncheck();
   assert.equal(await items.count(), 1);
   await picker.getByRole("button", { name: "All types" }).click();
   assert.equal(await items.count(), 4);
   assert.equal(await q.inputValue(), prefix);
+  await services.check();
+  await btn("Reset all").click();
+  assert.equal(await q.inputValue(), "");
+  assert.equal(await picker.locator(".applied").count(), 0);
+  await q.fill(prefix);
   await page.locator('[data-item="' + host + '"]').click();
   const overview = page.locator(".field-grid");
   const value = (k) => overview.locator('[data-field="' + k + '"] dd');
@@ -197,10 +212,10 @@ try {
   );
   for (const name of extra) await quick.getByLabel(name, { exact: true }).uncheck();
   await quick.locator("summary").tap();
-  await btn("Suche").tap();
+  assert(await q.isVisible());
   await q.fill(prefix);
   assert.equal(await items.count(), 4);
-  await picker.locator("summary").tap();
+  await btn("Filter").tap();
   await picker.getByLabel("Host", { exact: true }).tap();
   assert.equal(await items.count(), 1);
   await picker.getByLabel("Dienst", { exact: true }).tap();

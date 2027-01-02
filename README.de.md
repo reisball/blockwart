@@ -69,9 +69,9 @@ Unter **Weblink hinzufügen** kannst du GitHub, Gitea, Artikel, Issues und Dokum
 
 ## Inventar, Wege und Wissen
 
-**Schnellfilter** legt für dein Konto in diesem Browser fest, welche Karten im Inventar erscheinen. Auch ohne Karten bleibt die Auswahl erreichbar. Über Karten oder **Alle Typen** kannst du beispielsweise Hosts und Dienste zusammen anzeigen. Die Suche und weitere Filter grenzen die Treffer ein. **Alle Typen** hebt nur die Typauswahl auf.
+**Karten anpassen** legt für dein Konto in diesem Browser fest, welche Karten im Inventar erscheinen. Unter **Filter** findest du Objekttypen, Laufzeitstatus, Ausführungstyp, Technologie, besondere Markierung und Ausführungsort. Die Karten und der Filter teilen sich die Typauswahl. Auch bei geschlossenem Filter lassen sich einzelne Kriterien entfernen. **Alle Typen** hebt nur die Typauswahl auf. **Alle zurücksetzen** leert auch die Suche.
 
-Direkt unter dem Logo kannst du die Seitenleiste verkleinern oder ausblenden. Der Schalter am linken Rand stellt die vorherige Breite wieder her. Unter **Verwaltung** findest du unter anderem Datenimport und Feldschema. Die Lupe rechts oben oder Strg+K öffnet die Suche. Im Inventar filtert sie direkt. Mit Eingabe oder links über **Katalog durchsuchen** öffnest du die vollständige Trefferliste.
+Direkt unter dem Logo kannst du die Seitenleiste verkleinern oder ausblenden. Der Schalter am linken Rand stellt die vorherige Breite wieder her. Unter **Verwaltung** findest du unter anderem Datenimport und Feldschema. Tippe direkt ins Suchfeld rechts oben oder springe mit Strg+K hinein. Im Inventar filtert sie direkt. Mit Eingabe oder links über **Katalog durchsuchen** öffnest du die vollständige Trefferliste.
 
 Die Übersicht und der Editor verwenden dieselben Feldnamen und Werte der jeweiligen Revision. Leere optionale Felder sind als **Nicht eingetragen** erkennbar.
 
