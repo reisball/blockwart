@@ -1522,7 +1522,7 @@
   },
   {
     "name": "blockwart.source",
-    "description": "Admin Proxmox. Configure existing ID with rev, full settings and confirmed. Changed trust/target requires rebind and own safe entry. Preview before apply. To adopt a guest, preview adopt={providerKey:manualId}, review adoptions and replace, repeat with plan and confirmed=true. schedule seconds=0 deactivates and releases fields, apply resumes. disconnect keeps inventory.",
+    "description": "Admin Proxmox. list includes schedule (due_at in Unix seconds, blocked_reason safe_locked), success and last error. Configure existing ID with rev, full settings and confirmed. Changed trust/target requires rebind and own safe entry. Preview before apply. To adopt a guest, preview adopt={providerKey:manualId}, review adoptions and replace, repeat with plan and confirmed=true. schedule seconds=0 deactivates and releases fields, apply resumes. disconnect keeps inventory.",
     "inputSchema": {
       "type": "object",
       "properties": {

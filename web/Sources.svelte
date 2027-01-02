@@ -53,11 +53,30 @@
     source_token: t("Store the full user@realm!token-id=secret value in the safe."),
     source_url: t("Use the base HTTPS URL without a path or credentials."),
   };
+  let loadId = 0;
   async function load() {
+    const id = ++loadId;
     const result = await api("source", { mode: "list" });
+    const safe = await api("safe", { mode: "list" });
+    if (id !== loadId) return;
     sources = result.sources;
-    wallet = await api("safe", { mode: "list" });
+    wallet = safe;
     for (const src of sources) interval[src.id] = src.seconds || 900;
+  }
+  // Called by the existing foreground refresh. Keep drafts and unsaved intervals.
+  export async function refreshStatus() {
+    if (busy || !wallet) return;
+    const id = loadId;
+    const result = await api("source", { mode: "list" });
+    if (busy || id !== loadId) return;
+    const previous = new Map(sources.map((source) => [source.id, source]));
+    for (const src of result.sources) {
+      const old = previous.get(src.id);
+      if (!old || interval[src.id] === (old.seconds || 900)) interval[src.id] = src.seconds || 900;
+      if (old && old.rev !== src.rev) delete plans[src.id];
+    }
+    sources = result.sources;
+    wallet.locked = result.safe_locked;
   }
   onMount(() => {
     load().catch((e) => (error = problem(e, t)));
@@ -146,6 +165,11 @@
     busy = true;
     error = notice = "";
     try {
+      if (mode === "list") {
+        await load();
+        await refresh();
+        return;
+      }
       const r = await api("source", { mode, id: src.id, rev: src.rev, ...args, confirmed: true });
       if (mode === "preview") {
         plans[src.id] = r;
@@ -186,28 +210,45 @@
       <small
         >{t("Read-only Proxmox VE access. Status and resources reflect the last successful request.")}</small
       >
-      {#if wallet?.locked}<p class="notice">
-          {t("Safe locked. Sync paused.")}
-        </p>{/if}
+      {#if wallet?.locked}
+        <div class="notice">
+          {t("The safe is locked. An administrator can unlock it to resume automatic sync and enable previews.")}
+          <button class="plain" on:click={() => go("safe")}>{t("Open local safe")}</button>
+        </div>
+      {/if}
       <button class="plain" disabled={busy} on:click={() => act("list")}
         ><Icon name="RefreshCw" />{t("Refresh view")}</button
       >
     </section>
     {#each sources as src}
       {@const plan = plans[src.id]}
+      {@const schedule = src.schedule}
       <section class="panel content">
         <div class="line">
           <h3>{src.name}</h3>
-          <span class="badge" class:good={!!src.success && !src.error && !wallet?.locked}
+          <span class="badge" class:good={!!src.success && !src.error && !wallet?.locked && !schedule.due && !src.paused && !src.review}
             >{t("API version")} · {src.version || "—"}</span
           >
         </div>
         {#if src.base}<code>{src.base}</code>{/if}
         <button class="plain" on:click={() => open(src.target)}>{snap.items[src.target]?.data.name}</button>
-        <small
-          >{t("Last success")} · {$formatTime(src.success)} · {src.count}
-          {t("items")}</small
-        >
+        <div class="source-status" data-schedule={src.id} class:blocked={!!schedule.blocked_reason}>
+          {#if schedule.enabled}
+            <strong>{t("Scheduled every")} {src.seconds % 60 === 0 ? src.seconds / 60 + " min" : src.seconds + " s"}</strong>
+            {#if schedule.blocked_reason === "safe_locked"}
+              <b>{t("Blocked by locked safe")}</b>
+            {/if}
+            {#if schedule.due_at !== null}
+              <span>{schedule.overdue ? t("Overdue since") : t("Next run")} · {$formatTime(schedule.due_at * 1000)}</span>
+            {:else if schedule.due}
+              <span>{t("Due now")}</span>
+            {/if}
+          {:else}
+            <strong>{src.paused ? t("Inactive. Preview and apply to resume.") : t("Manual")}</strong>
+          {/if}
+          <span>{t("Last success")} · {src.success ? $formatTime(src.success) : t("No successful sync yet")}</span>
+          <small>{src.count} {t("items")}</small>
+        </div>
         {#if src.error}<p class="error">
             {$formatTime(src.attempt)} · {messages[src.error] || src.error}
           </p>{/if}
@@ -227,13 +268,6 @@
         <div class="line">
           <button disabled={busy || wallet?.locked} on:click={() => act("preview", src)}
             >{src.count ? t("Preview sync") : t("Preview import")}</button
-          >
-          <small
-            >{src.paused
-              ? t("Inactive. Preview and apply to resume.")
-              : src.seconds
-                ? src.seconds + " s"
-                : t("Manual")}</small
           >
         </div>
         {#if plan}
@@ -341,7 +375,7 @@
             <div class="chips">
               <button
                 class="primary"
-                disabled={busy || !!review[src.id]?.key || plan.rows.some((r) => r.conflict)}
+                disabled={busy || wallet?.locked || !!review[src.id]?.key || plan.rows.some((r) => r.conflict)}
                 on:click={() =>
                   act("apply", src, {
                     plan: plan.plan,
@@ -519,7 +553,7 @@
           {t("Register, then preview. New entries inherit subtree permissions from the target.")}
         </li>
       </ol>
-      <button on:click={() => go("safe", "", target)}>{t("Open local safe")}</button>
+      {#if !wallet?.locked}<button on:click={() => go("safe", "", target)}>{t("Open local safe")}</button>{/if}
       <small
         >{t(
           "Intervals start at five minutes. New and returning guests wait for review. No automatic deletions.",
@@ -528,3 +562,19 @@
     </section>
   </aside>
 </div>
+
+<style>
+  .source-status {
+    display: grid;
+    gap: 5px;
+    background: var(--bg);
+    color: var(--muted);
+    padding: 12px 14px;
+    border-radius: 9px;
+    border-left: 3px solid var(--line);
+    font-size: 13px;
+  }
+  .source-status strong { color: var(--ink); }
+  .source-status.blocked { border-left-color: #cb8b27; }
+  .source-status b { color: var(--ink); }
+</style>

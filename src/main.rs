@@ -42,6 +42,7 @@ use surrealdb::{
 use tokio::sync::Mutex;
 
 struct Server {
+    safe_epoch: u64,
     safe_key: Option<zeroize::Zeroizing<[u8; 32]>>,
     db: Surreal<Db>,
     catalog: Catalog,
@@ -481,9 +482,13 @@ async fn asset(Path(name): Path<String>) -> Response {
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
+fn main() -> anyhow::Result<()> {
+    serve(std::env::args().nth(1))
+}
+
 #[tokio::main(worker_threads = 4)]
-async fn main() -> anyhow::Result<()> {
-    if std::env::args().nth(1).as_deref() == Some("--latest-release") {
+async fn serve(command: Option<String>) -> anyhow::Result<()> {
+    if command.as_deref() == Some("--latest-release") {
         println!("{}", updates::latest().await.map_err(anyhow::Error::msg)?);
         return Ok(());
     }
@@ -529,6 +534,7 @@ async fn main() -> anyhow::Result<()> {
     let private = network::Private::load()?;
     let mut server = Server {
         connection: json!({"local":format!("http://127.0.0.1:{port}/"),"private":private.as_ref().map(network::Private::urls)}),
+        safe_epoch: 0,
         safe_key: None,
         db,
         catalog,
@@ -547,7 +553,7 @@ async fn main() -> anyhow::Result<()> {
     }
     if pending || filled {
         anyhow::ensure!(
-            !server.catalog.users.is_empty() && std::env::args().len() == 1,
+            !server.catalog.users.is_empty() && command.is_none(),
             "An update requires an initialized catalog"
         );
         // Validating and reserializing the typed catalog fills compatible missing fields.
@@ -560,7 +566,7 @@ async fn main() -> anyhow::Result<()> {
                 .map_err(anyhow::Error::msg)?;
         }
     }
-    if let Some(path) = std::env::args().nth(1) {
+    if let Some(path) = command {
         anyhow::ensure!(
             server.catalog.users.is_empty(),
             "Restore requires an empty destination"

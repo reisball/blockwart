@@ -175,6 +175,7 @@
       loading = false;
     }
   }
+  let sourceView;
   let backgroundCheck = false;
   let refreshId = 0;
   async function checkForChanges() {
@@ -182,6 +183,7 @@
     backgroundCheck = true;
     try {
       await refresh(true);
+      if (page === "sources" && me.admin) await sourceView?.refreshStatus();
     } catch (e) {
       if ($session) err = problem(e, t);
     } finally {
@@ -711,7 +713,7 @@
             >
           {/if}
         </div>
-        {#if page === "sources" && me.admin}<Sources {snap} {rows} {refresh} {open} {go} {t} />
+        {#if page === "sources" && me.admin}<Sources bind:this={sourceView} {snap} {rows} {refresh} {open} {go} {t} />
         {:else if page === "safe"}<Safe {snap} {rows} {t} {open} initial={initialSafe} />
         {:else if page === "accounts" && me.admin}<Users {rows} {me} {t} {label} {refresh} />
         {:else if page === "schema" && me.admin}<Schema {snap} {refresh} {label} {t} />

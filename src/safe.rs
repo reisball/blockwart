@@ -282,6 +282,8 @@ impl Server {
             c.event(a, &format!("safe.{mode}"), "", 0, V::Null);
             self.commit(c).await?;
             self.catalog.safe_locked = key.is_none();
+            // Even a quick lock/unlock invalidates a provider request already in flight.
+            self.safe_epoch += 1;
             self.safe_key = key;
             return Ok(json!({"ok":true}));
         }

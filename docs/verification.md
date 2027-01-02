@@ -14,9 +14,13 @@
 | OpenClaw | Two distinct agents in one disposable CLI profile. Four read tools and eight editor tools. Existing deny rules preserved. No running gateway chat. |
 | Integrations | Local HTTP, Gatus, release, OpenBao KV v2 and TLS Proxmox fixtures. Scheduled reads, previews, errors and redaction at selected boundaries. |
 
-### 0.3.5 browser sessions
+### 0.3.5 login, access and inventory
 
 [Chrome tests](../tests/remember.mjs) restart a disposable browser profile with and without **Keep me signed in**, check German and English labels, validate both login components and sign out across tabs. [Restore tests](../tests/restore.py) check server restarts, account deactivation and password changes on an isolated copy.
+
+[Account tests](../tests/access.mjs) compare a new editor's displayed rights with a real token before and after a downgrade. [Inventory](../tests/inventory-ui.mjs) and [compute](../tests/compute-ui.mjs) cover the visible search field, navigation order, removable filters and browser history.
+
+[Issue #842](https://github.com/reisball/blockwart/issues/842) is covered by a [controlled source clock](../src/sources/schedule_test.rs) and [counting HTTPS fixture](../tests/schedule.py). The test restarts a disposable server, compares REST and MCP at the deadline, checks a locked safe causes zero requests and records one catch-up, a failed retry, an intentional lock and deactivation. [Source UI tests](../tests/source-ui.mjs) verify localized rendering with simulated deadline transitions alongside a real synthetic provider.
 
 ### 0.3.4 update preferences
 
