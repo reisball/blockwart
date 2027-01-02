@@ -339,15 +339,20 @@
       "/",
     );
   }
+  let navigationId = 0;
   async function navigate(state) {
+    // Back and Forward may complete in a different order than their refreshes.
+    const request = ++navigationId;
+    const sessionId = $session;
+    const currentNavigation = () => request === navigationId && sessionId === $session;
     if (!state) return;
     try {
       if ($session && snap) await refresh(true);
     } catch (e) {
-      err = problem(e, t);
+      if (currentNavigation()) err = problem(e, t);
       return;
     }
-    if (!$session || !snap) return;
+    if (!currentNavigation() || !$session || !snap) return;
     ({
       filterOpen = false,
       computeType = "",
@@ -376,6 +381,7 @@
     edit = null;
     if (page === "history") await activity();
     await tick();
+    if (!currentNavigation()) return;
     if (page === "search" && !sid && !state.focus) searchInput?.focus({ preventScroll: true });
     window.scrollTo(0, state.scroll || 0);
     if (state.focus)
