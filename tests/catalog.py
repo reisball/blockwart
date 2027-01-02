@@ -4,7 +4,7 @@ import http.server, json, os, subprocess, sys, threading, time, urllib.error, ur
 from pathlib import Path
 
 assert __debug__
-sys.path.append(str(Path.cwd()))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agents"))
 from blockwart_memory import refresh, Stop
 
 root = Path("test-runtime") / ("mcp-" + uuid.uuid4().hex)
@@ -132,7 +132,7 @@ try:
         listing = rpc(token, "tools/list")["result"]
         assert len(listing["tools"]) == total
         metrics[role] = listing
-    assert listing["tools"] == json.loads(Path("tools.json").read_text())
+    assert listing["tools"] == json.loads(Path("agents/tools.json").read_text())
     spec = next(t for t in listing["tools"] if t["name"] == "blockwart.link")
     assert (
         "reserved_by"

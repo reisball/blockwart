@@ -5,6 +5,7 @@ import os
 import select
 import socket
 import subprocess
+import sys
 import tempfile
 import tomllib
 import urllib.error
@@ -21,6 +22,11 @@ with tempfile.TemporaryDirectory(prefix="Blockwart CI ") as tmp:
     root = Path(tmp) / "Blockwart"
     assert (root / "LICENSE").is_file()
     assert not (root / "runtime").exists()
+    subprocess.run([sys.executable, "tests/docs.py"], cwd=root, check=True)
+    for folder in ("agents", "deploy", "deploy/linux", "deploy/windows"):
+        for source in (root / folder).iterdir():
+            if source.is_file():
+                assert (root / source.name).read_bytes() == source.read_bytes(), source
     binary = root / "bin/blockwart-mcp"
     binary.chmod(0o700)
     with socket.socket() as sock:

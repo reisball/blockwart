@@ -2,7 +2,7 @@
 
 **0.3.2 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
 
-[Aus dem Quellcode bauen](docs/development.md#build-from-source) · [CI und Tests](docs/development.md#continuous-integration)
+[Ordnerstruktur](docs/development.md#repository-layout) · [Aus dem Quellcode bauen](docs/development.md#build-from-source) · [CI und Tests](docs/development.md#continuous-integration)
 
 [English](README.md) · [Dokumentation](docs/README.md) · [Entwicklung](docs/development.md)
 
@@ -20,17 +20,17 @@ Das Update sichert Programm und Katalog unter `.updates/` und prüft den Neustar
 
 ## Start des privaten Pilotbetriebs
 
-**Möchtest du Blockwart nur auf diesem Rechner nutzen oder auch von anderen Geräten im LAN aus?** [Kläre den Zugriff vor der Installation](Agent-Start.de.md#1-zugriff-vor-der-installation-klären). Standard ist der lokale IPv4-Zugriff über `127.0.0.1` oder `localhost` mit dem konfigurierten Port. Für HTTPS im privaten LAN müssen Serveradresse, Zertifikat und erlaubte Client-IPs für Web und MCP bestätigt werden.
+**Möchtest du Blockwart nur auf diesem Rechner nutzen oder auch von anderen Geräten im LAN aus?** [Kläre den Zugriff vor der Installation](docs/agent-setup-de.md#1-zugriff-vor-der-installation-klären). Standard ist der lokale IPv4-Zugriff über `127.0.0.1` oder `localhost` mit dem konfigurierten Port. Für HTTPS im privaten LAN müssen Serveradresse, Zertifikat und erlaubte Client-IPs für Web und MCP bestätigt werden.
 
 **Linux** — Prüfsumme mit `sha256sum -c Blockwart-lokal.sha256` prüfen, ZIP in einen neuen privaten Ordner entpacken und im Ordner Blockwart `python3 install.py ~/blockwart --lang de` ausführen. Dann im Zielordner `./run-local.sh` starten. Den Schlüssel auf dem Server unter `runtime/setup.key`, bei eigenem `BW_DIR` dort oder beim Dienst unter `/var/lib/blockwart/setup.key` vertraulich lesen. Vor der Ersteinrichtung ersetzt ein Neustart den Schlüssel, danach wird er gelöscht. Für die Rückkehr zum lokalen Betrieb im Zielordner `python3 access.py --local-only` ausführen und neu starten. [Installations- und Dienstanleitung](docs/linux.md).
 
-[Freigabe, Voraussetzungen und Rückweg](Pilot.md) · [Werkzeugprüfung und Messwerte](MCP-Pruefung.md) · [Skill](skills/blockwart/SKILL.md)
+[Freigabe, Voraussetzungen und Rückweg](docs/pilot-de.md) · [Werkzeugprüfung und Messwerte](docs/mcp-checks-de.md) · [Skill](skills/blockwart/SKILL.md)
 
 MCP über Streamable HTTP läuft im selben Rust-Prozess unter `/mcp`. Für den optionalen lokalen stdio-Adapter, die OpenClaw-Vorschau und die Schnellreferenz wird Python ab 3.10 benötigt. Im Assistenten kann der Benutzer für jeden Agenten getrennt entscheiden, ob er den Skill und eine privat gepflegte Kurzliste möchte. Blockwart verändert keine OpenClaw-Installation und richtet keine Netzwerkfreigabe ein.
 
 ## Einrichtung mit Agent
 
-Vor dem ersten Start kann ein Agent direkt die lokale Datei [Agent-Start.md](Agent-Start.de.md) lesen. Für den laufenden Katalog gibt es auch [die Anleitung über den lokalen Standardport](http://127.0.0.1:39741/?agent=setup). Im Einrichtungsassistenten kopiert „Link kopieren“ die Adresse des aktuellen Ports. Dieser Link funktioniert nur auf demselben Rechner. Der Inhalt ist eine Anleitung ohne Zugriffsschlüssel. Die Anleitung erteilt keine Berechtigung und löst selbst keine Installation aus.
+Vor dem ersten Start kann ein Agent direkt die lokale Datei [deutsche Einrichtungsanleitung](docs/agent-setup-de.md) lesen. Für den laufenden Katalog gibt es auch [die Anleitung über den lokalen Standardport](http://127.0.0.1:39741/?agent=setup). Im Einrichtungsassistenten kopiert „Link kopieren“ die Adresse des aktuellen Ports. Dieser Link funktioniert nur auf demselben Rechner. Der Inhalt ist eine Anleitung ohne Zugriffsschlüssel. Die Anleitung erteilt keine Berechtigung und löst selbst keine Installation aus.
 
 Für eine zusätzliche, leere Kopie prüft `Install.ps1 -Destination 'C:\Apps\Blockwart' -Port 39741 -Check` die Voraussetzungen. Der übergeordnete Ordner muss existieren und der Zielordner neu sein. Mit `-Start` anstelle von `-Check` kopiert das Skript die Startdateien, prüft die Kopie und startet im Hintergrund. Das Ziel erhält die gewählte Portnummer als Port.txt. Die Kopie enthält die Laufzeit und Anleitungen, der vollständige Quellcode liegt im Ausgangspaket. Auf dem Zielrechner zeigt `python -X utf8 agentcheck.py` den Einrichtungsstatus. Mit gesetztem BLOCKWART_TOKEN prüft es die tatsächlich verfügbaren Funktionen. Es liest keine Inventardaten.
 
@@ -78,6 +78,8 @@ Für einen Server einen **Host** mit Hardwareangaben anlegen. Bei Systemen den A
 ## Konten und Agenten
 
 Unter **Benutzer & Agenten → Zugang anlegen** Person oder Agent wählen. „Gezielte Freigaben“ beschränkt die Sicht auf eigene Objekte und explizite Freigaben. Rechte für ein Objekt oder seinen Teilbaum sind Lesen, Kommentieren, Bearbeiten und Objekt verwalten. Die globale Rolle Leser oder Bearbeiter gilt dagegen im ganzen Katalog. Freigaben addieren sich. Es gibt keine negativen Ausnahmen zu einer globalen Rolle.
+
+Beispiel mit einem Host, einer untergeordneten VM und einem Dienst in der VM. **Bearbeiten** am Host erlaubt Änderungen am Host und das Anlegen neuer Untereinträge. Erst **Untergeordnete Einträge einschließen** erweitert diese Freigabe auf bestehende und künftige Kinder und Enkel im Katalog. „Läuft auf“ allein vererbt keine Rechte. Für Ausnahmen nur die gewünschten Zweige freigeben. Direkte Leserechte am Dienst schränken geerbte Schreibrechte nicht ein. Selbst angelegte Einträge bleiben nach Entfernen einer Freigabe im Besitz des Agenten. Ein Lesetoken begrenzt den Zugriff auf Lesen. [Beispiele](docs/security.md#who-can-edit-a-child)
 
 Für einen Agenten genügt normalerweise ein eigener Blockwart-Token. Ein vorhandener Schlüssel bleibt bei Änderungen seiner Freigaben gültig. Unter **Rechte ändern** lassen sich auch der Zugriffsmodus und der Tresorzugriff am selben Token anpassen. Rechte werden bei jedem Aufruf geprüft. Ein Client mit zwischengespeicherter Werkzeugliste muss sie gegebenenfalls neu abrufen. Optional ist „Gültig bis zum Widerruf“ für Agenten verfügbar. Abgelaufene oder offengelegte Schlüssel ersetzen. Beim Sperren eines Kontos und beim Zurücksetzen des Passworts werden bestehende Tokens widerrufen. Vollzugriffstokens verfallen auch beim Verlust der Adminrolle.
 
@@ -155,4 +157,4 @@ Danach nur die separate Kopie unter `http://127.0.0.1:39743/` prüfen. Der Wiede
 
 Rust, Axum und eingebettete SurrealDB mit SurrealKV. Svelte liefert den lokalen Client, ohne externe CDN-Anfragen. Der Katalog wird aktuell je Änderung als zusammenhängender Stand gespeichert. Das vereinfacht atomare Änderungen und begrenzt die Skalierung. Ein einzelner schreibender Prozess, speicherbasierte Suche, keine Hochverfügbarkeit und keine manipulationssichere externe Auditablage. Der UI-Graph begrenzt einen Ausschnitt auf 90 Knoten und 180 Kanten. Für größere Datenmengen vom gewünschten Objekt aus navigieren.
 
-[Agenten und Schnittstellen](Agenten.md) · [Prüfprotokoll und Grenzen](Pruefung.md) · [Werkzeugdefinitionen](tools.json)
+[Agenten und Schnittstellen](docs/agents-de.md) · [Prüfprotokoll und Grenzen](docs/verification-de.md) · [Werkzeugdefinitionen](agents/tools.json)

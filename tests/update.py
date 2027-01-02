@@ -70,7 +70,7 @@ def test(root, args):
 
     def update(*opts, package=zip_path, ok=True, raw=False, standalone=False):
         cmd = (
-            ["python3", "-I", base / "updates.py", "update", "--target", app]
+            ["python3", "-I", base / "deploy/updates.py", "update", "--target", app]
             if raw
             else ["./blockwart", "update"]
         )
@@ -200,7 +200,7 @@ def test(root, args):
             flush=True,
         )
         # Rehearse a host interruption after backup but before commit.
-        sys.path.insert(0, str(base))
+        sys.path.insert(0, str(base / "deploy"))
         import updates
 
         tx = updates.Update(

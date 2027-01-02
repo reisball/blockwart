@@ -6,7 +6,7 @@
 
 **A local infrastructure catalog for people and agents.** Follow a service from its public URL through a proxy to a container and its host. Check the installed version, see who changed it and open the relevant runbook. The web app, JSON API and MCP tools use the same Rust process and catalog permissions.
 
-[Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Agent setup](Agent-Start.md) · [Build and test](docs/development.md) · [CI](docs/development.md#continuous-integration) · [Deutsch](README.de.md)
+[Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Agent setup](docs/agent-setup.md) · [Repository layout](docs/development.md#repository-layout) · [Build and test](docs/development.md) · [CI](docs/development.md#continuous-integration) · [Deutsch](README.de.md)
 
 ![English inventory with synthetic hosts, devices, networks and services in dark mode](docs/inventory.png)
 
@@ -17,9 +17,9 @@
 **Local pilot** on Linux x86-64 or Windows with WSL Ubuntu. The catalog starts empty. No network scan, remote provisioning or database migration runs at startup.
 
 - **On Linux** — [verify the ZIP and install](docs/linux.md) with `python3 install.py ~/blockwart`. Choose standalone startup or the supplied systemd service.
-- **On Windows** — extract `Blockwart-lokal.zip` into a new private folder, enter `Blockwart` and open [Start.cmd](Start.cmd). Use [http://127.0.0.1:39741/](http://127.0.0.1:39741/) by default. You can also use `localhost` with IPv4 on the same port. Use [Stop.cmd](Stop.cmd) from the same folder to stop it.
+- **On Windows** — extract `Blockwart-lokal.zip` into a new private folder, enter `Blockwart` and open [Start.cmd](deploy/windows/Start.cmd). Use [http://127.0.0.1:39741/](http://127.0.0.1:39741/) by default. You can also use `localhost` with IPv4 on the same port. Use [Stop.cmd](deploy/windows/Stop.cmd) from the same folder to stop it.
 - **Using a source checkout** — follow [Build from source](docs/development.md) before starting. Generated assets, runtime files, credentials and binaries are excluded from Git.
-- **With an agent** — give it the [installation guide](Agent-Start.md). It can check prerequisites and prepare OpenClaw configuration. The first human administrator sets the password locally.
+- **With an agent** — give it the [installation guide](docs/agent-setup.md). It can check prerequisites and prepare OpenClaw configuration. The first human administrator sets the password locally.
 
 On the server, privately retrieve `setup.key` from the data directory. The Windows launcher opens the file. Create your administrator, optionally add an agent, then choose **Import → Preview example**. English is the default even on a German system. Switch to Deutsch or change the theme before signing in. Settings also supports following the device theme.
 

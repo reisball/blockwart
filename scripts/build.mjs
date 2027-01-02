@@ -41,8 +41,8 @@ await build({
 const html = await readFile("web/index.html", "utf8");
 const guides = await Promise.all(
   ["en", "de"].map(async (locale) => {
-    const name = locale === "en" ? "Agent-Start.md" : "Agent-Start.de.md";
-    const guide = (await readFile(name, "utf8"))
+    const name = locale === "en" ? "agent-setup.md" : "agent-setup-de.md";
+    const guide = (await readFile("docs/" + name, "utf8"))
       .replaceAll("\r\n", "\n")
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")

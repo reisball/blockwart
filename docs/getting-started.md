@@ -1,6 +1,6 @@
 # Getting started
 
-[Documentation](README.md) · [Source build](development.md) · [Agent-led installation](../Agent-Start.md)
+[Documentation](README.md) · [Source build](development.md) · [Agent-led installation](agent-setup.md)
 
 ## Plan access before installation
 
@@ -15,7 +15,7 @@ For one browser on a different computer, an authorized SSH tunnel can forward th
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:39741:127.0.0.1:39741 user@server.example
 ```
 
-Keep the tunnel open and use the numeric URL above on the client. The setup key stays on the server. For an agent on another host, plan [MCP access](../Agent-Start.md#4-connect-openclaw-via-mcp) separately.
+Keep the tunnel open and use the numeric URL above on the client. The setup key stays on the server. For an agent on another host, plan [MCP access](agent-setup.md#4-connect-openclaw-via-mcp) separately.
 
 ## Native Linux package
 

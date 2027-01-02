@@ -1,6 +1,6 @@
 # Update a packaged installation
 
-[Operations](operations.md) · [Linux and systemd](linux.md) · [Agent setup](../Agent-Start.md) · [Deutsch](../README.de.md#updates)
+[Operations](operations.md) · [Linux and systemd](linux.md) · [Agent setup](agent-setup.md) · [Deutsch](../README.de.md#updates)
 
 ## Routine update
 

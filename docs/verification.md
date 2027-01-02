@@ -1,6 +1,6 @@
 # Verification and remaining work
 
-[Documentation](README.md) · [How to reproduce](development.md) · [Private pilot](../Pilot.md)
+[Documentation](README.md) · [How to reproduce](development.md) · [Private pilot](pilot-de.md)
 
 **Suitable for a supervised local pilot.** Evaluate with synthetic examples before connecting any real provider. The checks cover selected workflows. They do not certify every historical product capability.
 
@@ -67,4 +67,4 @@ These checks use disposable data. They do not validate a physical LAN, productio
 - The basic status response is insufficient for a full readiness check. Crash recovery at commit boundaries, full disks, large catalogs, a real gateway, long-running schedules and external service compatibility need further testing.
 - Keep critical secrets out of the pilot. Independent review, hardened network deployment, external tamper-resistant logs and high availability are outside the verified scope.
 
-For the original per-tool measurements and scenarios see the [MCP report](../MCP-Pruefung.md).
+For the original per-tool measurements and scenarios see the [MCP report](mcp-checks-de.md).

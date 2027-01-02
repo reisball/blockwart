@@ -51,4 +51,4 @@ Der vollständige Admin-Katalog ist für gewöhnliche Suchaufgaben teuer. Als St
 
 ## Reproduktion
 
-In WSL im Projektordner `python3 tests/catalog.py` ausführen. Das Skript arbeitet in einem neuen Testverzeichnis mit lokalen HTTP-Testantworten und legt die gemessenen synthetischen Nutzdaten unter test-runtime/catalog-metrics.json ab. Anschließend `python tests/count_tokens.py` mit tiktoken ausführen. Tests mit dem offiziellen SDK und der echten OpenClaw-CLI sind im [Prüfprotokoll](Pruefung.md) beschrieben.
+In WSL im Projektordner `python3 tests/catalog.py` ausführen. Das Skript arbeitet in einem neuen Testverzeichnis mit lokalen HTTP-Testantworten und legt die gemessenen synthetischen Nutzdaten unter test-runtime/catalog-metrics.json ab. Anschließend `python tests/count_tokens.py` mit tiktoken ausführen. Tests mit dem offiziellen SDK und der echten OpenClaw-CLI sind im [Prüfprotokoll](verification-de.md) beschrieben.

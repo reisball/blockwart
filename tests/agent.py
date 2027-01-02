@@ -62,7 +62,7 @@ def size(x):
     return len(json.dumps(x, separators=(",", ":"), ensure_ascii=False).encode())
 
 
-tools = json.loads(Path("tools.json").read_text(encoding="utf-8-sig"))
+tools = json.loads(Path("agents/tools.json").read_text(encoding="utf-8-sig"))
 assert len({t["name"] for t in tools}) == len(tools) == 21
 assert rpc(full, "tools/list")["tools"] == tools
 assert len(rpc(reader, "tools/list")["tools"]) == 4
@@ -154,7 +154,7 @@ lines = [
 
 def run():
     p = subprocess.run(
-        [sys.executable, "mcp.py"],
+        [sys.executable, "agents/mcp.py"],
         input="".join(json.dumps(x) + "\n" for x in lines),
         capture_output=True,
         check=True,
