@@ -1,6 +1,6 @@
 # Install the packaged server
 
-[Getting started](getting-started.md) · [Recovery](operations.md) · [Agent setup](../Agent-Start.md)
+[Getting started](getting-started.md) · [Recovery](operations.md) · [Agent setup](agent-setup.md)
 
 Already installed? Follow [Updates and rollback](updates.md) for standalone or systemd installations.
 
@@ -66,7 +66,7 @@ sudo systemctl restart blockwart.service
 sudo systemctl stop blockwart.service
 ```
 
-The packaged [unit](../blockwart.service) runs the binary in the foreground. [StateDirectory](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#StateDirectory=) creates the private writable `/var/lib/blockwart` directory. The one-time key lives at `/var/lib/blockwart/setup.key`. Keep `Port.txt` in `/opt/blockwart`. Run helpers from there with authorized read access. After regenerating configuration as root, restore `root:blockwart` ownership and 0640 for `Access.json` before restarting. Unlock the safe separately after restart. A backup restore intentionally pauses schedules.
+The packaged [unit](../deploy/linux/blockwart.service) runs the binary in the foreground. [StateDirectory](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#StateDirectory=) creates the private writable `/var/lib/blockwart` directory. The one-time key lives at `/var/lib/blockwart/setup.key`. Keep `Port.txt` in `/opt/blockwart`. Run helpers from there with authorized read access. After regenerating configuration as root, restore `root:blockwart` ownership and 0640 for `Access.json` before restarting. Unlock the safe separately after restart. A backup restore intentionally pauses schedules.
 
 ## Reproduce the checks
 

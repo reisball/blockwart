@@ -13,7 +13,7 @@ for (const name of readdirSync("web").filter((name) => name.endsWith(".svelte") 
   }
 }
 for (const label of Object.values(fields)) assert(de["field|" + label]);
-const contract = JSON.parse(readFileSync("tools.json", "utf8"));
+const contract = JSON.parse(readFileSync("agents/tools.json", "utf8"));
 const edgeTypes = contract.find((tool) => tool.name === "blockwart.link").inputSchema.properties.add.items
   .properties.kind.enum;
 const uiSource = readFileSync("web/api.js", "utf8");

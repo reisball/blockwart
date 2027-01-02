@@ -318,7 +318,7 @@ impl Server {
             "ping" => json!({}),
             "tools/list" => {
                 static TOOLS: std::sync::LazyLock<Vec<V>> = std::sync::LazyLock::new(|| {
-                    serde_json::from_str(include_str!("../tools.json"))
+                    serde_json::from_str(include_str!("../agents/tools.json"))
                         .expect("embedded tools.json")
                 });
                 json!({"tools":TOOLS.iter().filter(|t|s(t,"name").strip_prefix("blockwart.").is_some_and(|op|ops.contains(&op))).collect::<Vec<_>>()})

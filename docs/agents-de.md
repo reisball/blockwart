@@ -5,7 +5,7 @@ Die UI, die JSON-API und MCP prüfen dieselben Katalogrechte im Rust-Prozess. Di
 ## Einrichten
 
 1. Im Webclient ein Agentenkonto erstellen. Den einmal ausgegebenen Token im geschützten Speicher des MCP-Clients ablegen. Einen eigenen Zugang pro Agent verwenden.
-2. Im Assistenten oder unter **Benutzer & Agenten → MCP einrichten** das Profil wählen. Blockwart bietet lokal Streamable HTTP unter `http://127.0.0.1:39741/mcp` an. Bei anderer Portwahl gilt der angezeigte Port. Für OpenClaw den Auftrag oder die Konfiguration ohne Tokenwert kopieren. Der [Skill](skills/blockwart/SKILL.md) funktioniert im privaten Agenten-Workspace. Die [Anleitung](Agent-Start.de.md) enthält den Abgleich mehrerer Agenten und die optionale tägliche Schnellreferenz.
+2. Im Assistenten oder unter **Benutzer & Agenten → MCP einrichten** das Profil wählen. Blockwart bietet lokal Streamable HTTP unter `http://127.0.0.1:39741/mcp` an. Bei anderer Portwahl gilt der angezeigte Port. Für OpenClaw den Auftrag oder die Konfiguration ohne Tokenwert kopieren. Der [Skill](../skills/blockwart/SKILL.md) funktioniert im privaten Agenten-Workspace. Die [Anleitung](agent-setup-de.md) enthält den Abgleich mehrerer Agenten und die optionale tägliche Schnellreferenz.
 3. Ein lokaler Client mit stdio startet `python` mit `-X`, `utf8` und dem absoluten Pfad zu `mcp.py`. Der Adapter benötigt `BLOCKWART_TOKEN` aus geschütztem Speicher. Er verwendet denselben HTTP-Endpunkt und liefert die Nutzlast einmal als kompakten JSON-Text. `BW_TOOLS=find,inspect,trace,history,save_object` begrenzt das Angebot im Adapter. Die Rechte prüft der Server für jede Anfrage.
 4. Lokale Programme können auch `POST http://127.0.0.1:39741/api/<operation>` mit JSON und Bearer-Token verwenden. Keine Zugangsdaten in Quelltext oder Argumente schreiben.
 
@@ -17,7 +17,7 @@ Die [OpenClaw-Anleitung zu MCP](https://docs.openclaw.ai/tools/mcp), die [Werkze
 
 ### Schnellreferenz pflegen
 
-Nur nach Zustimmung. Der [Skill](skills/blockwart/SKILL.md) wird im jeweiligen [Workspace](https://docs.openclaw.ai/tools/skills) abgelegt. Die [MEMORY.md](https://docs.openclaw.ai/concepts/memory) bleibt kurz. `blockwart_memory.py` benötigt die CLI im richtigen Profil und die geschützte Variable der MCP-Verbindung. Gleiche Argumente wie bei der Konfigurationsvorschau verwenden. Zum Beispiel im Paketordner mit fiktiver öffentlicher Token-ID und frei gewähltem Agentennamen
+Nur nach Zustimmung. Der [Skill](../skills/blockwart/SKILL.md) wird im jeweiligen [Workspace](https://docs.openclaw.ai/tools/skills) abgelegt. Die [MEMORY.md](https://docs.openclaw.ai/concepts/memory) bleibt kurz. `blockwart_memory.py` benötigt die CLI im richtigen Profil und die geschützte Variable der MCP-Verbindung. Gleiche Argumente wie bei der Konfigurationsvorschau verwenden. Zum Beispiel im Paketordner mit fiktiver öffentlicher Token-ID und frei gewähltem Agentennamen
 
 ```text
 python -X utf8 blockwart_memory.py --agent nova --url http://127.0.0.1:39741/mcp --token-id 0123456789abcdef01234567 --pin nas --pin photos
@@ -85,7 +85,7 @@ Aktuelle ID und Revision aus der Abfrage verwenden. Den Schlüssel pro Auftrag e
 | Import und Sicherung | `import` mit `file` oder `filename` und `text`, anschließend `apply` mit `plan`. `export` und `backup` |
 | Health, Releases und Proxmox | `probe` für Einzelprüfung, `schedule` für den Zeitplan und `source` für Quellenverwaltung, Importvorschau und Abgleich |
 
-Vier Werkzeuge sind für einen reinen Lesezugang verfügbar. Ein schreibender Agent sieht ohne Zusatzrechte bis zu acht Werkzeuge. Die vollständige Administration mit allen optionalen Berechtigungen umfasst 21. Das Werkzeugangebot hängt vom aktuellen Konto und seinem Token ab. Der [Katalog](tools.json) enthält die genauen Schemas.
+Vier Werkzeuge sind für einen reinen Lesezugang verfügbar. Ein schreibender Agent sieht ohne Zusatzrechte bis zu acht Werkzeuge. Die vollständige Administration mit allen optionalen Berechtigungen umfasst 21. Das Werkzeugangebot hängt vom aktuellen Konto und seinem Token ab. Der [Katalog](../agents/tools.json) enthält die genauen Schemas.
 
 ### Umgang mit Geheimnissen
 

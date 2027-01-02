@@ -11,7 +11,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from httpx import AsyncClient
 
-sys.path.append(str(root))
+sys.path.append(str(root / "agents"))
 import openclaw_setup as oc
 
 copy = os.environ.get("BW_TEST_COPY", "Setup Probe 10")

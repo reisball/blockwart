@@ -4,6 +4,19 @@
 
 Use a clean source checkout. The development workflow uses Ubuntu x86-64 in WSL for Rust, Python 3.10+ and OpenSSL for integration tests, and Windows with Node.js, npm and Chrome for browser tests. Rust must support edition 2024. Keep build artifacts and local catalogs outside commits. Never point tests at a running user catalog.
 
+## Repository layout
+
+| Directory | Contents |
+| --- | --- |
+| `src/`, `web/` | Rust server and Svelte application |
+| `agents/`, `skills/` | MCP schema, stdio adapter, OpenClaw helpers and the Blockwart skill |
+| `deploy/` | Package templates, installer, access settings and updater. Platform launchers and the service unit live in `windows/` and `linux/` |
+| `scripts/` | UI build and local ZIP assembly |
+| `docs/`, `examples/` | Guides, verification notes and synthetic catalogs |
+| `tests/`, `.github/ci/` | Test suites and CI orchestration |
+
+Use the checkout for development. Run the installation and startup commands from the extracted package. The packager puts the launchers and agent helpers beside the installed program and preserves the paths required by existing 0.3.1 updaters. Editing a template under `deploy/` changes the next build.
+
 ## Build from source
 
 In PowerShell, from the checkout root, install the locked UI dependencies and compile the browser assets.
@@ -22,7 +35,7 @@ cargo test --locked
 install -Dm755 target/debug/blockwart-local bin/blockwart-mcp
 ```
 
-The embedded database makes the first build resource intensive. The pilot package uses the development profile. If using a custom Cargo target directory, substitute its path. Rebuild Rust after editing [tools.json](../tools.json), which the server embeds at compile time. Rebuild the UI after editing browser source, either setup guide, the SVG or the skill.
+The embedded database makes the first build resource intensive. The pilot package uses the development profile. If using a custom Cargo target directory, substitute its path. Rebuild Rust after editing [tools.json](../agents/tools.json), which the server embeds at compile time. Rebuild the UI after editing browser source, either setup guide, the SVG or the skill.
 
 ## Continuous integration
 
@@ -67,7 +80,7 @@ node tests/live-ui.mjs
 Set-Content -LiteralPath 'test-runtime/suite/done' -Value 'ok'
 ```
 
-The tests use disposable account names and synthetic values. Treat test files and screenshots as private. Recovery and provider tests use temporary catalogs and loopback fixtures. See the [German test notes](../Pruefung.md) for the optional isolated OpenClaw and Python MCP dependencies.
+The tests use disposable account names and synthetic values. Treat test files and screenshots as private. Recovery and provider tests use temporary catalogs and loopback fixtures. See the [German test notes](verification-de.md) for the optional isolated OpenClaw and Python MCP dependencies.
 
 ## UI conventions
 
@@ -75,4 +88,4 @@ English is the source language. Add interface strings with the translator and pa
 
 ## Package
 
-Run `python -X utf8 package-local.py` from the root after the builds. It writes the local ZIP, checksum and separate skill ZIP. The packager reads explicit application files, tests and documentation and verifies the archive byte for byte. Extract a new test copy and repeat the checks. The installer copies only runtime files and documentation. No publication step runs.
+Run `python -X utf8 scripts/package-local.py` from the root after the builds. It writes the local ZIP, checksum and separate skill ZIP. The packager reads explicit application files, tests and documentation and verifies the archive byte for byte. Extract a new test copy and repeat the checks. The installer copies only runtime files and documentation. No publication step runs.

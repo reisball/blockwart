@@ -25,7 +25,7 @@ Updates use object revisions and per-operation retry keys where supported. Link 
 | --- | --- |
 | Rust server | Catalog, permissions, validation, history, jobs, safe and persistence |
 | Svelte | Views, drafts, field-driven forms, graph and browser preferences |
-| MCP | 4–21 discoverable tools in [tools.json](../tools.json) with permission checks |
+| MCP | 4–21 discoverable tools in [tools.json](../agents/tools.json) with permission checks |
 | Helpers | Local discovery, command previews and optional private memory synchronization |
 | Integrations | Explicitly configured outbound sources, optional OpenBao and service checks |
 

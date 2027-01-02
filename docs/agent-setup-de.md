@@ -6,7 +6,7 @@ Frage zuerst: „Möchtest du Blockwart nur auf diesem Rechner nutzen oder auch 
 
 Nur lokal: Verwende die beim Start angezeigte Adresse (Standard: http://127.0.0.1:39741/). Auch localhost mit demselben Port funktioniert über IPv4. In einem separaten Container verweist 127.0.0.1 auf diesen Container.
 
-Für das private LAN Server-IP, Port, vertrauenswürdiges TLS-Zertifikat mit IP-SAN und Client-IPs für Web und MCP getrennt abstimmen. [Einrichtungsanleitung](docs/linux.md) beachten. Bei fehlenden Voraussetzungen nachfragen, ob lokal gestartet oder gewartet werden soll. Keine Firewall-Regeln ändern.
+Für das private LAN Server-IP, Port, vertrauenswürdiges TLS-Zertifikat mit IP-SAN und Client-IPs für Web und MCP getrennt abstimmen. [Einrichtungsanleitung](linux.md) beachten. Bei fehlenden Voraussetzungen nachfragen, ob lokal gestartet oder gewartet werden soll. Keine Firewall-Regeln ändern.
 
 Kläre, ob eine laufende Installation geöffnet oder ein eigener neuer Katalog eingerichtet werden soll. Frage, ob der Benutzer OpenClaw nutzt und auf welchem Rechner oder in welchem Container das Gateway läuft. Keine bestehenden Kataloge oder Datenbanken übernehmen. Bestehende Instanzen weder anhalten noch überschreiben.
 

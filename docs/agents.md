@@ -1,6 +1,6 @@
 # MCP and the JSON API
 
-[Documentation](README.md) · [Setup guide](../Agent-Start.md) · [Tool schemas](../tools.json) · [Skill](../skills/blockwart/SKILL.md)
+[Documentation](README.md) · [Setup guide](agent-setup.md) · [Tool schemas](../agents/tools.json) · [Skill](../skills/blockwart/SKILL.md)
 
 ## Connect an agent
 
@@ -8,9 +8,9 @@ Create a separate account and token under **Users & agents**. The first-run assi
 
 Use Streamable HTTP at `http://127.0.0.1:39741/mcp` on the same host and network namespace. For other ports use the URL from setup. A container or another machine has its own loopback. Keep the UI and API private. A remote connection requires a separately approved and verified private path to MCP.
 
-For OpenClaw, use the generated task and [preview helper](../openclaw_setup.py). Check the profile and existing registrations. Apply the other agents' deny rules before adding a server, only after approval. Recheck when adding agents. The helper does not change the gateway. Confirm token validation, registration and a successful search from a fresh session separately.
+For OpenClaw, use the generated task and [preview helper](../agents/openclaw_setup.py). Check the profile and existing registrations. Apply the other agents' deny rules before adding a server, only after approval. Recheck when adding agents. The helper does not change the gateway. Confirm token validation, registration and a successful search from a fresh session separately.
 
-For stdio use Python 3.10+ with arguments `-X`, `utf8` and the absolute path to [mcp.py](../mcp.py). Pass the token in the protected process environment as `BLOCKWART_TOKEN`. The optional `BW_TOOLS` allowlist narrows what the adapter advertises. Server permission checks still apply.
+For stdio use Python 3.10+ with arguments `-X`, `utf8` and the absolute path to [mcp.py](../agents/mcp.py). Pass the token in the protected process environment as `BLOCKWART_TOKEN`. The optional `BW_TOOLS` allowlist narrows what the adapter advertises. Server permission checks still apply.
 
 ## Choose a small response
 
@@ -23,13 +23,13 @@ For stdio use Python 3.10+ with arguments `-X`, `utf8` and the absolute path to 
 | Identify a dependency or route | `blockwart.trace` with `id` and either `to` or `ip` |
 | Review a version change | `blockwart.history` with the object ID and `field` set to `version` |
 
-After a successful authorized update, use `blockwart.save_object` with the current `id`, `rev`, a unique operation `key` and only the changed `fields`. Full `data` replaces a record. Reuse an operation key only for an identical retry. On conflict, refresh and reconcile. Links need current source bases. The [schemas](../tools.json) define the remaining inputs.
+After a successful authorized update, use `blockwart.save_object` with the current `id`, `rev`, a unique operation `key` and only the changed `fields`. Full `data` replaces a record. Reuse an operation key only for an identical retry. On conflict, refresh and reconcile. Links need current source bases. The [schemas](../agents/tools.json) define the remaining inputs.
 
 The four standard read tools expand to eight for ordinary editors and up to 21 for fully entitled administrators. Use `tools/list` for the actual token. Responses contain one JSON text payload. Requests supporting `if_none_match` can reuse the previous ETag.
 
 ## Optional private memory
 
-Offer the [skill](../skills/blockwart/SKILL.md) and ask before managing a private shortlist. Use [blockwart_memory.py](../blockwart_memory.py) with the generated agent, URL and public token ID. Preview up to eight pinned IDs, then apply. For a daily refresh use the same command with `--apply` and omit `--pin`. Keep unrelated notes and the rest of MEMORY.md private. Review failed runs and perform a fresh lookup for stale facts. Scheduling is opt-in and happens outside the server.
+Offer the [skill](../skills/blockwart/SKILL.md) and ask before managing a private shortlist. Use [blockwart_memory.py](../agents/blockwart_memory.py) with the generated agent, URL and public token ID. Preview up to eight pinned IDs, then apply. For a daily refresh use the same command with `--apply` and omit `--pin`. Keep unrelated notes and the rest of MEMORY.md private. Review failed runs and perform a fresh lookup for stale facts. Scheduling is opt-in and happens outside the server.
 
 ## JSON API
 
@@ -66,7 +66,7 @@ Create a new adapter with `blockwart.save_object` or `POST /api/save_object` usi
 
 For edits request sections `data`, `rev`, `base` and `links`. Preserve the returned ID, parent and other data. Supply `rev` and `wiring.base` from that read. Only include links to change. An empty target removes a link. A stale base or an ambiguous replacement fails the entire save. A NIC has at most one direct network. Use `gateway` for its gateway or a network gateway. On a network use `uplinks_to` for its site uplink. Use `blockwart.link` with explicit edges and source bases for routes, tunnels and individual changes in a set. History records the item revision and link changes.
 
-Omitted or null `mac`, `addresses` and `tagged` mean unknown. Use empty strings or an empty address array for explicit absence. Each address requires a prefix. Tagged VLAN lists support non-overlapping ranges from 1 through 4094. Set `untagged` to an integer VLAN ID, `"plain"` (frames without a VLAN ID), `"none"`, or null (unknown). Optional `pvid` records the ingress ID separately. For example `{"type":"switch_port","untagged":10,"pvid":10,"tagged":""}` models SW1. The other end can be `{"type":"physical","untagged":"plain","tagged":""}`. A path hop describes only that port's tagging. A VLAN number can occur at multiple sites. Filter by owner or check network identity before acting. Set `connection` to `unused` for a known spare port. See [tool schemas](../tools.json) for the value sets.
+Omitted or null `mac`, `addresses` and `tagged` mean unknown. Use empty strings or an empty address array for explicit absence. Each address requires a prefix. Tagged VLAN lists support non-overlapping ranges from 1 through 4094. Set `untagged` to an integer VLAN ID, `"plain"` (frames without a VLAN ID), `"none"`, or null (unknown). Optional `pvid` records the ingress ID separately. For example `{"type":"switch_port","untagged":10,"pvid":10,"tagged":""}` models SW1. The other end can be `{"type":"physical","untagged":"plain","tagged":""}`. A path hop describes only that port's tagging. A VLAN number can occur at multiple sites. Filter by owner or check network identity before acting. Set `connection` to `unused` for a known spare port. See [tool schemas](../agents/tools.json) for the value sets.
 
 ## Execution lookup
 

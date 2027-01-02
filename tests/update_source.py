@@ -6,7 +6,7 @@ assert __debug__
 os.umask(0o077)
 from pathlib import Path
 from native import post, wait, run
-from update import boot, checksum, zip_path, base
+from update import boot, checksum, zip_path
 import pve_fixture as pve
 
 old = Path(sys.argv[1]).resolve()
@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="bw-pve-update-") as directory:
         result = run(
             "python3",
             "-I",
-            base / "updates.py",
+            app / "updates.py",
             "update",
             "--target",
             app,

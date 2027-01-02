@@ -4,6 +4,23 @@
 
 Create a separate identity for each person and agent. Choose selected grants, reader, editor or administrator. An object grant can include descendants. Check parent assignments before moving an object or importing a subtree. A technical link never grants access.
 
+## Who can edit a child?
+
+For a scoped agent with a write token, consider a host, a VM under that host and a service under the VM.
+
+| Grant | Edit host | Edit VM | Edit service |
+| --- | --- | --- | --- |
+| Edit host only | Yes | No | No |
+| Edit host with **Include descendants** | Yes | Yes | Yes |
+| Edit VM with **Include descendants** | No | Yes | Yes |
+| Edit service only | No | No | Yes |
+
+These examples assume no other grants or ownership. Inheritance follows the catalog parent, including future children. A **Runs on** link alone gives no access. An editor can create a permitted child under an editable parent even without inheriting access to its existing children. Changing the parent of an existing entry requires administration.
+
+The strongest grant, ownership or catalog role wins. A narrower read grant cannot cancel an inherited edit grant. Removing a grant leaves ownership of objects the agent created intact. For exceptions, grant edit rights only on the intended branches. The editor role grants catalog-wide editing. A read token caps object access at read. Source-managed fields remain locked to manual writes.
+
+## Tokens and secrets
+
 **Tokens.** A token can narrow account privileges. Adjust rights in place without issuing a new key. Permanent agent tokens require a deliberate choice. Revoke a suspected exposure promptly. Password changes invalidate the affected sessions and tokens. Keep a working human administrator. Full agent administration is powerful enough to change other users' access.
 
 **Credential references.** Store a label, owner and pointer to a protected store. Object permissions can expose that a reference exists without revealing another user's locator. Absence of a visible entry is inconclusive. Keep private keys and secret values out of the catalog, comments, examples and URLs.

@@ -6,7 +6,7 @@ Ask first: “Will you use Blockwart only on this computer, or should other devi
 
 Local only: Use the exact address printed at startup (default: http://127.0.0.1:39741/). The IPv4 listener also accepts localhost on that port. In a separate container, 127.0.0.1 points to that container.
 
-For private LAN access confirm the server's private IPv4 address, trusted certificate with IP SAN and approved client IPs separately for web and MCP. Follow [Linux and HTTPS setup](docs/linux.md). If a prerequisite is missing ask whether to wait or stay local. Keep the setup key on the server and firewall policy unchanged.
+For private LAN access confirm the server's private IPv4 address, trusted certificate with IP SAN and approved client IPs separately for web and MCP. Follow [Linux and HTTPS setup](linux.md). If a prerequisite is missing ask whether to wait or stay local. Keep the setup key on the server and firewall policy unchanged.
 
 Confirm whether to open an existing catalog or create a separate one. Ask whether the user runs OpenClaw and where the gateway runs. Leave existing catalogs, databases and running instances untouched.
 
@@ -18,7 +18,7 @@ For an existing local installation, POST an empty JSON object to /api/status on 
 
 This checks startup and setup status. With BLOCKWART_TOKEN set it lists available capabilities without fetching inventory.
 
-For a requested software update, follow the [update guide](docs/updates.md). Use the operator's authorized host access. Verify the same MCP identity afterwards.
+For a requested software update, follow the [update guide](updates.md). Use the operator's authorized host access. Verify the same MCP identity afterwards.
 
 ## 2. Install only if needed
 

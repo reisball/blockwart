@@ -5,7 +5,7 @@ from pathlib import Path
 
 assert __debug__
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root))
+sys.path.insert(0, str(root / "agents"))
 import openclaw_setup as oc
 
 folder = root / "test-runtime" / os.environ.get("BW_TEST_COPY", "Setup Probe 10")

@@ -36,7 +36,7 @@ messages = [
     },
 ]
 result = subprocess.run(
-    [sys.executable, "mcp.py"],
+    [sys.executable, "agents/mcp.py"],
     env={
         **os.environ,
         "BW_PORT": os.environ.get("BW_TEST_PORT","39742"),

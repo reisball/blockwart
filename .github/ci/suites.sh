@@ -8,7 +8,7 @@ server() {
 }
 
 package() {
-  python3 package-local.py
+  python3 scripts/package-local.py
   python3 tests/package_smoke.py
   python3 tests/native.py
   python3 tests/update.py
