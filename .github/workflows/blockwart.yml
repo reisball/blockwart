@@ -1,54 +1,84 @@
 name: Blockwart CI
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
-    branches: ['**']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: blockwart-ci-${{ github.ref }}
+  group: blockwart-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: verify
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       CARGO_BUILD_JOBS: '3'
+      RUSTUP_TOOLCHAIN: '1.101.0'
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
+
+      - name: Check for an already verified merge
+        id: merge
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: bash .github/ci/verified-merge.sh
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.merge.outputs.verified != 'true'
         with:
           node-version: '24'
       - name: Build Svelte and check documentation
+        if: steps.merge.outputs.verified != 'true'
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           python3 tests/docs.py
-      - name: Build Rust and run unit tests
+
+      # A PR cache is private to that PR. Seed main on a miss, including after
+      # a verified merge. On an exact hit a verified merge downloads nothing.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: rust
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/debug
+          key: ubuntu24-${{ runner.arch }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
+          restore-keys: ubuntu24-${{ runner.arch }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-v1-
+          lookup-only: ${{ steps.merge.outputs.verified == 'true' && steps.merge.outputs.deps_changed != 'true' }}
+
+      - name: Build Rust and prepare dependency cache
+        if: steps.merge.outputs.verified != 'true' || steps.rust.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install 1.101.0 --profile minimal --no-self-update
-          cargo +1.101.0 build --locked
-          cargo +1.101.0 test --locked
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          cargo build --locked
           install -Dm755 target/debug/blockwart-local bin/blockwart-mcp
-      - name: API, storage, permissions and MCP
-        run: |
-          python3 tests/verify.py
-          python3 tests/catalog.py
+      - name: Run Rust unit tests
+        if: steps.merge.outputs.verified != 'true'
+        run: cargo test --locked
+      - name: Exclude application binaries from new cache entries
+        if: steps.rust.outputs.cache-hit != 'true'
+        run: cargo clean --locked -p blockwart-local
+
       - name: Check first-run setup and password boundaries
+        if: steps.merge.outputs.verified != 'true'
         run: node tests/setup-passwords.mjs
-      - name: Browser journeys with Chrome
-        run: python3 tests/browser_suite.py
-      - name: Build and boot the private package
-        run: |
-          python3 package-local.py
-          python3 tests/package_smoke.py
-          python3 tests/native.py
-          python3 tests/update.py
+      - name: Verify API, MCP, Chrome and package in parallel
+        if: steps.merge.outputs.verified != 'true'
+        run: bash .github/ci/suites.sh
