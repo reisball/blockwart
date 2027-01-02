@@ -9,6 +9,9 @@ export const flags = [
   "link_down",
 ];
 export const fields = {
+  assignee_ref: "Assigned to",
+  waiting_on_ref: "Waiting for",
+  work_priority: "Priority",
   privileged: "Privileged",
   nesting: "Nesting",
   keyctl: "Keyctl",

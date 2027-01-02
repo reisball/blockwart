@@ -42,7 +42,7 @@ To move a workload atomically send `link` with old IDs in `remove`, new edges in
 
 Enter manual facts under **Add resource**. Use installed for physical specifications, capacity for platform-visible CPU and memory, allocation for guest limits, and usage only for a measurement. Root filesystem and datastore are separate storage scopes. Facts carry a subject, metric, scope, value, unit, source and observation time (null when unknown). The host can show both installed 64 GiB and platform-reported 62 GiB. Never add those figures. A 60 GiB root filesystem says nothing about total datastore space. A missing observation differs from zero.
 
-Lifecycle status, runtime state and service health are independent. An active guest can be stopped. A running guest can contain a stopped service. Source freshness is observed, stale, paused, missing or disconnected. A failed refresh retains the last successful measurement and timestamp. Scheduled results age out after the interval plus 60 seconds, manual sync results after 24 hours. Locking a scheduled source's safe pauses refreshes. Manual facts remain independent.
+Inventory shows one primary runtime state. Ordinary records need no status label. Archive and maintenance are explicit markings. For programmatic reads use runtime_state for power state and status for project lifecycle or inventory markings. A running guest can contain a stopped service. Source freshness is observed, stale, paused, missing or disconnected. A failed refresh retains the last successful measurement and timestamp. Scheduled results age out after the interval plus 60 seconds, manual sync results after 24 hours. Locking a scheduled source's safe pauses refreshes. Manual facts remain independent.
 
 ## Build the chain
 

@@ -8,6 +8,30 @@ impl Catalog {
         match op {
             "accounts" => self.accounts(a, v),
             "history" => {
+                if v["project_feed"] == true {
+                    need(
+                        v.as_object().is_some_and(|o| {
+                            o.keys().all(|k| {
+                                matches!(
+                                    k.as_str(),
+                                    "project_feed"
+                                        | "id"
+                                        | "checkpoint"
+                                        | "through"
+                                        | "limit"
+                                        | "compact"
+                                        | "key"
+                                )
+                            })
+                        }),
+                        "work_filter",
+                    )?;
+                    return self.project_feed(a, i, v, false);
+                }
+                need(
+                    v.get("checkpoint").is_none() && v.get("through").is_none(),
+                    "work_filter",
+                )?;
                 let audit = v["audit"] == true;
                 if !s(v, "since").is_empty() {
                     need(
@@ -47,7 +71,7 @@ impl Catalog {
                 }
                 Ok(crate::cards::stamped(
                     v,
-                    json!({"definitions":self.definitions,"items":items,"edges":edges,"bases":bases,"networks":nets,"me":{"name":u.name,"role":u.role,"id":uid,"admin":self.admin(a),"create":self.can_create(a),"vault":if a.session||self.admin(a){u.vault.as_str()}else{""}}}),
+                    json!({"definitions":self.definitions,"work_schema":crate::work::schema(),"items":items,"edges":edges,"bases":bases,"networks":nets,"me":{"name":u.name,"role":u.role,"id":uid,"admin":self.admin(a),"create":self.can_create(a),"vault":if a.session||self.admin(a){u.vault.as_str()}else{""}}}),
                 ))
             }
             "export" => {
@@ -58,6 +82,7 @@ impl Catalog {
                 )
             }
             "inspect" => {
+                crate::project_reads::validate(v)?;
                 if let Some(rid) = v.get("report_id") {
                     return self.report_download(a, i, rid.as_str().ok_or("format")?);
                 }
@@ -86,11 +111,17 @@ impl Catalog {
                             .filter_map(V::as_str)
                             .filter(|k| self.level(a, k) > 0)
                         {
-                            let mut one = self.read(
-                                a,
-                                "inspect",
-                                &json!({"id":k,"sections":v["sections"],"depth":v["depth"]}),
-                            )?;
+                            let mut request = v.clone();
+                            request.as_object_mut().unwrap().remove("ids");
+                            request.as_object_mut().unwrap().remove("if_none_match");
+                            request["id"] = json!(k);
+                            if let Some(cursors) = request
+                                .get_mut("project_cursors")
+                                .and_then(V::as_object_mut)
+                            {
+                                cursors.retain(|name, _| name == k);
+                            }
+                            let mut one = self.read(a, "inspect", &request)?;
                             one.as_object_mut().unwrap().remove("etag");
                             rows.push(one);
                         }
@@ -107,7 +138,7 @@ impl Catalog {
                 }
                 if v["schema"] == true {
                     return Ok(
-                        json!({"definitions":self.definitions,"project_states":crate::projects::STATES,"interface_types":crate::interfaces::TYPES,"compute_types":crate::compute::TYPES,"runtime_states":crate::compute::STATES,"kinds":KINDS,"work":WORK,"can_define":self.can_define(a)}),
+                        json!({"definitions":self.definitions,"project_states":crate::projects::STATES,"work_schema":crate::work::schema(),"interface_types":crate::interfaces::TYPES,"compute_types":crate::compute::TYPES,"runtime_states":crate::compute::STATES,"kinds":KINDS,"work":WORK,"can_define":self.can_define(a)}),
                     );
                 }
                 if self.level(a, i) == 0 {
@@ -169,7 +200,18 @@ impl Catalog {
                     row["skill"] = self.skill(a, i);
                 }
                 if wants("project") && self.items[i].data.kind == "project" {
-                    row["project"] = self.project_view(a, i);
+                    row["project"] = if v.get("project_sections").is_some() {
+                        self.project_index(a, i, v)?
+                    } else {
+                        self.project_view(a, i)
+                    };
+                }
+                if selected.is_some() && wants("checkpoint") {
+                    row["checkpoint"] = self.project_feed(a, i, &json!({}), true)?;
+                }
+                if selected.is_some() && wants("neighbors") {
+                    row["neighbors"] =
+                        self.direct_neighbors(a, i, v.get("neighbors").unwrap_or(&json!({})))?;
                 }
                 if wants("reports") {
                     row["reports"] = json!(self.report_list(a, i));
@@ -222,6 +264,23 @@ impl Catalog {
             }
             "find" => {
                 let mut rows = vec![];
+                let work = crate::work::Filter::read(a, v)?;
+                let summaries = v["relationships"] == true;
+                if summaries || work.is_some() {
+                    need(
+                        matches!(s(v, "unit"), "" | "object")
+                            && ["scheme", "endpoint_type", "scope"]
+                                .iter()
+                                .all(|k| s(v, k).is_empty())
+                            && num(v, "port") == 0
+                            && (work.is_none()
+                                || (!summaries
+                                    && v.get("select").is_none()
+                                    && v["names_only"] != true
+                                    && v["context"] != true)),
+                        "selection",
+                    )?;
+                }
                 let mut ranking = std::collections::BTreeMap::new();
                 let q = s(v, "q").to_lowercase();
                 let exact = if let Some(raw) = v.get("exact_name") {
@@ -275,6 +334,9 @@ impl Catalog {
                 } else {
                     None
                 };
+                if summaries && selected.is_some_and(|sel| !sel.iter().any(|k| k == "id")) {
+                    return Err("selection");
+                }
                 let idx = crate::compute::Placement::visible(self, self.links(a));
                 let scope = s(v, "execution_host");
                 let reachable =
@@ -284,6 +346,9 @@ impl Catalog {
                     .keys()
                     .filter_map(|k| self.visible_one(a, k).map(|r| (k.clone(), r)))
                 {
+                    if work.as_ref().is_some_and(|f| !f.matches(self, a, &k)) {
+                        continue;
+                    }
                     let d = &r["data"];
                     if exact
                         .as_ref()
@@ -423,7 +488,14 @@ impl Catalog {
                     num(v, "limit").min(200) as usize
                 };
                 let mut page: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
-                if let Some(fields) = selected {
+                if work.is_some() {
+                    for row in &mut page {
+                        let d = &self.items[s(row, "id")].data;
+                        row["project_id"] = json!(d.parent);
+                        row["project_status"] = json!(self.items[&d.parent].data.status);
+                        row["responsibility"] = crate::work::responsibility(d);
+                    }
+                } else if let Some(fields) = selected {
                     for row in &mut page {
                         let i = s(row, "id");
                         let d = &self.items[i].data;
@@ -477,13 +549,16 @@ impl Catalog {
                         }
                     }
                 }
-                if selected.is_none() && v["names_only"] != true {
+                if work.is_none() && selected.is_none() && v["names_only"] != true {
                     for row in &mut page {
                         let info = self.summary_compute(&idx, s(row, "id"));
                         if !info.is_null() {
                             row["compute"] = info;
                         }
                     }
+                }
+                if summaries {
+                    self.relationship_summaries(a, &mut page);
                 }
                 Ok(crate::cards::stamped(
                     v,

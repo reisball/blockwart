@@ -9,6 +9,8 @@ mod jobs;
 mod mcp_http;
 mod model;
 mod network;
+mod project_feed;
+mod project_reads;
 mod projects;
 mod proxmox;
 mod read;
@@ -19,6 +21,7 @@ mod safe;
 mod schema;
 mod sources;
 mod updates;
+mod work;
 use axum::{
     Json, Router,
     body::Body,
@@ -360,6 +363,9 @@ impl Server {
                         };
                         json!({"content":[{"type":"text","text":obj.to_string()}]})
                     }
+                    Err(e @ ("work_status" | "work_reference" | "work_priority")) => {
+                        json!({"isError":true,"content":[{"type":"text","text":e},{"type":"text","text":"Check inspect(schema=true).work_schema for valid states, references and priorities."}]})
+                    }
                     Err("parent_unavailable") => {
                         json!({"isError":true,"content":[{"type":"text","text":"parent_unavailable. Save the parent first or verify access."}]})
                     }
@@ -437,6 +443,8 @@ async fn api(
                 StatusCode::from_u16(status).unwrap(),
                 Json(if e == "parent_unavailable" {
                     json!({"error":e,"hint":"Save the parent first or verify access."})
+                } else if matches!(e,"work_status"|"work_reference"|"work_priority"){
+                    json!({"error":e,"hint":"Check inspect(schema=true).work_schema for valid states, references and priorities."})
                 } else {
                     json!({"error":e})
                 }),

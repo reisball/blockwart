@@ -319,6 +319,7 @@ impl Catalog {
                 need(self.level(a, &d.parent) >= 3, "parent_unavailable")?
             }
         }
+        self.validate_work(a, &mut d)?;
         let owner = existing.map(|e| e.owner.clone()).unwrap_or(a.uid.clone());
         let changes = crate::activity::changes(existing.map(|e| &e.data), &d);
         for (key, fields) in [

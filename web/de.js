@@ -1,5 +1,15 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "field|Assigned to": "Zugewiesen an",
+  "field|Waiting for": "Wartet auf",
+  "field|Priority": "Priorität",
+  "Waiting for": "Wartet auf",
+  "Choose an account or enter a stable ref: key. Readers see the reference. Permissions stay unchanged.":
+    "Konto wählen oder eine feste Referenz wie ref:team angeben. Leser sehen die Referenz. Rechte bleiben unverändert.",
+  "Choose a supported work status.": "Gültigen Bearbeitungsstand auswählen.",
+  "Choose an active account or a stable ref: key.": "Aktives Konto oder feste Referenz wie ref:team wählen.",
+  "Choose a valid priority.": "Gültige Priorität auswählen.",
+  "Refresh the project before resuming changes.": "Projekt vor dem Fortsetzen neu laden.",
   "Special marking": "Markierung",
   "Credential references": "Zugangsreferenzen",
   "Wallet entries": "Tresoreinträge",

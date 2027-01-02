@@ -273,7 +273,7 @@ impl Catalog {
             let section = match kind {
                 "requirement" => "goals",
                 "task" | "question" | "next_step"
-                    if matches!(child.status.as_str(), "done" | "completed") =>
+                    if crate::work::closed(child) =>
                 {
                     "completed"
                 }

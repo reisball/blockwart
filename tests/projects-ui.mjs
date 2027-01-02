@@ -16,14 +16,14 @@ async function signIn(tab, person) {
   await tab.getByLabel("Username").fill(person.name);
   await tab.getByLabel("Password", { exact: true }).fill(person.password);
   await tab.getByRole("button", { name: "Sign in", exact: true }).click();
-  if(tab.viewportSize().width<700)await tab.getByRole("button",{name:"Menu",exact:true}).click();
+  if (tab.viewportSize().width < 700) await tab.getByRole("button", { name: "Menu", exact: true }).click();
   await tab.getByRole("button", { name: "Projects", exact: true }).click();
 }
 const width = async () =>
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
 const dialog = page.getByRole("dialog");
 const tag = () => dialog.getByLabel("Tags", { exact: true });
-const field = (k) => dialog.locator('[data-field="' + k + '"] :is(textarea,input)');
+const field = (k) => dialog.locator('[data-field="' + k + '"] :is(textarea,input,select)');
 const group = (k) => page.locator('[data-group="' + k + '"]');
 const ref = (k) => page.locator('[data-ref="' + k + '"]');
 const title = "Compare local speech models " + randomUUID().slice(0, 5);
@@ -82,9 +82,17 @@ try {
   for (const [key, name] of work) {
     await group(key).locator("button").first().click();
     await dialog.getByLabel("Name or title").fill(name);
+    if (key === "tasks") {
+      await field("assignee_ref").fill("ref:bench");
+      await field("waiting_on_ref").fill("ref:approval");
+      await field("work_priority").selectOption("high");
+    }
     await save();
     await group(key).getByText(name, { exact: true }).waitFor();
   }
+  await group("tasks")
+    .getByText(/ref:bench.*ref:approval.*High/)
+    .waitFor();
   await btn("Add entry").click();
   await dialog.getByLabel("Name or title").fill("Memory");
   await dialog.getByLabel("Content and notes").fill("4 GiB");
@@ -131,7 +139,12 @@ try {
     .first()
     .waitFor();
   await width();
-  assert.equal(await page.locator(".project-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),2);
+  assert.equal(
+    await page
+      .locator(".project-grid")
+      .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length),
+    2,
+  );
   await page.screenshot({ path: "test-runtime/project.png" });
   await page.reload();
   await btn("Projects").click();
