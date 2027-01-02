@@ -79,6 +79,7 @@
       features: false,
       devices: false,
       ...src?.options,
+      os: src?.options?.os ?? src?.options?.features ?? true,
     };
     rebind = !src;
     entry = "";
@@ -88,6 +89,7 @@
     await Promise.resolve();
     form?.querySelector("input")?.focus();
   }
+  function replacement(v) { return v?.metric && v?.unit ? displayUnit(v) : JSON.stringify(v); }
   function submit() {
     let node_hosts = Object.create(null);
     if (snap.items[target]?.data.kind === "site") {
@@ -331,9 +333,7 @@
                     .join(" · ")}</small
                 >
                 {#each r.replace || [] as change}<div class="notice">
-                    {t("Replace local values")} · {change.object} · {change.path} · {JSON.stringify(
-                      change.before,
-                    )} → {JSON.stringify(change.after)}
+                    {t("Replace local values")} · {change.object} · {change.path} · {replacement(change.before)} → {replacement(change.after)}
                   </div>{/each}
                 <GuestConfig config={r.sample?.config} reported={r.sample?.reported_network} {t} />
               </div>
@@ -460,6 +460,7 @@
           <label class="inline"><input type="checkbox" bind:checked={options.memory} />{t("Memory")}</label>
           <label class="inline"><input type="checkbox" bind:checked={options.storage} />{t("Storage")}</label>
           <strong>{t("Guest configuration")}</strong>
+          <label class="inline"><input type="checkbox" bind:checked={options.os} />{t("Configured OS type")}</label>
           <label class="inline"
             ><input type="checkbox" bind:checked={options.network} />{t(
               "Interfaces and configured IPs",

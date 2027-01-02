@@ -32,6 +32,31 @@ try {
   await click("Anmelden");
 
   await button("Verwaltung").waitFor();
+  const adminButton = page.locator(".admin-toggle");
+  const adminAnimation = async () => {
+    const pos = async () => (await adminButton.boundingBox()).y;
+    const end = async () =>
+      page.locator("#admin-menu").evaluate(async (el) => {
+        el.getBoundingClientRect();
+        await Promise.all(el.getAnimations().map((anim) => anim.finished));
+      });
+    const bottom = await pos();
+    const profile = await page.locator("nav .profile").boundingBox();
+    assert(profile.y - bottom < 82);
+    await adminButton.click();
+    await end();
+    assert((await pos()) < bottom - 80);
+    assert.equal((await page.locator("nav .profile").boundingBox()).y, profile.y);
+    await adminButton.click();
+    await end();
+    assert(Math.abs((await pos()) - bottom) < 1);
+  };
+  await adminAnimation();
+  await click("Nur Symbole");
+  await page.setViewportSize({ width: 1024, height: 530 });
+  await adminAnimation();
+  await click("Seitenleiste erweitern");
+  await page.setViewportSize({ width: 1440, height: 950 });
   const manualName = "Saved VM " + suffix;
   const manual = await page.request.post(base + "/api/save_object", {
     headers: { Authorization: "Bearer " + (await page.evaluate(() => sessionStorage.bwSession)) },
@@ -48,6 +73,19 @@ try {
   });
   assert.equal(manual.status(), 200);
   const manualId = (await manual.json()).id;
+  const deployed = await page.request.post(base + "/api/save_object", {
+    headers: { Authorization: "Bearer " + (await page.evaluate(() => sessionStorage.bwSession)) },
+    data: {
+      key: randomUUID(),
+      data: {
+        kind: "service",
+        name: "Inventory service " + suffix,
+        fields: { version: "4.3", summary: "Local search" },
+      },
+    },
+  });
+  assert.equal(deployed.status(), 200);
+  const deployment = (await deployed.json()).id;
   const blocked = await page.request.post(base + "/api/probe", {
     headers: { Authorization: "Bearer " + (await page.evaluate(() => sessionStorage.bwSession)) },
     data: { id: manualId, field: "monitor" },
@@ -128,7 +166,7 @@ try {
   const interfaces = await page.locator("[data-interfaces]").innerText();
   assert(interfaces.includes("DHCP") && interfaces.includes("192.0.2.31/24"), interfaces);
   assert.equal(await page.locator("[data-port]").count(), 2);
-  assert.equal(await page.locator('[data-field="cpu"] dd').innerText(), "2 vCPU");
+  assert.equal(await page.locator('[data-field="cpu"] dd').innerText(), "2");
   assert.equal(await page.locator('[data-field="memory"] dd').innerText(), "1 GiB");
   assert.equal(await page.locator('[data-field="disk"]').count(), 0);
   await page.getByRole("button", { name: /Leere Felder anzeigen/ }).click();
@@ -162,17 +200,53 @@ try {
   await button("Bearbeiten").first().click();
   const dialog = page.getByRole("dialog");
   await click("Ausführung");
-  await dialog.getByRole("button", { name: "Details" }).click();
+  await dialog.getByRole("button", { name: "Systeminformationen" }).click();
   assert(await dialog.getByLabel("Ausführungstyp").isDisabled());
-  const cpu = dialog.locator('[data-field="cpu"] input');
-  assert.equal(await cpu.inputValue(), "2 vCPU");
+  const cpu = dialog.locator('[data-resource="cpu"] input');
+  assert.equal(await cpu.inputValue(), "2");
   assert((await cpu.isDisabled()) && (await dialog.locator('[data-field="nesting"] select').isDisabled()));
-  assert(await dialog.locator('[data-field="disk"] input').isEnabled());
+  assert(await dialog.locator('[data-resource="storage"] input').isEnabled());
+  assert(await dialog.locator('[data-field="os"] input').isDisabled());
+  await dialog.locator('[data-field="os_version"] input').fill("13");
   await dialog.getByLabel("Technologie").fill("Custom Linux");
   await dialog.getByLabel("Produkt", { exact: true }).fill("Manual product");
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await dialog.waitFor({ state: "detached" });
   await page.getByText(/Manual product · Custom Linux/).waitFor();
+  const osValue = page.locator('[data-field="os"] dd');
+  assert.equal(await osValue.innerText(), "Debian");
+  assert.equal(await page.locator('[data-field="os_version"] dd').innerText(), "13");
+  await osValue.dblclick();
+  await dialog.locator('[data-field="os"] input').fill("Custom Linux");
+  assert(await cpu.isDisabled());
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.locator("[data-source-details]").getByText("Manuell überschrieben").waitFor();
+  assert.equal(await osValue.innerText(), "Custom Linux");
+  await click("Dienst verknüpfen");
+  await page.locator("[data-services] select").selectOption(deployment);
+  await page.locator("[data-services]").getByRole("button", { name: "Link speichern" }).click();
+  const linked = page.locator('[data-service="' + deployment + '"]');
+  await linked.waitFor();
+  assert.match(await linked.innerText(), /4\.3/);
+  assert.match(await linked.innerText(), /Local search/);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page
+    .locator("main.app")
+    .evaluate(async (el) => Promise.all(el.getAnimations().map((anim) => anim.finished)));
+  assert(
+    (await page.locator("main.app").boundingBox()).x >= (await page.locator("nav").boundingBox()).width - 1,
+  );
+  await page.screenshot({ path: "test-runtime/lxc-edit-de.png", fullPage: true, animations: "disabled" });
+  await click("Verwaltung");
+  await page.screenshot({ path: "test-runtime/admin-collapsed-de.png", animations: "disabled" });
+  await click("Verwaltung");
+  await button("Bearbeiten").first().click();
+  await click("Feldabgleich");
+  await dialog.locator('[data-sync-control="fields.os"]').click();
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.locator("[data-source-details]").getByText("Wartet auf nächsten Abgleich").waitFor();
   await click("Datenquellen");
   const sourcePanel = page.locator("section").filter({ has: page.getByRole("heading", { name }) });
   await sourcePanel.getByRole("button", { name: "Deaktivieren" }).click();
@@ -183,13 +257,20 @@ try {
     .filter({ hasText: new RegExp("^" + pve.guest) })
     .click();
   await button("Bearbeiten").first().click();
-  await dialog.getByRole("button", { name: "Details" }).click();
+  await dialog.getByRole("button", { name: "Systeminformationen" }).click();
   assert(await cpu.isEnabled());
-  assert.equal(await cpu.inputValue(), "2 vCPU");
-  await cpu.fill("6 vCPU");
+  assert.equal(await cpu.inputValue(), "2");
+  await cpu.fill("");
+  await cpu.fill("6");
+  assert.equal(await dialog.locator('[data-resource="cpu"] select').inputValue(), "vcpu");
+  const memory = dialog.locator('[data-resource="memory"]');
+  await memory.locator("select").selectOption("MiB");
+  assert.equal(await memory.locator("input").inputValue(), "1024");
+  await memory.locator("input").fill("1536");
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await dialog.waitFor({ state: "detached" });
-  await page.locator('[data-field="cpu"] dd').filter({ hasText: "6 vCPU" }).waitFor();
+  await page.locator('[data-field="cpu"] dd').filter({ hasText: "6" }).waitFor();
+  assert.equal(await page.locator('[data-field="memory"] dd').innerText(), "1536 MiB");
   await click("Datenquellen");
   await sourcePanel.getByRole("button", { name: "Quelle trennen" }).click();
   await page.getByRole("heading", { name }).waitFor({ state: "detached" });

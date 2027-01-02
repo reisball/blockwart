@@ -36,7 +36,11 @@ impl Catalog {
     pub fn card(&self, a: &Actor, i: &str, graph: &[Edge]) -> V {
         let r = &self.items[i];
         let d = &r.data;
-        let mut card = json!({"id":i,"rev":r.rev,"name":d.name,"kind":d.kind,"status":d.status,"facts":self.brief(i)["facts"],"access":self.access(a,i,false)["documented"],"sync":self.provider_facts(a,i)});
+        let brief = self.brief(i);
+        let mut card = json!({"id":i,"rev":r.rev,"name":d.name,"kind":d.kind,"status":d.status,"facts":brief["facts"],"access":self.access(a,i,false)["documented"],"sync":self.provider_facts(a,i)});
+        if let Some(resources) = brief.get("resources") {
+            card["resources"] = resources.clone();
+        }
         // Keep the search card small. Full interfaces and mappings are in inspect.sync.
         if let Some(sync) = card["sync"].as_object_mut() {
             let mut ips = BTreeSet::new();

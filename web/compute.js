@@ -42,8 +42,23 @@ export function inventoryStatus(row, label) {
     .filter(Boolean)
     .join(" · ");
 }
+export const byteScale = { bytes: 1, MiB: 2 ** 20, GiB: 2 ** 30, TiB: 2 ** 40 };
+export function sizeUnit(n) {
+  return ["TiB", "GiB", "MiB"].find((unit) => n >= byteScale[unit] && n % byteScale[unit] === 0) || "bytes";
+}
+export function primaryScope(type, metric) {
+  if (type === "physical_host") return "installed";
+  if (type === "platform") return metric === "storage" ? "root_filesystem" : "capacity";
+  return ["vm", "application_container", "system_container"].includes(type) ? "allocation" : "";
+}
+export function cpuUnit(unit, t) {
+  return (
+    { vcpu: "vCPU", cores: t("Cores"), count: t("Count"), logical_cpu: t("Logical processors") }[unit] || unit
+  );
+}
 export function displayUnit(fact) {
-  return fact.unit === "bytes" && fact.value >= 2 ** 30
-    ? Number((fact.value / 2 ** 30).toFixed(3)) + " GiB"
+  const size = fact.unit === "bytes" ? sizeUnit(fact.value) : null;
+  return size
+    ? fact.value / byteScale[size] + " " + (size === "bytes" ? "B" : size)
     : fact.value + " " + ({ vcpu: "vCPU", logical_cpu: "logical CPU" }[fact.unit] || fact.unit);
 }

@@ -1,4 +1,4 @@
-"""Verify the exact 0.3.1 to current local package transition with a disposable Proxmox fixture."""
+"""Verify the exact 0.3.1 or 0.3.2 to current local package transition with a disposable Proxmox fixture."""
 
 import sys, tempfile, uuid, os
 
@@ -10,9 +10,10 @@ from update import boot, checksum, zip_path
 import pve_fixture as pve
 
 old = Path(sys.argv[1]).resolve()
-assert (
-    checksum(old) == "d253b77360cbf0c7d7a7ff1ce0d904afbd64e299de7e70fd3c42302b815e81c3"
-)
+prior = {
+    "d253b77360cbf0c7d7a7ff1ce0d904afbd64e299de7e70fd3c42302b815e81c3": "0.3.1",
+    "17cf6be42b452b1a55a2ee326acb098f9cece7588fac7f55da1fbe656b88cfdc": "0.3.2",
+}[checksum(old)]
 with tempfile.TemporaryDirectory(prefix="bw-pve-update-") as directory:
     root = Path(directory)
     app, port, proc = boot(root, old, None)
@@ -57,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix="bw-pve-update-") as directory:
         source(
             "configure",
             **settings,
-            options=dict(network=True, features=True, devices=True)
+            options=dict(network=True, features=True, devices=True),
         )
         sync()
         rows = api("snapshot")["items"]
@@ -65,10 +66,11 @@ with tempfile.TemporaryDirectory(prefix="bw-pve-update-") as directory:
             i for i, row in rows.items() if row["data"]["name"] == pve.rows[1]["name"]
         )
         old_guest = rows[guest]
-        assert (
-            old_guest["sync"]["external_id"] == "lxc/101"
-            and "cpu" not in old_guest["data"]["fields"]
-        )
+        assert old_guest["sync"]["external_id"] == "lxc/101"
+        if prior == "0.3.2":
+            assert old_guest["data"]["fields"]["cpu"] == "2 vCPU"
+        else:
+            assert "cpu" not in old_guest["data"]["fields"]
         api(
             "save_object",
             dict(
@@ -103,8 +105,15 @@ with tempfile.TemporaryDirectory(prefix="bw-pve-update-") as directory:
         item = api("source", dict(mode="list"))["sources"][0]
         assert item["id"] == src["id"] and item["options"]["network"]
         upgraded = api("inspect", dict(id=guest))
-        assert upgraded["data"]["fields"]["cpu"] == "2 vCPU"
-        assert "fields.cpu" in upgraded["sync"]["locked"]
+        assert (
+            next(
+                r["value"]
+                for r in upgraded["data"]["compute"]["resources"]
+                if r["metric"] == "cpu"
+            )
+            == 2
+        )
+        assert "resources.cpu" in upgraded["sync"]["locked"]
         before = api("snapshot")["items"]
         ids = [
             i
@@ -119,14 +128,18 @@ with tempfile.TemporaryDirectory(prefix="bw-pve-update-") as directory:
         assert fields.get("version") == "7.5.3" and fields["summary"] == "keep me"
         assert not any(k.startswith("pve_") for k in fields)
         assert fields["address"] == "192.0.2.31" and fields["nesting"] == "true"
+        assert fields["os"] == "debian" and "os_version" not in fields
+        assert all(k not in fields for k in ("cpu", "memory", "disk"))
         assert now["rev"] == upgraded["rev"]
+        sync()
+        assert api("inspect", dict(id=guest))["rev"] == now["rev"]
         assert (
             "9.1.1" not in str(now["sync"]) and now["sync"]["external_id"] == "lxc/101"
         )
         events = api("history", dict(id=guest))
         assert all(e in events for e in old_events)
         print(
-            "OK installed 0.3.1 with imported LXC to current package, same identity, manual version + summary, old history, credential binding, new NIC, nesting and no duplicate fields",
+            f"OK installed {prior} with imported LXC to current package, same identity, manual version + summary, old history, credential binding, new NIC, nesting and no duplicate fields",
             flush=True,
         )
     finally:

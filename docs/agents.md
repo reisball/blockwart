@@ -80,3 +80,15 @@ Use the [mixed example](../examples/compute.json) to reproduce these JSON argume
 For a shared source use blockwart.source with mode list, then configure with the ID, rev, provider, name, HTTPS base, target, ca, node_hosts and confirmed=true. Supply rebind=true and your own entry ID for changed trust or a replacement credential. Preview again and apply with the current plan. A disconnected URL requires confirm_new_source=true for a distinct inventory. Never send a credential value in source settings. Keep the 21-tool catalog small by using filters and sections.
 
 For a remote client use only its approved [private MCP address](linux.md#private-lan). The host token test does not verify connectivity from another device.
+
+## Field ownership
+
+Inspect the current revision and `sync.locked` before editing a managed object. CPU, memory and disk locks use `resources.cpu`, `resources.memory` and `resources.storage`, independent of array order. For an OS version alone, send `fields: {"os_version":"13"}` with the current ID, revision and a new key. Reserve `version` for the installed product.
+
+Only when explicitly asked to take over a managed value, include the policy in the same `blockwart.save_object` request. An example for an authorized OS correction follows.
+
+```json
+{"id":"guest-id","rev":7,"key":"unique-operation-key","fields":{"os":"Debian GNU/Linux"},"sync_fields":{"fields.os":"manual"}}
+```
+
+Preview with `preview: true` to inspect effects. Use a fresh key for the committed write. The exception appears in `sync.overridden`. To cancel an exception, send `sync_fields: {"fields.os":"source"}` with the latest revision and no change to that value. `sync.resuming` lists fields waiting for a source value. A disabled option must first be enabled by an administrator. The entry in `history` records the account, access and `changes["fields.os"].sync`. The normal revision and edit checks apply to both actions. A manual policy never grants source administration.

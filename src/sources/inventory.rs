@@ -26,29 +26,22 @@ impl Projection {
             p.put("state", "compute.state", json!(sample.state))
         }
         for r in &sample.resources {
-            match r.metric.as_str() {
-                "cpu" => p.field(
-                    "cpu",
-                    "cpu",
-                    format!(
-                        "{} {}",
-                        r.value,
-                        if r.unit == "vcpu" {
-                            "vCPU"
-                        } else {
-                            "logical CPU"
-                        }
-                    ),
-                ),
-                "memory" => p.field("memory", "memory", size(r.value)),
-                "storage" => p.field("storage", "disk", size(r.value)),
-                _ => (),
-            }
+            let group = match r.metric.as_str() {
+                "cpu" => "cpu",
+                "memory" => "memory",
+                "storage" => "storage",
+                _ => continue,
+            };
+            p.put(group, &format!("resources.{group}"), json!(r));
         }
         let config = &sample.config;
         if let Some(obj) = config["features"].as_object() {
             for (key, value) in obj {
-                p.configured("features", if key == "os_type" { "os" } else { key }, value);
+                if key == "os_type" {
+                    p.configured("os", "os", value);
+                } else {
+                    p.configured("features", key, value);
+                }
             }
         }
         if let Some(devices) = config["devices"].as_array() {
@@ -181,6 +174,23 @@ impl Projection {
         }
         p
     }
+    fn preview(mut self, src: &Source, d: &Data) -> Vec<V> {
+        if let Some(modes) = src.field_modes.get(&d.id) {
+            self.0.retain(|path, _| !modes.contains_key(path));
+        }
+        self.replacements(d, src.locks.get(&d.id))
+    }
+    fn respect_modes(&mut self, modes: &mut Map<String, Locks>, i: &str) {
+        if let Some(paths) = modes.get_mut(i) {
+            // A missing value (including failed config reads) cannot clear an exception.
+            self.0
+                .retain(|path, _| paths.get(path).is_none_or(|mode| mode != "manual"));
+            paths.retain(|path, mode| mode == "manual" || !self.0.contains_key(path));
+            if paths.is_empty() {
+                modes.remove(i);
+            }
+        }
+    }
     fn replacements(&self, d: &Data, locks: Option<&Locks>) -> Vec<V> {
         let row = json!(d);
         self.0
@@ -191,7 +201,7 @@ impl Projection {
                     && !old.is_null()
                     && old != ""
                     && old != "unknown"
-                    && old != value
+                    && &old != value
                     && !value.is_null())
                 .then(|| json!({"object":d.name,"path":path,"before":old,"after":value}))
             })
@@ -205,7 +215,7 @@ impl Projection {
             if self.0.contains_key(path) {
                 return true;
             }
-            if (matches!(group.as_str(), "network" | "features" | "devices")
+            if (matches!(group.as_str(), "network" | "features" | "devices" | "os")
                 && sample.config["status"] == "configured")
                 || (group == "reported_ips" && sample.reported_network["status"] == "reported")
             {
@@ -218,7 +228,26 @@ impl Projection {
         });
         for (path, (group, v)) in self.0 {
             let (section, key) = path.split_once('.').unwrap();
-            if !v.is_null() {
+            if section == "resources" {
+                // A metric is identified by scope and metric, never by its array position.
+                let items = data["compute"]["resources"]
+                    .as_array_mut()
+                    .ok_or("resource")?;
+                let mut slots = items
+                    .iter_mut()
+                    .filter(|r| r["metric"] == key && r["scope"] == v["scope"]);
+                if let Some(slot) = slots.next() {
+                    need(slots.next().is_none(), "resource")?;
+                    *slot = v;
+                } else {
+                    items.push(v);
+                }
+                data["fields"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(legacy_field(key));
+                locks.remove(&format!("fields.{}", legacy_field(key)));
+            } else if !v.is_null() {
                 data[section][key] = v;
             }
             locks.insert(path, group.into());
@@ -227,18 +256,31 @@ impl Projection {
         Ok(())
     }
 }
-fn read<'a>(row: &'a V, path: &str) -> &'a V {
-    let (a, b) = path.split_once('.').unwrap_or_default();
-    &row[a][b]
+fn legacy_field(metric: &str) -> &str {
+    if metric == "storage" { "disk" } else { metric }
 }
-fn size(bytes: f64) -> String {
-    for (n, unit) in [(30, "GiB"), (20, "MiB"), (10, "KiB")] {
-        let multiple = (1u64 << n) as f64;
-        if bytes >= multiple && bytes % multiple == 0.0 {
-            return format!("{} {unit}", bytes / multiple);
-        }
+
+pub(super) fn read(row: &V, path: &str) -> V {
+    let (a, b) = path.split_once('.').unwrap_or_default();
+    if a != "resources" {
+        return row[a][b].clone();
     }
-    format!("{bytes} B")
+    let scope = compute::primary_scope(s(&row["compute"], "type"), b);
+    let mut values: Vec<&V> = row["compute"]["resources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["metric"] == b && r["scope"] == scope)
+        .collect();
+    let old = &row["fields"][legacy_field(b)];
+    if !old.is_null() && old != "" {
+        values.push(old);
+    }
+    match values.as_slice() {
+        [] => V::Null,
+        [only] => (*only).clone(),
+        _ => json!(values),
+    }
 }
 fn ports(sample: &compute::Sample) -> &[V] {
     sample.config["interfaces"]
@@ -247,44 +289,93 @@ fn ports(sample: &compute::Sample) -> &[V] {
         .unwrap_or_default()
 }
 impl Source {
-    // The typed resource API is a projection of the locked inventory fields.
-    // Quantities written by size() are lossless, including non-integral GiB.
-    pub(crate) fn measurements(&self, d: &Data) -> Vec<compute::Resource> {
-        let Some(locks) = self.locks.get(&d.id) else {
-            return vec![];
-        };
-        let platform = d.class() == "platform";
-        let scope = if platform { "capacity" } else { "allocation" };
-        [("cpu", "cpu"), ("memory", "memory"), ("disk", "storage")]
-            .into_iter()
-            .filter_map(|(key, metric)| {
-                if !locks.contains_key(&format!("fields.{key}")) {
-                    return None;
-                }
-                let (n, unit) = d.fields.get(key)?.split_once(' ')?;
-                let n = n.parse::<f64>().ok()?;
-                let (unit, multiple) = match unit {
-                    "logical CPU" => ("logical_cpu", 1),
-                    "vCPU" => ("vcpu", 1),
-                    "GiB" => ("bytes", 1 << 30),
-                    "MiB" => ("bytes", 1 << 20),
-                    "KiB" => ("bytes", 1 << 10),
-                    "B" => ("bytes", 1),
-                    _ => return None,
-                };
-                let scope = if platform && key == "disk" {
-                    "root_filesystem"
-                } else {
-                    scope
-                };
-                Some(compute::Resource::new(
-                    metric,
-                    scope,
-                    unit,
-                    n * multiple as f64,
-                ))
-            })
+    pub(crate) fn controls_resource(&self, d: &Data, r: &compute::Resource) -> bool {
+        r.scope == compute::primary_scope(d.class(), &r.metric)
+            && self
+                .locks
+                .get(&d.id)
+                .is_some_and(|paths| paths.contains_key(&format!("resources.{}", r.metric)))
+    }
+    fn measurements(&self, d: &Data) -> Vec<compute::Resource> {
+        d.compute
+            .iter()
+            .flat_map(|t| &t.resources)
+            .filter(|r| self.controls_resource(d, r))
+            .cloned()
             .collect()
+    }
+    // Only the old importer wrote these locked, losslessly formatted quantities.
+    // User-entered text, other measurements and disconnected objects stay untouched.
+    pub(super) fn upgrade_quantities(
+        &mut self,
+        c: &mut Catalog,
+        a: &Actor,
+        i: &str,
+    ) -> Result<bool> {
+        let Some(locks) = self.locks.get(i) else {
+            return Ok(false);
+        };
+        let Some(row) = c.items.get(i).filter(|r| !r.deleted) else {
+            return Ok(false);
+        };
+        let mut d = row.data.clone();
+        let mut sample = compute::Sample::default();
+        for metric in ["cpu", "memory", "storage"] {
+            let key = legacy_field(metric);
+            if !locks.contains_key(&format!("fields.{key}")) {
+                continue;
+            }
+            let Some((number, unit)) = d.fields.get(key).and_then(|v| v.split_once(' ')) else {
+                continue;
+            };
+            let Ok(n) = number.parse::<f64>() else {
+                continue;
+            };
+            let (unit, multiplier) = match (metric, unit) {
+                ("cpu", "logical CPU") => ("logical_cpu", 1),
+                ("cpu", "vCPU") => ("vcpu", 1),
+                ("memory" | "storage", "GiB") => ("bytes", 1 << 30),
+                ("memory" | "storage", "MiB") => ("bytes", 1 << 20),
+                ("memory" | "storage", "KiB") => ("bytes", 1 << 10),
+                ("memory" | "storage", "B") => ("bytes", 1),
+                _ => continue,
+            };
+            let scope = compute::primary_scope(d.class(), metric);
+            if !n.is_finite()
+                || n < 0.
+                || d.compute.as_ref().is_none_or(|t| {
+                    t.resources
+                        .iter()
+                        .any(|r| r.metric == metric && r.scope == scope)
+                })
+            {
+                continue;
+            }
+            sample.resources.push(compute::Resource::new(
+                metric,
+                scope,
+                unit,
+                n * multiplier as f64,
+            ));
+        }
+        if sample.resources.is_empty() {
+            return Ok(false);
+        }
+        let locks = self.locks.get_mut(i).unwrap();
+        let mut projection = Projection::system(&sample);
+        projection.0.remove("compute.type");
+        projection.write(&mut d, locks, &sample)?;
+        c.save(a, d, row.rev)?;
+        if let Some((_, paths)) = self.changed.get_mut(i) {
+            for path in paths {
+                for r in &sample.resources {
+                    if *path == format!("fields.{}", legacy_field(&r.metric)) {
+                        *path = format!("resources.{}", r.metric)
+                    }
+                }
+            }
+        }
+        Ok(true)
     }
     pub(super) fn project_previous(&self, c: &Catalog, i: &str) -> compute::Sample {
         let mut sample = self.samples.get(i).cloned().unwrap_or_default();
@@ -292,7 +383,9 @@ impl Source {
             && self.locks.contains_key(i)
         {
             sample.resources = self.measurements(&item.data);
-            if let Some(t) = &item.data.compute {
+            if self.locks[i].contains_key("compute.state")
+                && let Some(t) = &item.data.compute
+            {
                 sample.state = t.state.clone();
             }
         }
@@ -315,14 +408,23 @@ impl Source {
                 .any(|ports| ports.values().any(|i| i == id))
     }
     pub(crate) fn check_write(&self, old: &Data, new: &Data) -> Result<()> {
-        if let Some(locks) = self.locks.get(&old.id) {
+        let paths = self
+            .locks
+            .get(&old.id)
+            .into_iter()
+            .flat_map(|m| m.keys())
+            .chain(
+                self.field_modes
+                    .get(&old.id)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(path, mode)| (mode == "source").then_some(path)),
+            );
+        if self.locks.contains_key(&old.id) || self.field_modes.contains_key(&old.id) {
             let (old, new) = (json!(old), json!(new));
-            need(
-                locks
-                    .keys()
-                    .all(|path| read(&old, path) == read(&new, path)),
-                "source_locked",
-            )?;
+            for path in paths {
+                need(read(&old, path) == read(&new, path), "source_locked")?;
+            }
         }
         Ok(())
     }
@@ -333,15 +435,12 @@ impl Source {
         sample: &compute::Sample,
         bases: &mut Vec<V>,
     ) -> Vec<V> {
-        let mut list = Projection::system(sample).replacements(d, self.locks.get(&d.id));
+        let mut list = Projection::system(sample).preview(self, d);
         if let Some(ids) = self.ports.get(&d.id) {
             for port in ports(sample) {
                 if let Some(item) = ids.get(s(port, "slot")).and_then(|i| c.items.get(i)) {
                     bases.push(json!([item.data.id, item.rev]));
-                    list.extend(
-                        Projection::interface(port)
-                            .replacements(&item.data, self.locks.get(&item.data.id)),
-                    );
+                    list.extend(Projection::interface(port).preview(self, &item.data));
                 }
             }
         }
@@ -402,6 +501,7 @@ impl Source {
                 projection.0.remove(s(&change, "path"));
             }
         }
+        projection.respect_modes(&mut self.field_modes, &i);
         projection.write(&mut d, self.locks.entry(i.clone()).or_default(), sample)?;
         Self::save_inventory(c, a, d, rev, &self.locks[&i], &mut self.changed)?;
         if let Some(rows) = sample.config["interfaces"].as_array() {
@@ -433,11 +533,9 @@ impl Source {
                     }),
                     ..Default::default()
                 });
-                Projection::interface(row).write(
-                    &mut nic,
-                    self.locks.entry(key.clone()).or_default(),
-                    sample,
-                )?;
+                let mut projection = Projection::interface(row);
+                projection.respect_modes(&mut self.field_modes, &key);
+                projection.write(&mut nic, self.locks.entry(key.clone()).or_default(), sample)?;
                 Self::save_inventory(
                     c,
                     a,
@@ -451,9 +549,17 @@ impl Source {
         Ok(())
     }
     pub(super) fn release_options(&mut self, options: &Options) {
+        self.field_modes.retain(|_, modes| {
+            modes.retain(|path, mode| mode == "manual" || options.syncs_path(path));
+            !modes.is_empty()
+        });
         self.locks.retain(|_, locks| {
+            if let Some(group) = locks.get_mut("fields.os") {
+                *group = "os".into();
+            }
             locks.retain(|_, group| match group.as_str() {
                 "network" => options.network,
+                "os" => options.os_enabled(),
                 "features" => options.features,
                 "reported_ips" => options.reported_ips,
                 "devices" => options.devices,

@@ -546,8 +546,8 @@
       </button>
     </div>
     <div class="navlinks">
-      {#each [nav.slice(0, 5), nav.slice(5, 9), nav.slice(9)] as group, j}
-        {#if j === 2}
+      {#each [nav.slice(0,9),nav.slice(9)] as group, j}
+        {#if j === 1}
           <button
             class="admin-toggle"
             aria-expanded={adminOpen}
@@ -559,17 +559,16 @@
               ><Icon name="ChevronRight" size={15} /></i
             >
           </button>
-        {:else}
-          <div class="group">{j === 0 ? t("Infrastructure") : t("Workspace")}</div>
         {/if}
         <div
-          id={j === 2 ? "admin-menu" : undefined}
-          class:fold={j === 2}
+          class:main-links={j===0} id={j === 1 ? "admin-menu" : undefined}
+          class:fold={j === 1}
           class:expanded={adminOpen}
-          inert={j === 2 && !adminOpen}
+          inert={j === 1 && !adminOpen}
         >
           <div>
-            {#each group as item}
+            {#each group as item,index}
+              {#if j===0 && (index===0 || index===5)}<div class="group">{index===0 ? t("Infrastructure") : t("Workspace")}</div>{/if}
               {#if !["accounts", "sources", "schema", "import"].includes(item[0]) || me.admin}
                 <button
                   data-page={item[0]}

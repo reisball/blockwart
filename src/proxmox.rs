@@ -16,6 +16,7 @@ pub struct Options {
     pub network: bool,
     pub reported_ips: bool,
     pub features: bool,
+    pub os: Option<bool>,
     pub devices: bool,
 }
 impl Default for Options {
@@ -30,6 +31,7 @@ impl Default for Options {
             network: false,
             reported_ips: false,
             features: false,
+            os: None,
             devices: false,
         }
     }
@@ -44,8 +46,24 @@ impl Options {
             _ => false,
         }
     }
+    pub fn os_enabled(&self) -> bool {
+        self.os.unwrap_or(self.features)
+    }
+    pub fn syncs_path(&self, path: &str) -> bool {
+        match path {
+            "compute.state" | "compute.type" => true,
+            "fields.os" => self.os_enabled(),
+            "fields.reported_addresses" => self.reported_ips,
+            "fields.passthrough" => self.devices,
+            "fields.on_boot" | "fields.privileged" | "fields.guest_agent" | "fields.nesting"
+            | "fields.keyctl" | "fields.fuse" => self.features,
+            _ => path
+                .strip_prefix("resources.")
+                .map_or(self.network, |key| self.resource(key)),
+        }
+    }
     pub fn detailed(&self) -> bool {
-        self.network || self.features || self.devices
+        self.network || self.features || self.devices || self.os_enabled()
     }
     pub fn restrict(&self, sample: &mut compute::Sample) {
         sample.resources.retain(|r| self.resource(&r.metric));
@@ -56,9 +74,18 @@ impl Options {
             sample.reported_name.clear()
         }
         if let Some(map) = sample.config.as_object_mut() {
+            if let Some(f) = map.get_mut("features").and_then(V::as_object_mut) {
+                f.retain(|k, _| {
+                    if k == "os_type" {
+                        self.os_enabled()
+                    } else {
+                        self.features
+                    }
+                });
+            }
             map.retain(|key, _| match key.as_str() {
                 "interfaces" => self.network,
-                "features" => self.features,
+                "features" => self.features || self.os_enabled(),
                 "devices" => self.devices,
                 "status" => self.detailed(),
                 _ => false,
@@ -85,11 +112,11 @@ impl Options {
             }
             out["interfaces"] = json!(rows.into_values().collect::<Vec<_>>());
         }
+        let mut f = json!({});
+        if self.os_enabled() && good_id(s(v, "ostype")) {
+            f["os_type"] = json!(s(v, "ostype"));
+        }
         if self.features {
-            let mut f = json!({});
-            if good_id(s(v, "ostype")) {
-                f["os_type"] = json!(s(v, "ostype"))
-            }
             if let Some(b) = boolean(&v["onboot"], false) {
                 f["on_boot"] = json!(b);
             }
@@ -113,6 +140,8 @@ impl Options {
                     f["guest_agent"] = json!(b)
                 }
             }
+        }
+        if self.features || self.os_enabled() {
             out["features"] = f;
         }
         if self.devices {
@@ -330,6 +359,33 @@ mod tests {
         assert_eq!(
             options.project(&json!({}), false),
             json!({"status":"unavailable"})
+        );
+    }
+    #[test]
+    fn os_selection_is_independent_of_guest_flags() {
+        let config = json!({"ostype":"debian","features":"nesting=1","description":"Debian 13"});
+        let os_only = Options {
+            os: Some(true),
+            ..Default::default()
+        };
+        let flags_only = Options {
+            os: Some(false),
+            features: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            os_only.project(&config, true)["features"],
+            json!({"os_type":"debian"})
+        );
+        let flags = flags_only.project(&config, true);
+        assert!(flags["features"].get("os_type").is_none());
+        assert_eq!(flags["features"]["nesting"], true);
+        assert!(
+            Options {
+                features: true,
+                ..Default::default()
+            }
+            .os_enabled()
         );
     }
     #[test]

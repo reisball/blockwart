@@ -296,6 +296,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "sync_fields": {
+          "type":"object","minProperties":1,
+          "description":"Explicit per-field sync policy. Use a sync.locked path with manual to override it, or a sync.overridden path with source to resume on next available sync. OS family is fields.os, version fields.os_version.",
+          "additionalProperties":{"enum":["manual","source"]}
+        },
         "data": {
           "type": "object",
           "required": [
@@ -457,6 +462,7 @@
                           "logical_cpu",
                           "vcpu",
                           "cores",
+                          "count",
                           "percent"
                         ]
                       },
@@ -780,6 +786,9 @@
               "required": [
                 "fields"
               ]
+            },
+            {
+              "required": ["sync_fields"]
             },
             {
               "required": [
@@ -1595,6 +1604,10 @@
               "type": "boolean",
               "default": false,
               "description": "Running guests only. QEMU requires Guest Agent and VM.GuestAgent.Audit."
+            },
+            "os": {
+              "type": ["boolean", "null"],
+              "description": "Configured guest OS type. If omitted follows features. Requires VM.Audit."
             },
             "features": {
               "type": "boolean",

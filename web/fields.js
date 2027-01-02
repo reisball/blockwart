@@ -36,6 +36,7 @@ export const fields = {
   summary: "Summary",
   motivation: "Motivation",
   os: "Operating system",
+  os_version: "Operating system version",
   address_mode: "IP assignment",
   installed_at: "Installed on",
   gpu: "GPU",
@@ -43,6 +44,7 @@ export const fields = {
   repository: "GitHub repository",
   version: "Installed version",
   cpu: "CPU",
+  cpu_model: "CPU model or description",
   memory: "Memory",
   address: "Address",
   room: "Room",
@@ -85,6 +87,7 @@ const defaults = {
   host: [
     "aliases",
     "os",
+    "os_version",
     "cpu",
     "gpu",
     "disk",
@@ -110,7 +113,7 @@ const defaults = {
   ],
   uplink: ["isp"],
   network: ["role", "address", "prefix", "interface", "port"],
-  system: ["aliases", "role", "os", "cpu", "memory", "disk", "address", "version", "software"],
+  system: ["role", "aliases", "os", "os_version", "cpu_model", "address"],
   component: ["version", "source"],
   document: ["source", "verified"],
   runbook: ["summary", "when", "prerequisites", "steps", "check", "rollback", "verified"],
@@ -129,8 +132,13 @@ export function applicableFields(d, definitions) {
   const fieldKeys = [
     ...new Set([
       ...(defaults[d.kind] || []),
+      ...(d.kind === "system" && ["platform", "application_container"].includes(d.compute?.type)
+        ? ["version"]
+        : []),
       ...(["host", "device", "network", "system"].includes(d.kind)
-        ? ["address_mode", "installed_at"]
+        ? d.kind === "system"
+          ? ["address_mode"]
+          : ["address_mode", "installed_at"]
         : d.kind === "service"
           ? ["installed_at"]
           : []),
@@ -151,4 +159,50 @@ export function applicableFields(d, definitions) {
 }
 export function fieldLabel(k, definitions, t) {
   return definitions[k]?.label || t(fields[k] || k, "field");
+}
+
+export const systemKeys = [
+  "os",
+  "os_version",
+  "cpu_model",
+  "cpu",
+  "gpu",
+  "memory",
+  "disk",
+  "hardware",
+  "privileged",
+  "nesting",
+  "keyctl",
+  "fuse",
+  "on_boot",
+  "guest_agent",
+  "passthrough",
+];
+export const addressKeys = ["address", "address_mode", "reported_addresses"];
+export function fieldGroup(d, key) {
+  if (d.kind !== "system") return "details";
+  if (systemKeys.includes(key)) return "system";
+  if (addressKeys.includes(key)) return "network";
+  if (key === "installed_at") return "date";
+  if (
+    key === "software" ||
+    (key === "version" && !["platform", "application_container"].includes(d.compute?.type))
+  )
+    return "software";
+  return "details";
+}
+
+export function systemLabel(d, key, definitions, t) {
+  if (d.kind === "system") {
+    const title = {
+      aliases: "Additional search names",
+      address: "Primary address",
+      installed_at: "Installation date",
+      cpu: "CPU notes",
+      disk: "Storage notes",
+      memory: "Memory notes",
+    }[key];
+    if (title) return t(title);
+  }
+  return fieldLabel(key, definitions, t);
 }

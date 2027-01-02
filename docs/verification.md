@@ -14,6 +14,12 @@
 | OpenClaw | Two distinct agents in one disposable CLI profile. Four read tools and eight editor tools. Existing deny rules preserved. No running gateway chat. |
 | Integrations | Local HTTP, Gatus, release, OpenBao KV v2 and TLS Proxmox fixtures. Scheduled reads, previews, errors and redaction at selected boundaries. |
 
+### 0.3.3 system inventory
+
+- [Proxmox fixture](../tests/proxmox.py) covers scoped MCP edits, rejected ordinary edits, preview, stale revisions, token attribution, selective scheduled sync, missing configuration and resumption.
+- [Browser test](../tests/source-ui.mjs) checks the bottom administration menu at two heights, OS and version independence, numeric CPU editing, service links and override controls.
+- [Package transition](../tests/update_source.py) accepts a checksum-pinned 0.3.1 or 0.3.2 archive. It starts the previous application, populates a synthetic guest over local TLS, runs its updater and rechecks IDs, field types, history, a safe binding and repeated sync. Run separately with a trusted prior archive.
+
 ## Regression map
 
 | GitHub issues | Reproducible checks |

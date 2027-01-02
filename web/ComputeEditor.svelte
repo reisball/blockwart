@@ -1,16 +1,20 @@
 <script>
-  import { types, states } from "./compute.js";
+  import { types, states, primaryScope } from "./compute.js";
   export let d, t, label, locks;
   $: type =
     d.kind === "host" ? "physical_host" : d.kind === "service" ? "service" : d.compute?.type || "unknown";
   $: scopes =
-    type === "physical_host"
-      ? ["installed", "usage"]
-      : type === "platform"
-        ? ["capacity", "root_filesystem", "datastore", "usage"]
-        : ["vm", "system_container", "application_container"].includes(type)
-          ? ["allocation", "usage"]
-          : ["usage"];
+    d.kind === "system"
+      ? type === "platform"
+        ? ["datastore", "usage"]
+        : ["usage"]
+      : type === "physical_host"
+        ? ["installed", "usage"]
+        : type === "platform"
+          ? ["capacity", "root_filesystem", "datastore", "usage"]
+          : ["vm", "system_container", "application_container"].includes(type)
+            ? ["allocation", "usage"]
+            : ["usage"];
   function change(key, value) {
     d.compute = { ...d.compute, [key]: value };
     if (key === "type" && value !== "platform") delete d.compute.function;
@@ -18,7 +22,7 @@
   function add() {
     change("resources", [
       ...(d.compute?.resources || []),
-      { metric: "memory", value: 0, unit: "GiB", scope: scopes[0] },
+      { metric: "memory", value: 0, unit: "GiB", scope: d.kind === "system" ? "usage" : scopes[0] },
     ]);
   }
 </script>
@@ -66,7 +70,7 @@
     >
   </div>
 
-  <label
+  <label data-sync-path="compute.state"
     >{t("Runtime state")}<select
       disabled={locks.includes("compute.state")}
       value={d.compute?.state || ""}
@@ -77,37 +81,49 @@
   >
   <small>{t("Use a runs_on link for execution. The parent controls grouping and inherited access.")}</small>
   {#each d.compute?.resources || [] as fact, i}
-    <div class="compute-controls">
-      <label
-        >{t("Scope")}<select required bind:value={fact.scope}
-          >{#each scopes as k}<option value={k}>{label(k)}</option>{/each}</select
-        ></label
-      >
-      <label
-        >{t("Metric")}<select
-          required
-          bind:value={fact.metric}
-          on:change={(e) => (fact.unit = e.target.value === "cpu" ? "cores" : "GiB")}
-          >{#each ["memory", "storage", "cpu"] as k}<option value={k}>{label(k)}</option>{/each}</select
-        ></label
-      >
-      <label>{t("Value")}<input type="number" min="0" step="any" required bind:value={fact.value} /></label>
-      <label
-        >{t("Unit")}<select required bind:value={fact.unit}
-          >{#each fact.metric === "cpu" ? ["cores", "logical_cpu", "vcpu", "percent"] : ["bytes", "GiB"] as k}<option
-              value={k}>{k}</option
-            >{/each}</select
-        ></label
-      >
-      <button
-        type="button"
-        on:click={() =>
-          change(
-            "resources",
-            d.compute.resources.filter((_, j) => j !== i),
-          )}>{t("Remove")}</button
-      >
-    </div>
+    {#if d.kind !== "system" || fact.scope !== primaryScope(type, fact.metric) || d.compute.resources.findIndex((r) => r.metric === fact.metric && r.scope === fact.scope) !== i}
+      <div class="compute-controls">
+        <label
+          >{t("Scope")}<select required bind:value={fact.scope}
+            >{#each [...new Set([fact.scope, ...scopes])] as k}<option value={k}>{label(k)}</option
+              >{/each}</select
+          ></label
+        >
+        <label
+          >{t("Metric")}<select
+            required
+            bind:value={fact.metric}
+            on:change={(e) => (fact.unit = e.target.value === "cpu" ? "cores" : "GiB")}
+            >{#each ["memory", "storage", "cpu"] as k}<option value={k}>{label(k)}</option>{/each}</select
+          ></label
+        >
+        <label
+          >{t("Value")}<input
+            disabled={locks.includes("resources." + fact.metric) &&
+              fact.scope === primaryScope(type, fact.metric)}
+            type="number"
+            min="0"
+            step="any"
+            required
+            bind:value={fact.value}
+          /></label
+        >
+        <label
+          >{t("Unit")}<select required bind:value={fact.unit}
+            >{#each fact.metric === "cpu" ? ["count", "cores", "logical_cpu", "vcpu", "percent"] : ["bytes", "GiB"] as k}<option
+                value={k}>{k}</option
+              >{/each}</select
+          ></label
+        >
+        <button
+          type="button"
+          on:click={() =>
+            change(
+              "resources",
+              d.compute.resources.filter((_, j) => j !== i),
+            )}>{t("Remove")}</button
+        >
+      </div>{/if}
   {/each}
   <button type="button" on:click={add}>{t("Add resource")}</button>
 </div>
