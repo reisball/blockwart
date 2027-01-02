@@ -225,6 +225,12 @@ export const de = {
   "Checks GitHub on request. Only an operator on the host can install updates.":
     "GitHub wird nur auf Anforderung abgefragt. Updates lassen sich direkt auf dem Host installieren.",
   "Checking…": "Prüfe…",
+  "Back up before updating": "Vor dem Update sichern",
+  "Use host setting (initially Yes)": "Einstellung des Hosts (anfangs Ja)",
+  "Set as the default on this host": "Als Standard für diesen Host festlegen",
+  "Without a backup only the program can be rolled back. Catalog changes cannot be undone by the updater.": "Ohne Sicherung kann der Updater nur das Programm zurücksetzen. Änderungen am Katalog bleiben bestehen.",
+  "Run one command below on the host to save the preference without installing an update.": "Mit dem passenden Befehl auf dem Host speicherst du die Einstellung. Es wird kein Update installiert.",
+  "The selection changes the commands below. Run one on the host to apply the update.": "Die Auswahl passt die Befehle unten an. Zum Aktualisieren den passenden Befehl auf dem Host ausführen.",
   "Check for updates": "Nach Updates suchen",
   "Update check failed. Try again later.": "Update-Prüfung fehlgeschlagen. Versuche es später erneut.",
   "No compatible stable package has been published.":

@@ -410,6 +410,31 @@ def copy_catalog(src, dest):
     sp.run(["cp", "-a", "--reflink=auto", "--", src, dest], check=True)
 
 
+def backup_policy(root, override=None, save=None):
+    """The host owns the preference. It is never supplied by a release ZIP."""
+    path = root / ".update-backup"
+    require(not path.is_symlink(), "Linked backup preference")
+    if save is not None:
+        temp = root / (".update-setting-" + uuid.uuid4().hex)
+        try:
+            with temp.open("x") as f:
+                f.write(save + "\n")
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+        return save == "yes"
+    if override is not None:
+        return override
+    if not path.exists():
+        return True
+    require(path.is_file() and path.stat().st_size <= 16, "Invalid backup preference")
+    choice = path.read_text().strip()
+    require(
+        choice in ("yes", "no"), "Invalid backup preference. Use --set-backup yes or no"
+    )
+    return choice == "yes"
+
+
 class Update:
     def __init__(self, args):
         self.instance = Instance(args)
@@ -423,44 +448,90 @@ class Update:
             "Invalid update directory",
         )
 
-    def snapshot(self, files, current, candidate):
+    def transaction_path(self, tx):
+        require(re.fullmatch(r"(?:program-)?[a-f0-9]{32}", tx), "Invalid update marker")
+        path = (
+            self.root / (".update-" + tx)
+            if tx.startswith("program-")
+            else self.store / tx
+        )
+        require(path.resolve() == path, "Linked transaction directory")
+        return path
+
+    def snapshot(self, files, current, candidate, backup_enabled=True):
         inst = self.instance
-        tx = uuid.uuid4().hex
-        backup = self.store / tx
+        tx = ("" if backup_enabled else "program-") + uuid.uuid4().hex
+        backup = self.transaction_path(tx)
         backup.mkdir(mode=0o700, parents=True)
-        for name in files:
-            path = plain(self.root, name)
-            if path.exists():
-                atomic_copy(path, backup / "program" / name, group=path.stat().st_gid)
-        for name in ("Port.txt", "Access.json"):
-            if (self.root / name).exists():
-                atomic_copy(self.root / name, backup / name)
-        copy_catalog(inst.catalog, backup / "catalog")
-        (backup / "plan.json").write_text(
-            json.dumps(
-                dict(
-                    files=files,
-                    previous=current,
-                    candidate=candidate,
-                    data=str(inst.data),
-                    service=getattr(inst, "unit", ""),
-                ),
-                indent=2,
+        try:
+            for name in files:
+                path = plain(self.root, name)
+                if path.exists():
+                    original = backup / "program" / name
+                    if backup_enabled:
+                        atomic_copy(path, original, group=path.stat().st_gid)
+                    else:
+                        # Replacements use rename, never in-place writes. Pin only the
+                        # old program inodes until the candidate passes its probes.
+                        original.parent.mkdir(parents=True, exist_ok=True)
+                        os.link(path, original, follow_symlinks=False)
+            if backup_enabled:
+                for name in ("Port.txt", "Access.json"):
+                    if (self.root / name).exists():
+                        atomic_copy(self.root / name, backup / name)
+                copy_catalog(inst.catalog, backup / "catalog")
+            (backup / "plan.json").write_text(
+                json.dumps(
+                    dict(
+                        files=files,
+                        previous=current,
+                        candidate=candidate,
+                        data=str(inst.data),
+                        service=getattr(inst, "unit", ""),
+                        backup=backup_enabled,
+                    ),
+                    indent=2,
+                )
             )
-        )
-        (backup / "id").write_text(tx)
-        atomic_copy(
-            backup / "id", self.pending, 0o640 if self.service else 0o600, self.group
-        )
-        print("Private rollback copy", backup, flush=True)
+            (backup / "id").write_text(tx)
+            atomic_copy(
+                backup / "id",
+                self.pending,
+                0o640 if self.service else 0o600,
+                self.group,
+            )
+        except BaseException:
+            if not self.pending.exists():
+                shutil.rmtree(backup)
+            raise
+        if backup_enabled:
+            print("Private rollback copy", backup, flush=True)
+        return tx
+
+    def finish(self, tx):
+        self.pending.unlink()
+        if tx.startswith("program-"):
+            try:
+                shutil.rmtree(self.transaction_path(tx))
+            except OSError as error:
+                print(
+                    "Could not remove temporary program links:", error, file=sys.stderr
+                )
+        # The server polls the marker before opening writes and scheduled work.
+        time.sleep(0.2)
 
     def rollback(self):
         inst = self.instance
         tx = self.pending.read_text().strip()
-        require(re.fullmatch("[a-f0-9]{32}", tx), "Invalid update marker")
-        backup = self.store / tx
-        require(backup.resolve() == backup, "Linked backup directory")
+        backup = self.transaction_path(tx)
+        backup_enabled = not tx.startswith("program-")
         plan = json.loads((backup / "plan.json").read_text())
+        # Transactions created before 0.3.4 always have a full backup.
+        require(plan.get("backup", True) is backup_enabled, "Backup mode mismatch")
+        if backup_enabled:
+            require((backup / "catalog").is_dir(), "Missing recovery catalog")
+        else:
+            print("Program-only recovery. No catalog backup was created.", flush=True)
         require(
             plan["data"] == str(inst.data)
             and plan["service"] == getattr(inst, "unit", ""),
@@ -475,16 +546,23 @@ class Update:
                     atomic_copy(original, target, group=original.stat().st_gid)
                 else:
                     target.unlink(missing_ok=True)
-            saved = inst.data / (".restoring-" + uuid.uuid4().hex)
-            copy_catalog(backup / "catalog", saved)
-            if inst.catalog.exists():
-                inst.catalog.rename(inst.data / (".failed-" + uuid.uuid4().hex))
-            saved.rename(inst.catalog)
-            self.pending.unlink()
+            if backup_enabled:
+                saved = inst.data / (".restoring-" + uuid.uuid4().hex)
+                copy_catalog(backup / "catalog", saved)
+                if inst.catalog.exists():
+                    inst.catalog.rename(inst.data / (".failed-" + uuid.uuid4().hex))
+                saved.rename(inst.catalog)
         inst.start()
-        print("Previous program and catalog restored and verified.", flush=True)
+        self.finish(tx)
+        if backup_enabled:
+            print("Previous program and catalog restored and verified.", flush=True)
+        else:
+            print(
+                "Previous program restored and verified. Catalog was not rolled back.",
+                flush=True,
+            )
 
-    def apply(self, temp, current, candidate, files):
+    def apply(self, temp, current, candidate, files, backup_enabled=True):
         inst = self.instance
         for name in files:
             plain(self.root, name)
@@ -493,7 +571,7 @@ class Update:
         inst.stop()
         try:
             with lock(inst.data / "writer.lock", wait=True):
-                self.snapshot(files, current, candidate)
+                tx = self.snapshot(files, current, candidate, backup_enabled)
                 for name in files:
                     mode = 0o700 if name in EXECUTABLE else 0o600
                     if self.service:
@@ -507,14 +585,12 @@ class Update:
             elif not inst.pid():
                 inst.start()
             raise
-        self.pending.unlink()
-        # The server polls the marker before opening writes and scheduled work.
-        time.sleep(0.2)
+        self.finish(tx)
         print("Updated and verified", candidate)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("command", choices=["update"])
     parser.add_argument(
         "--target", type=Path, default=HERE, help="installed package directory"
@@ -528,12 +604,37 @@ def main():
     action.add_argument(
         "--recover", action="store_true", help="roll back an interrupted update"
     )
+    action.add_argument(
+        "--set-backup",
+        choices=["yes", "no"],
+        help="save this installation's backup preference without installing",
+    )
+    backup = parser.add_mutually_exclusive_group()
+    backup.add_argument(
+        "--backup",
+        action="store_true",
+        default=None,
+        help="make a full backup for this update (default)",
+    )
+    backup.add_argument(
+        "--no-backup",
+        action="store_false",
+        dest="backup",
+        default=None,
+        help="skip this backup, allowing program-only recovery",
+    )
     service = parser.add_mutually_exclusive_group()
     service.add_argument(
         "--systemd", action="store_true", help="packaged blockwart.service"
     )
     service.add_argument("--user-unit", help="systemd user unit")
     args = parser.parse_args()
+    if (args.recover or args.set_backup) and (
+        args.package or args.sha256 or args.backup is not None
+    ):
+        parser.error(
+            "Use --recover or --set-backup without package or one-time backup flags"
+        )
     args.target = root = args.target.resolve(strict=True)
     os.umask(0o077)
     require(
@@ -557,6 +658,19 @@ def main():
             update.rollback()
             return
         require(not update.pending.exists(), "Interrupted update. Use update --recover")
+        enabled = backup_policy(root, args.backup, args.set_backup)
+        print(
+            "Saved backup preference" if args.set_backup else "Pre-update backup",
+            "yes" if enabled else "no",
+            flush=True,
+        )
+        if not enabled:
+            print(
+                "WARNING: No catalog or configuration backup. Only program files can be rolled back.",
+                flush=True,
+            )
+        if args.set_backup:
+            return
         marker = plain(root, "VERSION")
         current = marker.read_text().strip() if marker.exists() else "0.3.0"
         version(current)
@@ -564,7 +678,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="blockwart-stage-") as tmp:
             package = obtain(args, Path(tmp), current)
             if package and not args.check:
-                update.apply(Path(tmp), current, *package)
+                update.apply(Path(tmp), current, *package, backup_enabled=enabled)
 
 
 if __name__ == "__main__":

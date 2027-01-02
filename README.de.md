@@ -1,6 +1,6 @@
 # Blockwart lokal
 
-**0.3.3 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
+**0.3.4 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
 
 [Ordnerstruktur](docs/development.md#repository-layout) · [Aus dem Quellcode bauen](docs/development.md#build-from-source) · [CI und Tests](docs/development.md#continuous-integration)
 
@@ -16,7 +16,20 @@ Unter **Einstellungen → Softwareupdates** können Administratoren die installi
 
 **Erstes Update von 0.3.0** · Das neue ZIP separat entpacken. Im neuen Ordner Blockwart mit dem bisherigen Installationsordner als Ziel arbeiten. Die bisherige Instanz muss eingerichtet sein und laufen. Pfade und SHA-256-Wert anpassen. Unter Linux beispielsweise `python3 -I updates.py update --target "$HOME/blockwart" --package "$ZIP" --sha256 "$SHA"`. Unter Windows `.\Update.ps1 -Destination 'C:\Apps\Blockwart' -Package $zip -Sha256 $sha`. [Ausführliche Anleitung und Wiederanlauf](docs/updates.md)
 
-Das Update sichert Programm und Katalog unter `.updates/` und prüft den Neustart. Bei einem Fehler stellt es die vorherige Kombination wieder her. Gültige Agent-Tokens, Rechte, Zeitpläne, Quellen und Tresordaten bleiben erhalten. Nach dem Neustart erneut anmelden und den Tresor entsperren. Sichere den Installationsordner gegen fremden Zugriff. Bei einer unterbrochenen Aktualisierung mit vorhandener Markierung `.update-pending` die Option `--recover` oder `-Recover` verwenden. Der Updateweg gilt für die eingebettete Rust-Version ab 0.3.0.
+**Vor dem Update sichern** ist ab Updater 0.3.4 standardmäßig auf **Ja** gesetzt. Unter **Einstellungen → Softwareupdates → Update durchführen** die gewünschte Option wählen und den angezeigten Befehl auf dem Host ausführen. Für den ersten Wechsel von einer älteren Installation den Updater aus dem separat entpackten neuen ZIP verwenden.
+
+| Auswahl | Linux | Windows mit WSL |
+| --- | --- | --- |
+| Einmal ohne Sicherung aktualisieren | `./blockwart update --no-backup` | `.\Update.ps1 -NoBackup` |
+| Einmal mit Sicherung aktualisieren | `./blockwart update --backup` | `.\Update.ps1 -Backup` |
+| Nur den Standard auf Nein setzen | `./blockwart update --set-backup no` | `.\Update.ps1 -SetBackup no` |
+| Nur den Standard auf Ja setzen | `./blockwart update --set-backup yes` | `.\Update.ps1 -SetBackup yes` |
+
+Die einmaligen Schalter funktionieren auch beim lokalen ZIP. Die Standardauswahl gilt für die jeweilige Installation und bleibt bei Updates erhalten. `--check` bzw. `-Check` zeigt die wirksame Auswahl an.
+
+**Ja** sichert vor dem Wechsel Programm, Konfiguration und Katalog unter `.updates/`. Bei einem Fehler stellt der Updater das frühere Programm und den passenden Katalog wieder her. **Nein** überspringt die Sicherung und lässt frühere Sicherungen unberührt. Für den Wiederanlauf hält der Updater vorübergehend nur die alten Programmdateien über Hardlinks verfügbar. Änderungen am Katalog lassen sich dann nur mit einer eigenen Sicherung rückgängig machen.
+
+Der Updater prüft in beiden Fällen den Neustart. Gültige Agent-Tokens, Rechte, Zeitpläne, Quellen und Tresordaten bleiben erhalten. Nach dem Neustart erneut anmelden und den Tresor entsperren. Sichere den Installationsordner gegen fremden Zugriff. Bei einer unterbrochenen Aktualisierung mit vorhandener Markierung `.update-pending` die Option `--recover` oder `-Recover` verwenden. Der Updateweg gilt für die eingebettete Rust-Version ab 0.3.0.
 
 ## Start des privaten Pilotbetriebs
 

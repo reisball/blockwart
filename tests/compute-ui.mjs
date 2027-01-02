@@ -35,8 +35,27 @@ try {
   await page.getByRole("button", { name: /^Show more/ }).click();
   await page.locator(".chain").getByRole("button", { name: "Lab web", exact: true }).click();
   await page.locator(".chain").getByRole("button", { name: "Metal A", exact: true }).waitFor();
+  // A slow first refresh must not replace the filters after the second Back.
+  let resume;
+  const paused = new Promise((resolve) => (resume = resolve));
+  const pending = page.waitForRequest("**/api/snapshot");
+  await page.route(
+    "**/api/snapshot",
+    async (route) => {
+      await paused;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.goBack();
+  const delayed = await pending;
   await page.goBack();
+  await type.waitFor();
+  resume();
+  await (await delayed.response()).finished();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
   assert.equal(await type.inputValue(), "physical_host");
   await type.selectOption("");
   await controls.getByLabel("Execution host").selectOption("metal-a");
