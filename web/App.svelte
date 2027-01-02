@@ -57,6 +57,7 @@
     setup = false,
     name = "",
     password = "",
+    remember = false,
     key = "",
     snap = null,
     loading = true,
@@ -144,6 +145,11 @@
   $: listing = page === "external" ? external : filtered;
   $: if (!$session) {
     snap = null;
+    name = password = current = next = "";
+    q = kind = status = projectTag = activityQuery = "";
+    inventoryTypes = [];
+    audit = false;
+    msg = "";
     adminOpen = false;
     searchOpen = false;
     term = "";
@@ -161,9 +167,9 @@
       key = "";
       history.replaceState({ page: "inventory" }, "", location.pathname);
       setup = (await api("status")).setup;
-      if ($session) await refresh();
+      if ($session && !setup) await refresh();
     } catch (e) {
-      err = problem(e, t);
+      if (e.message !== "login") err = problem(e, t);
     } finally {
       loading = false;
     }
@@ -226,8 +232,9 @@
     busy = true;
     err = "";
     try {
-      const answer = await api("login", { name, password, setup: key });
-      setSession(answer.session);
+      const answer = await api("login", { name, password, setup: key, remember });
+      setSession(answer.session, answer.remembered);
+      remember = false;
       password = "";
       key = "";
       setup = false;
@@ -242,20 +249,13 @@
     try {
       await api("logout");
     } finally {
-      setSession("");
-      q = "";
-      kind = "";
-      inventoryTypes = [];
-      status = "";
-      name = "";
-      current = "";
-      next = "";
-      password = "";
-      err = "";
-      msg = "";
-      audit = false;
-      history.replaceState({ page: "inventory" }, "", "/");
+      endSession();
     }
+  }
+  function endSession() {
+    setSession("");
+    err = "";
+    history.replaceState({ page: "inventory" }, "", "/");
   }
   let hideSidebar,
     showSidebar,
@@ -476,7 +476,7 @@
   async function change() {
     try {
       await api("password", { current, password: next });
-      await logout();
+      endSession();
     } catch (e) {
       err = problem(e, t);
     }
@@ -512,7 +512,20 @@
           bind:value={password}
         /></label
       >
-
+      <div class="remember">
+        <label class="inline">
+          <input
+            type="checkbox"
+            bind:checked={remember}
+            disabled={busy}
+            aria-describedby={remember ? "remember-info" : undefined}
+          />
+          {t("Keep me signed in")}
+        </label>
+        {#if remember}
+          <small id="remember-info">{t("Up to 30 days or until Blockwart restarts. Only use on a trusted device.")}</small>
+        {/if}
+      </div>
       {#if err}<div class="error">{err}</div>{/if}
       <button class="primary" disabled={busy}>{t("Sign in")}<Icon name="ArrowRight" /></button>
     </form>

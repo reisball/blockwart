@@ -1,21 +1,50 @@
 import { writable } from "svelte/store";
 export { lang } from "./preferences.js";
-export const session = writable(sessionStorage.bwSession || "");
-export function setSession(s) {
-  sessionStorage.bwSession = s;
-  session.set(s);
+const rememberedKey = "bwRemembered";
+function remembered() {
+  try {
+    const value = localStorage.getItem(rememberedKey);
+    return /^Browser [a-f0-9]{24}$/.test(value) ? value : "";
+  } catch {
+    return "";
+  }
 }
+
+// Only a selector is persistent in JS. The matching secret is an HttpOnly cookie.
+let active = sessionStorage.bwSession || remembered();
+export const session = writable(active);
+export function setSession(secret, selector) {
+  const next = selector ? "Browser " + selector : secret || "";
+  if (selector) localStorage.setItem(rememberedKey, next);
+  else if (active && active === remembered()) localStorage.removeItem(rememberedKey);
+  if (secret) sessionStorage.bwSession = secret;
+  else sessionStorage.removeItem("bwSession");
+  active = next;
+  session.set(active);
+}
+window.addEventListener("storage", (event) => {
+  if (
+    (event.key === rememberedKey || event.key === null) &&
+    active.startsWith("Browser ") &&
+    active !== remembered()
+  ) {
+    // Drop this session on logout or replacement. Never switch an open tab to another user.
+    active = "";
+    session.set("");
+  }
+});
 export const uuid = () => crypto.randomUUID();
 export async function api(op, args = {}) {
+  const current = active;
   const r = await fetch("/api/" + op, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer " + (sessionStorage.bwSession || ""),
+      Authorization: current.startsWith("Browser ") ? current : "Bearer " + current,
     },
     body: JSON.stringify(args),
   });
-  if (r.status === 401) setSession("");
+  if (r.status === 401 && current === active) setSession("");
   const obj = await r.json().catch(() => ({ error: "format" }));
   if (!r.ok) throw Error(obj.error || "network");
   return obj;

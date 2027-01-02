@@ -2,7 +2,7 @@
 
 # Blockwart
 
-**0.3.4 · development build.** For a new installation use an empty folder and synthetic data. Already running the embedded 0.3.0 package? Follow the [first update guide](docs/updates.md#first-update-from-030-or-offline-update). Later packages include `./blockwart update` and `.\Update.ps1`. A build on main does not publish a release.
+**0.3.5 · development build.** For a new installation use an empty folder and synthetic data. Already running the embedded 0.3.0 package? Follow the [first update guide](docs/updates.md#first-update-from-030-or-offline-update). Later packages include `./blockwart update` and `.\Update.ps1`. A build on main does not publish a release.
 
 **A local infrastructure catalog for people and agents.** Follow a service from its public URL through a proxy to a container and its host. Check the installed version, see who changed it and open the relevant runbook. The web app, JSON API and MCP tools use the same Rust process and catalog permissions.
 
@@ -22,6 +22,8 @@
 - **With an agent** — give it the [installation guide](docs/agent-setup.md). It can check prerequisites and prepare OpenClaw configuration. The first human administrator sets the password locally.
 
 On the server, privately retrieve `setup.key` from the data directory. The Windows launcher opens the file. Create your administrator, optionally add an agent, then choose **Import → Preview example**. English is the default even on a German system. Switch to Deutsch or change the theme before signing in. Settings also supports following the device theme.
+
+On a trusted device, select **Keep me signed in** to reopen Blockwart in the same browser at the same address for up to 30 days. The default [browser session](docs/security.md#browser-sessions) lasts up to eight hours in the current tab. Restarting Blockwart ends both types of session.
 
 ## What you can do
 

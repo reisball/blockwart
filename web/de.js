@@ -925,6 +925,9 @@ export const de = {
   "Show unchanged": "Unveränderte anzeigen",
   "Shown once": "Nur einmal sichtbar",
   "Sign in": "Anmelden",
+  "Keep me signed in": "Angemeldet bleiben",
+  "Up to 30 days or until Blockwart restarts. Only use on a trusted device.":
+    "Bis zu 30 Tage oder bis zum Neustart von Blockwart. Nur auf einem vertrauenswürdigen Gerät verwenden.",
   "Signed in as administrator.": "Du bist als Administrator angemeldet.",
   Sites: "Standorte",
   Skip: "Überspringen",

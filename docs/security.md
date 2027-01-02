@@ -19,6 +19,14 @@ These examples assume no other grants or ownership. Inheritance follows the cata
 
 The strongest grant, ownership or catalog role wins. A narrower read grant cannot cancel an inherited edit grant. Removing a grant leaves ownership of objects the agent created intact. For exceptions, grant edit rights only on the intended branches. The editor role grants catalog-wide editing. A read token caps object access at read. Source-managed fields remain locked to manual writes.
 
+## Browser sessions
+
+First setup and ordinary sign-in use a tab session for up to eight hours. **Keep me signed in** is off by default. Select it only on a trusted device. Anyone with access to that browser profile can reopen the catalog with your permissions. Use the same address, port and browser profile. A remembered login lasts up to 30 days from sign-in, even across browser restarts. Activity does not extend the deadline.
+
+**Logout** revokes the current session across tabs. Changing or resetting a password or disabling the account revokes its sessions. Restarting the server, including during updates, clears all browser sessions. Session digests live in server memory and stay out of backups. The safe still requires its own unlock phrase after a restart.
+
+A remembered login pairs a random selector in origin-specific browser storage with a separate HttpOnly, SameSite=Strict cookie scoped to `/api/`. Private HTTPS adds Secure. HTTP is limited to loopback. Keep the local machine trusted because cookies can be shared across ports. The API requires the matching selector in an explicit authorization header and validates the browser origin. Regular bearer clients and MCP continue using their existing credentials.
+
 ## Tokens and secrets
 
 **Tokens.** A token can narrow account privileges. Adjust rights in place without issuing a new key. Permanent agent tokens require a deliberate choice. Revoke a suspected exposure promptly. Password changes invalidate the affected sessions and tokens. Keep a working human administrator. Full agent administration is powerful enough to change other users' access.

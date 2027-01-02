@@ -1,6 +1,6 @@
 # Blockwart lokal
 
-**0.3.4 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
+**0.3.5 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
 
 [Ordnerstruktur](docs/development.md#repository-layout) · [Aus dem Quellcode bauen](docs/development.md#build-from-source) · [CI und Tests](docs/development.md#continuous-integration)
 
@@ -9,6 +9,8 @@
 Beim ersten Besuch ist Englisch voreingestellt. Deutsch sowie Hell- und Dunkelmodus lassen sich vor der Anmeldung und in der Anwendung umschalten. Unter **Einstellungen** kann das Gerätedesign übernommen werden. Die Auswahl wird in diesem Browser pro Adresse gespeichert.
 
 Blockwart läuft auf Linux x86-64 oder unter Windows mit WSL Ubuntu. Im Paket sind Server und Webclient enthalten. Die Einrichtung verwendet Python 3.10 oder neuer.
+
+**Angemeldet bleiben** ist beim Anmelden zunächst ausgeschaltet. Ohne Häkchen gilt die Sitzung nur im aktuellen Tab und höchstens acht Stunden. Mit Häkchen kannst du Blockwart im selben Browser unter derselben Adresse bis zu 30 Tage ohne erneute Anmeldung öffnen. Verwende das nur auf einem vertrauenswürdigen Gerät. Abmelden beendet die Sitzung in allen zugehörigen Tabs. Auch ein Passwortwechsel, eine Kontosperre oder ein Neustart des Blockwart-Servers beendet die Sitzung.
 
 ## Updates
 
@@ -50,7 +52,7 @@ Für eine zusätzliche, leere Kopie prüft `Install.ps1 -Destination 'C:\Apps\Bl
 ## Erste Schritte
 
 1. **Start.cmd** im entpackten Ordner ausführen. Die Anwendung läuft auf [127.0.0.1:39741](http://127.0.0.1:39741/). Beim ersten Start zeigt der Editor den einmaligen Schlüssel aus `runtime/setup.key`. Alternativ die Datei lokal öffnen. Jeder Neustart vor der Ersteinrichtung ersetzt den Einrichtungsschlüssel.
-2. Schlüssel, Benutzernamen und ein eigenes Passwort mit mindestens acht Zeichen eingeben. Verwende möglichst ein längeres, einzigartiges Passwort. Der erste Zugang ist ein menschlicher Administrator. Der Schlüssel wird nach erfolgreicher Einrichtung entfernt. Anmeldesitzungen gelten acht Stunden.
+2. Schlüssel, Benutzernamen und ein eigenes Passwort mit mindestens acht Zeichen eingeben. Verwende möglichst ein längeres, einzigartiges Passwort. Der erste Zugang ist ein menschlicher Administrator. Der Schlüssel wird nach erfolgreicher Einrichtung entfernt. Die erste Sitzung gilt bis zu acht Stunden.
 3. Optional einen Agenten einrichten, Token sicher übernehmen und über „Token testen“ den MCP-Werkzeugkatalog abrufen. Alternativ überspringen. Unter **Einstellungen → Einrichtung öffnen** kannst du den zweiten Schritt erneut aufrufen.
 4. Unter **Datenimport** eine Vorschau öffnen. „Betrieb & IP-Vergabe“ zeigt die Schichten eines Dienstes, einen zweiten Standort und eine IP-Reservierung. „Dienste & Verbindungen“ zeigt Proxyregeln und Sensoren. „Zwei Standorte & Routing“ enthält VPN, Netzbereiche und Kameras. „Katalog & Wissen“ enthält Doku, Runbook, Projekt und Belege. Alle Beispiele sind synthetisch. Erst die Bestätigung legt Objekte an.
 5. Über **Stop.cmd** den eigenen Neubau beenden. Nur eine Instanz mit diesem Port starten. Die Daten bleiben unter `runtime/` erhalten. Die ZIP-Datei enthält keine Laufzeitdaten.

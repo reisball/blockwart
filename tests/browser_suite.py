@@ -23,6 +23,7 @@ with subprocess.Popen([sys.executable, "tests/ui_fixture.py"], env=env) as fixtu
             time.sleep(0.2)
         for test in (
             "preferences",
+            "remember",
             "browser",
             "graph",
             "wallet",

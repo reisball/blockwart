@@ -617,6 +617,8 @@ header {
   background: radial-gradient(ellipse at 30% 10%, var(--soft), transparent 65%);
 }
 .login form h1 {margin:0}
+.login .remember input {margin:0}
+.login .remember small {display:block;margin:6px 0 0 23px;line-height:1.45}
 .login form {
   width: min(420px, 100%);
   padding: 34px;

@@ -1,5 +1,6 @@
 import subprocess, os, json, time, uuid, urllib.request as req
 from pathlib import Path
+from urllib.error import HTTPError
 from flow import password
 
 assert __debug__
@@ -28,6 +29,28 @@ def get(path, payload=None, token=""):
     )
 
 
+def remember(login):
+    origin = "http://127.0.0.1:39743"
+    headers = {"Content-Type": "application/json", "Origin": origin}
+    body = json.dumps(dict(login, remember=True)).encode()
+    with req.urlopen(
+        req.Request(origin + "/api/login", body, headers), timeout=10
+    ) as r:
+        headers["Cookie"] = r.headers["Set-Cookie"].split(";")[0]
+        headers["Authorization"] = "Browser " + json.load(r)["remembered"]
+
+    def snapshot(expected):
+        request = req.Request(origin + "/api/snapshot", b"{}", headers)
+        try:
+            with req.urlopen(request, timeout=10) as response:
+                assert response.status == expected
+        except HTTPError as error:
+            assert error.code == expected
+
+    snapshot(200)
+    return snapshot
+
+
 subprocess.run([exe, str(source)], env=env, check=True)
 original = json.loads(source.read_text())
 assert (
@@ -44,7 +67,12 @@ for restart in range(2):
                 break
             except OSError:
                 time.sleep(0.25)
-        admin = get("login", {"name": "Admin", "password": password})["session"]
+        login = {"name": "Admin", "password": password}
+        if restart:
+            previous(401)
+        else:
+            previous = remember(login)
+        admin = get("login", login)["session"]
         snap = get("snapshot", token=admin)
         assert sorted(snap["items"]) == sorted(
             k for k, v in original["items"].items() if not v["deleted"]
@@ -72,6 +100,25 @@ for restart in range(2):
             )["value"]
             print(
                 "OK locked by default after restore/restart, explicit unlock and decryption"
+            )
+        if restart:
+            # Mutate only this disposable restore after comparing its history.
+            human = dict(
+                name="Browser-test", kind="human", role="reader", password=password
+            )
+            user = get("account", human, admin)
+            signed_in = remember(human)
+            get("account", dict(human, **user, active=False, password=""), admin)
+            signed_in(401)
+            signed_in = remember(login)
+            get(
+                "password",
+                dict(current=password, password="Replacement-test-123"),
+                admin,
+            )
+            signed_in(401)
+            print(
+                "OK remembered login revoked by restart, deactivation and password change"
             )
         print(
             "OK restored items, edges, audit, login, tokens absent, start", restart + 1

@@ -14,6 +14,10 @@
 | OpenClaw | Two distinct agents in one disposable CLI profile. Four read tools and eight editor tools. Existing deny rules preserved. No running gateway chat. |
 | Integrations | Local HTTP, Gatus, release, OpenBao KV v2 and TLS Proxmox fixtures. Scheduled reads, previews, errors and redaction at selected boundaries. |
 
+### 0.3.5 browser sessions
+
+[Chrome tests](../tests/remember.mjs) restart a disposable browser profile with and without **Keep me signed in**, check German and English labels, validate both login components and sign out across tabs. [Restore tests](../tests/restore.py) check server restarts, account deactivation and password changes on an isolated copy.
+
 ### 0.3.4 update preferences
 
 [Updater lifecycle](../tests/update.py) checks persistent defaults, overrides, old recovery plans, interrupted switches, failed probes, retention of prior backups and catalog identity during program-only recovery. [Settings tests](../tests/preferences.mjs) check generated Linux, systemd and Windows commands.
