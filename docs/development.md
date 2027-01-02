@@ -26,18 +26,19 @@ The embedded database makes the first build resource intensive. The pilot packag
 
 ## Continuous integration
 
-Blockwart CI (`.github/workflows/blockwart.yml`) runs on branch pushes and manual dispatches. It builds the UI and Rust server, checks documentation, runs the server and browser suites, then builds and starts the ZIP in a temporary directory. It does not publish artifacts or deploy anything.
+Batch related issues in one PR, keep their commits and closing references distinct, and use draft mode for intermediate pushes. Blockwart CI runs on opening, reopening, updating or marking a non-draft PR ready. New runs supersede older ones on the same PR. Branch pushes without a PR are quiet. Manual dispatch always requests the full checks.
+
+The PR checks GitHub's proposed merge. After a normal merge to `main`, CI compares both parents, the pushed base and the resulting tree with the latest successful PR run and its completed `verify` job. A match needs only a dependency cache check. Direct pushes, squash or rebase merges, changed results, missing evidence and API errors run the full suite.
+
+The cache holds Cargo registry downloads and compiled dependencies on Ubuntu, keyed by architecture, Rust version and Cargo inputs. Cargo revalidates partial matches. The workspace binary is removed from new cache entries after copying it to `bin/`. A cache miss on a verified merge builds the shared dependencies on `main` because other PRs cannot reuse a PR's private cache.
+
+The full job builds the UI and Rust server once and checks documentation, unit tests and first-run setup. It runs the API/MCP, Chrome and package suites in parallel on the same runner. Each has a separate catalog. API tests use port 39742 with `--parallel-ui`, Chrome uses 39764, and packaging uses temporary ports. Every suite must pass. CI publishes no installation package and performs no deployment.
 
 To reproduce the CI checks on Linux x86-64, use a fresh checkout with Rust 1.101.0, Node.js 24, Python 3.11+ (for `tomllib`), OpenSSL and Google Chrome. Run both build blocks above, then:
 
 ```bash
-python3 tests/verify.py
-python3 tests/catalog.py
-python3 tests/browser_suite.py
-python3 package-local.py
-python3 tests/package_smoke.py
-python3 tests/native.py
-python3 tests/update.py
+node tests/setup-passwords.mjs
+bash .github/ci/suites.sh
 ```
 
 The browser runner starts and stops the fixture described below. Use **either** this runner **or** the manual browser steps, not both. The package check exercises the Linux server and web assets, not the Windows launcher.

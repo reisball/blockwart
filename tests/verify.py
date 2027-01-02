@@ -5,13 +5,15 @@ from pathlib import Path
 
 assert __debug__
 os.umask(0o077)
+# CI runs the Chrome fixture on 39764 alongside this isolated catalog.
+port = "39742" if sys.argv[1:] == ["--parallel-ui"] else "39764"
 folder = Path("test-runtime") / ("qa-" + uuid.uuid4().hex)
 folder.mkdir(parents=True)
 env = dict(
     os.environ,
-    BW_PORT="39764",
+    BW_PORT=port,
     BW_DIR=str(folder),
-    BW_TEST_PORT="39764",
+    BW_TEST_PORT=port,
     BW_TEST_ROOT=str(folder),
     NO_PROXY="127.0.0.1",
 )
