@@ -282,6 +282,9 @@ impl Server {
                 src.changed.remove(from);
                 src.fingerprints.remove(from);
                 src.locks.remove(from);
+                if let Some(modes) = src.field_modes.remove(from) {
+                    src.field_modes.insert(to.clone(), modes);
+                }
             } else {
                 need(
                     rights

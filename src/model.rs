@@ -73,6 +73,8 @@ impl Endpoint {
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Data {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub responsible_id: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub urls: Vec<crate::projects::WebLink>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -446,6 +448,11 @@ impl Catalog {
                 )?;
             }
             self.validate_fields(d)?;
+            need(
+                d.responsible_id.is_empty()
+                    || (d.inventory_item() && self.users.contains_key(&d.responsible_id)),
+                "responsible",
+            )?;
             need(
                 &d.id == key && self.users.contains_key(&e.owner),
                 "invalid_item",

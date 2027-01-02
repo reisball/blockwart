@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as path:
             and row()["count"] == 0
         )
         assert any(
-            p["path"] == "fields.cpu" and p["before"] == "7 vCPU"
+            p["path"] == "resources.cpu" and p["before"] == "7 vCPU"
             for r in draft["rows"]
             for p in r["replace"]
         )
@@ -137,7 +137,12 @@ with tempfile.TemporaryDirectory() as path:
         action("apply", adopt=links, confirmed=True, plan=draft["plan"])
         assert (
             get(vm)["sync"]["external_id"] == "qemu/105"
-            and get(vm)["data"]["fields"]["cpu"] == "2 vCPU"
+            and next(
+                r["value"]
+                for r in get(vm)["data"]["compute"]["resources"]
+                if r["metric"] == "cpu"
+            )
+            == 2
         )
         assert (
             not get(unrelated)["sync"]
@@ -277,7 +282,12 @@ with tempfile.TemporaryDirectory() as path:
         trigger()
         assert get(guest)["compute"]["state"] == "stopped"
         assert (
-            get(guest)["data"]["fields"]["cpu"] == "6 vCPU"
+            next(
+                r["value"]
+                for r in get(guest)["data"]["compute"]["resources"]
+                if r["metric"] == "cpu"
+            )
+            == 6
             and get(guest)["data"]["name"] == "Manual container"
         )
         assert (

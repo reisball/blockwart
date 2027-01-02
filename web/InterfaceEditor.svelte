@@ -35,7 +35,7 @@
   <legend>{t("Network connections")}</legend>
   {#if d.nic}
     <div class="pair">
-      <label
+      <label data-sync-path="nic.type"
         >{t("Interface type")}<select disabled={locked("type")} bind:value={d.nic.type}>
           {#each types as k}<option value={k}>{label(k)}</option>{/each}
         </select></label
@@ -51,7 +51,7 @@
         </select></label
       >
     </div>
-    <label
+    <label data-sync-path="nic.assignment"
       >{t("IP assignment")}<select
         disabled={locked("assignment")}
         value={d.nic.assignment || "unknown"}
@@ -60,7 +60,7 @@
       ></label
     >
     {#each [["addresses", t("Addresses with prefix"), "192.0.2.7/24, 2001:db8::7/64"], ["mac", "MAC", "02:00:00:00:00:01"], ["tagged", t("Tagged VLANs"), "20, 30-32"]] as [k, title, hint]}
-      <div>
+      <div data-sync-path={"nic."+k}>
         <label
           >{title}<input
             data-nic={k}
@@ -82,7 +82,7 @@
     {/each}
     <small>{t("Leave blank for unknown. Separate addresses with commas.")}</small>
     <div class="pair">
-      <label
+      <label data-sync-path="nic.untagged"
         >{t("Untagged traffic")}<select
           data-nic="untagged"
           disabled={locked("untagged")}

@@ -2,7 +2,7 @@
   import ComputeView from "./ComputeView.svelte";
   import { formatTime } from "./preferences.js";
   import { onMount } from "svelte";
-  export let info, snap, row, t, open, act, label, refresh, load;
+  export let info, snap, row, t, open, act, label, refresh, load, showEmpty=false;
   let intervals = {
     monitor: row.checks.monitor?.seconds || 60,
     release_url: row.checks.release_url?.seconds || 3600,
@@ -61,6 +61,7 @@
 </script>
 
 {#if info.compute}<ComputeView
+    {showEmpty}
     subject={row.data.id}
     c={info.compute}
     sync={info.sync}
@@ -73,7 +74,7 @@
     <div class="line">
       <strong>{t("Environment")}</strong><small>{t("Recorded")} · {$formatTime(infra.created_at)}</small>
     </div>
-    {#if infra.installed_at}<div>{t("Installed on")} · {infra.installed_at}</div>{/if}
+    {#if infra.installed_at}<div>{t("Installation date")} · {infra.installed_at}</div>{/if}
     {#each connections as l}
       <div class="minor">
         <strong

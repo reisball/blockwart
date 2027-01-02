@@ -1,25 +1,17 @@
 <script>
   import { inventoryStatus } from "./compute.js";
+  import Responsible from "./Responsible.svelte";
   import Placement from "./Placement.svelte";
+  import SystemServices from "./SystemServices.svelte";
   import GuestConfig from "./GuestConfig.svelte";
   import ProjectReports from "./ProjectReports.svelte";
   import Fold from "./Fold.svelte";
   import { endpointType, endpointPort } from "./endpoints.js";
   let showEmpty = false;
-  function prettyField(path) {
-    if (path.startsWith("fields.")) return fieldLabel(path.slice(7), snap.definitions, t);
-    return (
-      {
-        "compute.type": t("Compute type"),
-        "compute.state": t("Runtime state"),
-        "nic.type": t("Interface type"),
-        "nic.mac": "MAC",
-        "nic.addresses": t("Addresses with prefix"),
-        "nic.untagged": t("Untagged traffic"),
-        "nic.assignment": t("IP assignment"),
-        "nic.tagged": t("Tagged VLANs"),
-      }[path] || path
-    );
+  import {syncLabel,fieldShortcut} from "./sync.js";
+  function prettyField(path) { return syncLabel(path,snap.definitions,t); }
+  function override(path) {
+    if (row.level>=3 && row.sync?.locked?.includes(path)) edit({...row,overridePath:path});
   }
   function downloadSkill(skill) {
     const link = document.createElement("a");
@@ -28,7 +20,7 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 5000);
   }
-  import { applicableFields, fieldLabel, flags } from "./fields.js";
+  import { applicableFields, fieldGroup, fieldLabel, flags } from "./fields.js";
   import { formatTime } from "./preferences.js";
   import ProjectView from "./ProjectView.svelte";
   import NetworkView from "./NetworkView.svelte";
@@ -68,10 +60,11 @@
     past = null;
   $: d = row.data;
   $: links = snap.edges.filter((l) => l.from === d.id || l.to === d.id);
+  $: services = d.kind==="system" ? [...new Set(links.map(l=> l.kind==="runs_on" && l.to===d.id ? l.from : l.kind==="hosts" && l.from===d.id ? l.to : null).filter(i=>i && snap.items[i]?.data.kind==="service"))] : [];
   $: children = rows.filter(
     (r) =>
       r.data.parent === d.id &&
-      r.data.kind !== "interface" &&
+      r.data.kind !== "interface" && !services.includes(r.data.id) &&
       !(d.kind === "site" && ["network", "uplink"].includes(r.data.kind)),
   );
   $: parent = snap.items[d.parent];
@@ -169,13 +162,14 @@
       <small
         >{[
           label(row.compute?.type || d.kind),
-          row.compute?.product,
-          row.compute?.technology,
+          d.kind!=="system" && row.compute?.product,
+          d.kind!=="system" && row.compute?.technology,
           label(row.compute?.function),
         ]
           .filter(Boolean)
           .join(" · ")}{d.status === "active" && d.kind !== "project" ? "" : " · " + label(d.status)} · Rev. {row.rev}</small
       >
+      <Responsible person={row.responsible} {t} detail={true}/>
       {#if row.compute && (row.sync || row.compute.state !== "unknown")}
         {@const current = !["missing", "disconnected", "paused", "stale"].includes(row.compute.freshness)}
         <div class="runtime">
@@ -207,7 +201,7 @@
 {#if d.kind === "project" && mode === "info"}
   <ProjectView p={info?.project} {row} {snap} {rows} {t} {label} {edit} {create} {open} {refresh} />
 {/if}
-<div class="duo">
+<div class="duo" use:fieldShortcut={override}>
   <div class="stack">
     {#if mode === "info"}
       {#if d.kind === "runbook" && info?.skill}
@@ -239,27 +233,33 @@
             d.kind === "runbook" &&
             ["summary", "when", "steps", "check", "rollback", "prerequisites"].includes(k)
           ) &&
-          !(row.sync && k.startsWith("pve_")) &&
+          fieldGroup(d,k)==="details" && !(row.sync && k.startsWith("pve_")) &&
           (d.kind !== "project" || !["summary", "motivation", "goal"].includes(k)),
       )}
       {#if (!d.nic && d.kind !== "project") || d.text || d.endpoints.length || keys.some((k) => d.kind !== "project" || d.fields[k]) || (d.kind !== "project" && d.tags.length)}
         <section class="panel content">
-          <div class="line"><strong>{t("Details")}</strong></div>
+          <div class="line">
+            <h3>{d.kind==="system" ? t("Object information") : t("Details")}</h3>
+            {#if d.kind==="system"}<button class="plain" aria-expanded={showEmpty} on:click={()=>showEmpty=!showEmpty}>{showEmpty?t("Hide empty fields"):t("Show empty fields")}</button>{/if}
+          </div>
           {#if d.kind !== "project" && d.tags.length}<div class="chips">
               {#each d.tags as tag}<span class="badge">{tag}</span>{/each}
             </div>{/if}
           {#if d.text && d.kind !== "runbook"}<p class="prose">{d.text}</p>{/if}
           {#if d.fields}
             <dl class="field-grid">
-              {#each keys.filter((k) => !row.sync || showEmpty || d.fields[k]) as k (k)}
+              {#if d.kind==="system"}
+                {#if row.compute?.product || row.compute?.technology}
+                  <div><dt>{[row.compute.product && t("Product"),row.compute.technology && t("Technology")].filter(Boolean).join(" · ")}</dt><dd>{[row.compute.product,row.compute.technology].filter(Boolean).join(" · ")}</dd></div>
+                {:else if !keys.some(k=>d.fields[k])}
+                  <div><dt>{t("Compute type")}</dt><dd>{label(row.compute?.type || d.kind)}</dd></div>
+                {/if}
+              {/if}
+              {#each keys.filter((k) => (!row.sync && d.kind!=="system") || showEmpty || d.fields[k]) as k (k)}
                 {@const value = d.fields[k]}
                 <div data-field={k} class:wide={k === "steps" || value?.length > 54}>
                   <dt>
-                    {k === "disk" &&
-                    d.compute?.type === "platform" &&
-                    row.sync?.locked?.includes("fields.disk")
-                      ? t("Root filesystem")
-                      : fieldLabel(k, snap.definitions, t)}
+                    {fieldLabel(k, snap.definitions, t)}
                   </dt>
                   <dd>
                     {#if !value}<span class="muted">{t("Not set")}</span>
@@ -318,7 +318,7 @@
                 >
               </div>
             {/each}{/if}
-          {#if row.sync && keys.some((k) => !d.fields[k])}<button
+          {#if d.kind!=="system" && row.sync && keys.some((k) => !d.fields[k])}<button
               class="plain"
               aria-expanded={showEmpty}
               on:click={() => (showEmpty = !showEmpty)}
@@ -328,7 +328,8 @@
             >{/if}
         </section>
       {/if}
-      {#if info}<Operations {snap} {info} {row} {open} {act} {refresh} {load} {label} {t} />{/if}
+      {#if info}<Operations {showEmpty} {snap} {info} {row} {open} {act} {refresh} {load} {label} {t} />{/if}
+      {#if d.kind==="system"}<SystemServices {services} {row} {rows} {snap} {open} {act} {t}/>{/if}
       {#if info?.topology}<NetworkView view={info.topology} {row} {open} {create} {t} {label} />{/if}
       {#if d.kind === "credential" && snap.me.vault}
         <section class="panel content">
@@ -493,7 +494,8 @@
             >
             {#each Object.entries(e.changes || {}) as [field, delta]}
               <div class="minor">
-                <strong>{field.replace(/^fields\./, "")}</strong>
+                <strong>{field==="responsible_id"?t("Responsible"):delta.sync ? prettyField(field) : field.replace(/^fields\./, "")}</strong>
+                {#if delta.sync}<span class="badge">{delta.sync==="manual"?t("Manual override"):t("Resume sync")}</span>{/if}
                 <p class="prose">
                   {typeof delta.before === "object" ? JSON.stringify(delta.before) : delta.before} → {typeof delta.after ===
                   "object"
@@ -518,7 +520,7 @@
   </div>
   <aside class="stack">
     <button on:click={() => mapObject(d.id)}><Icon name="Network" />{t("Show on graph")}</button>
-    {#if mode === "info" && info?.compute}<Placement c={info.compute} {snap} {open} {label} {t} />{/if}
+    {#if mode === "info" && info?.compute}<Placement {services} c={info.compute} {snap} {open} {label} {t} />{/if}
     {#if info?.access}<References {row} {snap} {t} access={info.access} {load} {showSafe} />{/if}
     {#if parent || linked.length || mode === "links"}
       <section class="panel content">
@@ -584,7 +586,7 @@
       {#if row.sync?.provider}
         <span
           >{t("Updated by")}
-          {row.sync.label || "Proxmox"} · {$formatTime(row.sync.updated_at || row.modified)}</span
+          {row.sync.label || "Proxmox"}{#if row.sync.updated_at} · {$formatTime(row.sync.updated_at)}{/if}</span
         >
         <Fold title={t("Show field changes")}>
           {#each [[t("Last changed fields"), row.sync.changed], [t("Managed fields"), row.sync.locked]] as [title, paths]}
@@ -592,6 +594,9 @@
           {/each}
         </Fold>
       {:else}<small>{t("Last updated")} · {$formatTime(row.modified)}</small>{/if}
+      {#each [[t("Manual override"),row.sync?.overridden],[t("Waiting for next sync"),row.sync?.resuming]] as [title,paths]}
+        {#if paths?.length}<div class="notice"><strong>{title}</strong><small>{paths.map(prettyField).join(" · ")}</small></div>{/if}
+      {/each}
       {#if row.sync?.external_id}<span>{t("External ID")} · {row.sync.external_id}</span>{/if}
       {#if row.sync?.reported_name && row.sync.reported_name !== d.name}<span
           >{t("Reported name")} · {row.sync.reported_name}</span

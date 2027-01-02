@@ -21,6 +21,7 @@
   import Schema from "./Schema.svelte";
   import Users from "./Users.svelte";
   import Editor from "./Editor.svelte";
+  import Responsible from "./Responsible.svelte";
   import Detail from "./Detail.svelte";
   import Import from "./Import.svelte";
   import {
@@ -104,7 +105,7 @@
     return value.toLowerCase().replace(/[^\p{Alphabetic}\p{Number}]/gu, "");
   }
   $: words = q.split(/\s+/).map(normalized).filter(Boolean);
-  $: filtered = rows.filter(({ data: d, compute, sync }) => {
+  $: filtered = rows.filter(({ data: d, compute, sync, responsible }) => {
     if (
       page === "inventory" &&
       ((computeType && compute?.type !== computeType) ||
@@ -115,7 +116,7 @@
       return false;
     if (!status && d.status === "archived") return false;
     if ((status && d.status !== status) || (kind && kind !== d.kind)) return false;
-    if (words.length && !matches(d, sync, words)) return false;
+    if (words.length && !matches(d, sync, words, responsible)) return false;
     if (page === "inventory")
       return inventoryKinds.includes(d.kind) && (!inventoryTypes.length || inventoryTypes.includes(d.kind));
     if (page === "projects") return d.kind === "project" && (!projectTag || d.tags.includes(projectTag));
@@ -272,12 +273,12 @@
           .filter(
             (r) =>
               r.data.status !== "archived" &&
-              matches(r.data, r.sync, query.split(/\s+/).map(normalized).filter(Boolean)),
+              matches(r.data, r.sync, query.split(/\s+/).map(normalized).filter(Boolean), r.responsible),
           )
           .slice(0, 5)
       : [];
-  function matches(d, sync, words) {
-    const text = normalized(JSON.stringify(sync ? [d, sync] : d));
+  function matches(d, sync, words, responsible) {
+    const text = normalized(JSON.stringify([d,sync,responsible?.name]));
     return words.every((word) => text.includes(word));
   }
   async function beginSearch() {
@@ -546,8 +547,8 @@
       </button>
     </div>
     <div class="navlinks">
-      {#each [nav.slice(0, 5), nav.slice(5, 9), nav.slice(9)] as group, j}
-        {#if j === 2}
+      {#each [nav.slice(0,9),nav.slice(9)] as group, j}
+        {#if j === 1}
           <button
             class="admin-toggle"
             aria-expanded={adminOpen}
@@ -559,17 +560,16 @@
               ><Icon name="ChevronRight" size={15} /></i
             >
           </button>
-        {:else}
-          <div class="group">{j === 0 ? t("Infrastructure") : t("Workspace")}</div>
         {/if}
         <div
-          id={j === 2 ? "admin-menu" : undefined}
-          class:fold={j === 2}
+          class:main-links={j===0} id={j === 1 ? "admin-menu" : undefined}
+          class:fold={j === 1}
           class:expanded={adminOpen}
-          inert={j === 2 && !adminOpen}
+          inert={j === 1 && !adminOpen}
         >
           <div>
-            {#each group as item}
+            {#each group as item,index}
+              {#if j===0 && (index===0 || index===5)}<div class="group">{index===0 ? t("Infrastructure") : t("Workspace")}</div>{/if}
               {#if !["accounts", "sources", "schema", "import"].includes(item[0]) || me.admin}
                 <button
                   data-page={item[0]}
@@ -646,6 +646,7 @@
               {#each suggestions as hit}
                 <button class="plain" type="button" on:click={() => go("search", hit.data.id, "", query)}>
                   <strong>{hit.data.name}</strong><small>{label(hit.data.kind)}</small>
+                    <Responsible person={hit.responsible} {t}/>
                 </button>
               {/each}
               <button type="submit">{t("Show all matches")} ↵</button>
@@ -1022,8 +1023,8 @@
                             ? [d.fields.summary, ...d.tags].filter(Boolean).join(" · ")
                             : d.fields.address ||
                               snap.items[d.parent]?.data.name ||
-                              d.tags.join(" · ")}</small
-                        ></span
+                              d.tags.join(" · ")}</small>
+                        <Responsible person={row.responsible} {t}/></span
                       ></span
                     >
                     <span
@@ -1059,7 +1060,7 @@
                             >{inventoryStatus(row, label)}</span
                           >{/if}
                         {#if row.compute.freshness && row.compute.freshness !== "observed"}<small
-                            >{label(row.compute.freshness)}</small
+                            >{row.compute.freshness === "paused" ? t("Sync paused") : label(row.compute.freshness)}</small
                           >{/if}
                       {:else if d.status !== "active" || !inventoryKinds.includes(d.kind)}<span class="badge"
                           >{label(d.status) || "—"}</span

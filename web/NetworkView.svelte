@@ -74,6 +74,13 @@
           >{t("Add interface")}</button
         >{/if}
     </div>
+    {#if d.kind==="system" && (d.fields.address || d.fields.address_mode || d.fields.reported_addresses)}
+      <dl class="field-grid" data-network-addresses>
+        {#each [["address",t("Primary address")],["address_mode",t("IP assignment")],["reported_addresses",t("Reported IP addresses")]] as [key,title]}
+          {#if d.fields[key]}<div data-field={key} class:wide={key==="reported_addresses"}><dt>{title}</dt><dd>{key==="address_mode"?label(d.fields[key]):d.fields[key]}</dd></div>{/if}
+        {/each}
+      </dl>
+    {/if}
     {#if observed}
       <small
         >{[

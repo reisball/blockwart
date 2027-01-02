@@ -15,6 +15,7 @@ mod projects;
 mod proxmox;
 mod read;
 mod references;
+mod responsible;
 mod routes;
 mod runbooks;
 mod safe;

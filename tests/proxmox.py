@@ -161,9 +161,9 @@ with tempfile.TemporaryDirectory() as path:
         assert set(lxc["sync"]["locked"]) == {
             "compute.type",
             "compute.state",
-            "fields.cpu",
-            "fields.memory",
-            "fields.disk",
+            "resources.cpu",
+            "resources.memory",
+            "resources.storage",
         }
         assert "9.1.1" not in str(lxc) and row()["version"] == "9.1.1"
         assert api("inspect", {"id": host})["sync"] is None
@@ -177,12 +177,40 @@ with tempfile.TemporaryDirectory() as path:
         def guest():
             return api("inspect", {"id": i})
 
+        def resources(entry):
+            return {r["metric"]: r for r in entry["data"]["compute"]["resources"]}
+
         obj = guest()
-        assert obj["data"]["fields"] == dict(cpu="2 vCPU", memory="1 GiB", disk="8 GiB")
+        assert obj["data"]["fields"] == {}
+        assert {
+            k: (r["value"], r["unit"], r["scope"]) for k, r in resources(obj).items()
+        } == {
+            "cpu": (2, "vcpu", "allocation"),
+            "memory": (2**30, "bytes", "allocation"),
+            "storage": (8 * 2**30, "bytes", "allocation"),
+        }
+        assert all(r["source"] != "manual" for r in obj["compute"]["resources"])
+        assert len(obj["compute"]["resources"]) == 3
         for patch in (
-            dict(fields={"cpu": None}),
+            dict(fields={"cpu": "12 vCPU"}),
             dict(fields={"memory": "9"}),
-            dict(data=dict(obj["data"], fields={})),
+            dict(
+                data=dict(
+                    obj["data"], compute=dict(obj["data"]["compute"], resources=[])
+                )
+            ),
+            dict(
+                data=dict(
+                    obj["data"],
+                    compute=dict(
+                        obj["data"]["compute"],
+                        resources=[
+                            *obj["data"]["compute"]["resources"],
+                            dict(resources(obj)["cpu"], value=22),
+                        ],
+                    ),
+                )
+            ),
             dict(
                 data=dict(
                     obj["data"], compute=dict(obj["data"]["compute"], state="running")
@@ -236,10 +264,10 @@ with tempfile.TemporaryDirectory() as path:
             and edited["compute"]["product"] == "My worker"
         )
         assert edited["rev"] == obj["rev"] + 2
-        assert edited["data"]["fields"]["cpu"] == "3 vCPU"
+        assert resources(edited)["cpu"]["value"] == 3
         assert set(edited["sync"]["changed"]) == {
-            "fields.cpu",
-            "fields.memory",
+            "resources.cpu",
+            "resources.memory",
             "compute.state",
         }
         assert {
@@ -279,23 +307,22 @@ with tempfile.TemporaryDirectory() as path:
         Fixture.error = False
         assert action("schedule", seconds=0)["seconds"] == 0
         assert not guest()["sync"].get("locked") and row()["paused"]
-        assert guest()["data"]["fields"]["cpu"] == "3 vCPU"
-        api(
-            "save_object",
-            dict(key=key(), id=i, rev=guest()["rev"], fields=dict(cpu="4 vCPU")),
-        )
+        assert resources(guest())["cpu"]["value"] == 3
+        local = guest()
+        resources(local)["cpu"]["value"] = 4
+        api("save_object", dict(key=key(), rev=local["rev"], data=local["data"]))
         action("schedule", 400, seconds=300, confirmed=True)
         changed_plan = preview()
         assert (
             next(x for x in changed_plan["rows"] if x.get("id") == i)["replace"][0][
                 "before"
-            ]
-            == "4 vCPU"
+            ]["value"]
+            == 4
         )
         apply(changed_plan)
         assert (
-            guest()["data"]["fields"]["cpu"] == "3 vCPU"
-            and "fields.cpu" in guest()["sync"]["locked"]
+            resources(guest())["cpu"]["value"] == 3
+            and "resources.cpu" in guest()["sync"]["locked"]
         )
         assert all(ok for _, ok in hits)
         assert secret not in str(api("history", {"audit": True})) + str(
@@ -524,7 +551,11 @@ with tempfile.TemporaryDirectory() as path:
             )
         )
         assert selected["options"]["show_name"] and selected["options"]["cpu"]
-        assert {r["metric"] for r in guest()["compute"]["resources"]} == {
+        assert {
+            r["metric"]
+            for r in guest()["compute"]["resources"]
+            if r["source"] != "manual"
+        } == {
             "cpu",
             "memory",
         }
@@ -603,7 +634,10 @@ with tempfile.TemporaryDirectory() as path:
             passthrough="dev0 · /dev/dri/renderD128",
         ).items():
             assert f[key_name] == value and "fields." + key_name in sync["locked"]
-        assert f["disk"] == "8 GiB" and "fields.disk" not in sync["locked"]
+        assert (
+            resources(guest())["storage"]["value"] == 8 * 2**30
+            and "resources.storage" not in sync["locked"]
+        )
         snap = api("snapshot")["items"]
 
         def interfaces(owner):
@@ -684,6 +718,104 @@ with tempfile.TemporaryDirectory() as path:
         assert all(
             x not in str(history)
             for x in (source, changed["name"], entry, site, secret, url)
+        )
+        writer = api(
+            "account",
+            dict(
+                name="SystemEditor-" + salt,
+                role="scoped",
+                kind="agent",
+                grants=[dict(target=i, tree=False, level="edit")],
+                token=dict(label="OS editor", mode="write", days=1),
+            ),
+        )
+        actor = writer["token"]["value"]
+        call(
+            "save_object",
+            dict(key=key(), id=i, rev=guest()["rev"], fields=dict(os_version="13")),
+            actor,
+        )
+        baseline = guest()
+        assert baseline["data"]["fields"]["os"] == "debian"
+        assert baseline["data"]["fields"]["os_version"] == "13"
+        change = dict(
+            id=i, key=key(), rev=baseline["rev"], fields=dict(os="Debian GNU/Linux")
+        )
+        assert call("save_object", change, actor, 400)["error"] == "source_locked"
+        change.update(key=key(), sync_fields={"fields.os": "manual"})
+        call("save_object", change, scoped, 403)
+        for path in ("compute.type", "fields.unknown"):
+            assert (
+                call(
+                    "save_object",
+                    dict(change, key=key(), sync_fields={path: "manual"}),
+                    actor,
+                    400,
+                )["error"]
+                == "source_locked"
+            )
+        draft = call("save_object", dict(change, preview=True), actor)["preview"]
+        assert {"field": "fields.os", "sync": "manual"} in draft["effects"]
+        assert guest()["sync"] == baseline["sync"] and guest()["rev"] == baseline["rev"]
+        stale = preview()
+        result = call(
+            "mcp",
+            dict(
+                id=22,
+                method="tools/call",
+                params=dict(name="blockwart.save_object", arguments=change),
+            ),
+            actor,
+        )["result"]
+        assert not result.get("isError"), result["content"][0]["text"][:90]
+        apply(stale, 409)
+        call("save_object", dict(change, key=key()), actor, 409)
+        manual = guest()
+        assert (
+            manual["sync"]["overridden"] == ["fields.os"]
+            and "fields.os" not in manual["sync"]["locked"]
+        )
+        event = api("history", dict(id=i, field="fields.os"))[0]
+        assert event["changes"]["fields.os"] == dict(
+            before="debian", after="Debian GNU/Linux", sync="manual"
+        )
+        assert event["access"]["id"] == writer["token"]["id"] and event["at"].endswith(
+            "Z"
+        )
+        guest_config[lxc_path]["ostype"] = "ubuntu"
+        rows[1]["maxcpu"] = 6
+        assert not trigger()["error"]
+        edited = guest()
+        assert (
+            edited["data"]["fields"]["os"] == "Debian GNU/Linux"
+            and resources(edited)["cpu"]["value"] == 6
+        )
+        assert edited["data"]["fields"]["os_version"] == "13"
+        resume = dict(
+            id=i, key=key(), rev=edited["rev"], sync_fields={"fields.os": "source"}
+        )
+        call("save_object", resume, actor)
+        assert guest()["sync"]["resuming"] == ["fields.os"]
+        cfg = guest_config.pop(lxc_path)
+        apply(preview())
+        assert (
+            guest()["sync"]["resuming"] == ["fields.os"]
+            and guest()["data"]["fields"]["os"] == "Debian GNU/Linux"
+        )
+        guest_config[lxc_path] = dict(cfg, ostype="debian")
+        rows[1]["maxcpu"] = 3
+        apply(preview())
+        restored = guest()
+        assert (
+            restored["data"]["fields"]["os"] == "debian"
+            and restored["data"]["fields"]["os_version"] == "13"
+        )
+        assert (
+            not restored["sync"].get("resuming")
+            and "fields.os" in restored["sync"]["locked"]
+        )
+        print(
+            "OK scoped MCP overrides, actor and token audit, stale plan, per-field scheduled sync, recovery after missing configuration"
         )
         lxc_ips = cfg_base + "lxc/101/interfaces"
         vm_ips = cfg_base + "qemu/105/agent/network-get-interfaces"
@@ -776,13 +908,17 @@ with tempfile.TemporaryDirectory() as path:
         )["rows"][0] == {"external_id": None}
         remaining = guest()["sync"]
         assert set(remaining["locked"]) == {
-            "fields.memory",
+            "resources.memory",
             "compute.type",
             "compute.state",
         }
         assert guest()["data"]["fields"] == flags
         assert api("find", {"q": "192.0.2.201"})["count"] == 1
-        assert [r["metric"] for r in guest()["compute"]["resources"]] == ["memory"]
+        assert [
+            r["metric"]
+            for r in guest()["compute"]["resources"]
+            if r["source"] != "manual"
+        ] == ["memory"]
         previous = len(hits)
         apply(preview())
         assert len(hits) == previous + 4 and guest()["sync"] == remaining
@@ -790,11 +926,10 @@ with tempfile.TemporaryDirectory() as path:
         assert guest()["sync"] == dict(managed=False)
         assert guest()["compute"]["freshness"] == "disconnected"
         assert guest()["data"]["fields"] == flags
-        api(
-            "save_object",
-            dict(key=key(), id=i, rev=guest()["rev"], fields=dict(memory="8 GiB")),
-        )
-        assert guest()["data"]["fields"]["memory"] == "8 GiB"
+        local = guest()
+        resources(local)["memory"]["value"] = 8 * 2**30
+        api("save_object", dict(key=key(), rev=local["rev"], data=local["data"]))
+        assert resources(guest())["memory"]["value"] == 8 * 2**30
         assert src("register", 400, **params)["error"] == "source_reuse"
         # Re-registering the same endpoint cannot silently adopt the old numeric IDs.
         fresh = call(

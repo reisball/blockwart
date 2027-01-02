@@ -352,8 +352,13 @@ nav.rail .navlinks button:is(:hover,:focus) span {
 @media(prefers-reduced-motion:reduce){:root{--motion-duration:0ms}}
 nav{transition:width var(--motion),transform var(--motion),visibility 0s;white-space:nowrap}
 .app{transition:margin-left var(--motion)}
-.navlinks{overflow-x:hidden}
-.navlinks button.admin-toggle{border-top:1px solid var(--line);margin-top:12px;border-radius:0;padding-top:10px}
+.drawer [data-field] :disabled,.drawer [data-resource] :disabled,.drawer [data-sync-path] :disabled{pointer-events:none}
+.navlinks{display:flex;flex-direction:column;min-height:0;overflow-x:hidden;padding-bottom:10px}
+.navlinks .main-links{flex:1;min-height:64px;overflow:auto;scrollbar-width:thin}
+.navlinks button.admin-toggle{flex:none;border-top:1px solid var(--line);margin-top:10px;border-radius:0;padding-top:12px}
+#admin-menu{flex:none}
+#admin-menu>div{max-height:42dvh;overflow-y:auto;scrollbar-width:thin}
+#admin-menu:not(.expanded)>div{overflow:hidden}
 .admin-toggle i{display:flex;margin-left:auto;transition:transform var(--motion)}
 .admin-toggle i.turned{transform:rotate(90deg)}
 .fold{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows var(--motion),visibility 0s var(--motion-duration)}
@@ -365,7 +370,7 @@ nav{transition:width var(--motion),transform var(--motion),visibility 0s;white-s
   nav.concealed{transform:translateX(-100%);visibility:hidden;transition-delay:0s,0s,var(--motion-duration)}
   nav.rail .brand span,nav.rail .group,nav.rail .profile :is(div,.avatar),nav.rail .admin-toggle i{display:none}
   .app.concealed {margin-left:0}
-  nav.rail .navlinks {padding:4px 10px 24px;scrollbar-width:thin}
+  nav.rail .navlinks {padding:4px 10px 10px;scrollbar-width:thin}
   nav.rail .brand,nav.rail .profile,nav.rail .navlinks button {justify-content:center;padding-inline:0}
   nav.rail button.active {box-shadow:inset 3px 0 var(--teal)}
   nav.rail .navigation-tools {padding:0 3px 8px;gap:0;justify-content:center}

@@ -319,6 +319,7 @@ impl Catalog {
                 need(self.level(a, &d.parent) >= 3, "parent_unavailable")?
             }
         }
+        self.check_responsible(a, &d)?;
         self.validate_work(a, &mut d)?;
         let owner = existing.map(|e| e.owner.clone()).unwrap_or(a.uid.clone());
         let changes = crate::activity::changes(existing.map(|e| &e.data), &d);
@@ -549,7 +550,10 @@ impl Catalog {
                 self.change_report(a, i, v)?
             }
             "save_object" => {
-                let mut d: Data = if v.get("fields").is_some() || v.get("patch").is_some() {
+                let mut d: Data = if v.get("fields").is_some()
+                    || v.get("patch").is_some()
+                    || (v.get("sync_fields").is_some() && v.get("data").is_none())
+                {
                     need(
                         v.get("data").is_none() && self.level(a, i) >= 3,
                         "forbidden",
@@ -560,6 +564,7 @@ impl Catalog {
                         for (k, value) in obj {
                             match k.as_str() {
                                 "name" => data.name = parse(value.clone())?,
+                                "responsible_id" => data.responsible_id = parse(value.clone())?,
                                 "tags" => data.tags = parse(value.clone())?,
                                 "status" => data.status = parse(value.clone())?,
                                 "text" => data.text = parse(value.clone())?,
@@ -580,7 +585,9 @@ impl Catalog {
                         }
                     }
                     need(
-                        data != self.items[i].data || self.items[i].rev != num(v, "rev"),
+                        data != self.items[i].data
+                            || self.items[i].rev != num(v, "rev")
+                            || v.get("sync_fields").is_some(),
                         "unchanged",
                     )?;
                     data
@@ -588,7 +595,18 @@ impl Catalog {
                     parse(v["data"].clone())?
                 };
                 self.validate_brief(a, &mut d)?;
+                let policy = if let Some(modes) = v.get("sync_fields") {
+                    Some(self.change_sync_fields(a, &d, num(v, "rev"), modes)?)
+                } else {
+                    None
+                };
                 let result = self.save(a, d, num(v, "rev"))?;
+                if let Some(policy) = policy {
+                    let event = self.events.last_mut().unwrap();
+                    for (path, delta) in policy {
+                        event.changes.insert(path, delta);
+                    }
+                }
                 if let Some(assignments) = v.get("assignments") {
                     self.assign_runbook(a, s(&result, "id"), assignments, num(v, "rev"))?;
                 }

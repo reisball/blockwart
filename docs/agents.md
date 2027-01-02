@@ -80,3 +80,27 @@ Use the [mixed example](../examples/compute.json) to reproduce these JSON argume
 For a shared source use blockwart.source with mode list, then configure with the ID, rev, provider, name, HTTPS base, target, ca, node_hosts and confirmed=true. Supply rebind=true and your own entry ID for changed trust or a replacement credential. Preview again and apply with the current plan. A disconnected URL requires confirm_new_source=true for a distinct inventory. Never send a credential value in source settings. Keep the 21-tool catalog small by using filters and sections.
 
 For a remote client use only its approved [private MCP address](linux.md#private-lan). The host token test does not verify connectivity from another device.
+
+## Inventory contacts
+
+`blockwart.find` includes the effective `responsible` contact when known. Use the same parameters for REST at `POST /api/find`. To get only the contact and the object identity, send the following request.
+
+```json
+{"q":"example-service","select":["id","name","responsible"]}
+```
+
+Filter by exact account name, ID or `me` using `{"responsible":"example-agent","kind":"service"}`. For one known object use `blockwart.inspect` with `{"id":"service-id","sections":["responsible"]}`. The result includes account ID, current name, kind, active status and `inherited`. A missing contact is null in an explicit projection. If `ambiguous` is true, ask for a direct assignment. See [inheritance and access](catalog.md#inventory-contacts).
+
+With the required rights, set `patch.responsible_id` to an active account ID using `blockwart.save_object` and the current revision. An empty string restores inheritance. Administrators can resolve the ID via the existing compact account list. History on the directly edited record tracks `responsible_id`. Re-read the effective contact when a placement or parent changes.
+
+## Field ownership
+
+Inspect the current revision and `sync.locked` before editing a managed object. CPU, memory and disk locks use `resources.cpu`, `resources.memory` and `resources.storage`, independent of array order. For an OS version alone, send `fields: {"os_version":"13"}` with the current ID, revision and a new key. Reserve `version` for the installed product.
+
+Only when explicitly asked to take over a managed value, include the policy in the same `blockwart.save_object` request. An example for an authorized OS correction follows.
+
+```json
+{"id":"guest-id","rev":7,"key":"unique-operation-key","fields":{"os":"Debian GNU/Linux"},"sync_fields":{"fields.os":"manual"}}
+```
+
+Preview with `preview: true` to inspect effects. Use a fresh key for the committed write. The exception appears in `sync.overridden`. To cancel an exception, send `sync_fields: {"fields.os":"source"}` with the latest revision and no change to that value. `sync.resuming` lists fields waiting for a source value. A disabled option must first be enabled by an administrator. The entry in `history` records the account, access and `changes["fields.os"].sync`. The normal revision and edit checks apply to both actions. A manual policy never grants source administration.

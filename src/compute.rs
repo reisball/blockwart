@@ -43,6 +43,14 @@ pub struct Resource {
     #[serde(default)]
     pub observed_at: String,
 }
+pub fn primary_scope(class: &str, metric: &str) -> &'static str {
+    match (class, metric) {
+        ("platform", "storage") => "root_filesystem",
+        ("platform", _) => "capacity",
+        ("physical_host", _) => "installed",
+        _ => "allocation",
+    }
+}
 impl Resource {
     pub fn new(metric: &str, scope: &str, unit: &str, value: f64) -> Self {
         Self {
@@ -111,7 +119,7 @@ impl Data {
                 "memory" | "storage" => r.unit == "bytes" || r.unit == "GiB",
                 "cpu" => matches!(
                     r.unit.as_str(),
-                    "logical_cpu" | "vcpu" | "cores" | "percent"
+                    "logical_cpu" | "vcpu" | "cores" | "count" | "percent"
                 ),
                 _ => false,
             };
@@ -345,16 +353,20 @@ impl Catalog {
                 facts.push(fact);
             }
         };
-        if let Some(manual) = &self.items[i].data.compute {
-            collect(&manual.resources, "manual", &manual.observed_at)
-        }
-        if let Some((provider, sample, _)) = self.sample(i) {
-            if let Some(src) = self.sources.values().find(|src| src.sample(i).is_some()) {
-                collect(
-                    &src.measurements(&self.items[i].data),
-                    provider,
-                    &sample.observed_at,
-                );
+        let d = &self.items[i].data;
+        if let Some(t) = &d.compute {
+            let source = self
+                .sources
+                .values()
+                .find_map(|src| src.sample(i).map(|s| (src, s)));
+            for r in &t.resources {
+                if let Some((_, (provider, sample, _))) =
+                    source.filter(|(src, _)| src.controls_resource(d, r))
+                {
+                    collect(std::slice::from_ref(r), provider, &sample.observed_at)
+                } else {
+                    collect(std::slice::from_ref(r), "manual", &t.observed_at)
+                }
             }
         }
         facts

@@ -35,6 +35,8 @@ pub struct Source {
     samples: Map<String, compute::Sample>,
     // object -> owned path -> selection group
     locks: Map<String, Map<String, String>>,
+    // Manual paths survive provider refreshes. A requested return stays pending until a value arrives.
+    field_modes: Map<String, Map<String, String>>,
     ports: Map<String, Map<String, String>>,
     fingerprints: Map<String, String>,
     changed: Map<String, (String, Vec<String>)>,
@@ -643,6 +645,9 @@ impl Catalog {
             }
             actor.access["source"] = json!(src.id);
             actor.access["upgrade"] = json!(true);
+            for i in src.locks.keys().cloned().collect::<Vec<_>>() {
+                changed |= src.upgrade_quantities(self, &actor, &i)?;
+            }
             for (i, sample) in src.samples.clone() {
                 if sample.state.is_empty()
                     && sample.resources.is_empty()
@@ -673,6 +678,26 @@ impl Catalog {
         let mut out = json!({});
         let mut observation = None;
         for src in self.sources.values() {
+            if let Some(paths) = src.field_modes.get(i) {
+                out["provider"] = json!(src.provider);
+                out["managed"] = json!(!src.paused);
+                let unavailable: Vec<_> = paths
+                    .keys()
+                    .filter(|k| src.paused || !src.options.syncs_path(k))
+                    .collect();
+                if !unavailable.is_empty() {
+                    out["disabled"] = json!(unavailable);
+                }
+                for (key, mode) in [("overridden", "manual"), ("resuming", "source")] {
+                    let keys: Vec<_> = paths
+                        .iter()
+                        .filter_map(|(k, m)| (m == mode).then_some(k))
+                        .collect();
+                    if !keys.is_empty() {
+                        out[key] = json!(keys);
+                    }
+                }
+            }
             if let Some(locks) = src.locks.get(i) {
                 out["provider"] = json!(src.provider);
                 if let Some((at, fields)) = src.changed.get(i) {
@@ -938,6 +963,10 @@ impl Server {
             if seconds == 0 {
                 src.paused = true;
                 src.locks.clear();
+                src.field_modes.retain(|_, m| {
+                    m.retain(|_, v| v == "manual");
+                    !m.is_empty()
+                });
                 src.fingerprints.clear();
             } else {
                 need(!src.paused, "source_review")?;
@@ -1080,4 +1109,75 @@ pub(super) fn scheduler(state: App) {
             }
         }
     });
+}
+
+impl Catalog {
+    // The catalog draft, object edit and audit record commit as one transaction.
+    pub(crate) fn change_sync_fields(
+        &mut self,
+        a: &Actor,
+        d: &Data,
+        rev: u64,
+        input: &V,
+    ) -> Result<Map<String, V>> {
+        let i = &d.id;
+        need(self.level(a, i) >= 3, "forbidden")?;
+        let old = &self.items[i];
+        need(rev == old.rev, "conflict")?;
+        let commands: Map<String, String> = parse(input.clone())?;
+        need(
+            !commands.is_empty() && commands.len() <= 64,
+            "source_locked",
+        )?;
+        let src = self
+            .sources
+            .values_mut()
+            .find(|src| src.owns(i))
+            .ok_or("source_locked")?;
+        let locks = src.locks.entry(i.clone()).or_default();
+        let modes = src.field_modes.entry(i.clone()).or_default();
+        let (before, after) = (json!(old.data), json!(d));
+        let mut policy = Map::new();
+        for (path, mode) in commands {
+            need(
+                !matches!(path.as_str(), "compute.type" | "fields.slot"),
+                "source_locked",
+            )?;
+            let prev = inventory::read(&before, &path);
+            let next = inventory::read(&after, &path);
+            match mode.as_str() {
+                "manual" => {
+                    need(
+                        locks.remove(&path).is_some()
+                            || modes.get(&path).is_some_and(|v| v == "source"),
+                        "source_locked",
+                    )?;
+                }
+                "source" => {
+                    need(
+                        !src.paused
+                            && src.options.syncs_path(&path)
+                            && prev == next
+                            && modes.get(&path).is_some_and(|v| v == "manual"),
+                        "source_locked",
+                    )?;
+                }
+                _ => return Err("source_locked"),
+            }
+            policy.insert(
+                path.clone(),
+                json!({"before":prev,"after":next,"sync":mode}),
+            );
+            modes.insert(path, mode);
+        }
+        let owner = src
+            .ports
+            .iter()
+            .find(|(_, ports)| ports.values().any(|id| id == i))
+            .map(|(owner, _)| owner)
+            .unwrap_or(i);
+        src.fingerprints.remove(owner);
+        src.rev += 1;
+        Ok(policy)
+    }
 }

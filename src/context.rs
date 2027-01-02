@@ -26,7 +26,7 @@ pub fn score(row: &V, query: &str) -> u8 {
     {
         return 3;
     }
-    let all = normalize(&json!([d, row.get("sync")]).to_string());
+    let all = normalize(&json!([d, row.get("sync"), row["responsible"]["name"]]).to_string());
     if query
         .split_whitespace()
         .map(normalize)
@@ -50,8 +50,10 @@ impl Catalog {
             "summary",
             "aliases",
             "os",
+            "os_version",
             "hardware",
             "cpu",
+            "cpu_model",
             "gpu",
             "disk",
             "repository",
@@ -72,7 +74,15 @@ impl Catalog {
                 facts.insert(k, value.chars().take(140).collect::<String>());
             }
         }
-        json!({"id":i,"name":d.name,"kind":d.kind,"compute_type":d.class(),"status":d.status,"rev":e.rev,"facts":facts,"tags":d.tags.iter().take(6).collect::<Vec<_>>()})
+        let mut row = json!({"id":i,"name":d.name,"kind":d.kind,"compute_type":d.class(),"status":d.status,"rev":e.rev,"facts":facts,"tags":d.tags.iter().take(6).collect::<Vec<_>>()});
+        if let Some(c) = &d.compute {
+            for r in &c.resources {
+                if r.scope == crate::compute::primary_scope(d.class(), &r.metric) {
+                    row["resources"][&r.metric] = json!({"value":r.value,"unit":r.unit});
+                }
+            }
+        }
+        row
     }
     pub fn graph(&self, a: &Actor) -> Vec<Edge> {
         let mut edges: Vec<_> = self.links(a).into_iter().cloned().collect();
