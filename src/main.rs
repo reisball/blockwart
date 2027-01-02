@@ -1,5 +1,6 @@
 mod actions;
 mod activity;
+mod browser_session;
 mod cards;
 mod compute;
 mod context;
@@ -41,6 +42,7 @@ use surrealdb::{
 use tokio::sync::Mutex;
 
 struct Server {
+    safe_epoch: u64,
     safe_key: Option<zeroize::Zeroizing<[u8; 32]>>,
     db: Surreal<Db>,
     catalog: Catalog,
@@ -107,7 +109,7 @@ impl Server {
         )?;
         Ok(a)
     }
-    async fn enter(&mut self, v: &V) -> Result<V> {
+    async fn enter(&mut self, v: &V) -> Result<String> {
         let name = s(v, "name").trim().to_lowercase();
         let key = hash(&name);
         self.attempts.retain(|_, (_, end)| *end > time());
@@ -149,10 +151,7 @@ impl Server {
             u.id.clone()
         };
         self.attempts.remove(&key);
-        self.sessions.retain(|_, (_, end)| *end > time());
-        let secret = random();
-        self.sessions.insert(hash(&secret), (uid, time() + 28800));
-        Ok(json!({"session":secret}))
+        Ok(uid)
     }
     async fn call(&mut self, token: &str, op: &str, v: &V) -> Result<V> {
         if op == "connection" {
@@ -160,9 +159,6 @@ impl Server {
         }
         if op == "status" {
             return Ok(json!({"setup":self.catalog.users.is_empty(),"ready":true}));
-        }
-        if op == "login" {
-            return self.enter(v).await;
         }
         let a = self.auth(token)?;
         if op == "mcp_status" {
@@ -389,12 +385,17 @@ async fn api(
     headers: HeaderMap,
     Json(v): Json<V>,
 ) -> Response {
-    let token = headers
-        .get("authorization")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .unwrap_or("");
+    let credential = browser_session::token(&headers);
+    let token = credential.as_str();
+    let mut set_cookie = None;
     let mut res = match op.as_str() {
+        "login" => {
+            state
+                .lock()
+                .await
+                .login(&v, &headers, &mut set_cookie)
+                .await
+        }
         "build" => Ok(
             json!({"version":updates::VERSION,"schema":1,"pending":std::path::Path::new(updates::PENDING).exists()}),
         ),
@@ -428,7 +429,10 @@ async fn api(
     {
         row["test_mcp"] = json!(test_mcp);
     }
-    match res {
+    if (matches!(op.as_str(), "logout" | "password") && res.is_ok()) || res == Err("login") {
+        set_cookie = browser_session::clear(&headers);
+    }
+    let mut response = match res {
         Ok(r) => Json(r).into_response(),
         Err(e) => {
             let status = match e {
@@ -452,7 +456,13 @@ async fn api(
             )
                 .into_response()
         }
+    };
+    if let Some(value) = set_cookie {
+        response
+            .headers_mut()
+            .insert(axum::http::header::SET_COOKIE, value.parse().unwrap());
     }
+    response
 }
 async fn asset(Path(name): Path<String>) -> Response {
     let mime = match name.as_str() {
@@ -472,9 +482,13 @@ async fn asset(Path(name): Path<String>) -> Response {
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
+fn main() -> anyhow::Result<()> {
+    serve(std::env::args().nth(1))
+}
+
 #[tokio::main(worker_threads = 4)]
-async fn main() -> anyhow::Result<()> {
-    if std::env::args().nth(1).as_deref() == Some("--latest-release") {
+async fn serve(command: Option<String>) -> anyhow::Result<()> {
+    if command.as_deref() == Some("--latest-release") {
         println!("{}", updates::latest().await.map_err(anyhow::Error::msg)?);
         return Ok(());
     }
@@ -520,6 +534,7 @@ async fn main() -> anyhow::Result<()> {
     let private = network::Private::load()?;
     let mut server = Server {
         connection: json!({"local":format!("http://127.0.0.1:{port}/"),"private":private.as_ref().map(network::Private::urls)}),
+        safe_epoch: 0,
         safe_key: None,
         db,
         catalog,
@@ -538,7 +553,7 @@ async fn main() -> anyhow::Result<()> {
     }
     if pending || filled {
         anyhow::ensure!(
-            !server.catalog.users.is_empty() && std::env::args().len() == 1,
+            !server.catalog.users.is_empty() && command.is_none(),
             "An update requires an initialized catalog"
         );
         // Validating and reserializing the typed catalog fills compatible missing fields.
@@ -551,7 +566,7 @@ async fn main() -> anyhow::Result<()> {
                 .map_err(anyhow::Error::msg)?;
         }
     }
-    if let Some(path) = std::env::args().nth(1) {
+    if let Some(path) = command {
         anyhow::ensure!(
             server.catalog.users.is_empty(),
             "Restore requires an empty destination"

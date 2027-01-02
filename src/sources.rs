@@ -1,5 +1,17 @@
 mod adoption;
 mod inventory;
+#[cfg(test)]
+mod schedule_test;
+
+#[cfg(not(test))]
+use chrono::Utc;
+#[cfg(test)]
+use schedule_test::clock;
+
+#[cfg(not(test))]
+fn clock() -> chrono::DateTime<Utc> {
+    Utc::now()
+}
 use super::*;
 use crate::proxmox::Options;
 use serde::{Deserialize, Serialize};
@@ -270,7 +282,37 @@ impl Request {
         })
     }
 }
+// A configured interval and the ability to run are independent. Never infer a
+// retry deadline from the last success or turn next=0 into a date in 1970.
+#[derive(Serialize)]
+struct Schedule {
+    enabled: bool,
+    blocked_reason: Option<&'static str>,
+    due_at: Option<u64>,
+    due: bool,
+    overdue: bool,
+}
+
+impl Schedule {
+    fn ready(&self) -> bool {
+        self.due && self.blocked_reason.is_none()
+    }
+}
+
 impl Source {
+    fn schedule(&self, locked: bool, at: u64) -> Schedule {
+        let enabled = self.seconds > 0;
+        let due_at = (enabled && self.next != 0).then_some(self.next);
+        let due = enabled && self.next <= at;
+        Schedule {
+            enabled,
+            blocked_reason: (enabled && locked).then_some("safe_locked"),
+            due_at,
+            due,
+            overdue: due && due_at.is_some(),
+        }
+    }
+
     fn principal(&self) -> &str {
         if self.binding.is_empty() {
             &self.owner
@@ -280,13 +322,15 @@ impl Source {
     }
     pub(super) fn sample(&self, i: &str) -> Option<(&str, &compute::Sample, &str)> {
         let sample = self.samples.get(i)?;
+        let timestamp = clock().timestamp();
         let age = chrono::DateTime::parse_from_rfc3339(&sample.observed_at)
-            .map_or(i64::MAX, |at| time() - at.timestamp());
+            .map_or(i64::MAX, |at| timestamp - at.timestamp());
         let freshness = if self.paused {
             "paused"
         } else if sample.missing {
             "missing"
         } else if self.review
+            || self.schedule(false, timestamp as u64).overdue
             || !self.error.is_empty()
             || age
                 > if self.seconds == 0 {
@@ -323,8 +367,9 @@ impl Source {
             access: json!({"kind":"source","label":self.name}),
         }
     }
-    fn summary(&self, a: &Actor) -> V {
+    fn summary(&self, a: &Actor, locked: bool, at: u64) -> V {
         let mut out = json!({"id":self.id,"provider":self.provider,"name":self.name,"target":self.target,"rev":self.rev,"seconds":self.seconds,"success":self.success,"attempt":self.attempt,"error":self.error,"version":self.version,"pending":self.pending,"count":self.managed.len(),"own":a.uid==self.owner});
+        out["schedule"] = json!(self.schedule(locked, at));
         out["options"] = json!(self.options);
         out["paused"] = json!(self.paused);
         out["unavailable"] = json!(
@@ -474,7 +519,8 @@ impl Source {
         let mut actor = caller.cloned().unwrap_or_else(|| self.actor());
         actor.access["kind"] = json!("source");
         actor.access["source"] = json!(self.id);
-        let at = now();
+        let stamp = clock();
+        let at = stamp.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
         need(!self.review || !auto, "source_review")?;
         self.pending = 0;
         for node_pass in [true, false] {
@@ -622,7 +668,7 @@ impl Source {
         self.error.clear();
         self.version = b.version;
         self.rev += 1;
-        self.next = time() as u64 + self.seconds;
+        self.next = stamp.timestamp() as u64 + self.seconds;
         c.event(
             &actor,
             if auto { "source.sync" } else { "source.import" },
@@ -800,10 +846,12 @@ impl Server {
         fetched: Option<Result<Fetched>>,
     ) -> Result<V> {
         self.authorize_source(a, v)?;
+        let locked = self.safe_key.is_none();
         let mode = s(v, "mode");
         if mode == "list" {
+            let at = clock().timestamp() as u64;
             return Ok(
-                json!({"sources":self.catalog.sources.values().map(|src|src.summary(a)).collect::<Vec<_>>()}),
+                json!({"safe_locked":locked,"sources":self.catalog.sources.values().map(|src|src.summary(a,locked,at)).collect::<Vec<_>>()}),
             );
         }
         let mut c = self.catalog.clone();
@@ -929,7 +977,7 @@ impl Server {
             );
             c.sources.insert(src.id.clone(), src.clone());
             self.commit(c).await?;
-            return Ok(src.summary(a));
+            return Ok(src.summary(a, locked, clock().timestamp() as u64));
         }
         let mut src = c.sources.get(s(v, "id")).cloned().ok_or("missing")?;
         need(src.rev == num(v, "rev"), "conflict")?;
@@ -983,7 +1031,7 @@ impl Server {
             );
             c.sources.insert(src.id.clone(), src.clone());
             self.commit(c).await?;
-            return Ok(src.summary(a));
+            return Ok(src.summary(a, locked, clock().timestamp() as u64));
         }
         let fetched = fetched.ok_or("config")??;
         src.request(self)?;
@@ -998,7 +1046,7 @@ impl Server {
             Ok(b) => b,
             Err(error) => {
                 src.error = error.into();
-                src.attempt = now();
+                src.attempt = clock().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
                 src.rev += 1;
                 c.event(
                     a,
@@ -1035,35 +1083,42 @@ impl Server {
         src.merge(&mut c, b, &plan, Some(a))?;
         c.validate_new_placements(&self.catalog)?;
         self.commit(c).await?;
-        Ok(src.summary(a))
+        Ok(src.summary(a, locked, clock().timestamp() as u64))
     }
 }
 pub(super) fn scheduler(state: App) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(3)).await;
-            let ids: Vec<_> = state
-                .lock()
-                .await
-                .catalog
-                .sources
-                .values()
-                .filter(|s| s.seconds > 0 && s.next <= time() as u64)
-                .map(|s| s.id.clone())
-                .collect();
-            for key in ids {
-                let (mut src, request, revision) = {
+            let ids: Vec<_> = {
+                let srv = state.lock().await;
+                let locked = srv.safe_key.is_none();
+                let at = clock().timestamp() as u64;
+                srv.catalog
+                    .sources
+                    .values()
+                    .filter(|s| s.schedule(locked, at).ready())
+                    .map(|s| (s.id.clone(), s.rev))
+                    .collect()
+            };
+            for (key, selected_rev) in ids {
+                let (mut src, request, revision, safe_epoch) = {
                     let srv = state.lock().await;
-                    let Some(src) = srv.catalog.sources.get(&key).filter(|s| s.seconds > 0) else {
+                    let Some(src) = srv.catalog.sources.get(&key) else {
                         continue;
                     };
-                    if srv.safe_key.is_none() {
+                    if src.rev != selected_rev
+                        || !src
+                            .schedule(srv.safe_key.is_none(), clock().timestamp() as u64)
+                            .ready()
+                    {
                         continue;
                     }
                     (
                         src.clone(),
                         src.request(&srv),
                         srv.catalog.safe.records.get(&src.entry).map(|r| r.rev),
+                        srv.safe_epoch,
                     )
                 };
                 let result = match request {
@@ -1072,6 +1127,7 @@ pub(super) fn scheduler(state: App) {
                 };
                 let mut srv = state.lock().await;
                 if srv.safe_key.is_none()
+                    || safe_epoch != srv.safe_epoch
                     || srv
                         .catalog
                         .sources
@@ -1091,9 +1147,10 @@ pub(super) fn scheduler(state: App) {
                 if let Err(e) = outcome {
                     c = srv.catalog.clone();
                     let s = c.sources.get_mut(&key).unwrap();
-                    s.attempt = now();
+                    let stamp = clock();
+                    s.attempt = stamp.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
                     s.error = e.into();
-                    s.next = time() as u64 + s.seconds;
+                    s.next = stamp.timestamp() as u64 + s.seconds;
                     s.rev += 1;
                     c.event(
                         &src.actor(),

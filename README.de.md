@@ -1,6 +1,6 @@
 # Blockwart lokal
 
-**0.3.4 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
+**0.3.5 · Entwicklungsstand.** Für eine Neuinstallation ein leeres Verzeichnis und Testdaten verwenden. Für die eingebettete 0.3.0 gibt es einen [Updateweg](#updates). Ein Merge auf main veröffentlicht kein Release.
 
 [Ordnerstruktur](docs/development.md#repository-layout) · [Aus dem Quellcode bauen](docs/development.md#build-from-source) · [CI und Tests](docs/development.md#continuous-integration)
 
@@ -9,6 +9,8 @@
 Beim ersten Besuch ist Englisch voreingestellt. Deutsch sowie Hell- und Dunkelmodus lassen sich vor der Anmeldung und in der Anwendung umschalten. Unter **Einstellungen** kann das Gerätedesign übernommen werden. Die Auswahl wird in diesem Browser pro Adresse gespeichert.
 
 Blockwart läuft auf Linux x86-64 oder unter Windows mit WSL Ubuntu. Im Paket sind Server und Webclient enthalten. Die Einrichtung verwendet Python 3.10 oder neuer.
+
+**Angemeldet bleiben** ist beim Anmelden zunächst ausgeschaltet. Ohne Häkchen gilt die Sitzung nur im aktuellen Tab und höchstens acht Stunden. Mit Häkchen kannst du Blockwart im selben Browser unter derselben Adresse bis zu 30 Tage ohne erneute Anmeldung öffnen. Verwende das nur auf einem vertrauenswürdigen Gerät. Abmelden beendet die Sitzung in allen zugehörigen Tabs. Auch ein Passwortwechsel, eine Kontosperre oder ein Neustart des Blockwart-Servers beendet die Sitzung.
 
 ## Updates
 
@@ -50,7 +52,7 @@ Für eine zusätzliche, leere Kopie prüft `Install.ps1 -Destination 'C:\Apps\Bl
 ## Erste Schritte
 
 1. **Start.cmd** im entpackten Ordner ausführen. Die Anwendung läuft auf [127.0.0.1:39741](http://127.0.0.1:39741/). Beim ersten Start zeigt der Editor den einmaligen Schlüssel aus `runtime/setup.key`. Alternativ die Datei lokal öffnen. Jeder Neustart vor der Ersteinrichtung ersetzt den Einrichtungsschlüssel.
-2. Schlüssel, Benutzernamen und ein eigenes Passwort mit mindestens acht Zeichen eingeben. Verwende möglichst ein längeres, einzigartiges Passwort. Der erste Zugang ist ein menschlicher Administrator. Der Schlüssel wird nach erfolgreicher Einrichtung entfernt. Anmeldesitzungen gelten acht Stunden.
+2. Schlüssel, Benutzernamen und ein eigenes Passwort mit mindestens acht Zeichen eingeben. Verwende möglichst ein längeres, einzigartiges Passwort. Der erste Zugang ist ein menschlicher Administrator. Der Schlüssel wird nach erfolgreicher Einrichtung entfernt. Die erste Sitzung gilt bis zu acht Stunden.
 3. Optional einen Agenten einrichten, Token sicher übernehmen und über „Token testen“ den MCP-Werkzeugkatalog abrufen. Alternativ überspringen. Unter **Einstellungen → Einrichtung öffnen** kannst du den zweiten Schritt erneut aufrufen.
 4. Unter **Datenimport** eine Vorschau öffnen. „Betrieb & IP-Vergabe“ zeigt die Schichten eines Dienstes, einen zweiten Standort und eine IP-Reservierung. „Dienste & Verbindungen“ zeigt Proxyregeln und Sensoren. „Zwei Standorte & Routing“ enthält VPN, Netzbereiche und Kameras. „Katalog & Wissen“ enthält Doku, Runbook, Projekt und Belege. Alle Beispiele sind synthetisch. Erst die Bestätigung legt Objekte an.
 5. Über **Stop.cmd** den eigenen Neubau beenden. Nur eine Instanz mit diesem Port starten. Die Daten bleiben unter `runtime/` erhalten. Die ZIP-Datei enthält keine Laufzeitdaten.
@@ -67,9 +69,9 @@ Unter **Weblink hinzufügen** kannst du GitHub, Gitea, Artikel, Issues und Dokum
 
 ## Inventar, Wege und Wissen
 
-**Schnellfilter** legt für dein Konto in diesem Browser fest, welche Karten im Inventar erscheinen. Auch ohne Karten bleibt die Auswahl erreichbar. Über Karten oder **Alle Typen** kannst du beispielsweise Hosts und Dienste zusammen anzeigen. Die Suche und weitere Filter grenzen die Treffer ein. **Alle Typen** hebt nur die Typauswahl auf.
+**Karten anpassen** legt für dein Konto in diesem Browser fest, welche Karten im Inventar erscheinen. Unter **Filter** findest du Objekttypen, Laufzeitstatus, Ausführungstyp, Technologie, besondere Markierung und Ausführungsort. Die Karten und der Filter teilen sich die Typauswahl. Auch bei geschlossenem Filter lassen sich einzelne Kriterien entfernen. **Alle Typen** hebt nur die Typauswahl auf. **Alle zurücksetzen** leert auch die Suche.
 
-Direkt unter dem Logo kannst du die Seitenleiste verkleinern oder ausblenden. Der Schalter am linken Rand stellt die vorherige Breite wieder her. Unter **Verwaltung** findest du unter anderem Datenimport und Feldschema. Die Lupe rechts oben oder Strg+K öffnet die Suche. Im Inventar filtert sie direkt. Mit Eingabe oder links über **Katalog durchsuchen** öffnest du die vollständige Trefferliste.
+Direkt unter dem Logo kannst du die Seitenleiste verkleinern oder ausblenden. Der Schalter am linken Rand stellt die vorherige Breite wieder her. Unter **Verwaltung** findest du unter anderem Datenimport und Feldschema. Tippe direkt ins Suchfeld rechts oben oder springe mit Strg+K hinein. Im Inventar filtert sie direkt. Mit Eingabe oder links über **Katalog durchsuchen** öffnest du die vollständige Trefferliste.
 
 Die Übersicht und der Editor verwenden dieselben Feldnamen und Werte der jeweiligen Revision. Leere optionale Felder sind als **Nicht eingetragen** erkennbar.
 
@@ -92,7 +94,11 @@ Unter **Bearbeiten → Verantwortlich** kannst du als Administrator eine aktive 
 
 ## Konten und Agenten
 
-Unter **Benutzer & Agenten → Zugang anlegen** Person oder Agent wählen. „Gezielte Freigaben“ beschränkt die Sicht auf eigene Objekte und explizite Freigaben. Rechte für ein Objekt oder seinen Teilbaum sind Lesen, Kommentieren, Bearbeiten und Objekt verwalten. Die globale Rolle Leser oder Bearbeiter gilt dagegen im ganzen Katalog. Freigaben addieren sich. Es gibt keine negativen Ausnahmen zu einer globalen Rolle.
+Unter **Benutzer & Agenten → Zugang anlegen** Person oder Agent wählen. „Ausgewählte Objekte“ beschränkt die Sicht auf eigene Objekte und explizite Freigaben. Rechte für ein Objekt oder seinen Teilbaum sind Lesen, Kommentieren, Bearbeiten und Objekt verwalten. Die globale Rolle Leser oder Bearbeiter gilt dagegen im ganzen Katalog. Freigaben addieren sich. Es gibt keine negativen Ausnahmen zu einer globalen Rolle.
+
+Soll ein Agent alle Objekte bearbeiten, wähle **Bearbeiter** und beim Token **Bearbeiten im Rahmen der Kontorechte**. Zusätzliche Freigaben brauchst du dafür nicht. Mit **Nur lesen** darf derselbe Agent über diesen Token nur lesen. Für einzelne schreibbare Objekte bei sonstigem Lesezugriff wähle **Leser**, gib die betreffenden Objekte zum Bearbeiten frei und erlaube dem Token die Bearbeitung.
+
+Unter **Tresor und eigene Felder** kannst du einen separaten Token zum Anlegen optionaler Felder erlauben. Wähle dafür die Tokenberechtigung **Lesen und optionale Felder anlegen**. Dieser Token darf beispielsweise ein neues VLAN-Feld definieren. Für die Werte brauchst du einen Token mit Schreibrecht. Der Tresorschalter am Token erlaubt Zugriff auf zugewiesene Zugangsdaten im entsperrten Tresor, auch bei einem Lesetoken. Tokens mit dieser Berechtigung können Passwörter im Klartext abrufen.
 
 Beispiel mit einem Host, einer untergeordneten VM und einem Dienst in der VM. **Bearbeiten** am Host erlaubt Änderungen am Host und das Anlegen neuer Untereinträge. Erst **Untergeordnete Einträge einschließen** erweitert diese Freigabe auf bestehende und künftige Kinder und Enkel im Katalog. „Läuft auf“ allein vererbt keine Rechte. Für Ausnahmen nur die gewünschten Zweige freigeben. Direkte Leserechte am Dienst schränken geerbte Schreibrechte nicht ein. Selbst angelegte Einträge bleiben nach Entfernen einer Freigabe im Besitz des Agenten. Ein Lesetoken begrenzt den Zugriff auf Lesen. [Beispiele](docs/security.md#who-can-edit-a-child)
 
@@ -129,6 +135,8 @@ Unter **Runbooks** findest du auch vorhandene Dokumente. Ein neues Runbook ist w
 3. Unter **Datenquellen → Quelle hinzufügen** den Namen, die HTTPS-Basisadresse (z. B. `https://pve.example:8006`), Ziel und Tresoreintrag wählen. Bei privater Zertifizierungsstelle deren öffentliches CA-Zertifikat als PEM eintragen. Private Schlüssel gehören dort nicht hinein.
 4. Unter **Importierte Daten** die gewünschten Angaben auswählen. **Import prüfen**, die Knoten und Gäste vergleichen und übernehmen. Blockwart ruft die API-Version und die Cluster-Ressourcen ab. Die Versionsangabe gilt für den abgefragten API-Server. Stand und Ressourcen der einzelnen Gäste stammen aus der Ressourcenliste. Vorlagen und Speicherobjekte werden übersprungen.
 5. Optional einen Abgleich ab 300 Sekunden planen, vorbelegt sind 900 Sekunden. Der erste geplante Abruf erfolgt zeitnah. Für weitere Abfragen muss der Tresor entsperrt sein. Der Zeitplan gehört zur registrierten Quelle und bleibt unabhängig von der auslösenden Sitzung bestehen. Mit „Deaktivieren“ oder „Quelle trennen“ beenden.
+
+Nach einem Neustart bleibt der Tresor gesperrt. Unter **Datenquellen** siehst du je Quelle das Intervall, eine mögliche Sperre, den nächsten oder überfälligen Termin und den letzten erfolgreichen Abgleich. Ein gesperrter Tresor verursacht keinen Proxmox-Fehler. Ein Administrator kann ihn unter **Lokaler Tresor** entsperren. Der nächste automatische Lauf holt einen fälligen Abgleich einmal nach. Erst der erfolgreiche Abruf aktualisiert die Daten. [Details für API und MCP](docs/integrations.md#scheduled-sync-after-a-restart)
 
 Alle aktiven Administratoren können über **Datenquelle bearbeiten** die vorhandene Verbindung verwalten. Agenten brauchen ein Vollzugriffstoken mit Tresorfreigabe. Der persönliche Eintrag des Erstellers bleibt privat. Bei einem Wechsel von Adresse, CA oder Ziel sowie nach Deaktivierung des bisherigen Zugangs einen eigenen Zugang neu zuordnen. Dann Änderungen prüfen und die Synchronisierung bei Bedarf wieder aktivieren. Für mehrere Knoten einen Standort und pro Zeile `Knotenname=Host-ID` eintragen. Ohne Zuordnung bleibt der physische Ausführungsort offen.
 

@@ -45,6 +45,8 @@ The PR checks GitHub's proposed merge. After a normal merge to `main`, CI compar
 
 The cache holds Cargo registry downloads and compiled dependencies on Ubuntu, keyed by architecture, Rust version and Cargo inputs. Cargo revalidates partial matches. The workspace binary is removed from new cache entries after copying it to `bin/`. A cache miss on a verified merge builds the shared dependencies on `main` because other PRs cannot reuse a PR's private cache.
 
+The scheduler restart test runs from `cargo test --locked` and needs Python 3 and OpenSSL. Its controlled clock exists only in the Rust test executable. The fixture uses disposable storage and loopback ports.
+
 The full job builds the UI and Rust server once and checks documentation, unit tests and first-run setup. It runs the API/MCP, Chrome and package suites in parallel on the same runner. Each has a separate catalog. API tests use port 39742 with `--parallel-ui`, Chrome uses 39764, and packaging uses temporary ports. Every suite must pass. CI publishes no installation package and performs no deployment.
 
 To reproduce the CI checks on Linux x86-64, use a fresh checkout with Rust 1.101.0, Node.js 24, Python 3.11+ (for `tomllib`), OpenSSL and Google Chrome. Run both build blocks above, then:

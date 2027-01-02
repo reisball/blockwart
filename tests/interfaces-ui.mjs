@@ -36,7 +36,16 @@ try {
   await btn("Confirm import").waitFor();
   const { plan } = await upload({ file });
   await upload({ file, plan, apply: true });
+  // Type while the navigation refresh is still pending.
+  let resume;
+  const paused = new Promise((resolve) => (resume = resolve));
+  const pending = page.waitForRequest("**/api/snapshot");
+  await page.route("**/api/snapshot", async (route) => {
+    await paused;
+    await route.continue();
+  }, { times: 1 });
   await btn("Inventory").click();
+  await pending;
   const dialog = page.getByRole("dialog");
   const save = async (name = "Save") => {
     await dialog.getByRole("button", { name, exact: true }).click();
@@ -55,8 +64,11 @@ try {
   const port = page.locator('[data-port="nw-v1"]');
   const path = page.locator("[data-interfaces]");
   const site = page.locator('[data-item="nw-b"]');
-  await btn("Search").click();
+  assert(await q.isVisible());
   await q.fill("Site B");
+  resume();
+  await site.waitFor();
+  assert.equal(await q.inputValue(), "Site B");
   await press(site);
   await lan.waitFor();
   assert.match(await lan.innerText(), /10\.20\.0\.7/);

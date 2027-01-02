@@ -21,10 +21,10 @@ try {
   await btn("Preview example").click();
   await btn("Confirm import").click();
   await btn("Open inventory").click();
-  const controls = page.locator(".compute-filter");
-  await controls.locator("summary").focus();
+  const controls = page.locator(".inventory-filters");
+  await btn("Filters").focus();
   await page.keyboard.press("Enter");
-  const type = controls.getByLabel("Compute type");
+  const type = controls.getByRole("combobox", { name: "Compute type" });
   await type.selectOption("physical_host");
   for (const id of ["metal-a", "metal-b", "metal-c"])
     await page.locator('[data-item="' + id + '"]').waitFor();
@@ -62,13 +62,20 @@ try {
   assert.equal(await page.locator("button.itemrow").count(), 1);
   await controls.getByLabel("Include nested workloads").check();
   assert.equal(await page.locator("button.itemrow").count(), 6);
-  await page.getByLabel("Runtime state").selectOption("stopped");
+  await controls.getByRole("combobox", { name: "Runtime state" }).selectOption("stopped");
   assert.equal(await page.locator("button.itemrow").count(), 2);
   await type.selectOption("system_container");
+  await btn("Filters").click();
+  assert.equal(await btn("Filters").getAttribute("aria-expanded"), "false");
+  await controls.getByRole("button", { name: /Remove filter · Runtime state/ }).click();
+  assert.equal(await controls.getByRole("button", { name: /Remove filter · Runtime state/ }).count(), 0);
+  assert.equal(await controls.getByRole("button", { name: /Remove filter · Execution host/ }).count(), 2);
+  await btn("Filters").click();
+  await controls.getByRole("combobox", { name: "Runtime state" }).selectOption("stopped");
   await page.setViewportSize({ width: 320, height: 780 });
   await page.emulateMedia({ colorScheme: "dark" });
   await btn("Deutsch").click();
-  await controls.getByLabel("Ausführungstyp").waitFor();
+  await controls.getByRole("combobox", { name: "Ausführungstyp" }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
   await page.locator('[data-item="guest-lxc"]').click();
   await page.getByText(/Laufzeitstatus/).waitFor();
@@ -88,7 +95,7 @@ try {
     .waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "OK localhost, independent compute filters, 3 hosts, full paths, keyboard, back, resources, mobile, DE/EN, dark/light and typed edits",
+    "OK localhost, unified inventory filters, 3 hosts, full paths, keyboard, back, resources, mobile, DE/EN, dark/light and typed edits",
   );
 } finally {
   await browser.close();

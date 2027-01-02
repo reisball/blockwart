@@ -4,9 +4,9 @@
 
 ## Work in Inventory
 
-- Open **Quick filters** above the cards to choose any of the ten standard inventory types. The initial four are hosts, devices, networks and services. Hiding all cards keeps the settings control. Your selection is saved per account in this browser. Counts include the visible, non-archived inventory for that type regardless of the current search.
-- Use the type picker or cards to toggle one or more types. A host or service matches when both are selected. Search, status and compute filters further narrow that set. **All types** clears only the type selection. Use the reset button to clear all filters.
-- In the header, select **Search** or press Ctrl/Cmd+K. Typing in Inventory narrows its list and suggests catalog entries. Enter opens the full catalog results. **Infrastructure → Search catalog** opens that view directly. Escape clears a header search.
+- Open **Customize cards** above the cards to choose any of the ten standard inventory types. The initial four are hosts, devices, networks and services. Hiding all cards keeps the settings control. Your selection is saved per account in this browser. Counts include the visible, non-archived inventory for that type regardless of the current search.
+- Open **Filters** or use the cards to select one or more object types. A host or service matches when both are selected. Search, status and compute filters further narrow that set. **All types** clears only the type selection. The active filters stay visible when the panel is closed. Remove one with its × or use **Reset all** to clear every filter including the search.
+- Type directly into the search field in the header or press Ctrl/Cmd+K. Typing in Inventory narrows its list and suggests catalog entries. Enter opens the full catalog results. **Infrastructure → Search catalog** opens that view directly. Escape clears a header search.
 - The compact controls below the logo switch to icons or hide the sidebar. Restore the previous width from the left edge. Mobile uses **Menu**. The layout respects reduced motion and retains drafts. Expand **Administration** to reach sources, safe, accounts, field schema, import and settings. Availability depends on your rights.
 - **Overview** and **Edit** use the same applicable fields, including role-specific definitions. For imported records, **Show empty fields** reveals missing optional values. A lock marks a source-managed field. Deselect it or deactivate the source to keep the value and edit it locally. Compare the revision number when checking a change. Source fields are read-only and manual specifications stay independent of observed capacity. Object permissions determine whether **Edit** is available.
 
@@ -22,7 +22,7 @@ For agents request `blockwart.inspect` with `sections:["skill"]`. Follow visible
 
 ## Compute and placement
 
-Import [the mixed example](../examples/compute.json) into a disposable catalog. Use **Inventory → Compute filters**. Choose physical host to see three machines. Choose Metal A and enable nested workloads to find the web application and database. Open either one to trace each layer. Metal B and Metal C host services directly.
+Import [the mixed example](../examples/compute.json) into a disposable catalog. Use **Inventory → Filters**. Choose physical host to see three machines. Choose Metal A and enable nested workloads to find the web application and database. Open either one to trace each layer. Metal B and Metal C host services directly.
 
 The object ID stays stable across renames and moves. A host represents one machine with location, hardware, management references and optional OS. A service represents an application with its own endpoints and health checks. The `host` and `service` kinds determine the compute types `physical_host` and `service`. Use a `system` with `compute.type` for the other layers.
 

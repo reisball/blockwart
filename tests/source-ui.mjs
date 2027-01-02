@@ -130,6 +130,7 @@ try {
   page.on("dialog", (d) => d.accept());
   await click("Quelle registrieren");
   await page.getByRole("heading", { name }).waitFor();
+  await page.getByText(/Noch kein erfolgreicher Abgleich/).waitFor();
   await click("Datenquelle bearbeiten");
   assert(await page.getByLabel("Adressen laufender Gäste abfragen").isChecked());
   assert(!(await page.getByLabel("Speicherplatz", { exact: true }).isChecked()));
@@ -162,7 +163,7 @@ try {
     .first()
     .waitFor();
   await click("Inventar");
-  await click("Suche");
+  await page.locator(".head-search input").waitFor();
   await page.locator(".search input").first().fill("192.0.2.201");
   await page
     .locator("button.itemrow")
@@ -259,6 +260,71 @@ try {
   await page.locator("[data-source-details]").getByText("Wartet auf nächsten Abgleich").waitFor();
   await click("Datenquellen");
   const sourcePanel = page.locator("section").filter({ has: page.getByRole("heading", { name }) });
+  // Replay schedule projections only. The controlled-clock test checks the
+  // scheduler, provider request counts and API/MCP equality independently.
+  const status = sourcePanel.locator("[data-schedule]");
+  const actual = await (
+    await page.request.post(base + "/api/source", {
+      data: { mode: "list" },
+      headers: { Authorization: "Bearer " + (await page.evaluate(() => sessionStorage.bwSession)) },
+    })
+  ).json();
+  const saved = actual.sources.find((source) => source.name === name);
+  assert(saved.success && !saved.schedule.enabled);
+  const due = 1800000000;
+  let sample = {
+    ...saved,
+    seconds: 900,
+    success: new Date((due - 900) * 1000).toISOString(),
+    schedule: { enabled: true, blocked_reason: "safe_locked", due_at: due, due: false, overdue: false },
+  };
+  const path = "**/api/source";
+  const replay = async (route) => {
+    if (route.request().postDataJSON().mode !== "list") return route.continue();
+    return route.fulfill({ json: { sources: [sample], safe_locked: !!sample.schedule.blocked_reason } });
+  };
+  await page.route(path, replay);
+  // A foreground refresh preserves the operator's draft interval.
+  const interval = sourcePanel.getByLabel("Abgleich in Sekunden");
+  await interval.fill("1200");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await status.getByText(/Geplant alle 15 min/).waitFor();
+  await status.getByText(/Blockiert durch gesperrten Tresor/).waitFor();
+  await status.getByText(/Nächster Lauf/).waitFor();
+  assert.equal(await interval.inputValue(), "1200");
+  assert.doesNotMatch(await status.innerText(), /Überfällig/);
+  sample.schedule.due = sample.schedule.overdue = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await status.getByText(/Überfällig seit/).waitFor();
+  await click("English");
+  await status.getByText("Blocked by locked safe").waitFor();
+  const format = (seconds) =>
+    page.evaluate(
+      (s) =>
+        new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(s * 1000)),
+      seconds,
+    );
+  await status.getByText("Overdue since · " + (await format(due))).waitFor();
+  await status.getByText("Last success · " + (await format(due - 900))).waitFor();
+  sample.error = "source_http";
+  sample.attempt = new Date(due * 1000).toISOString();
+  await click("Refresh view");
+  await sourcePanel.getByText(/The API rejected/).waitFor();
+  assert.match(await status.innerText(), /Blocked by locked safe/);
+  sample.schedule.blocked_reason = null;
+  await click("Refresh view");
+  await status.getByText("Blocked by locked safe").waitFor({ state: "detached" });
+  await status.getByText(/Overdue since/).waitFor();
+  sample.error = "";
+  sample.schedule = { enabled: true, blocked_reason: null, due_at: due + 900, due: false, overdue: false };
+  sample.success = sample.attempt;
+  await click("Refresh view");
+  await status.getByText("Next run · " + (await format(due + 900))).waitFor();
+  await status.getByText("Last success · " + (await format(due))).waitFor();
+  await page.unroute(path, replay);
+  await click("Deutsch");
+  await click("Ansicht aktualisieren");
+  await status.getByText("Manuell").waitFor();
   await sourcePanel.getByRole("button", { name: "Deaktivieren" }).click();
   await page.getByText(/Inaktiv. Zum Fortsetzen/).waitFor();
   await click("Inventar");
@@ -281,7 +347,7 @@ try {
   await dialog.waitFor({ state: "detached" });
   await page.locator('[data-field="cpu"] dd').filter({ hasText: "6" }).waitFor();
   await click("Inventar");
-  await click("Suche");
+  await page.locator(".head-search input").waitFor();
   await page.locator(".search input").first().fill(sunday);
   await page.locator('[data-item="' + deployment + '"] [data-responsible]').waitFor();
   assert.match(await page.locator('[data-item="' + deployment + '"]').innerText(), /Geerbt/);

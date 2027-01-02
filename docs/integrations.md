@@ -26,6 +26,22 @@ Every active administrator can use **Edit source**, inspect non-secret settings,
 
 For a site, enter one `node=host-id` pair per line. Unmapped nodes have no inferred physical location. A single host target accepts one node. With guest options disabled the adapter reads only `version` and `cluster/resources`. It maps each node to an installed platform, QEMU to a VM and LXC to a system container. CPU, memory and disk limits describe node-visible capacity or guest allocation. Node disk scope is the root filesystem. The defaults need no SSH, guest agent or storage-specific privileges.
 
+### Scheduled sync after a restart
+
+Open **Data sources** to see the configured interval, whether a locked safe blocks the next run, its deadline, the last actual success and any previous error. Unlock the safe as an authorized administrator to resume. After an intentional lock, keep it locked until you want scheduled reads to resume. No manual preview is necessary. A due source gets one normal run even after several missed intervals. Unlocking alone never updates observations.
+
+Use `POST /api/source` or `blockwart.source` with `{"mode":"list"}` under the same source administration permissions. The list includes `safe_locked`. Every source summary retains `seconds`, `attempt`, `success` and `error` and adds `schedule`.
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | A positive interval is configured. A disabled schedule is never blocked or overdue. |
+| `blocked_reason` | `safe_locked` for an enabled schedule with a locked safe, even before its deadline. Otherwise null. |
+| `due_at` | Persisted deadline in Unix seconds. Null when disabled or due immediately after scheduling. |
+| `due` | The scheduler would be due now, independently of the lock. A newly enabled schedule is due immediately. |
+| `overdue` | The stored deadline has been reached. An immediate first run has no missed timestamp. |
+
+An empty `success` means no successful sync yet. A skipped tick makes no provider request or change to the revision, audit history, deadlines or observations. Overdue observations are stale. A failed request retains the previous success and records its own attempt, error and retry deadline. The lock and that previous failure can appear together. The existing foreground refresh updates this view without contacting Proxmox.
+
 ### Choose source observations
 
 Under **Data sources → Edit source → Imported data**, select what to collect. The same choices are available in `blockwart.source` and `POST /api/source`. The external ID is displayed by default. Hiding it leaves the internal identity mapping intact. The optional object label is public to readers of that object. The connection name, credential binding, API version and server URL stay with the administration of the source. Initial names are editable. Tracking the provider's current name adds a separate observation.
