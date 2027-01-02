@@ -113,7 +113,7 @@
           mode: role === "admin" ? "full" : role === "reader" ? "read" : "write",
           label: tokenName.trim(),
           safe: allowSafe,
-          days: 90,
+          days: permanent ? undefined : 90,
           permanent,
           confirmed,
         },
@@ -399,9 +399,10 @@
               >{/if}
             <label class="inline"
               ><input type="checkbox" bind:checked={permanent} />{t(
-                "Valid until revoked (otherwise 90 days)",
+                "Valid until revoked",
               )}</label
             >
+            {#if !permanent}<small>{t("Days valid")} · 90</small>{/if}
             <label class="inline"
               ><input type="checkbox" bind:checked={allowSafe} />{t("Retrieve assigned local secrets")}</label
             >

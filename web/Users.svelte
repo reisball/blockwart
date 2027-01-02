@@ -1,5 +1,8 @@
 <script>
   import McpConnect from "./McpConnect.svelte";
+  import Fold from "./Fold.svelte";
+  import ObjectGrants from "./ObjectGrants.svelte";
+  import TokenAccess from "./TokenAccess.svelte";
   import Icon from "./Icon.svelte";
   import { api, problem, lang } from "./api.js";
   import { onMount } from "svelte";
@@ -56,20 +59,24 @@
     copied = false;
     error = "";
   }
-  function grant() {
-    edit.grants = [...edit.grants, { target: "", level: "read", tree: false }];
+  function tokenData() {
+    const { expires, days, permanent, ...data } = token;
+    if (token.adjust) return data;
+    return edit.kind === "agent" && permanent ? { ...data, permanent: true } : { ...data, days };
   }
-  function affected(g, d) {
-    let r = d;
-    while (r) {
-      if (r.id === g.target) return true;
-      if (!g.tree) break;
-      r = rows.find((x) => x.data.id === r.parent)?.data;
-    }
-    return false;
+  function permissions(user) {
+    if (!user) return "";
+    const { active, role, grants, create, schema, personal, vault } = user;
+    return JSON.stringify({ active, role, grants, create, schema, personal, vault });
   }
+  $: saved = users.find((user) => user.id === edit?.id);
+  $: pending = edit?.id && (edit.password || permissions(edit) !== permissions(saved));
+  $: roleName = (role) =>
+    role === "scoped" ? t("Selected objects") : role === "admin" ? t("Administrator") : label(role);
+  $: if (edit && !edit.schema && token.mode === "schema") token.mode = "read";
   async function save() {
     if (busy) return;
+    if (edit.id && issue && !pending) return;
     if (edit.id && !edit.active && !confirm(t("Disable access and revoke all tokens?"))) return;
     if (edit.id && edit.password && !confirm(t("Reset password and revoke tokens?"))) return;
     busy = true;
@@ -78,7 +85,7 @@
       const out = await api("account", {
         ...edit,
         tokens: undefined,
-        token: issue && !edit.id ? token : undefined,
+        token: issue && !edit.id ? tokenData() : undefined,
       });
       secret = out.token?.value || "";
       tokenId = out.token?.id || "";
@@ -106,7 +113,7 @@
     busy = true;
     error = "";
     try {
-      const out = await api("token", { id: edit.id, ...token, old: old || token.old, revoke });
+      const out = await api("token", { id: edit.id, ...tokenData(), old: old || token.old, revoke });
       secret = out.value || "";
       tokenId = out.id || "";
       copied = false;
@@ -129,9 +136,6 @@
     }
   }
   $: visible = users.filter((u) => u.name.toLowerCase().includes(q.toLowerCase()));
-  $: count = edit
-    ? rows.filter((r) => edit.role !== "scoped" || edit.grants.some((g) => affected(g, r.data))).length
-    : 0;
 </script>
 
 <div class="tools">
@@ -159,7 +163,7 @@
         ></span
       >
       <span
-        >{label(u.role)}<small
+        >{roleName(u.role)}<small
           >{u.grants.length}
           {u.grants.length === 1 ? t("grant") : t("grants")}</small
         ></span
@@ -207,6 +211,7 @@
                     edit.kind = k;
                     edit.personal = k === "human" ? "write" : "";
                     issue = k === "agent";
+                    token = { ...blank(), label: k === "agent" ? "MCP" : "" };
                     edit.password = "";
                     edit.vault = "";
                   }}
@@ -217,7 +222,7 @@
             >{t("Name and login")}<input
               required
               maxlength="90"
-              placeholder={edit.kind === "agent" ? "z. B. Lesebot" : "Name"}
+              placeholder={edit.kind === "agent" ? t("e.g. Lab assistant") : "Name"}
               bind:value={edit.name}
             /></label
           >
@@ -242,90 +247,88 @@
               }}
             >
               {#each ["scoped", "reader", "editor", "admin"] as role}<option value={role}
-                  >{label(role)}</option
+                  >{roleName(role)}</option
                 >{/each}</select
             ></label
           >
-          <div class="notice">
-            {edit.role === "scoped"
-              ? t("Only owned and explicitly shared entries.")
-              : edit.role === "reader"
-                ? t("Can read the entire catalog.")
-                : edit.role === "editor"
-                  ? t("Can read, create and edit all items.")
-                  : t("Full catalog. Agent administration requires a full access token.")}
+          <div class="notice" data-account-access>
+            {#if edit.role === "scoped"}
+              {t("Only objects this account created or was granted access to.")}
+            {:else if edit.role === "reader"}
+              {t("Can read the entire catalog.")}
+            {:else if edit.role === "editor"}
+              {t("Can read, create and edit all objects without extra grants. No account administration.")}
+            {:else}
+              {t("Full catalog. Agent administration requires a full access token.")}
+            {/if}
           </div>
-          {#if edit.role === "scoped" || edit.role === "reader"}<label class="inline"
-              ><input type="checkbox" bind:checked={edit.create} />{t("Create items and projects")}</label
-            >{/if}
-          <label class="inline"
-            ><input type="checkbox" bind:checked={edit.schema} />{t(
-              "Allow a dedicated schema extension token",
-            )}</label
-          >
-          <small>{t("A schema token can add optional fields but cannot change values.")}</small>
-          <label
-            >{t("Personal wallet")}<select bind:value={edit.personal}
-              ><option value="">{t("No access")}</option><option value="read">{t("Read")}</option><option
-                value="write">{t("Read and save")}</option
-              ></select
-            ></label
-          >
-          <small>{t("Manage shared areas in the local safe. Agents also need a safe-enabled token.")}</small>
-          {#if edit.kind === "human" || edit.role === "admin"}<label
-              >OpenBao<select bind:value={edit.vault}
-                ><option value="">{t("No access")}</option><option value="read">{label("read")}</option
-                ><option value="manage">{t("Manage")}</option></select
-              ></label
-            >{/if}
-          <div class="line">
-            <strong>{t("Additional grants")}</strong><button type="button" on:click={grant}
-              ><Icon name="Plus" />{t("Grant")}</button
+          {#if edit.role === "scoped" || edit.role === "reader"}
+            <label class="inline"
+              ><input type="checkbox" bind:checked={edit.create} />{t(
+                "Create top-level objects and projects",
+              )}</label
             >
-          </div>
-          {#each edit.grants as g, j}
-            <div class="subpanel">
-              <label
-                >{t("Target")}<select required bind:value={g.target}
-                  ><option value="">{t("Select object")}</option>{#each rows as r}<option value={r.data.id}
-                      >{r.data.name} · {r.data.id}</option
-                    >{/each}</select
-                ></label
-              >
-              <div class="line">
-                <select aria-label={t("Level")} bind:value={g.level}
-                  >{#each ["read", "comment", "edit", "manage"] as p}<option value={p}>{label(p)}</option
-                    >{/each}</select
-                >
-                <button
-                  type="button"
-                  aria-label={t("Remove")}
-                  on:click={() => (edit.grants = edit.grants.filter((_, k) => k !== j))}
-                  ><Icon name="Trash2" /></button
-                >
-              </div>
-              <label class="inline"
-                ><input type="checkbox" bind:checked={g.tree} />{t("Include descendants")}</label
-              >
-              {#if g.target}<small
-                  >{rows
-                    .filter((r) => affected(g, r.data))
-                    .map((r) => r.data.name)
-                    .join(" · ")}</small
-                >{/if}
-            </div>
-          {/each}
-          <small>{t("Visible via role and grants")} · {count} / {rows.length}</small>
-          {#if edit.id}<label class="inline"
+          {/if}
+          <ObjectGrants {rows} {t} {label} role={edit.role} bind:grants={edit.grants} />
+          <Fold
+            title={t("Safe and custom fields")}
+            hint={[
+              edit.personal && t("Personal wallet"),
+              edit.vault && "OpenBao",
+              edit.schema && t("Custom fields"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          >
+            <label>
+              {t("Personal wallet")}
+              <select bind:value={edit.personal}>
+                <option value="">{t("No access")}</option>
+                <option value="read">{t("Read")}</option>
+                <option value="write">{t("Read and save")}</option>
+              </select>
+            </label>
+            <small
+              >{t(
+                "This is the account’s own area in the local safe. Shared areas are assigned in the safe. Tokens need separate safe access.",
+              )}</small
+            >
+            {#if edit.kind === "human" || edit.role === "admin"}
+              <label>
+                OpenBao
+                <select bind:value={edit.vault}>
+                  <option value="">{t("No access")}</option><option value="read">{label("read")}</option>
+                  <option value="manage">{t("Manage")}</option>
+                </select>
+              </label>
+            {/if}
+            <label class="inline"
+              ><input type="checkbox" bind:checked={edit.schema} />{t(
+                "Allow a separate token to add optional fields",
+              )}</label
+            >
+            <small
+              >{t(
+                "Choose “Read and add optional fields” when issuing the token. It can add a field like VLANs to switches, but cannot fill it in.",
+              )}</small
+            >
+            {#if saved?.schema && !edit.schema && saved.tokens.some((item) => item.mode === "schema")}
+              <small class="error">{t("Saving will revoke existing field tokens.")}</small>
+            {/if}
+          </Fold>
+          {#if edit.id}
+            <label class="inline"
               ><input type="checkbox" bind:checked={edit.active} />{t("Account active")}</label
-            >{/if}
-          {#if edit.kind === "agent" && edit.role === "scoped" && !edit.grants.length && !edit.create}<div
-              class="notice"
             >
-              {t("This agent has no items until you grant access.")}
-            </div>{/if}
+          {:else if edit.kind === "agent" && edit.role === "scoped" && !edit.grants.length && !edit.create}
+            <small>{t("This agent has no items until you grant access.")}</small>
+          {/if}
           <h3>{t("Access tokens")}</h3>
-          {#if edit.id}<small>{t("Token changes apply immediately. Save new roles first.")}</small>{/if}
+          {#if edit.id && pending}
+            <div class="notice">{t("Save account permissions before issuing or editing tokens.")}</div>
+          {:else if edit.id}
+            <small>{t("Token changes apply immediately. Save new roles first.")}</small>
+          {/if}
           {#each edit.tokens as tok}
             <div class="subpanel">
               <strong>{tok.label}{tok.safe ? " · " + t("Safe") : ""}</strong><small
@@ -346,6 +349,7 @@
               <div class="chips">
                 <button
                   type="button"
+                  disabled={!!pending || !edit.active || !!(tok.expires && tok.expires * 1000 <= Date.now())}
                   on:click={() => {
                     issue = true;
                     token = {
@@ -355,12 +359,14 @@
                       safe: tok.safe,
                       old: tok.id,
                       rev: tok.rev,
+                      expires: tok.expires,
                       adjust: true,
                     };
                   }}>{t("Edit permissions")}</button
                 >
                 <button
                   type="button"
+                  disabled={!!pending || !edit.active}
                   on:click={() => {
                     issue = true;
                     token = { ...blank(), label: tok.label, mode: tok.mode, old: tok.id };
@@ -374,88 +380,22 @@
           {#if !edit.id}<label class="inline"
               ><input type="checkbox" bind:checked={issue} />{t("Create a token now")}</label
             >
-          {:else if !issue && edit.active}<button
+          {:else if !issue && edit.active && !pending}<button
               type="button"
               on:click={() => {
                 issue = true;
                 token = blank();
               }}><Icon name="Plus" />{t("New token")}</button
             >{/if}
-          {#if issue}
-            <div class="subpanel">
-              <label
-                >{t("Token name")}<input
-                  required
-                  placeholder={t("e.g. MCP Desktop")}
-                  disabled={token.adjust}
-                  bind:value={token.label}
-                /></label
-              >
-              <div class="pair">
-                <label
-                  >{t("Permission")}<select bind:value={token.mode}
-                    ><option value="read">{t("Read only")}</option><option value="write"
-                      >{t("Allow editing")}</option
-                    >
-                    {#if edit.schema}<option value="schema">{t("Read + extend schema")}</option>{/if}
-                    {#if edit.role === "admin"}<option value="full">{t("Full access (admin)")}</option
-                      >{/if}</select
-                  ></label
-                >
-                <label
-                  >{token.adjust ? t("Expiry unchanged") : t("Days valid")}<input
-                    disabled={token.permanent || token.adjust}
-                    required
-                    type="number"
-                    min="1"
-                    max="365"
-                    bind:value={token.days}
-                  /></label
-                >
-              </div>
-              {#if edit.kind === "agent" && !token.adjust}<label class="inline"
-                  ><input type="checkbox" bind:checked={token.permanent} />{t("Valid until revoked")}</label
-                >{/if}
-              {#if token.mode !== "schema"}<label class="inline"
-                  ><input type="checkbox" bind:checked={token.safe} />{t(
-                    "Local safe · retrieve assigned values",
-                  )}</label
-                >
-                <small
-                  >{t(
-                    "This token can retrieve assigned secrets in plain text. Enable only for trusted clients.",
-                  )}</small
-                >{/if}
-              {#if token.mode === "full"}
-                <div class="error">
-                  {t(
-                    "Can read, modify, import, export and delete all data, manage accounts and tokens, and grant rights. Enable OpenBao separately above.",
-                  )}
-                </div>
-                <label class="inline"
-                  ><input type="checkbox" required bind:checked={token.confirmed} />{t(
-                    "Explicitly grant full access",
-                  )}</label
-                >
-              {:else}<small>{t("Limited by account permissions. No account administration.")}</small>{/if}
-              {#if edit.id}<button
-                  class="primary"
-                  type="button"
-                  disabled={busy || (token.mode === "full" && !token.confirmed)}
-                  on:click={() => issueToken()}
-                  >{token.adjust
-                    ? t("Apply permissions")
-                    : token.old
-                      ? t("Replace token")
-                      : t("Create token")}</button
-                >{/if}
-            </div>
+          {#if issue && !pending}
+            <TokenAccess {t} account={edit} bind:token {busy} {issueToken} />
           {/if}
           {#if error}<div class="error">{error}</div>{/if}
           <footer>
             <button type="button" on:click={close}>{t("Cancel")}</button><button
               class="primary"
-              disabled={busy}>{edit.id ? t("Save changes") : t("Create account")}</button
+              disabled={busy || (edit.id && issue && !pending)}
+              >{edit.id ? t("Save changes") : t("Create account")}</button
             >
           </footer>
         </form>{/if}

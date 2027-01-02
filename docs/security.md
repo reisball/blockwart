@@ -4,6 +4,21 @@
 
 Create a separate identity for each person and agent. Choose selected grants, reader, editor or administrator. An object grant can include descendants. Check parent assignments before moving an object or importing a subtree. A technical link never grants access.
 
+## Choose the account role and token
+
+In **Users & agents → Add access**, choose the account's catalog role first. The token can narrow these rights. Select **Edit within account permissions** for an agent that should use the account's object editing rights. **Read only** keeps catalog objects read-only even for an editor.
+
+| Goal | Catalog role | Extra object permissions |
+| --- | --- | --- |
+| Limit visibility to shared objects and objects created by this account | Selected objects (`scoped`) | Choose each object and level. Include descendants if needed. |
+| Read everything and edit one VM | Reader | Grant Edit on the VM. |
+| Create and edit across the catalog | Editor | None needed. Manage also shows who has credential references. |
+| Administer Blockwart | Administrator | Use an explicitly confirmed full token for an agent. |
+
+**Safe and custom fields** controls the personal wallet and whether a separate field token is available. Issue a **Read and add optional fields** token to define new optional fields for everyone. It can read visible objects. It cannot change values or use the safe. Turning off that option revokes existing field tokens. A full administrator can already manage field definitions.
+
+The local safe switch on a token permits retrieval of assigned passwords and API keys in plain text while the safe is unlocked. Even a read token can retrieve them if explicitly enabled. To save values, also grant write access to the relevant wallet or shared area and use a write-capable token. Permanent agent tokens show **Until revoked**. Editing permissions preserves the expiry and key.
+
 ## Who can edit a child?
 
 For a scoped agent with a write token, consider a host, a VM under that host and a service under the VM.

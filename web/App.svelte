@@ -607,7 +607,7 @@
     </div>
     <div class="profile">
       <span class="avatar">{me.name?.slice(0, 2).toUpperCase()}</span>
-      <div><strong>{me.name}</strong><small>{label(me.role)}</small></div>
+      <div><strong>{me.name}</strong><small>{me.role === "scoped" ? t("Selected objects") : label(me.role)}</small></div>
       <button aria-label={t("Logout")} class="plain" on:click={logout}><Icon name="LogOut" /></button>
     </div>
   </nav>

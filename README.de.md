@@ -94,7 +94,11 @@ Unter **Bearbeiten → Verantwortlich** kannst du als Administrator eine aktive 
 
 ## Konten und Agenten
 
-Unter **Benutzer & Agenten → Zugang anlegen** Person oder Agent wählen. „Gezielte Freigaben“ beschränkt die Sicht auf eigene Objekte und explizite Freigaben. Rechte für ein Objekt oder seinen Teilbaum sind Lesen, Kommentieren, Bearbeiten und Objekt verwalten. Die globale Rolle Leser oder Bearbeiter gilt dagegen im ganzen Katalog. Freigaben addieren sich. Es gibt keine negativen Ausnahmen zu einer globalen Rolle.
+Unter **Benutzer & Agenten → Zugang anlegen** Person oder Agent wählen. „Ausgewählte Objekte“ beschränkt die Sicht auf eigene Objekte und explizite Freigaben. Rechte für ein Objekt oder seinen Teilbaum sind Lesen, Kommentieren, Bearbeiten und Objekt verwalten. Die globale Rolle Leser oder Bearbeiter gilt dagegen im ganzen Katalog. Freigaben addieren sich. Es gibt keine negativen Ausnahmen zu einer globalen Rolle.
+
+Soll ein Agent alle Objekte bearbeiten, wähle **Bearbeiter** und beim Token **Bearbeiten im Rahmen der Kontorechte**. Zusätzliche Freigaben brauchst du dafür nicht. Mit **Nur lesen** darf derselbe Agent über diesen Token nur lesen. Für einzelne schreibbare Objekte bei sonstigem Lesezugriff wähle **Leser**, gib die betreffenden Objekte zum Bearbeiten frei und erlaube dem Token die Bearbeitung.
+
+Unter **Tresor und eigene Felder** kannst du einen separaten Token zum Anlegen optionaler Felder erlauben. Wähle dafür die Tokenberechtigung **Lesen und optionale Felder anlegen**. Dieser Token darf beispielsweise ein neues VLAN-Feld definieren. Für die Werte brauchst du einen Token mit Schreibrecht. Der Tresorschalter am Token erlaubt Zugriff auf zugewiesene Zugangsdaten im entsperrten Tresor, auch bei einem Lesetoken. Tokens mit dieser Berechtigung können Passwörter im Klartext abrufen.
 
 Beispiel mit einem Host, einer untergeordneten VM und einem Dienst in der VM. **Bearbeiten** am Host erlaubt Änderungen am Host und das Anlegen neuer Untereinträge. Erst **Untergeordnete Einträge einschließen** erweitert diese Freigabe auf bestehende und künftige Kinder und Enkel im Katalog. „Läuft auf“ allein vererbt keine Rechte. Für Ausnahmen nur die gewünschten Zweige freigeben. Direkte Leserechte am Dienst schränken geerbte Schreibrechte nicht ein. Selbst angelegte Einträge bleiben nach Entfernen einer Freigabe im Besitz des Agenten. Ein Lesetoken begrenzt den Zugriff auf Lesen. [Beispiele](docs/security.md#who-can-edit-a-child)
 

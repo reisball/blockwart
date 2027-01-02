@@ -1,5 +1,38 @@
 // English source text maps to German. Context prefixes disambiguate short labels.
 export const de = {
+  "Only objects this account created or was granted access to.": "Nur selbst angelegte und freigegebene Objekte sind sichtbar.",
+  "Can read, create and edit all objects without extra grants. No account administration.": "Darf alle Objekte ohne zusätzliche Freigabe lesen, anlegen und bearbeiten. Keine Kontenverwaltung.",
+  "Create top-level objects and projects": "Objekte und Projekte auf oberster Ebene anlegen",
+  "Safe and custom fields": "Tresor und eigene Felder",
+  "This is the account’s own area in the local safe. Shared areas are assigned in the safe. Tokens need separate safe access.": "Eigener Bereich des Kontos im lokalen Tresor. Gemeinsame Bereiche vergibst du im Tresor. Für Tokens schaltest du den Tresorzugriff separat frei.",
+  "Allow a separate token to add optional fields": "Separaten Token zum Anlegen optionaler Felder erlauben",
+  "Choose “Read and add optional fields” when issuing the token. It can add a field like VLANs to switches, but cannot fill it in.": "Wähle beim Token „Lesen und optionale Felder anlegen“. Damit lässt sich etwa ein VLAN-Feld für Switches anlegen. Ausfüllen darf dieser Token es nicht.",
+  "Saving will revoke existing field tokens.": "Beim Speichern werden vorhandene Schema-Tokens widerrufen.",
+  "Save account permissions before issuing or editing tokens.": "Kontorechte zuerst speichern. Danach kannst du Tokens erstellen oder bearbeiten.",
+  "Token permission": "Berechtigung dieses Tokens",
+  "Edit within account permissions": "Bearbeiten im Rahmen der Kontorechte",
+  "Read and add optional fields": "Lesen und optionale Felder anlegen",
+  "Can read visible objects and add optional fields for everyone. Cannot edit objects or access the safe.": "Darf sichtbare Objekte lesen und optionale Felder für alle anlegen. Keine Objektbearbeitung und kein Tresorzugriff.",
+  "This token can read all objects. It cannot edit them or administer accounts.": "Dieser Token darf alle Objekte lesen. Er darf keine Objekte bearbeiten oder Konten verwalten.",
+  "This token can only read objects visible to the account, even where editing is allowed.": "Dieser Token darf sichtbare Objekte nur lesen, auch wenn das Konto sie bearbeiten darf.",
+  "This token can read, create and edit all objects. It cannot administer accounts.": "Dieser Token darf alle Objekte lesen, anlegen und bearbeiten. Keine Kontenverwaltung.",
+  "This token can only make changes where the account has permission. It cannot administer accounts.": "Dieser Token darf nur dort Änderungen vornehmen, wo das Konto es darf. Keine Kontenverwaltung.",
+  "Allow this token to use the local safe": "Diesem Token Zugriff auf den lokalen Tresor erlauben",
+  "When unlocked, the safe returns assigned passwords and API keys in plain text. The account must see the linked object.": "Bei entsperrtem Tresor kann der Token zugewiesene Passwörter und API-Schlüssel im Klartext abrufen. Das Konto braucht Zugriff auf das verknüpfte Objekt.",
+  "Full access also allows safe administration.": "Mit Vollzugriff darf der Token auch den Tresor verwalten.",
+  "Can also save secrets in writable areas.": "In Bereichen mit Schreibrecht darf der Token auch Zugangsdaten speichern.",
+  "This token cannot save secrets.": "Dieser Token darf keine Zugangsdaten speichern.",
+  "Personal wallet off. Shared areas are assigned separately in the safe.": "Der persönliche Bereich ist aus. Gemeinsame Bereiche vergibst du separat im Tresor.",
+  "This token cannot retrieve secrets from the local safe.": "Dieser Token darf keine Zugangsdaten aus dem lokalen Tresor abrufen.",
+  "Object access": "Objektfreigaben",
+  "Extra object permissions": "Zusätzliche Objektrechte",
+  "Select an object and its permission. Include descendants to cover current and future children.": "Wähle Objekt und Recht aus. Bei Bedarf kannst du aktuelle und künftige Unterobjekte einschließen.",
+  "Add commenting or editing on specific objects. All other objects stay readable.": "Erlaube für einzelne Objekte etwa Kommentare oder Bearbeitung. Alle anderen Objekte bleiben lesbar.",
+  "Editors can already edit every object. Only Manage adds access.": "Bearbeiter dürfen bereits alle Objekte bearbeiten. Nur „Verwalten“ erweitert ihre Rechte.",
+  "Administrators already manage all objects. These grants remain if the role changes.": "Administratoren verwalten bereits alle Objekte. Diese Freigaben bleiben bei einem Rollenwechsel erhalten.",
+  "Already included in this role. A grant cannot limit the role.": "Bereits in der Rolle enthalten. Freigaben können die Rolle nicht einschränken.",
+  "Manage also shows who has credential references. The secrets stay protected.": "„Verwalten“ zeigt zusätzlich, wer Zugangsverweise hat. Die Zugangsdaten bleiben geschützt.",
+  "Objects in these grants": "Freigegebene Objekte",
   "Sync paused": "Abgleich pausiert",
   Responsible: "Verantwortlich",
   "Inactive account": "Inaktives Konto",
@@ -395,8 +428,6 @@ export const de = {
   "(expired)": "(abgelaufen)",
   "A mandatory value is missing. Update existing records first.":
     "Ein Pflichtfeld fehlt. Bestehende Einträge zuerst ergänzen.",
-  "A schema token can add optional fields but cannot change values.":
-    "Damit darf ein Schema-Token neue optionale Felder definieren. Er darf keine Werte ändern.",
   Access: "Zugang",
   "Access created": "Zugang erstellt",
   "Access saved.": "Zugang gespeichert.",
@@ -412,7 +443,6 @@ export const de = {
   "Add reference": "Verweis anlegen",
   "Add source": "Quelle hinzufügen",
   "Additional field": "Weiteres Feld",
-  "Additional grants": "Zusätzliche Freigaben",
   Address: "Adresse",
   Admin: "Admin",
   Administration: "Verwaltung",
@@ -431,8 +461,6 @@ export const de = {
   "All types": "Alle Typen",
   "All your sessions and tokens will expire.": "Alle eigenen Sitzungen und Tokens werden ungültig.",
   "Allow HTTP request from this server?": "HTTP-Abfrage von diesem Server erlauben?",
-  "Allow a dedicated schema extension token": "Separaten Token für Schemaerweiterungen zulassen",
-  "Allow editing": "Auch bearbeiten",
   "Already created": "Bereits angelegt",
   "Also save in personal wallet": "Im eigenen Bereich auch speichern",
   "An administrator must unlock the safe.": "Die Administration muss den Tresor entsperren.",
@@ -461,7 +489,6 @@ export const de = {
   "Can manage all catalog data, users, tokens and permissions, including its own grants.":
     "Darf den gesamten Katalog, Konten, Tokens und Berechtigungen verwalten. Kann sich weitere Rechte geben.",
   "Can read the entire catalog.": "Darf den gesamten Katalog lesen.",
-  "Can read, create and edit all items.": "Darf alle Einträge lesen, anlegen und bearbeiten.",
   "Can read, create and edit all items. No account administration.":
     "Darf alle Objekte lesen, anlegen und bearbeiten. Keine Kontenverwaltung.",
   "Can read, modify, import, export and delete all data, manage accounts and tokens, and grant rights. Enable OpenBao separately above.":
@@ -535,7 +562,6 @@ export const de = {
   "Create an item or preview an example import.":
     "Lege einen Eintrag an oder prüfe einen Import mit Beispieldaten.",
   "Create backup": "Sicherung erstellen",
-  "Create items and projects": "Neue Einträge und Projekte anlegen",
   "Create token": "Token erstellen",
   "Credential documented": "Zugang dokumentiert",
   "Credentials & references": "Zugänge & Referenzen",
@@ -681,8 +707,6 @@ export const de = {
   "Last version change": "Letzter Versionswechsel",
   Level: "Rechtestufe",
   "Light mode": "Heller Modus",
-  "Limited by account permissions. No account administration.":
-    "Höchstens die aktuellen Kontorechte. Keine Kontenverwaltung.",
   Link: "Verknüpfen",
   Linked: "Verknüpft",
   Links: "Verbindungen",
@@ -693,7 +717,6 @@ export const de = {
     "Lokale Beschreibungen bleiben erhalten. Fehlende Gäste behalten ihren letzten Stand. Wiederkehrende IDs vor Übernahme auf Identität prüfen.",
   "Local safe": "Lokaler Tresor",
   "Local safe is locked.": "Der lokale Tresor ist gesperrt.",
-  "Local safe · retrieve assigned values": "Lokaler Tresor · zugewiesene Werte abrufen",
   "Local setup": "Lokale Einrichtung",
   "Local stdio": "Lokal per stdio",
   "Local storage": "Lokaler Speicher",
@@ -707,8 +730,6 @@ export const de = {
     "Eine private Schnellreferenz mit täglicher Pflege ist gewünscht.",
   Manage: "Verwalten",
   "Manage access, grants and personal tokens.": "Zugänge, Freigaben und persönliche Tokens verwalten.",
-  "Manage shared areas in the local safe. Agents also need a safe-enabled token.":
-    "Gemeinsame Bereiche verwaltest du im lokalen Tresor. Agenten brauchen zusätzlich einen dafür freigegebenen Token.",
   "Managed by": "Verwaltet von",
   Manual: "Manuell",
   "Markdown creates a document draft. JSON also supports links.":
@@ -774,7 +795,6 @@ export const de = {
   "Only for role (optional)": "Nur für Rolle (optional)",
   "Metadata only. Store secrets in the local safe or OpenBao.":
     "Nur Metadaten eingeben. Geheimwerte im lokalen Tresor oder in OpenBao speichern.",
-  "Only owned and explicitly shared entries.": "Nur eigene und ausdrücklich freigegebene Einträge.",
   "Only the JSON result without credentials": "Nur die JSON-Ausgabe ohne Zugangsdaten",
   "Only the selected account sees the locator here. Do not enter passwords, tokens or keys.":
     "Nur das gewählte Konto sieht die Kennung am Objekt. Kein Passwort, Token oder Schlüsselmaterial eintragen.",
@@ -819,7 +839,6 @@ export const de = {
   Protocol: "Protokoll",
   Public: "Öffentlich",
   Read: "Lesen",
-  "Read + extend schema": "Lesen + Schema erweitern",
   "Read and edit": "Lesen und bearbeiten",
   "Read and save": "Lesen und speichern",
   "Read and write": "Lesen und schreiben",
@@ -900,7 +919,7 @@ export const de = {
   "Select object": "Objekt wählen",
   "Select target": "Ziel wählen",
   "Select unique grants.": "Bitte eindeutige Freigaben wählen.",
-  "Selected objects": "Gezielt freigeben",
+  "Selected objects": "Ausgewählte Objekte",
   "Services and links": "Dienste & Verbindungen",
   "Set destination": "Als Ziel",
   "Set start": "Als Start",
@@ -961,8 +980,6 @@ export const de = {
   "The old token becomes invalid immediately. Continue?":
     "Der bisherige Token verliert sofort seine Gültigkeit. Fortfahren?",
   "This agent has no items until you grant access.": "Ohne Freigabe sieht dieser Agent noch keine Einträge.",
-  "This token can retrieve assigned secrets in plain text. Enable only for trusted clients.":
-    "Dieser Token kann zugewiesene Geheimnisse im Klartext abrufen. Nur für vertrauenswürdige Clients aktivieren.",
   "Token changes apply immediately. Save new roles first.":
     "Tokenänderungen gelten sofort für das gespeicherte Konto. Neue Rollen zuerst speichern.",
   "Token name": "Tokenname",
@@ -1011,10 +1028,8 @@ export const de = {
   "VLAN IDs, e.g. 10, 20, 30-34": "VLAN-IDs, z. B. 10, 20, 30-34",
   "Valid locally": "Lokal gültig",
   "Valid until revoked": "Gültig bis zum Widerruf",
-  "Valid until revoked (otherwise 90 days)": "Bis zum Widerruf gültig (sonst 90 Tage)",
   "Vault operation completed.": "Tresorvorgang abgeschlossen.",
   Verified: "Geprüft am",
-  "Visible via role and grants": "Durch Rolle und Freigaben sichtbar",
   Wallet: "Tresorbereich",
   "Welcome to Blockwart": "Willkommen bei Blockwart",
   Workspace: "Arbeitsbereich",

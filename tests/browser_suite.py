@@ -24,6 +24,7 @@ with subprocess.Popen([sys.executable, "tests/ui_fixture.py"], env=env) as fixtu
         for test in (
             "preferences",
             "remember",
+            "access",
             "browser",
             "graph",
             "wallet",
