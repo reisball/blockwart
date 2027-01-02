@@ -3,6 +3,25 @@
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   export let t;
+  let backup = "default";
+  let remember = false;
+  $: configure = remember && backup !== "default";
+  $: linux =
+    backup === "default"
+      ? ""
+      : configure
+        ? " --set-backup " + backup
+        : backup === "yes"
+          ? " --backup"
+          : " --no-backup";
+  $: windows =
+    backup === "default"
+      ? ""
+      : configure
+        ? " -SetBackup " + backup
+        : backup === "yes"
+          ? " -Backup"
+          : " -NoBackup";
   let installed = "",
     busy = false,
     release,
@@ -61,9 +80,32 @@
         "In the installation directory, run the command as the installation owner. Expect a short interruption. Sign in again and unlock the safe afterwards.",
       )}
     </p>
-    <p>Linux · <code>./blockwart update</code></p>
-    <p>systemd · <code>sudo /opt/blockwart/blockwart update</code></p>
-    <p>Windows · <code>.\Update.ps1</code></p>
+    <label
+      >{t("Back up before updating")}
+      <select bind:value={backup} on:change={() => (remember = false)}>
+        <option value="default">{t("Use host setting (initially Yes)")}</option>
+        <option value="yes">{t("Yes")}</option>
+        <option value="no">{t("No")}</option>
+      </select>
+    </label>
+    {#if backup !== "default"}
+      <label class="inline"
+        ><input type="checkbox" bind:checked={remember} />{t("Set as the default on this host")}</label
+      >
+    {/if}
+    {#if backup === "no"}<p class="error" role="status">
+        {t(
+          "Without a backup only the program can be rolled back. Catalog changes cannot be undone by the updater.",
+        )}
+      </p>{/if}
+    <small
+      >{configure
+        ? t("Run one command below on the host to save the preference without installing an update.")
+        : t("The selection changes the commands below. Run one on the host to apply the update.")}</small
+    >
+    <p>Linux · <code>./blockwart update{linux}</code></p>
+    <p>systemd · <code>sudo /opt/blockwart/blockwart update{linux}</code></p>
+    <p>Windows · <code>.\Update.ps1{windows}</code></p>
   </details>
 </section>
 

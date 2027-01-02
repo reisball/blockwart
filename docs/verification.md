@@ -14,12 +14,16 @@
 | OpenClaw | Two distinct agents in one disposable CLI profile. Four read tools and eight editor tools. Existing deny rules preserved. No running gateway chat. |
 | Integrations | Local HTTP, Gatus, release, OpenBao KV v2 and TLS Proxmox fixtures. Scheduled reads, previews, errors and redaction at selected boundaries. |
 
+### 0.3.4 update preferences
+
+[Updater lifecycle](../tests/update.py) checks persistent defaults, overrides, old recovery plans, interrupted switches, failed probes, retention of prior backups and catalog identity during program-only recovery. [Settings tests](../tests/preferences.mjs) check generated Linux, systemd and Windows commands.
+
 ### 0.3.3 system inventory
 
 - [Contact and access tests](../tests/grants.py) exercise inherited responsibility, equal-distance conflicts, scoped queries, account changes and the independent access model.
 - [Proxmox fixture](../tests/proxmox.py) covers scoped MCP edits, rejected ordinary edits, preview, stale revisions, token attribution, selective scheduled sync, missing configuration and resumption.
 - [Browser test](../tests/source-ui.mjs) checks the bottom administration menu at two heights, OS and version independence, numeric CPU editing, service links and override controls.
-- [Package transition](../tests/update_source.py) accepts a checksum-pinned 0.3.1 or 0.3.2 archive. It starts the previous application, populates a synthetic guest over local TLS, runs its updater and rechecks IDs, field types, history, a safe binding and repeated sync. Run separately with a trusted prior archive.
+- [Package transition](../tests/update_source.py) accepts a checksum-pinned 0.3.1, 0.3.2 or 0.3.3 archive. It starts the previous application, populates a synthetic guest over local TLS, runs its updater and rechecks IDs, field types, history, a safe binding and repeated sync. Run separately with a trusted prior archive.
 
 ## Regression map
 

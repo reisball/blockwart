@@ -2,7 +2,7 @@
 
 # Blockwart
 
-**0.3.3 · development build.** For a new installation use an empty folder and synthetic data. Already running the embedded 0.3.0 package? Follow the [first update guide](docs/updates.md#first-update-from-030-or-offline-update). Later packages include `./blockwart update` and `.\Update.ps1`. A build on main does not publish a release.
+**0.3.4 · development build.** For a new installation use an empty folder and synthetic data. Already running the embedded 0.3.0 package? Follow the [first update guide](docs/updates.md#first-update-from-030-or-offline-update). Later packages include `./blockwart update` and `.\Update.ps1`. A build on main does not publish a release.
 
 **A local infrastructure catalog for people and agents.** Follow a service from its public URL through a proxy to a container and its host. Check the installed version, see who changed it and open the relevant runbook. The web app, JSON API and MCP tools use the same Rust process and catalog permissions.
 

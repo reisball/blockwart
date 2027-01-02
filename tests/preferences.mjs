@@ -104,11 +104,27 @@ try {
   await updates.getByText("Änderungen · 0.99.2").click();
   await updates.getByText("Test release <script>literal</script>").waitFor();
   await updates.getByText("Update durchführen").click();
+  const choice = updates.getByLabel("Vor dem Update sichern");
+  assert.equal(await choice.inputValue(), "default");
+  await choice.selectOption("no");
+  await updates.getByText(/Ohne Sicherung/).waitFor();
+  assert.deepEqual(await updates.locator("code").allTextContents(), [
+    "./blockwart update --no-backup",
+    "sudo /opt/blockwart/blockwart update --no-backup",
+    ".\\Update.ps1 -NoBackup",
+  ]);
+  await updates.getByLabel("Als Standard für diesen Host festlegen").check();
+  await updates.getByText(".\\Update.ps1 -SetBackup no", { exact: true }).waitFor();
+  await updates.getByText("./blockwart update --set-backup no", { exact: true }).waitFor();
   await page.setViewportSize({ width: 320, height: 820 });
   assert(
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     "narrow update settings",
   );
+  await choice.selectOption("yes");
+  await updates.getByText(".\\Update.ps1 -Backup", { exact: true }).waitFor();
+  await choice.selectOption("default");
+  await updates.getByText("./blockwart update", { exact: true }).waitFor();
   assert.equal(requests, 3);
   await page.setViewportSize({ width: 1360, height: 890 });
   await btn("English").click();

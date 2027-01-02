@@ -1,4 +1,4 @@
-"""Verify the exact 0.3.1 or 0.3.2 to current local package transition with a disposable Proxmox fixture."""
+"""Verify the exact prior package to current local package transition with a disposable Proxmox fixture."""
 
 import sys, tempfile, uuid, os
 
@@ -11,6 +11,7 @@ import pve_fixture as pve
 
 old = Path(sys.argv[1]).resolve()
 prior = {
+    "cf1fb911a199a1a72c2df80ef7de192bbcb9d87729cf1cb3272e679a48b0f80f": "0.3.3",
     "d253b77360cbf0c7d7a7ff1ce0d904afbd64e299de7e70fd3c42302b815e81c3": "0.3.1",
     "17cf6be42b452b1a55a2ee326acb098f9cece7588fac7f55da1fbe656b88cfdc": "0.3.2",
 }[checksum(old)]

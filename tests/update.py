@@ -145,14 +145,24 @@ def test(root, args):
         with (app / ".update.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             assert "already in use" in update(raw=True, ok=False)
-        assert "Verified package" in update("--check", raw=True)
+        check = update("--check", raw=True)
+        assert "Verified package" in check and "Pre-update backup yes" in check
+        assert "not allowed" in update("--backup", "--no-backup", raw=True, ok=False)
+        assert "without package" in update("--set-backup", "no", raw=True, ok=False)
+        assert "Saved backup preference no" in update(
+            "--set-backup", "no", raw=True, package=None
+        )
+        assert "Pre-update backup no" in update("--check", raw=True)
+        assert "Pre-update backup yes" in update("--check", "--backup", raw=True)
+        assert (app / ".update-backup").read_text().strip() == "no"
+        assert not (app / ".updates").exists()
         assert before == (runtime / "server.pid").read_text()
         if unit:
             assert "corresponding systemd unit" in update(
                 raw=True, standalone=True, ok=False
             )
             assert before == (runtime / "server.pid").read_text()
-        assert "Updated and verified" in update(raw=True)
+        assert "Updated and verified" in update("--backup", raw=True)
         if proc:
             proc.wait(10)
         time.sleep(0.25)
@@ -161,7 +171,9 @@ def test(root, args):
         ).read_text() == "keep"
         assert api("build")["version"] == version
         assert "newer" in update(ok=False)
-        assert len(list((app / ".updates").glob("*/catalog"))) == 1
+        retained = set((app / ".updates").iterdir())
+        assert len(retained) == 1 and (next(iter(retained)) / "catalog").is_dir()
+        assert (app / ".update-backup").read_text().strip() == "no"
 
         def verify():
             nonlocal admin
@@ -199,6 +211,27 @@ def test(root, args):
             "check, checksum, lock, login, existing MCP grants, history, safe, provider and schedule",
             flush=True,
         )
+        # Exercise the installed updater with the saved preference. Only the
+        # fixture's version marker is rewound to reuse the real release archive.
+        (app / "VERSION").write_text("0.3.0")
+        original_catalog = (runtime / "catalog").stat().st_ino
+        success = update()
+        assert "Pre-update backup no" in success and "Updated and verified" in success
+        assert "Private rollback copy" not in success
+        assert (runtime / "catalog").stat().st_ino == original_catalog
+        assert set((app / ".updates").iterdir()) == retained
+        assert not list(app.glob(".update-program-*"))
+        verify()
+        assert "Saved backup preference yes" in update(
+            "--set-backup", "yes", package=None
+        )
+        (app / ".update-backup").write_text("maybe")
+        assert "Invalid backup preference" in update("--check", ok=False)
+        update("--set-backup", "yes", package=None)
+        print(
+            "OK persisted host choice, per-run override, no catalog snapshot, retained previous backup",
+            flush=True,
+        )
         # Rehearse a host interruption after backup but before commit.
         sys.path.insert(0, str(base / "deploy"))
         import updates
@@ -208,7 +241,11 @@ def test(root, args):
         )
         tx.instance.stop()
         with updates.lock(runtime / "writer.lock", wait=True):
-            tx.snapshot(["dist/app.css"], version, "0.99.0")
+            legacy = tx.snapshot(["dist/app.css"], version, "0.99.0")
+            plan_file = tx.transaction_path(legacy) / "plan.json"
+            plan = json.loads(plan_file.read_text())
+            del plan["backup"]
+            plan_file.write_text(json.dumps(plan))
             (app / "dist/app.css").write_text("/* interrupted */")
         tx.instance.start(version)
         assert api("build")["pending"]
@@ -222,6 +259,36 @@ def test(root, args):
         ).read_bytes()
         verify()
         print("OK interrupted transaction gated writes and recovered", flush=True)
+        # An interrupted no-backup run must recover with its own policy even
+        # when the saved preference would normally create a catalog snapshot.
+        retained = set((app / ".updates").iterdir())
+        original_catalog = (runtime / "catalog").stat().st_ino
+        tx = updates.Update(
+            argparse.Namespace(target=app, user_unit=unit, systemd=False)
+        )
+        tx.instance.stop()
+        with updates.lock(runtime / "writer.lock", wait=True):
+            txid = tx.snapshot(["dist/app.css"], version, "0.99.0", False)
+            staged = tx.transaction_path(txid)
+            css = app / "dist/app.css"
+            assert (staged / "program/dist/app.css").samefile(css)
+            assert all(
+                not (staged / k).exists()
+                for k in ("catalog", "Access.json", "Port.txt")
+            )
+            replacement = root / "changed.css"
+            replacement.write_text("/* interrupted */")
+            replacement.replace(css)
+        assert "Interrupted update" in update(
+            "--set-backup", "yes", package=None, ok=False
+        )
+        assert "Program-only recovery" in update("--recover", package=None)
+        assert (
+            not staged.exists()
+            and (runtime / "catalog").stat().st_ino == original_catalog
+        )
+        assert css.read_bytes() == (base / "dist/app.css").read_bytes()
+        verify()
         broken = root / "broken.zip"
         with zipfile.ZipFile(zip_path) as good, zipfile.ZipFile(
             broken, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
@@ -233,6 +300,21 @@ def test(root, args):
                 if info.filename == "Blockwart/dist/app.css":
                     data = b"/* wrong build */"
                 bad.writestr(info.filename, data)
+        failed = update("--no-backup", package=broken, ok=False)
+        assert (
+            "Program-only recovery" in failed
+            and "Catalog was not rolled back" in failed
+        ), failed
+        assert (runtime / "catalog").stat().st_ino == original_catalog
+        assert set((app / ".updates").iterdir()) == retained and not list(
+            app.glob(".update-program-*")
+        )
+        assert not (app / ".update-pending").exists()
+        verify()
+        print(
+            "OK interrupted and failed no-backup updates recovered program only",
+            flush=True,
+        )
         failed = update(package=broken, ok=False)
         assert "restored and verified" in failed, failed
         verify()

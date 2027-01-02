@@ -2,6 +2,8 @@ runtime/
 .updates/
 .update.lock
 .update-pending
+.update-backup
+.update-program-*/
 test-runtime/
 bin/
 target/

@@ -4,7 +4,10 @@ param(
     [string]$Package,
     [string]$Sha256,
     [switch]$Check,
-    [switch]$Recover
+    [switch]$Recover,
+    [switch]$Backup,
+    [switch]$NoBackup,
+    [ValidateSet('yes','no')][string]$SetBackup
 )
 $ErrorActionPreference='Stop'
 function Get-BlockwartLinuxPath([string]$Path) {
@@ -14,6 +17,9 @@ function Get-BlockwartLinuxPath([string]$Path) {
     return "$converted".Trim()
 }
 $params=@('-d','Ubuntu','--exec','/usr/bin/python3','-I',(Get-BlockwartLinuxPath (Join-Path $PSScriptRoot 'updates.py')),'update','--target',(Get-BlockwartLinuxPath $Destination))
+if ($Backup) { $params+='--backup' }
+if ($NoBackup) { $params+='--no-backup' }
+if ($SetBackup) { $params+=@('--set-backup',$SetBackup.ToLowerInvariant()) }
 if ($Check) { $params+='--check' }
 if ($Recover) { $params+='--recover' }
 if ($Package) { $params+=@('--package',(Get-BlockwartLinuxPath $Package)) }
